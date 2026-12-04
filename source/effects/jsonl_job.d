@@ -5,6 +5,7 @@ import composition.compiler : CompiledJob;
 import composition.runtime_plan : RuntimeExecutionV1, RuntimePlanV1;
 import content.pieces : Content, ContentPiece;
 import domain.document : Document, OutputName, SourceLocator, DocumentViewOwner;
+import domain.document_metadata : DocumentMetadata;
 import effects.jsonl_stream : JsonlDecisionFailure, JsonlDecisionKind;
 import effects.runner : Parser, Sink, Source, SourceRecord, runEffects;
 import stages.contract : EventKind, StageEvent, TerminalSideOutput;
@@ -14,6 +15,7 @@ import stages.contract : EventKind, StageEvent, TerminalSideOutput;
 struct JsonlFieldOutcome {
     string text;
     TerminalSideOutput[] sideOutputs;
+    DocumentMetadata metadata;
 }
 
 private final class FieldSource : Source {
@@ -54,6 +56,7 @@ private final class FieldSink : Sink {
     string reason;
     string mapped;
     TerminalSideOutput[] sideOutputs;
+    DocumentMetadata metadata;
 
     override void accept(StageEvent event) {
         ++events;
@@ -66,6 +69,7 @@ private final class FieldSink : Sink {
             // The returned field must outlive the runner's input owner. Copy
             // once into its exact final size instead of growing a stream sink.
             mapped = cast(string) event.payload.content.copy;
+            metadata = event.payload.metadata;
         }
     }
 }
@@ -76,7 +80,7 @@ private JsonlFieldOutcome checkedOutcome(FieldSink sink, string identity) {
             "compiled JSONL job " ~ identity ~ " produced unsupported fanout");
     final switch (sink.kind) {
     case EventKind.emitted:
-        return JsonlFieldOutcome(sink.mapped, sink.sideOutputs);
+        return JsonlFieldOutcome(sink.mapped, sink.sideOutputs, sink.metadata);
     case EventKind.rejected:
         throw new JsonlDecisionFailure(JsonlDecisionKind.rejected,
             "compiled JSONL job " ~ identity ~

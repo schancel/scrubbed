@@ -36,9 +36,23 @@ struct GeneratedProfiles {
     string[] te;
     string[] gu;
     string[] pa;
+    string[] sv;
+    string[] no;
+    string[] da;
+    string[] fi;
+    string[] cs;
+    string[] ro;
+    string[] hu;
+    string[] tl;
+    string[] ms;
+    string[] sw;
+    string[] ha;
+    string[] yo;
+    string[] zu;
+    string[] ku;
 }
 
-/// Regenerate the seventeen language profile tables from the checked-in seed
+/// Regenerate the thirty-one language profile tables from the checked-in seed
 /// corpora under `root` (normally `experiments/language_id/fixtures/
 /// profiles`). A pure, deterministic function of the checked-in seed corpus
 /// files: no network access, no randomness, and it writes nothing.
@@ -61,6 +75,20 @@ GeneratedProfiles generateProfiles(string root) {
     result.te = rankedNgramProfile(readText(buildPath(root, "te.txt")));
     result.gu = rankedNgramProfile(readText(buildPath(root, "gu.txt")));
     result.pa = rankedNgramProfile(readText(buildPath(root, "pa.txt")));
+    result.sv = rankedNgramProfile(readText(buildPath(root, "sv.txt")));
+    result.no = rankedNgramProfile(readText(buildPath(root, "no.txt")));
+    result.da = rankedNgramProfile(readText(buildPath(root, "da.txt")));
+    result.fi = rankedNgramProfile(readText(buildPath(root, "fi.txt")));
+    result.cs = rankedNgramProfile(readText(buildPath(root, "cs.txt")));
+    result.ro = rankedNgramProfile(readText(buildPath(root, "ro.txt")));
+    result.hu = rankedNgramProfile(readText(buildPath(root, "hu.txt")));
+    result.tl = rankedNgramProfile(readText(buildPath(root, "tl.txt")));
+    result.ms = rankedNgramProfile(readText(buildPath(root, "ms.txt")));
+    result.sw = rankedNgramProfile(readText(buildPath(root, "sw.txt")));
+    result.ha = rankedNgramProfile(readText(buildPath(root, "ha.txt")));
+    result.yo = rankedNgramProfile(readText(buildPath(root, "yo.txt")));
+    result.zu = rankedNgramProfile(readText(buildPath(root, "zu.txt")));
+    result.ku = rankedNgramProfile(readText(buildPath(root, "ku.txt")));
     return result;
 }
 
@@ -113,4 +141,18 @@ void main(string[] args) {
     printTable("languageProfileTe", generated.te);
     printTable("languageProfileGu", generated.gu);
     printTable("languageProfilePa", generated.pa);
+    printTable("languageProfileSv", generated.sv);
+    printTable("languageProfileNo", generated.no);
+    printTable("languageProfileDa", generated.da);
+    printTable("languageProfileFi", generated.fi);
+    printTable("languageProfileCs", generated.cs);
+    printTable("languageProfileRo", generated.ro);
+    printTable("languageProfileHu", generated.hu);
+    printTable("languageProfileTl", generated.tl);
+    printTable("languageProfileMs", generated.ms);
+    printTable("languageProfileSw", generated.sw);
+    printTable("languageProfileHa", generated.ha);
+    printTable("languageProfileYo", generated.yo);
+    printTable("languageProfileZu", generated.zu);
+    printTable("languageProfileKu", generated.ku);
 }

@@ -15,6 +15,9 @@ alias DocumentTransform = string delegate(string field, string text,
 /// Called synchronously only after the complete encoded record was accepted
 /// by the writer; framing/output failures never call it for the current line.
 alias DocumentCommit = void delegate(SourceLocator source);
+/// Optional hook called after all selected fields on a record finish, returning
+/// an inline JSON value to attach under `metaField` before bounded encoding.
+alias DocumentMetaBuilder = JSONValue delegate(SourceLocator source);
 
 enum JsonlFailureKind {
     inputLimit, malformedJson, invalidText, outputLimit, reader, writer,
@@ -80,13 +83,15 @@ size_t processJsonl(ReadBytes read, WriteBytes write, string datasetNamespace,
 size_t processJsonlDocuments(ReadBytes read, WriteBytes write,
     string datasetNamespace, string sourceKey, const(string)[] fields,
     DocumentTransform transform, JsonlLimits limits,
-    scope DocumentCommit committed = null) {
+    scope DocumentCommit committed = null, string metaField = null,
+    scope DocumentMetaBuilder buildMeta = null) {
     if (read is null || write is null || transform is null || !limits.rawLineBytes ||
         !limits.outputRecordBytes)
         throw new Exception("JSONL callbacks and byte caps must be configured");
     // Validate identity before reading or writing.
     SourceLocator(datasetNamespace, sourceKey, "1");
     foreach (field; fields) validate(field);
+    if (metaField.length) validate(metaField);
 
     size_t lineNumber, completed;
     ubyte[] line;
@@ -118,7 +123,8 @@ size_t processJsonlDocuments(ReadBytes read, WriteBytes write,
             }
             ++lineNumber;
             processLine(line, lineNumber, completed, write, datasetNamespace,
-                sourceKey, fields, transform, limits, committed);
+                sourceKey, fields, transform, limits, committed, metaField,
+                buildMeta);
             line.length = 0;
             ++completed;
             start = i + 1;
@@ -140,7 +146,8 @@ size_t processJsonlDocuments(ReadBytes read, WriteBytes write,
     if (line.length) {
         ++lineNumber;
         processLine(line, lineNumber, completed, write, datasetNamespace,
-            sourceKey, fields, transform, limits, committed);
+            sourceKey, fields, transform, limits, committed, metaField,
+            buildMeta);
         ++completed;
     }
     return completed;
@@ -149,7 +156,8 @@ size_t processJsonlDocuments(ReadBytes read, WriteBytes write,
 private void processLine(ubyte[] raw, size_t ordinal, size_t completed,
     WriteBytes write, string datasetNamespace, string sourceKey,
     const(string)[] fields, DocumentTransform transform, JsonlLimits limits,
-    scope DocumentCommit committed) {
+    scope DocumentCommit committed, string metaField = null,
+    scope DocumentMetaBuilder buildMeta = null) {
     if (raw.length && raw[$ - 1] == '\r') raw = raw[0 .. $ - 1];
     auto source = SourceLocator(datasetNamespace, sourceKey, ordinal.to!string);
     auto id = DocumentId.from(source);
@@ -206,6 +214,8 @@ private void processLine(ubyte[] raw, size_t ordinal, size_t completed,
                 error, selectedOrdinal);
         }
     }
+    if (metaField.length && buildMeta !is null)
+        record[metaField] = buildMeta(source);
     auto encoded = appender!string();
     try {
         encodeBounded(record, encoded, limits.outputRecordBytes - 1);

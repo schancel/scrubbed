@@ -91,6 +91,10 @@ mixin template ProcessingOptions() {
     string sidecarOutput;
     @(NamedArgument("jsonl-fields").Description("Comma-separated top-level JSON text fields for stdin/stdout JSONL"))
     string jsonlFields;
+    @(NamedArgument("jsonl-meta-field").Description("Top-level JSON field name to attach inline per-record metadata in JSONL mode"))
+    string jsonlMetaField;
+    @(NamedArgument("jsonl-on-quarantine").Description("Quarantine handling in JSONL mode: abort (default) or passthrough"))
+    string jsonlOnQuarantine;
     @(NamedArgument("dataset-namespace").Description("Stable JSONL dataset namespace"))
     string datasetNamespace;
     @(NamedArgument("source-key").Description("Stable JSONL source key"))
@@ -398,6 +402,10 @@ private int process(T)(ref T options, const string[] original) {
         forwarded ~= "--sidecar-output=" ~ options.sidecarOutput;
     if (present(original, "--jsonl-fields"))
         forwarded ~= "--jsonl-fields=" ~ options.jsonlFields;
+    if (present(original, "--jsonl-meta-field"))
+        forwarded ~= "--jsonl-meta-field=" ~ options.jsonlMetaField;
+    if (present(original, "--jsonl-on-quarantine"))
+        forwarded ~= "--jsonl-on-quarantine=" ~ options.jsonlOnQuarantine;
     if (present(original, "--dataset-namespace"))
         forwarded ~= "--dataset-namespace=" ~ options.datasetNamespace;
     if (present(original, "--source-key"))

@@ -12,8 +12,10 @@ import core.sync.mutex : Mutex;
 import core.sync.condition : Condition;
 import effects.bounded_input : BoundedInput, CoordinationMetricsV2,
     CoordinationPhaseV2, InputLimits, beginCoordinationMetricV2;
-import effects.jsonl_stream : JsonlFailure, JsonlFailureKind, JsonlLimits;
+import effects.jsonl_stream : JsonlDecisionFailure, JsonlDecisionKind,
+    JsonlFailure, JsonlFailureKind, JsonlLimits;
 import effects.jsonl_job : runJsonlFieldOutcome;
+import effects.language_id_detect_stage : languageIdDetectExtensionKeyV1;
 import effects.stdio_stream : processStandardJsonlDocuments;
 import effects.local_manifest : SinkKey, inputDigest;
 import effects.durable_job : DurableAction, DurableEventPlan, DurableEventState,
@@ -56,7 +58,11 @@ import effects.document_metadata_publish_stage : documentMetadataPublishSuffixV1
 import content.pieces : Content, ContentPiece;
 import domain.document : Document, DocumentId, DocumentViewOwner, OutputName,
     SourceLocator;
+import domain.document_metadata : DocumentMetadata;
 import domain.encoding_failure : InvalidEncodingFailure;
+import domain.language_id : LanguageAbstentionReason, LanguageDetectionStatus,
+    decodeLanguageIdentityForDocument;
+import stages.pii_four_class : piiAuditKeyV1;
 import effects.html_tree : checkedHtmlByteLimit, defaultExtractHtmlBytes;
 import effects.html_tree_json_stage;
 import effects.html_markdown_stage;
@@ -1855,6 +1861,65 @@ unittest {
 public import effects.interrupt : requestInterrupt, interruptRequested;
 version (unittest) import effects.interrupt : resetInterruptedForTest;
 
+private struct JsonlInlineMetaAccumulator {
+    bool hasLanguage;
+    string language;
+    string languageStatus = "abstained";
+    bool piiFlagged;
+    bool quarantined;
+
+    void reset() {
+        hasLanguage = false;
+        language = null;
+        languageStatus = "abstained";
+        piiFlagged = false;
+        quarantined = false;
+    }
+
+    void accumulate(DocumentId docId, const ref DocumentMetadata metadata) {
+        import std.json : JSONType, parseJSON;
+        foreach (ext; metadata.extensionFields) {
+            if (ext.key != languageIdDetectExtensionKeyV1) continue;
+            auto record = decodeLanguageIdentityForDocument(ext.value, docId);
+            if (record.result.status == LanguageDetectionStatus.detected) {
+                hasLanguage = true;
+                language = record.result.language.to!string;
+                languageStatus = "detected";
+            } else if (record.result.reason ==
+                    LanguageAbstentionReason.unsupportedScript) {
+                if (languageStatus != "detected") {
+                    hasLanguage = false;
+                    language = null;
+                    languageStatus = "unsupported_script";
+                }
+            } else if (!hasLanguage && languageStatus != "unsupported_script") {
+                hasLanguage = false;
+                language = null;
+                languageStatus = "abstained";
+            }
+        }
+        foreach (section; metadata.structuredSections) {
+            if (section.sectionId != piiAuditKeyV1) continue;
+            auto parsed = parseJSON(cast(string) section.payload);
+            if (parsed.type == JSONType.object) {
+                auto unions = "unions" in parsed.object;
+                if (unions !is null && unions.type == JSONType.array &&
+                        unions.array.length > 0)
+                    piiFlagged = true;
+            }
+        }
+    }
+
+    JSONValue toJson() const {
+        JSONValue obj = JSONValue.emptyObject;
+        obj["language"] = hasLanguage ? JSONValue(language) : JSONValue(null);
+        obj["language_status"] = JSONValue(languageStatus);
+        obj["pii_flagged"] = JSONValue(piiFlagged);
+        obj["quarantined"] = JSONValue(quarantined);
+        return obj;
+    }
+}
+
 int runApp(string[] args) {
     auto metricsPath = environment.get("SCRUBBED_DURABLE_METRICS_V1", "");
     const allowVerifiedSkip =
@@ -1882,12 +1947,15 @@ int runApp(string[] args) {
     bool errorRetry;
     bool errorTargeted;
     string sidecarPath;
-    string jsonlFields, datasetNamespace, sourceKey;
+    string jsonlFields, jsonlMetaField, jsonlOnQuarantine, datasetNamespace,
+        sourceKey;
     size_t maxJsonlLineBytes, maxJsonlOutputBytes;
     ulong maxJsonlSidecarBytes = 64UL * 1024 * 1024;
     const filtersExplicit = args.canFindOption("--filters");
     const descriptorsExplicit = args.canFindOption("--max-open-inputs");
     const fieldsExplicit = args.canFindOption("--jsonl-fields");
+    const metaFieldExplicit = args.canFindOption("--jsonl-meta-field");
+    const onQuarantineExplicit = args.canFindOption("--jsonl-on-quarantine");
     const namespaceExplicit = args.canFindOption("--dataset-namespace");
     const sourceExplicit = args.canFindOption("--source-key");
     const lineCapExplicit = args.canFindOption("--max-jsonl-line-bytes");
@@ -1928,6 +1996,8 @@ int runApp(string[] args) {
         "error-targeted", "Retry only exact local v3 outstanding targets", &errorTargeted,
         "sidecar-output", "Generic terminal side-output file or mirrored tree root", &sidecarPath,
         "jsonl-fields", "Comma-separated selected JSONL text fields", &jsonlFields,
+        "jsonl-meta-field", "Top-level JSON field name for inline per-record metadata", &jsonlMetaField,
+        "jsonl-on-quarantine", "Quarantine policy in JSONL mode: abort (default) or passthrough", &jsonlOnQuarantine,
         "dataset-namespace", "Stable JSONL dataset namespace", &datasetNamespace,
         "source-key", "Stable JSONL source key", &sourceKey,
         "max-jsonl-line-bytes", "Maximum input JSONL record bytes", &maxJsonlLineBytes,
@@ -1937,7 +2007,8 @@ int runApp(string[] args) {
         defaultGetoptPrinter("scrubbed", helpInfo.options);
         return 0;
     }
-    const jsonlOptions = fieldsExplicit || namespaceExplicit || sourceExplicit ||
+    const jsonlOptions = fieldsExplicit || metaFieldExplicit ||
+        onQuarantineExplicit || namespaceExplicit || sourceExplicit ||
         lineCapExplicit || outputCapExplicit || sidecarCapExplicit;
     const jsonlRoute = jsonlOptions || inputPath == "-" || outputPath == "-";
     string configContents;
@@ -1982,6 +2053,20 @@ int runApp(string[] args) {
             if (fields[0 .. i].canFind(field))
                 throw new Exception("duplicate JSONL field: " ~ field);
         }
+        if (metaFieldExplicit) {
+            if (!jsonlMetaField.length)
+                throw new Exception("--jsonl-meta-field must be nonempty");
+            validate(jsonlMetaField);
+            if (fields.canFind(jsonlMetaField))
+                throw new Exception(
+                    "--jsonl-meta-field must not duplicate a selected JSONL field");
+        }
+        if (onQuarantineExplicit && jsonlOnQuarantine != "abort" &&
+                jsonlOnQuarantine != "passthrough")
+            throw new Exception(
+                "--jsonl-on-quarantine must be 'abort' or 'passthrough'");
+        const quarantinePassthrough = onQuarantineExplicit &&
+            jsonlOnQuarantine == "passthrough";
         SourceLocator(datasetNamespace, sourceKey, "1");
         if (configPath.length && filtersExplicit)
             throw new Exception("--config and --filters are mutually exclusive");
@@ -2021,6 +2106,7 @@ int runApp(string[] args) {
         }
         string[] pendingDispatchRecords;
         TerminalSideOutput[] pendingSideOutputs;
+        JsonlInlineMetaAccumulator pendingMeta;
         SideOutputSink sideWriter;
         if (sidecarExplicit)
             sideWriter = new JsonlSidecarWriter(sidecarPath,
@@ -2033,16 +2119,29 @@ int runApp(string[] args) {
                 sourceKey, fields,
                 (string field, string text, SourceLocator source,
                         size_t selectedOrdinal) {
-                    auto result = runJsonlFieldOutcome(source, field, text,
-                        runtimePlan,
-                        (ref RuntimeExecutionV1 execution) {
-                            if (explain && execution.hasDispatch)
-                                pendingDispatchRecords ~=
-                                    canonicalJsonlDispatchRecordV1(
-                                        execution.dispatch, selectedOrdinal);
-                        });
-                    pendingSideOutputs ~= result.sideOutputs;
-                    return result.text;
+                    try {
+                        auto result = runJsonlFieldOutcome(source, field, text,
+                            runtimePlan,
+                            (ref RuntimeExecutionV1 execution) {
+                                if (explain && execution.hasDispatch)
+                                    pendingDispatchRecords ~=
+                                        canonicalJsonlDispatchRecordV1(
+                                            execution.dispatch, selectedOrdinal);
+                            });
+                        pendingSideOutputs ~= result.sideOutputs;
+                        if (metaFieldExplicit)
+                            pendingMeta.accumulate(DocumentId.from(source),
+                                result.metadata);
+                        return result.text;
+                    } catch (JsonlDecisionFailure error) {
+                        if (quarantinePassthrough &&
+                                error.kind == JsonlDecisionKind.quarantined) {
+                            if (metaFieldExplicit)
+                                pendingMeta.quarantined = true;
+                            return text;
+                        }
+                        throw error;
+                    }
                 },
                 JsonlLimits(maxJsonlLineBytes, maxJsonlOutputBytes), dryRun,
                 (SourceLocator committed) {
@@ -2059,10 +2158,13 @@ int runApp(string[] args) {
                             "\tdigest=", toHexString!(LetterCase.lower)(
                                 output.digest));
                     pendingSideOutputs = null;
+                    pendingMeta.reset();
                     foreach (record; pendingDispatchRecords)
                         stderr.writeln("EXPLAIN\t", record);
                     pendingDispatchRecords = null;
-                });
+                },
+                metaFieldExplicit ? jsonlMetaField : null,
+                (SourceLocator _) => pendingMeta.toJson());
             if (sideWriter !is null) sideWriter.commit();
             stderr.writeln("JSONL done. ", completed, " records processed", dryRun ? "; dry-run, no stdout." : ".");
             return 0;
@@ -4804,4 +4906,88 @@ unittest {
         capped.stderrText.canFind("inputLimit"),
         "oversized record was not rejected by the per-record byte cap: " ~
         capped.stderrText);
+}
+
+unittest {
+    // 7) --jsonl-meta-field and --jsonl-on-quarantine=passthrough:
+    // inline language-id + PII metadata without --sidecar-output, and
+    // non-aborting quarantine passthrough on short HTML snippets.
+    import std.string : splitLines;
+
+    auto baseArgs = ["scrubbed", "run", "--input", "-", "--output", "-",
+        "--jsonl-fields", "text", "--jsonl-meta-field", "_scrubbed",
+        "--dataset-namespace", "corpus", "--source-key", "inline-meta",
+        "--max-jsonl-line-bytes", "8192", "--max-jsonl-output-bytes", "16384",
+        "--stage", "lang=language-id-detect",
+        "--stage", "pii=pii-four-class"];
+    auto input =
+        "{\"id\":1,\"text\":\"The morning sun rose slowly over the quiet hills near the river.\"}\n" ~
+        "{\"id\":2,\"text\":\"El sol de la mañana salió lentamente sobre las colinas tranquilas. Contacto: editor@example.com\"}\n" ~
+        "{\"id\":3,\"text\":\"Nagpahayag ngayon ang pamahalaan ng bagong panukala upang palakasin ang mga paaralan sa buong bansa.\"}\n" ~
+        "{\"id\":4,\"text\":\"Serikali leo iliwasilisha pendekezo jipya la kuimarisha shule na huduma za afya katika nchi nzima.\"}\n" ~
+        "{\"id\":5,\"text\":\"中文测试文本内容示例这是一个测试句子用于验证脚本检测功能。\"}\n";
+    auto result = invokeJsonl(baseArgs, cast(const(ubyte)[]) input);
+    requireCli(result.code == 0,
+        "inline meta JSONL run should succeed: " ~ result.stderrText);
+    auto lines = (cast(string) result.stdoutBytes).splitLines();
+    requireCli(lines.length == 5, "expected 5 emitted lines");
+
+    auto r1 = parseJSON(lines[0])["_scrubbed"];
+    requireCli(r1["language"].str == "en" && r1["language_status"].str == "detected" &&
+        !r1["pii_flagged"].boolean && !r1["quarantined"].boolean,
+        "unexpected _scrubbed for English: " ~ lines[0]);
+
+    auto r2 = parseJSON(lines[1])["_scrubbed"];
+    requireCli(r2["language"].str == "es" && r2["language_status"].str == "detected" &&
+        r2["pii_flagged"].boolean && !r2["quarantined"].boolean,
+        "unexpected _scrubbed for Spanish+PII: " ~ lines[1]);
+
+    auto r3 = parseJSON(lines[2])["_scrubbed"];
+    requireCli(r3["language"].str == "tl" && r3["language_status"].str == "detected" &&
+        !r3["pii_flagged"].boolean && !r3["quarantined"].boolean,
+        "unexpected _scrubbed for Tagalog: " ~ lines[2]);
+
+    auto r4 = parseJSON(lines[3])["_scrubbed"];
+    requireCli(r4["language"].str == "sw" && r4["language_status"].str == "detected" &&
+        !r4["pii_flagged"].boolean && !r4["quarantined"].boolean,
+        "unexpected _scrubbed for Swahili: " ~ lines[3]);
+
+    auto r5 = parseJSON(lines[4])["_scrubbed"];
+    requireCli(r5["language"].type == JSONType.null_ &&
+        r5["language_status"].str == "unsupported_script" &&
+        !r5["pii_flagged"].boolean && !r5["quarantined"].boolean,
+        "unexpected _scrubbed for CJK: " ~ lines[4]);
+
+    // Quarantine behavior: short HTML snippet quarantined by html-main-content.
+    auto htmlInput =
+        "{\"id\":1,\"text\":\"<html><body><p>Hi</p></body></html>\"}\n" ~
+        "{\"id\":2,\"text\":\"<html><body><article><h1>City Council Approves New Park Plan</h1><p>The city council voted unanimously on Tuesday to fund the expansion of three neighborhood parks along the riverfront. Residents welcomed the decision after months of public hearings and community workshops across the district.</p><p>Construction is scheduled to begin next spring with new walking trails, playgrounds, and native tree plantings planned for completion within eighteen months.</p></article></body></html>\"}\n";
+
+    auto abortArgs = ["scrubbed", "run", "--input", "-", "--output", "-",
+        "--jsonl-fields", "text", "--jsonl-meta-field", "_scrubbed",
+        "--dataset-namespace", "corpus", "--source-key", "quarantine-abort",
+        "--max-jsonl-line-bytes", "8192", "--max-jsonl-output-bytes", "16384",
+        "--stage", "html=html-main-content",
+        "--stage", "lang=language-id-detect"];
+    auto aborted = invokeJsonl(abortArgs, cast(const(ubyte)[]) htmlInput);
+    requireCli(aborted.code == 1 && aborted.stderrText.canFind("quarantined"),
+        "default quarantine policy must still abort with exit 1: " ~ aborted.stderrText);
+
+    auto passArgs = abortArgs ~ ["--jsonl-on-quarantine=passthrough"];
+    auto passed = invokeJsonl(passArgs, cast(const(ubyte)[]) htmlInput);
+    requireCli(passed.code == 0,
+        "passthrough quarantine policy must exit 0: " ~ passed.stderrText);
+    auto passLines = (cast(string) passed.stdoutBytes).splitLines();
+    requireCli(passLines.length == 2,
+        "passthrough must emit both the quarantined record and subsequent records");
+    auto q1 = parseJSON(passLines[0]);
+    requireCli(q1["text"].str == "<html><body><p>Hi</p></body></html>" &&
+        q1["_scrubbed"]["quarantined"].boolean &&
+        q1["_scrubbed"]["language"].type == JSONType.null_,
+        "quarantined record must preserve original text and set quarantined=true: " ~ passLines[0]);
+    auto q2 = parseJSON(passLines[1]);
+    requireCli(!q2["_scrubbed"]["quarantined"].boolean &&
+        q2["_scrubbed"]["language"].str == "en" &&
+        q2["_scrubbed"]["language_status"].str == "detected",
+        "subsequent record must process normally after passthrough: " ~ passLines[1]);
 }

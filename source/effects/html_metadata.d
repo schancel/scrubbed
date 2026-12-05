@@ -782,27 +782,44 @@ private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tr
 
 // Publication date is a separate, explicit property of the nearest
 // editorial article scope. Never use a comment/event date or dateModified.
-private void offerMicrodataPublicationDate(ref MetadataField field, const ref HtmlTree tree,
-    size_t head) pure {
+private void offerMicrodataDate(ref MetadataField field, const ref HtmlTree tree,
+        size_t head, bool modified = false) pure {
     if (field.candidates.length) return;
     const headEnd = head == size_t.max ? 0 : endOf(tree, head);
+    auto property = modified ? "dateModified" : "datePublished";
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element ||
-            (node.name != "meta" && node.name != "time") ||
-            attribute(node, "itemprop") != "datePublished" || hasItemScope(node) ||
-            foreignMetadataContext(tree, i))
-            continue;
+            (node.name != "meta" && node.name != "time" && node.name != "span" && node.name != "data") ||
+            attribute(node, "itemprop") != property || hasItemScope(node) ||
+            foreignMetadataContext(tree, i)) continue;
         auto article = nearestItemScope(tree, i);
-        // Explicit document-level head metadata may omit the microdata
-        // scope. Unscoped body dates and any non-editorial scope abstain.
         bool headMetadata = article == size_t.max && node.name == "meta" &&
             head != size_t.max && i > head && i < headEnd;
         if (!headMetadata &&
             (article == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[article]))))
             continue;
-        auto value = attribute(node, node.name == "meta" ? "content" : "datetime");
-        offer(field, value, headMetadata ? "head:datePublished" : "microdata:datePublished",
-            i, 3, true, false, true);
+        auto rule = (headMetadata ? "head:" : "microdata:") ~ property;
+        string value;
+        switch (node.name) {
+            case "meta": value = attribute(node, "content"); break;
+            case "data": value = attribute(node, "value"); break;
+            case "time":
+                value = attribute(node, "datetime");
+                if (!value.length) value = ownedAuthorText(tree, i);
+                break;
+            case "span":
+                // Explicit Google Article example convention; if both text
+                // and content carry valid dates, record both and surface
+                // disagreement rather than selecting a fabricated day.
+                value = attribute(node, "content");
+                auto text = normalized(ownedAuthorText(tree, i));
+                if (!value.length) value = text;
+                else if (validDate(text) || (!modified && validLocalPublicationDate(text)))
+                    offer(field, text, rule, i, 3, true, false, !modified);
+                break;
+            default: break;
+        }
+        offer(field, value, rule, i, 3, true, false, !modified);
         if (field.overflow) return;
     }
 }
@@ -1131,7 +1148,8 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
         result.declaredLanguage.invalidEvidence |= structuredLanguage.invalidEvidence;
     }
     offerMicrodataAuthor(result.author, tree);
-    offerMicrodataPublicationDate(result.date, tree, head);
+    offerMicrodataDate(result.date, tree, head);
+    offerMicrodataDate(result.modifiedDate, tree, head, true);
     offerHeadDateAliases(result, tree, head);
     decide(result.title); decide(result.author); decide(result.date); decide(result.url);
     decide(result.rights); decide(result.siteName); decide(result.description);
@@ -2004,4 +2022,23 @@ unittest {
         `<span itemprop="author" itemscope itemtype="https://schema.org/Person"><meta itemprop="name" content="Reader"/></span>` ~
         `<time itemprop="datePublished" datetime="2024-01-02"></time></article></section>`);
     assert(!m.author.value.length && !m.date.value.length);
+}
+
+// Explicit scoped microdata values can be ISO text, span content, or data
+// values. Modification remains separate; conflicting explicit dates abstain.
+unittest {
+    enum open = `<article itemscope itemtype="https://schema.org/NewsArticle">`;
+    auto m = extractFromHtml(open ~ `<span itemprop="datePublished">2024-02-29</span>` ~
+        `<data itemprop="dateModified" value="2024-03-02"></data></article>`);
+    assert(m.date.value == "2024-02-29" && m.modifiedDate.value == "2024-03-02");
+    m = extractFromHtml(open ~ `<span itemprop="datePublished" content="2024-04-03">Published</span></article>`);
+    assert(m.date.value == "2024-04-03");
+    m = extractFromHtml(open ~ `<time itemprop="datePublished">2024-04-03</time></article>`);
+    assert(m.date.value == "2024-04-03");
+    m = extractFromHtml(open ~ `<span itemprop="datePublished" content="2024-04-03">2024-04-04</span></article>`);
+    assert(!m.date.value.length && m.date.status == "ambiguous");
+    m = extractFromHtml(open ~ `<span itemprop="dateModified">2024-04-04</span></article>`);
+    assert(!m.date.value.length && m.modifiedDate.value == "2024-04-04");
+    m = extractFromHtml(open ~ `<section class="comments"><span itemprop="datePublished">2024-04-04</span></section></article>`);
+    assert(!m.date.value.length);
 }

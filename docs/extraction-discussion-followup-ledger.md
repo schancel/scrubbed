@@ -33,3 +33,5 @@ identity, bounds, replay, cancellation, partial failure, and fingerprints.
 | Lane / round | Candidate | Baseline / candidate metrics | Decision |
 |---|---|---|---|
 | Setup | 9781f21 / prior draft dadb70f | Verify current main and open draft #666; previous reserve historical only | Independent worker scopes dispatched |
+
+Tracker: [#668](https://github.com/schancel/scrubbed/issues/668), linked to #614 and #667.

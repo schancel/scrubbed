@@ -4,12 +4,13 @@ module effects.html_semantic_split_stage;
 
 import content.pieces : Content, ContentPiece;
 import domain.document : OutputName;
-import domain.document_metadata : maxStructuredSectionPayloadBytes;
+import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructuredSectionsAggregatePayloadBytes;
+import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, selectedContentTreeWithSourceNodes;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes, MarkdownRenderOptions;
-import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, maxSemanticReplyBodyBytes;
+import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, extractDiscussionBlocksArchitectureFromFacts, maxSemanticReplyBodyBytes;
 import effects.html_semantic_features : analyzeSemanticHtml, SemanticAnalysis, SemanticNodeFlag;
 import effects.html_document_analysis : parseHtmlDocument;
 import effects.html_metadata_annotate_stage : annotateHtmlMetadataFromTree;
@@ -59,9 +60,10 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool sourceUrlFromRecordKey;
     bool includeSourceIdentity;
     bool includeRegionEvidence;
+    bool includeDiscussionGraph;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
-            bool includeSourceIdentity, bool includeRegionEvidence) immutable {
+            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -69,6 +71,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.sourceUrlFromRecordKey = sourceUrlFromRecordKey;
         this.includeSourceIdentity = includeSourceIdentity;
         this.includeRegionEvidence = includeRegionEvidence;
+        this.includeDiscussionGraph = includeDiscussionGraph;
     }
 }
 
@@ -228,6 +231,20 @@ private bool retainedReplySource(const ref SemanticRegion region,
     return false;
 }
 
+// Reserve room for the small native similarity-signature section used by
+// downstream consumers. Evidence modes never silently truncate source data.
+private size_t ownershipEvidenceBudget(const ref StageDocument child, size_t aggregate) pure {
+    enum size_t reserve = 1024;
+    size_t used;
+    foreach (ref const section; child.metadata.structuredSections) used += section.payload.length;
+    if (used >= maxStructuredSectionsAggregatePayloadBytes || aggregate >= maxSemanticAggregateBytesV1)
+        return 0;
+    auto metadataAvailable = maxStructuredSectionsAggregatePayloadBytes - used;
+    auto aggregateAvailable = maxSemanticAggregateBytesV1 - aggregate;
+    auto available = metadataAvailable < aggregateAvailable ? metadataAvailable : aggregateAvailable;
+    return available > reserve ? available - reserve : 0;
+}
+
 /// No partially accepted child list: validate and own everything before
 /// returning the existing split decision. Source metadata is inherited
 /// unchanged, not asserted as metadata independently measured on a child.
@@ -237,7 +254,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         string stageKey = semanticSplitStageKeyV1,
         const MarkdownRenderOptions options = MarkdownRenderOptions.init,
         const(HtmlTree)* source = null, const(SemanticAnalysis)* facts = null,
-        bool includeRegionEvidence = false) pure {
+        bool includeRegionEvidence = false, bool includeDiscussionGraph = false) pure {
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
         return StageDecision.quarantine("semanticAbstained");
@@ -355,10 +372,26 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                         case ProjectionStatus.limitExceeded: evidence = `{"version":"ownership-region:v1","status":"limit-exceeded"}`; break;
                     }
                 }
-                if (evidence.length > maxSemanticAggregateBytesV1 - aggregate)
-                    return StageDecision.quarantine("ownershipAggregateLimit");
+                auto budget = ownershipEvidenceBudget(child, aggregate);
+                if (evidence.length > budget)
+                    evidence = `{"version":"ownership-region:v1","status":"limit-exceeded"}`;
+                if (evidence.length > budget) return StageDecision.quarantine("ownershipAggregateLimit");
                 aggregate += evidence.length;
                 child.metadata = child.metadata.withStructuredSection(ownershipRegionSectionV1,
+                    cast(immutable(ubyte)[]) evidence, stageKey);
+            }
+            if (includeDiscussionGraph && discussion) {
+                auto budget = ownershipEvidenceBudget(child, aggregate);
+                string evidence;
+                if (source !is null && facts !is null) {
+                    auto graph = buildDiscussionGraphFromFacts(*source, *facts, region);
+                    if (graph.valid) evidence = encodeDiscussionGraphV1(graph, budget);
+                    else evidence = `{"version":"discussion-graph:v1","status":"invalid-source-map"}`;
+                }
+                if (!evidence.length) evidence = `{"version":"discussion-graph:v1","status":"unavailable-or-limit"}`;
+                if (evidence.length > budget) return StageDecision.quarantine("ownershipAggregateLimit");
+                aggregate += evidence.length;
+                child.metadata = child.metadata.withStructuredSection(discussionGraphSectionV1,
                     cast(immutable(ubyte)[]) evidence, stageKey);
             }
         } catch (Exception) {
@@ -390,7 +423,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         const ref HtmlTree source, const ref SemanticAnalysis analysis,
         const MarkdownRenderOptions options, string stageKey,
         immutable(OwnershipSplitConfiguration) ownership = null) pure {
-    auto result = extractDiscussionBlocks(source, analysis);
+    auto result = ownership !is null && ownership.includeDiscussionGraph ?
+        extractDiscussionBlocksArchitectureFromFacts(source, analysis) : extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
 
@@ -463,7 +497,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     }
     result.abstained = !result.regions.length;
     return splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
-        ownership !is null && ownership.includeRegionEvidence);
+        ownership !is null && ownership.includeRegionEvidence,
+        ownership !is null && ownership.includeDiscussionGraph);
 }
 
 private StageDecision applySemanticSplit(StageDocument input,
@@ -554,6 +589,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto sourceContext = "source-url-from-record-key" in options;
     auto sourceIdentity = "include-source-identity" in options;
     auto evidence = "include-region-evidence" in options;
+    auto graph = "include-discussion-graph" in options;
     bool annotateSource = annotate !is null && annotate.asBoolean;
     bool urlContext = sourceContext !is null && sourceContext.asBoolean;
     bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
@@ -566,7 +602,8 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     return ConfiguredStageTransform(&applyOwnershipSplit,
         new immutable OwnershipSplitConfiguration(charset is null ? null : charset.asText(),
             limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
-            renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean));
+            renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
+            graph !is null && graph.asBoolean));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -629,7 +666,8 @@ static this() {
          OptionDeclaration("annotate-source-metadata", OptionType.boolean),
          OptionDeclaration("source-url-from-record-key", OptionType.boolean),
          OptionDeclaration("include-source-identity", OptionType.boolean),
-         OptionDeclaration("include-region-evidence", OptionType.boolean)],
+         OptionDeclaration("include-region-evidence", OptionType.boolean),
+         OptionDeclaration("include-discussion-graph", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;

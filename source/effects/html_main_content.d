@@ -1058,9 +1058,42 @@ unittest {
 // (`extractMainContent`) and `.markdown` (`effects.html_main_content_markdown`)
 // read it through `selectedContentTree`, so the two outputs cannot
 // disagree on what they drop.
+// Explicit container identities are stronger evidence than the net scoring
+// keywords: "article comments" and "article advertisement" cancel to zero.
+// Match whole whitespace-separated class tokens or the full id, never text,
+// substrings ("heading", "commentary"), or individual editorial paragraphs.
+private bool explicitChromeContainer(const ref HtmlNode node) pure {
+    if (node.name != "div" && node.name != "section" && node.name != "aside" &&
+            node.name != "ol" && node.name != "ul") return false;
+    foreach (attribute; ["class", "id"]) {
+        auto value = attributeValue(node, attribute);
+        size_t start;
+        while (start < value.length) {
+            while (start < value.length && isHtmlTokenSpace(value[start])) ++start;
+            size_t end = start;
+            while (end < value.length && !isHtmlTokenSpace(value[end])) ++end;
+            auto token = value[start .. end];
+            foreach (label; ["advertisement", "comments", "comment-section", "disqus_thread"]) {
+                if (token.length != label.length) continue;
+                bool equal = true;
+                foreach (j, c; label) {
+                    if (!asciiFoldEq(token[j], c)) { equal = false; break; }
+                }
+                if (equal) return true;
+            }
+            start = end;
+        }
+    }
+    return false;
+}
+
+private bool isHtmlTokenSpace(char c) pure nothrow @nogc {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
 private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSibling,
         const size_t[] nextSibling, size_t index, ExtractionMode mode) pure {
-    if (tree.nodes[index].name == "nav") return true;
+    if (tree.nodes[index].name == "nav" || explicitChromeContainer(tree.nodes[index])) return true;
     double keyword = keywordScoreFor(tree.nodes[index]);
     if (keyword < 0.0) return true;
     if (keyword > 0.0) return false;

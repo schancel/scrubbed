@@ -53,6 +53,7 @@ struct SemanticRegion {
     size_t[] sourceNodes; // retained tree index -> original source node index
     SemanticBlock[] blocks;
     SemanticReply[] replies;
+    bool compatibilityFallback; // exact safe legacy selection, not a classified article
 }
 
 struct SemanticExtraction {
@@ -259,6 +260,45 @@ private void pruneArticleWithLegacyPolicy(ref SemanticRegion region, bool preser
     region.sourceNodes = mapping;
 }
 
+/// Retain the exact proven legacy DOM selection only if no retained visible
+/// text belongs to any recognized discussion/reply scope. This is explicitly
+/// an unclassified compatibility document, not evidence of an article.
+private bool safeCompatibilityRegion(const ref HtmlTree source, const ref SemanticAnalysis analysis,
+        const SemanticRegion[] regions, ref SemanticRegion region) pure {
+    auto winner = extractMainContent(source, false);
+    if (winner.status != MainContentStatus.selected || winner.node >= source.nodes.length) return false;
+    auto selected = selectedContentTreeWithSourceNodes(source, winner.node);
+    if (!selected.tree.nodes.length) return false;
+    foreach (i, origin; selected.sourceNodes) {
+        const ref facts = analysis.nodes[origin];
+        if (facts.nearestDiscussion != semanticNoNode || facts.nearestReply != semanticNoNode)
+            return false;
+        // Require complete ownership disjointness, even for empty elements.
+        foreach (ref const previous; regions)
+            if (origin >= previous.sourceRoot &&
+                    origin < analysis.nodes[previous.sourceRoot].subtreeEnd)
+                return false;
+    }
+    region.kind = SemanticRegionKind.other;
+    region.compatibilityFallback = true;
+    region.sourceRoot = winner.node;
+    auto remap = new size_t[selected.tree.nodes.length];
+    remap[] = size_t.max;
+    foreach (i, origin; selected.sourceNodes) {
+        if (analysis.nodes[origin].has(SemanticNodeFlag.hidden)) continue;
+        auto node = selected.tree.nodes[i];
+        if (node.parentIndex != size_t.max) {
+            if (remap[node.parentIndex] == size_t.max) continue;
+            node.parentIndex = remap[node.parentIndex];
+        }
+        remap[i] = region.tree.nodes.length;
+        region.tree.nodes ~= node;
+        region.sourceNodes ~= origin;
+        region.tree.observedBytes += nodeObservation(node);
+    }
+    return region.tree.nodes.length != 0;
+}
+
 private size_t nodeObservation(const ref HtmlNode node) pure {
     size_t bytes = HtmlNode.sizeof + node.name.length + node.text.length;
     foreach (ref const a; node.attributes) bytes += HtmlAttribute.sizeof + a.name.length + a.value.length;
@@ -454,7 +494,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         ++plans[selected].count;
         plans[selected].observed += nodeObservation(node);
     }
-    if (!count) return failed(false, discussionEvidence);
+    if (!count && !discussionEvidence) return failed(false, false);
 
     SemanticRegion[] regions = new SemanticRegion[count];
     size_t[maxSemanticRegions] offsets;
@@ -620,6 +660,23 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
                 (region.replies.length != 0 && ownedBytes >= 24);
         if (qualified) result.regions ~= region;
     }
+    bool hasArticle, hasForum;
+    foreach (ref const region; result.regions) {
+        hasArticle |= region.kind == SemanticRegionKind.article;
+        hasForum |= region.kind == SemanticRegionKind.forum;
+    }
+    if (discussionEvidence && !hasArticle && !hasForum) {
+        SemanticRegion fallback;
+        if (safeCompatibilityRegion(tree, analysis, result.regions, fallback)) {
+            if (result.regions.length == maxSemanticRegions ||
+                    !deriveBlocks(tree, analysis, fallback, totalBlocks))
+                return failed(true, discussionEvidence);
+            size_t position;
+            while (position < result.regions.length &&
+                    result.regions[position].sourceRoot < fallback.sourceRoot) ++position;
+            result.regions = result.regions[0 .. position] ~ fallback ~ result.regions[position .. $];
+        }
+    }
     result.abstained = !result.regions.length;
     return result;
 }
@@ -784,4 +841,27 @@ unittest {
         foreach (i; block.sourceRoot .. block.sourceEnd)
             if (parsed.tree.nodes[i].text.canFind("UNRELATED SIDEBAR"))
                 assert(!region.sourceNodes.canFind(i));
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string prose = "Council workers held a public meeting in the library to announce the reopening timetable. " ~
+        "The district office also published a maintenance schedule after collecting testimony from residents.";
+    auto parsed = parseHtml(cast(const(ubyte)[])("<main><div class='entry-content'><p>" ~ prose ~
+        "</p><p>Residents will monitor progress on the timetable throughout the spring months.</p></div>" ~
+        "<section class='comments'><p>Discussion is closed here.</p></section></main>"));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.discussionEvidence && !result.abstained);
+    assert(result.regions.length == 1 && result.regions[0].kind == SemanticRegionKind.other &&
+        result.regions[0].compatibilityFallback);
+    assert(renderSemanticPlainText(result.regions[0].tree).canFind("Council workers"));
+    assert(!renderSemanticPlainText(result.regions[0].tree).canFind("Discussion is closed"));
+    auto unsafe = parseHtml(cast(const(ubyte)[])("<main><section class='comments'><p>" ~ prose ~
+        "</p><p>Each reader responds to this maintenance announcement in several sentences.</p></section></main>"));
+    assert(unsafe.isParsed);
+    auto decision = extractSemanticBlocks(unsafe.tree);
+    assert(decision.discussionEvidence && decision.abstained);
 }

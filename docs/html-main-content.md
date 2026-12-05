@@ -1342,3 +1342,35 @@ Remaining work: broaden independent gold corpus across language and site
 templates, test candidate-root chrome selection, measure structural fidelity and
 metadata completeness; this narrowly scoped fix is not a universal chrome
 classifier.
+
+### Bounded recovery after the initial candidate
+The news optimization also preserves qualifying local prose in older generic
+HTML layouts when the primary scorer wins on score but fails the raw-length
+floor. The existing bounded candidate list and original score/length floors
+remain intact. A possible recovery requires independently corroborated
+complete visible prose blocks and rejects duplicate-block evidence, hidden
+markers, foreign microdata ancestry and explicit UI/chrome. Existing successful
+structured-data fallback retains precedence. This is not broad table/body
+promotion, and does not remove legitimate repeated text in ordinary articles.
+
+Documentation expansion is a separate standard/recall-only path: a unique
+main landmark, meaningful retained headings, code or definition evidence and
+actual preserved winner content justify considering at most four enclosing
+candidates. Empty, hidden or whitespace-only heading/code tags cannot provide
+evidence. Independent article and control scopes prevent speculative
+expansion. Precision mode remains unchanged by this path.
+
+Explicit cookie-consent overlays are excluded only under corroborated
+consent/UI semantics. A nonmodal marker enclosing genuine editorial evidence
+does not erase the editorial body; explicit consent modality controls its own
+scope. Inherited modal context stops at a genuine editorial boundary. Generic
+dialogs and legal/editorial discussion of cookies are not automatically
+removed. The immutable tree's consent evidence is indexed once, bounded by the
+parser node cap; the index is not shared between documents or reused against a
+different/remapped tree.
+
+The [extraction research synthesis](extraction-research.md), [experiment
+ledger](extraction-optimization-ledger.md), and
+[explicit metadata audit](explicit-metadata-development-audit.md) describe the
+measured rationale and remaining limitations. They do not claim that source
+metadata is fully complete or that static extraction computes browser layout.

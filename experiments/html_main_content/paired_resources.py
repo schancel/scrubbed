@@ -43,7 +43,7 @@ def audit(cases,root,tools,repetitions):
         n=len(values); counts=outcomes[name,group]
         yield {"version":name,"group":group,"documents":n//repetitions,"observations":n,
                "p50_us":statistics.median(values),"p95_us":sorted(values)[math.ceil(.95*n)-1],
-               "docs_per_second":n*1e6/max(1,sum(values)),
+               "attempts_per_second":n*1e6/sum(values) if sum(values)>0 else None,
                "identical_repeats":counts["deterministic"],
                "repeat_comparisons":n-n//repetitions,"bytes_agree":counts["bytes_agree"],
                "status_agrees":counts["status_agrees"],"parse_failed":counts["parse_failed"]}

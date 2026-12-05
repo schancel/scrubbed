@@ -1575,22 +1575,67 @@ private struct DocumentationEvidence {
 }
 
 private DocumentationEvidence documentationEvidence(const ref HtmlTree tree) pure {
+    import std.uni : isAlpha, isNumber;
     DocumentationEvidence value;
-    foreach (ref const node; tree.nodes) {
-        if (node.kind != HtmlNodeKind.element) continue;
-        if (node.name == "article" || attributeValue(node, "itemprop") == "articleBody" ||
-                explicitProseWrapper(node) || promotionStructuralBoundary(node) ||
-                (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
-                    !schemaItem(node, "ImageObject"))) {
-            value.foreignScope = true;
-            break;
+    const n = tree.nodes.length;
+    auto hidden = new bool[n];
+    // Only the minimum visible-scalar evidence is needed. Count Unicode
+    // scalars rather than UTF-8 bytes or ASCII letters so corroboration
+    // does not favor a particular writing system.
+    auto visible = new ubyte[n];
+    auto semantic = new bool[n];
+    auto definitions = new ubyte[n];
+    foreach (i, ref const node; tree.nodes) {
+        hidden[i] = node.parentIndex != size_t.max && hidden[node.parentIndex];
+        if (node.kind == HtmlNodeKind.element) {
+            if (node.name == "article" || attributeValue(node, "itemprop") == "articleBody" ||
+                    explicitProseWrapper(node) || promotionStructuralBoundary(node) ||
+                    (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
+                        !schemaItem(node, "ImageObject"))) {
+                value.foreignScope = true;
+                return value;
+            }
+            // The ordinary extractor intentionally retains bare hidden
+            // streaming containers. They nevertheless cannot corroborate
+            // speculative documentation recovery as visible evidence.
+            hidden[i] |= hiddenTag(node.name) || explicitlyHidden(node);
+            foreach (ref const attr; node.attributes)
+                if (attr.name == "hidden" || (attr.name == "aria-hidden" &&
+                        sameAsciiToken(attr.value, "true"))) hidden[i] = true;
+        } else if (!hidden[i]) {
+            size_t at;
+            while (at < node.text.length) {
+                auto c = decode!(UseReplacementDchar.yes)(node.text, at);
+                if (isWhite(c) || isControl(c) || isFormat(c)) continue;
+                if (visible[i] < 2) ++visible[i];
+                semantic[i] |= isAlpha(c) || isNumber(c);
+                if (visible[i] == 2 && semantic[i]) break;
+            }
         }
-        if (node.name.length == 2 && node.name[0] == 'h' &&
-                node.name[1] >= '1' && node.name[1] <= '6') ++value.headings;
-        if (node.name == "p") ++value.paragraphs;
-        if (node.name == "pre") ++value.pre;
-        if (node.name == "code") ++value.code;
-        if (node.name == "dl") ++value.definitions;
+    }
+    // Pre-order parent indices make a reverse bounded aggregation linear.
+    // A definition list needs both an actual nonempty term and description,
+    // not merely a container shell. Empty headings/code add no evidence.
+    for (size_t i = n; i-- > 0;) {
+        if (hidden[i]) continue;
+        ref const node = tree.nodes[i];
+        if (node.kind == HtmlNodeKind.element) {
+            if (semantic[i] && node.name.length == 2 && node.name[0] == 'h' &&
+                    node.name[1] >= '1' && node.name[1] <= '6') ++value.headings;
+            if (semantic[i] && visible[i] >= 2 && node.name == "p") ++value.paragraphs;
+            if (visible[i] >= 2 && node.name == "pre") ++value.pre;
+            if (visible[i] >= 2 && node.name == "code") ++value.code;
+            if (semantic[i] && node.name == "dt") definitions[i] |= 1;
+            if (semantic[i] && node.name == "dd") definitions[i] |= 2;
+            if (node.name == "dl" && definitions[i] == 3) ++value.definitions;
+        }
+        const parent = node.parentIndex;
+        if (parent != size_t.max) {
+            const sum = visible[parent] + visible[i];
+            visible[parent] = cast(ubyte)(sum < 2 ? sum : 2);
+            semantic[parent] |= semantic[i];
+            if (node.name != "dl") definitions[parent] |= definitions[i];
+        }
     }
     return value;
 }
@@ -4305,6 +4350,43 @@ unittest {
     auto figResult = extractMainContent(figure.tree, false);
     assert(figResult.text.canFind("SECOND DOC") && figResult.text.canFind("DOCUMENTATION CAPTION"));
     assert(extractMainContentMarkdown(figure.tree).markdown.canFind("/chart.png"));
+
+    // Empty or visually unavailable shells must not corroborate an
+    // otherwise generic multi-section page as documentation.
+    auto proseOnly = "<section><h2>First heading</h2><p>" ~ first ~
+        "</p></section><section><h2>Second heading</h2><p>" ~ second ~
+        "</p></section><section><h2>Third heading</h2><p>" ~ third ~ "</p></section>";
+    foreach (shell; ["<pre></pre>", "<pre> \n\t </pre>",
+            "<pre style='display:none'>hidden code()</pre>",
+            "<pre hidden>streaming code()</pre>",
+            "<pre aria-hidden='true'>hidden code()</pre>",
+            "<dl></dl><code></code><code> </code><code> </code>"]) {
+        auto unsupported = parseHtml(cast(const(ubyte)[])("<main><section>" ~
+            proseOnly ~ shell ~ "</section></main>"));
+        assert(unsupported.isParsed);
+        assert(!extractMainContent(unsupported.tree, false).text.canFind("SECOND DOC"));
+    }
+    foreach (shell; ["<h2></h2>", "<h2> \n </h2>",
+            "<h2 style='display:none'>Hidden heading</h2>",
+            "<h2 hidden>Hidden heading</h2>", "<h2>...</h2>"]) {
+        auto unsupported = parseHtml(cast(const(ubyte)[])("<main><section><section>" ~ shell ~
+            "<p>" ~ first ~ "</p><pre>code example()</pre></section><section>" ~ shell ~
+            "<p>" ~ second ~ "</p></section><section>" ~ shell ~ "<p>" ~ third ~
+            "</p></section></section></main>"));
+        assert(unsupported.isParsed);
+        assert(!extractMainContent(unsupported.tree, false).text.canFind("SECOND DOC"));
+    }
+    auto definitions = parseHtml(cast(const(ubyte)[])("<main><section>" ~ proseOnly ~
+        "<dl><dt>Term</dt><dd>Definition</dd></dl><code>alpha()</code>" ~
+        "<code>beta()</code><code>gamma()</code></section></main>"));
+    assert(definitions.isParsed);
+    assert(extractMainContent(definitions.tree, false).text.canFind("SECOND DOC"));
+    auto multilingual = parseHtml(cast(const(ubyte)[])("<main><section>" ~
+        "<section><h2>一</h2><p>" ~ first ~ "</p><pre>[]</pre></section>" ~
+        "<section><h2>ثان</h2><p>" ~ second ~ "</p></section>" ~
+        "<section><h2>三</h2><p>" ~ third ~ "</p></section></section></main>"));
+    assert(multilingual.isParsed);
+    assert(extractMainContent(multilingual.tree, false).text.canFind("SECOND DOC"));
 
     // Ordinary article recovery remains isolated from a surrounding
     // documentation-looking landmark; no cross-article expansion.

@@ -170,3 +170,20 @@ Final e3ca9f4 repairs contradictory modal/schema evidence, nested document roles
 
 ### Raw score and abstention diagnostic
 At 0eecf5a on global development 5,730 pages minus 14 empty references, probe statuses and UTF-8 byte lengths agree (not exact text identity). Top-score margin is computed from the initial highest two diagnostics, not necessarily the promoted winner. For selected outputs, top margin <0.1 (747 pages) F1 40.53%, recall 35.98%; margin 0.1–<0.5 (1,596) F1 53.89%, recall 48.95%; margin >=0.5 (2,512) F1 88.61%, recall 88.24%, but 236 still below F1 0.6. Ties (43) F1 50.18%. Selected score <150 can be a recovered candidate (30 selected pages F1 85.25%), so a single threshold is not a calibrated quality probability. Scores/margins useful diagnostic feedback for future context-aware multi-block selection, not a safe deletion or abstention rule alone. Seven independently authored tests cover development-only gate, malformed diagnostics, boundary and privacy behavior. No validation tuning or final extraction.
+
+### Primary news convergence denominator
+For subsequent convergence rounds use the fixed pooled independent validation
+news-only manifest (952 distinct records, SHA256
+`5ce4d75ada5996a04cd9562c65cfeb79317514ec4eec5a566d697081f023f8e5`;
+private optimization-news-validation-v1/manifest.json). Membership: Zyte 18,
+WCXB article 138, Arabic 286, Russian 132, Chinese 250, other multilingual 91,
+DAnIEL Chinese 37. This includes all available explicit article-style validation
+labels, not the generic WebMainBench Normal/Conversational records or final
+reserve. Macro F1 is page-weighted; report language/domain distribution and
+material subset gains separately. A valuable narrowly scoped repair can be
+accepted while still counting as a sub-0.25 pp pooled optimization round.
+The initial 06271ab vs 49dd8e5 paired replay: precision 82.65 -> 84.99%,
+recall 82.68 -> 85.69%, macro F1 81.11 -> 84.06%, micro F1 81.56 -> 87.97%,
+nonempty 906 -> 925, zero-overlap nonempty 2 -> 0, low-precision nonempty
+35 -> 34. Final reserve remains untouched. Aspirational news targets are not
+demonstrated by these validation results.

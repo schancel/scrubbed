@@ -12,7 +12,7 @@ import std.uni : isWhite;
 import std.utf : decode, replacementDchar, UseReplacementDchar;
 
 /// Aggregate ld+json bytes scanned per document, and JSON parse depth cap,
-/// for the author JSON-LD signal below -- the same bound shape (and same
+/// for the typed article JSON-LD signals below -- the same bound shape (and same
 /// values) `effects.topical_tags_extract_stage`'s own ld+json handling
 /// already established as this codebase's precedent for bounding untrusted
 /// per-document JSON-LD parsing.
@@ -352,10 +352,11 @@ private void decide(ref MetadataField field) pure {
 /// Head evidence is eligible for every field except a few narrow,
 /// specifically-scoped exceptions (see the second pass below): a body
 /// `<a rel="license" href>` license link, and three author signals --
-/// `rel="author"` link text, JSON-LD `Article`/`NewsArticle` `author`, and
+/// `rel="author"` link text, JSON-LD `Article`/`NewsArticle` fields, and
 /// hCard/hAtom `class`-based author markup -- any of which may legitimately
 /// appear in `<head>` or `<body>` alike, so all are scanned document-wide
-/// rather than being restricted to one or the other. Node ordinals refer to
+/// rather than being restricted to one or the other. The same typed JSON-LD
+/// entries provide lower-priority headline and datePublished evidence. Node ordinals refer to
 /// HtmlTree pre-order.
 HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
     HtmlMetadata result;
@@ -503,8 +504,16 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             foreach (entry; entries) {
                 if (!isArticleAuthorType(entry)) continue;
                 auto authorField = "author" in entry.object;
-                if (authorField is null) continue;
-                offer(result.author, ldJsonAuthorValue(*authorField, idMap), "ldjson:author", i, 2);
+                if (authorField !is null)
+                    offer(result.author, ldJsonAuthorValue(*authorField, idMap), "ldjson:author", i, 2);
+                // Reuse the bounded typed article traversal. Existing explicit
+                // head evidence remains higher priority for each field.
+                auto headline = "headline" in entry.object;
+                if (headline !is null && headline.type == JSONType.string)
+                    offer(result.title, headline.str, "ldjson:headline", i, 2);
+                auto published = "datePublished" in entry.object;
+                if (published !is null && published.type == JSONType.string)
+                    offer(result.date, published.str, "ldjson:datePublished", i, 2, true);
             }
             continue;
         }
@@ -1035,4 +1044,29 @@ string serializeHtmlMetadata(DocumentId id, const HtmlMetadata metadata) pure {
     writer.putField(metadata.description);
     writer.put("}}\n");
     return writer.bytes.idup;
+}
+
+// An article headline and publication date may be published only as structured
+// evidence. Modification time is not evidence of original publication.
+unittest {
+    auto metadata = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","headline":"A local report","datePublished":"2024-04-03T09:00:00Z","dateModified":"2024-04-04"}</script>`);
+    assert(metadata.title.value == "A local report");
+    assert(metadata.title.rule == "ldjson:headline");
+    assert(metadata.date.value == "2024-04-03");
+    assert(metadata.date.rule == "ldjson:datePublished");
+}
+
+unittest {
+    auto missing = extractFromHtml(`<script type="application/ld+json">{"@type":"Article","dateModified":"2024-04-04"}</script>`);
+    assert(missing.date.status == "absent");
+    auto unrelated = extractFromHtml(`<script type="application/ld+json">{"@type":"Product","headline":"Unrelated","datePublished":"2024-04-03"}</script>`);
+    assert(unrelated.title.status == "absent" && unrelated.date.status == "absent");
+}
+
+unittest {
+    auto metadata = extractFromHtml(`<meta property="og:title" content="Trusted title"><meta property="article:published_time" content="2024-04-02"><script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","headline":"Alternative title","datePublished":"2024-04-03"}]}</script>`);
+    assert(metadata.title.value == "Trusted title" && metadata.title.conflict);
+    assert(metadata.date.value == "2024-04-02" && metadata.date.conflict);
+    auto ambiguous = extractFromHtml(`<script type="application/ld+json">[{"@type":"Article","headline":"First","datePublished":"2024-04-03"},{"@type":"Article","headline":"Second","datePublished":"2024-04-04"}]</script>`);
+    assert(ambiguous.title.status == "ambiguous" && ambiguous.date.status == "ambiguous");
 }

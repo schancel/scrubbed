@@ -261,7 +261,9 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         const MarkdownRenderOptions options = MarkdownRenderOptions.init,
         const(HtmlTree)* source = null, const(SemanticAnalysis)* facts = null,
         bool includeRegionEvidence = false, bool includeDiscussionGraph = false,
-        string alternateEvidence = null, bool protectedAlternateReroute = false) pure {
+        string alternateEvidence = null, bool protectedAlternateReroute = false,
+        bool* protectedRetentionFailed = null) pure {
+    if (protectedAlternateReroute && protectedRetentionFailed !is null) *protectedRetentionFailed = true;
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
         return StageDecision.quarantine("semanticAbstained");
@@ -429,6 +431,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
     }
     if (!children.length) return StageDecision.quarantine("semanticNoRetainedRegions");
     if (protectedAlternateReroute && !alternateAttached) return StageDecision.quarantine("ownershipAlternateRetentionLimit");
+    if (protectedAlternateReroute && protectedRetentionFailed !is null) *protectedRetentionFailed = false;
     return StageDecision.split(children);
 }
 
@@ -446,7 +449,7 @@ private StageDecision independentDiscussionSplit(StageDocument input, const ref 
 private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         const ref HtmlTree source, const ref SemanticAnalysis analysis,
         const MarkdownRenderOptions options, string stageKey,
-        immutable(OwnershipSplitConfiguration) ownership = null) pure {
+        immutable(OwnershipSplitConfiguration) ownership = null, bool allowProtectedReroute = true) pure {
     auto result = ownership !is null && ownership.includeDiscussionGraph ?
         extractDiscussionBlocksArchitectureFromFacts(source, analysis) : extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
@@ -519,7 +522,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
 
     bool protectedAlternateReroute;
     size_t protectedOwner = size_t.max;
-    if (ownership !is null && ownership.ownedEditorial && ownership.includeAlternates &&
+    if (allowProtectedReroute && ownership !is null && ownership.ownedEditorial && ownership.includeAlternates &&
             alternates.valid && !alternates.limitExceeded && alternateComplete &&
             primary.status == MainContentStatus.selected && origin != size_t.max) {
         // A complete bounded representation must be available before we
@@ -607,9 +610,17 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     import std.algorithm.sorting : sort;
     sort!((a,b) => a.sourceRoot < b.sourceRoot)(result.regions);
     result.abstained = !result.regions.length;
-    return splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
+    bool protectedRetentionFailed;
+    auto decision = splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
         ownership !is null && ownership.includeRegionEvidence,
-        ownership !is null && ownership.includeDiscussionGraph, alternateEvidence, protectedAlternateReroute);
+        ownership !is null && ownership.includeDiscussionGraph, alternateEvidence, protectedAlternateReroute,
+        &protectedRetentionFailed);
+    // No protected primary replacement is committed unless the complete
+    // alternate section and every child fit atomically. Retry the original
+    // source projection once, without excluding the control, if not.
+    if (protectedRetentionFailed)
+        return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey, ownership, false);
+    return decision;
 }
 
 private StageDecision applySemanticSplit(StageDocument input,

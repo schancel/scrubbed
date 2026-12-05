@@ -6,6 +6,7 @@ import content.pieces : Content, ContentPiece;
 import domain.document : OutputName;
 import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructuredSectionsAggregatePayloadBytes;
 import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1;
+import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, selectedContentTreeWithSourceNodes;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
@@ -61,9 +62,10 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool includeSourceIdentity;
     bool includeRegionEvidence;
     bool includeDiscussionGraph;
+    bool includeAlternates;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
-            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph) immutable {
+            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -72,6 +74,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.includeSourceIdentity = includeSourceIdentity;
         this.includeRegionEvidence = includeRegionEvidence;
         this.includeDiscussionGraph = includeDiscussionGraph;
+        this.includeAlternates = includeAlternates;
     }
 }
 
@@ -254,7 +257,8 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         string stageKey = semanticSplitStageKeyV1,
         const MarkdownRenderOptions options = MarkdownRenderOptions.init,
         const(HtmlTree)* source = null, const(SemanticAnalysis)* facts = null,
-        bool includeRegionEvidence = false, bool includeDiscussionGraph = false) pure {
+        bool includeRegionEvidence = false, bool includeDiscussionGraph = false,
+        string alternateEvidence = null, bool protectedAlternateReroute = false) pure {
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
         return StageDecision.quarantine("semanticAbstained");
@@ -265,6 +269,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
     size_t replies;
     size_t previousRoot;
     size_t articleCount;
+    bool alternateAttached;
     foreach (ref const region; result.regions)
         if (region.kind == SemanticRegionKind.article) ++articleCount;
     foreach (i, ref region; result.regions) {
@@ -394,6 +399,21 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 child.metadata = child.metadata.withStructuredSection(discussionGraphSectionV1,
                     cast(immutable(ubyte)[]) evidence, stageKey);
             }
+            if (!discussion && !alternateAttached && alternateEvidence.length) {
+                auto budget = ownershipEvidenceBudget(child, aggregate);
+                auto evidence = alternateEvidence;
+                if (evidence.length > budget) {
+                    // If exclusion depended on complete alternate retention,
+                    // fail atomically rather than emit a lossy primary.
+                    if (protectedAlternateReroute) return StageDecision.quarantine("ownershipAlternateRetentionLimit");
+                    evidence = `{"version":1,"status":"limit-exceeded"}`;
+                }
+                if (evidence.length > budget) return StageDecision.quarantine("ownershipAggregateLimit");
+                aggregate += evidence.length;
+                child.metadata = child.metadata.withStructuredSection(alternateRepresentationSectionV1,
+                    cast(immutable(ubyte)[]) evidence, stageKey);
+                alternateAttached = true;
+            }
         } catch (Exception) {
             return StageDecision.quarantine("semanticMetadataConflict");
         }
@@ -405,6 +425,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         children ~= child;
     }
     if (!children.length) return StageDecision.quarantine("semanticNoRetainedRegions");
+    if (protectedAlternateReroute && !alternateAttached) return StageDecision.quarantine("ownershipAlternateRetentionLimit");
     return StageDecision.split(children);
 }
 
@@ -427,6 +448,26 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         extractDiscussionBlocksArchitectureFromFacts(source, analysis) : extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
+    string alternateEvidence;
+    if (ownership !is null && ownership.includeAlternates) {
+        // Witness roots are explicit, visible article scopes; an exact text
+        // comparison alone never authorizes editorial ownership or deletion.
+        size_t[] witnessRoots;
+        foreach (i, ref const fact; analysis.nodes) {
+            if (fact.has(SemanticNodeFlag.hidden)) continue;
+            if (!fact.has(SemanticNodeFlag.article) && !fact.has(SemanticNodeFlag.articleBody)) continue;
+            bool nested;
+            for (auto p = source.nodes[i].parentIndex; p != size_t.max; p = source.nodes[p].parentIndex)
+                if (analysis.nodes[p].has(SemanticNodeFlag.article) || analysis.nodes[p].has(SemanticNodeFlag.articleBody)) { nested = true; break; }
+            if (!nested) witnessRoots ~= i;
+            if (witnessRoots.length > 16) break;
+        }
+        auto alternates = collectAlternateRepresentationsTrusted(source, analysis, witnessRoots);
+        alternateEvidence = encodeAlternateRepresentationEvidence(alternates);
+        if (!alternateEvidence.length)
+            alternateEvidence = alternates.limitExceeded ? `{"version":1,"status":"limit-exceeded"}` :
+                `{"version":1,"status":"unavailable"}`;
+    }
 
     HtmlTree projection;
     size_t[] origins;
@@ -498,7 +539,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     result.abstained = !result.regions.length;
     return splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
         ownership !is null && ownership.includeRegionEvidence,
-        ownership !is null && ownership.includeDiscussionGraph);
+        ownership !is null && ownership.includeDiscussionGraph, alternateEvidence);
 }
 
 private StageDecision applySemanticSplit(StageDocument input,
@@ -590,6 +631,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto sourceIdentity = "include-source-identity" in options;
     auto evidence = "include-region-evidence" in options;
     auto graph = "include-discussion-graph" in options;
+    auto alternates = "include-alternates" in options;
     bool annotateSource = annotate !is null && annotate.asBoolean;
     bool urlContext = sourceContext !is null && sourceContext.asBoolean;
     bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
@@ -603,7 +645,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
         new immutable OwnershipSplitConfiguration(charset is null ? null : charset.asText(),
             limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
-            graph !is null && graph.asBoolean));
+            graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -667,7 +709,8 @@ static this() {
          OptionDeclaration("source-url-from-record-key", OptionType.boolean),
          OptionDeclaration("include-source-identity", OptionType.boolean),
          OptionDeclaration("include-region-evidence", OptionType.boolean),
-         OptionDeclaration("include-discussion-graph", OptionType.boolean)],
+         OptionDeclaration("include-discussion-graph", OptionType.boolean),
+         OptionDeclaration("include-alternates", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;

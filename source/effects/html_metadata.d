@@ -242,6 +242,17 @@ private bool graphContainerType(string name) pure {
     return name == "WebPage";
 }
 
+// An explicitly declared actor identity URL/fragment is not its display
+// name. Keep this distinction without guessing a name from slugs or links.
+private string personDisplayName(string input) pure {
+    auto value = normalized(input);
+    if (!value.length || value[0] == '/' || value[0] == '#') return null;
+    foreach (prefix; ["https:", "http:", "mailto:", "urn:", "doi:"])
+        if (value.length >= prefix.length && asciiMetadataKey(value[0 .. prefix.length]) == prefix)
+            return null;
+    return value;
+}
+
 /// `@id` -> `name` for every object in `entries` that carries both a string
 /// `@id` and a string `name` -- built once per ld+json document (which may
 /// be a bare `{...}` object, an `@graph` array, or a top-level array of
@@ -261,7 +272,7 @@ private string[string] ldJsonIdMap(JSONValue[] entries) pure {
         if (nameField is null && validTypedObject(entry, &validBylineType, true)) continue;
         string candidate;
         if (validTypedObject(entry, &validBylineType, true) && nameField !is null &&
-                nameField.type == JSONType.string) candidate = normalized(nameField.str);
+                nameField.type == JSONType.string) candidate = personDisplayName(nameField.str);
         auto existing = idField.str in map;
         if (existing is null) map[idField.str] = candidate;
         else if (*existing != candidate) *existing = null;
@@ -273,12 +284,12 @@ private string[string] ldJsonIdMap(JSONValue[] entries) pure {
 /// (a direct `name` string, or only an `@id` requiring `idMap` lookup) --
 /// to a display name, or `null` if this entry has no usable name at all.
 private string resolvePersonName(JSONValue entry, const string[string] idMap) pure {
-    if (entry.type == JSONType.string) return normalized(entry.str);
+    if (entry.type == JSONType.string) return personDisplayName(entry.str);
     if (!validTypedObject(entry, &validBylineType, true)) return null;
     auto nameField = "name" in entry.object;
     string name;
     if (nameField !is null) {
-        if (nameField.type != JSONType.string || !(name = normalized(nameField.str)).length)
+        if (nameField.type != JSONType.string || !(name = personDisplayName(nameField.str)).length)
             return null;
     }
     auto idField = "@id" in entry.object;
@@ -432,6 +443,16 @@ private void offer(ref MetadataField field, string raw, string rule,
     if (field.candidates.length < maxMetadataCandidates)
         field.candidates ~= MetadataCandidate(value, rule, node, priority);
     else field.overflow = true;
+}
+
+private void offerAuthor(ref MetadataField field, string raw, string rule,
+        size_t node, int priority) pure {
+    auto name = personDisplayName(raw);
+    if (!name.length) {
+        if (raw.length) field.invalidEvidence = true;
+        return;
+    }
+    offer(field, name, rule, node, priority);
 }
 
 private void decide(ref MetadataField field) pure {
@@ -628,7 +649,7 @@ private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tr
         if (article == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[article])))
             continue;
         auto name = node.name == "meta" ? attribute(node, "content") : descendantText(tree, i);
-        offer(field, name, "microdata:author-name", i, 5);
+        offerAuthor(field, name, "microdata:author-name", i, 5);
         if (field.overflow) return;
     }
 }
@@ -751,9 +772,9 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             auto name = attribute(node, "name");
             auto content = attribute(node, "content");
             if (property == "og:title") offer(result.title, content, "og:title", i, 0);
-            if (name == "author") offer(result.author, content, "author", i, 0);
+            if (name == "author") offerAuthor(result.author, content, "author", i, 0);
             if (property == "article:author")
-                offer(result.author, content, "article:author", i, 1);
+                offerAuthor(result.author, content, "article:author", i, 1);
             if (property == "article:published_time")
                 offer(result.date, content, "article:published_time", i, 0, true, false, true);
             if (name == "date") offer(result.date, content, "date", i, 1, true);
@@ -893,7 +914,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             continue;
         }
         if ((node.name == "a" || node.name == "link") && attribute(node, "rel") == "author") {
-            offer(result.author, descendantText(tree, i), "a:rel-author", i, 4);
+            offerAuthor(result.author, descendantText(tree, i), "a:rel-author", i, 4);
             continue;
         }
         auto classValue = attribute(node, "class");
@@ -908,7 +929,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
         }
         auto name = fnNode != size_t.max ?
             descendantText(tree, fnNode) : descendantText(tree, i);
-        offer(result.author, name, fnNode != size_t.max ? "hcard:fn" : "hcard:author", i, 3);
+        offerAuthor(result.author, name, fnNode != size_t.max ? "hcard:fn" : "hcard:author", i, 3);
     }
     offerMicrodataAuthor(result.author, tree);
     offerMicrodataPublicationDate(result.date, tree, head);
@@ -1673,4 +1694,20 @@ unittest {
         `<title>Actual headline</title><meta name="ArticleTitle" content="One headline"><h1>One headline</h1><h1>Second headline</h1>`]) {
         assert(extractFromHtml(html).title.value == "Actual headline");
     }
+}
+
+// OpenGraph article:author and JSON-LD identifiers may be profile links;
+// the display-name field must not present an identifier as a person name.
+unittest {
+    auto m = extractFromHtml(`<meta property="article:author" content="https://example.invalid/author/one">`);
+    assert(!m.author.value.length && m.author.invalidEvidence);
+    m = extractFromHtml(`<meta property="article:author" content="https://example.invalid/author/one">` ~
+        `<script type="application/ld+json">{"@type":"NewsArticle","author":{"@type":"Person","name":"Named Reporter"}}</script>`);
+    assert(m.author.value == "Named Reporter" && m.author.rule == "ldjson:author");
+    m = extractFromHtml(`<meta name="author" content="mailto:writer@example.invalid">`);
+    assert(!m.author.value.length);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","author":"#anonymous"}</script>`);
+    assert(!m.author.value.length);
+    m = extractFromHtml(`<meta property="article:author" content="Newsroom Team">`);
+    assert(m.author.value == "Newsroom Team");
 }

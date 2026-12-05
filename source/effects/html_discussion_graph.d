@@ -6,6 +6,8 @@ module effects.html_discussion_graph;
 
 import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, maxNodes, maxDepth;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag;
+import std.uni : isWhite, isControl;
+import std.utf : decode, encode, UseReplacementDchar;
 import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind, maxSemanticReplies,
     maxSemanticReplyFieldBytes, maxSemanticReplyBodyBytes, maxSemanticReplyAggregateBytes;
 
@@ -31,6 +33,12 @@ struct DiscussionVertexV1 {
     string body;
     size_t bodySource = discussionNoSource; // explicit retained body root, when known
     size_t[] ownedNodes; // retained source nodes only; not an assertion each is in body text
+    // An explicit body projection is independent of the conservative
+    // legacy replay body. Non-body retained text is preserved, even when
+    // it looks like author or control metadata; no destructive filtering.
+    string explicitBody;
+    size_t explicitBodySource = discussionNoSource;
+    string outsideBodyText;
 }
 
 struct DiscussionGraphV1 {
@@ -52,6 +60,34 @@ private string uniqueAttribute(const ref HtmlNode node, string name, out bool re
 
 private bool hasAttribute(const ref HtmlNode node, string name) pure {
     foreach (ref const attr; node.attributes) if (attr.name == name) return true;
+    return false;
+}
+
+
+private bool sameToken(string value, string expected) pure nothrow @nogc {
+    if (value.length != expected.length) return false;
+    char fold(char c) pure nothrow @nogc { return c >= 'A' && c <= 'Z' ? cast(char)(c+('a'-'A')) : c; }
+    foreach (i,c; value) if (fold(c) != fold(expected[i])) return false;
+    return true;
+}
+
+private bool containsToken(string value, string expected) pure nothrow @nogc {
+    size_t i;
+    while (i < value.length) {
+        while (i < value.length && value[i] <= ' ') ++i;
+        size_t j = i;
+        while (j < value.length && value[j] > ' ') ++j;
+        if (sameToken(value[i..j],expected)) return true;
+        i = j;
+    }
+    return false;
+}
+private bool namedRole(const ref HtmlNode node, string expected) pure {
+    foreach (name; ["class","id"]) {
+        bool dup;
+        auto value = uniqueAttribute(node, name, dup);
+        if (!dup && containsToken(value, expected)) return true;
+    }
     return false;
 }
 
@@ -104,6 +140,53 @@ private bool explicitMachineDate(string value) pure {
     return valueOf(value[at+1..at+3]) <= 23 && valueOf(value[at+4..at+6]) <= 59;
 }
 
+private bool blockForPlain(string name) pure nothrow @nogc {
+    return name == "p" || name == "div" || name == "section" || name == "article" ||
+        name == "li" || name == "blockquote" || name == "pre" || name == "td" || name == "th" ||
+        name == "figcaption" || name == "dt" || name == "dd" ||
+        (name.length == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6');
+}
+
+private struct ProjectedText {
+    char[] bytes;
+    bool pending;
+    size_t priorBlock = discussionNoSource;
+
+    bool append(string text, size_t block, ref size_t aggregate) pure {
+        if (block != priorBlock && bytes.length) pending = true;
+        priorBlock = block;
+        size_t at;
+        while (at < text.length) {
+            auto c = decode!(UseReplacementDchar.yes)(text, at);
+            if (isWhite(c)) { pending = bytes.length != 0; continue; }
+            if (isControl(c)) continue;
+            char[4] encoded;
+            auto len = encode(encoded,c);
+            auto extra = len + (pending ? 1 : 0);
+            if (extra > maxSemanticReplyBodyBytes - bytes.length ||
+                    extra > maxSemanticReplyAggregateBytes - aggregate) return false;
+            if (pending) bytes ~= ' ';
+            pending = false;
+            bytes ~= encoded[0..len];
+            aggregate += extra;
+        }
+        return true;
+    }
+}
+
+// An exact explicit body role is evidence only under one already
+// independently accepted reply. Generic "content" alone never qualifies.
+private bool bodyRole(const ref HtmlNode node) pure {
+    if (node.kind != HtmlNodeKind.element || hasAttribute(node,"itemscope")) return false;
+    bool dup;
+    auto prop = uniqueAttribute(node,"itemprop",dup);
+    if (dup) return false;
+    if (prop.length) return prop == "text";
+    foreach (token; ["comment-content","comment-text","reply-content","reply-body",
+            "forum-post-content","post-content","message-content","message-text"])
+        if (namedRole(node,token)) return true;
+    return false;
+}
 private void addField(ref DiscussionFieldV1 field, string value, size_t source) pure {
     if (field.state == DiscussionFieldState.conflicting) return;
     if (field.state == DiscussionFieldState.unknown) {
@@ -125,28 +208,32 @@ private bool modifiedField(const ref HtmlTree source, const ref SemanticAnalysis
     if (!analysis.nodes[n].visibleTextBytes || analysis.nodes[n].has(SemanticNodeFlag.hidden) ||
             (entry.bodySource != discussionNoSource && n >= entry.bodySource &&
              n < analysis.nodes[entry.bodySource].subtreeEnd)) return false;
-    // Must be outside prose/foreign typed scope, and inside this reply's
-    // retained ancestor chain. The time may have presentation wrappers.
+    // Must be directly owned or within a named attribution wrapper;
+    // nested profile/unknown layout and body ownership are not enough.
+    bool authority = region.tree.nodes[retainedAt].parentIndex != discussionNoSource &&
+        region.sourceNodes[region.tree.nodes[retainedAt].parentIndex] == entry.sourceRoot;
     for (size_t p = region.tree.nodes[retainedAt].parentIndex; p != discussionNoSource;
             p = region.tree.nodes[p].parentIndex) {
         if (owner[p] != reply) return false;
         auto original = region.sourceNodes[p];
-        if (original == entry.sourceRoot) return true;
+        if (original == entry.sourceRoot) return authority;
         const ref ancestor = source.nodes[original];
         const ref fact = analysis.nodes[original];
-        if (hasAttribute(ancestor, "itemscope") || fact.has(SemanticNodeFlag.paragraph) ||
+        bool dupClass, dupId;
+        uniqueAttribute(ancestor, "class", dupClass);
+        uniqueAttribute(ancestor, "id", dupId);
+        if (dupClass || dupId || hasAttribute(ancestor, "itemscope") || fact.has(SemanticNodeFlag.paragraph) ||
                 fact.has(SemanticNodeFlag.quote) || fact.has(SemanticNodeFlag.code) ||
-                fact.has(SemanticNodeFlag.list) || fact.has(SemanticNodeFlag.table)) return false;
+                fact.has(SemanticNodeFlag.list) || fact.has(SemanticNodeFlag.table) ||
+                fact.has(SemanticNodeFlag.reply) || fact.has(SemanticNodeFlag.discussion)) return false;
         bool duplicateProp;
-        if (uniqueAttribute(ancestor, "itemprop", duplicateProp) == "text" || duplicateProp) return false;
-        foreach (token; ["comment-body", "comment-content", "reply-body", "reply-content", "message-content"]) {
-            bool duplicateClass;
-            auto classes = uniqueAttribute(ancestor, "class", duplicateClass);
-            import std.algorithm.searching : canFind;
-            // Conservative: any containing class substring vetoes date
-            // metadata. This never makes a positive ownership claim.
-            if (duplicateClass || classes.canFind(token)) return false;
-        }
+        if (containsToken(uniqueAttribute(ancestor, "itemprop", duplicateProp), "text") || duplicateProp) return false;
+        foreach (token; ["comment", "reply", "post", "forum-post", "comment-body", "comment-content",
+                "reply-body", "reply-content", "message-content", "post-content"])
+            if (namedRole(ancestor, token)) return false;
+        foreach (token; ["comment-meta","comment-metadata","commentmetadata","reply-meta",
+                "message-attribution","post-attribution","reply-attribution"])
+            authority |= namedRole(ancestor,token);
     }
     return false;
 }
@@ -258,6 +345,62 @@ DiscussionGraphV1 buildDiscussionGraph(const ref HtmlTree source,
             addField(v.posted, reply.timestamp, reply.timestampSource);
         }
     }
+    // Identify at most one independent explicit body per reply.
+    // Preserve legacy replay body plus outside-body evidence, rather
+    // than interpreting every unmatched surrounding string as chrome.
+    auto selectedBody = new size_t[region.replies.length];
+    selectedBody[] = discussionNoSource;
+    auto ambiguousBody = new bool[region.replies.length];
+    foreach (i, owner; owners) {
+        if (owner == discussionNoSource || ambiguousBody[owner]) continue;
+        auto src = region.sourceNodes[i];
+        if (src == region.replies[owner].sourceRoot || !bodyRole(source.nodes[src]) ||
+                !analysis.nodes[src].visibleTextBytes) continue;
+        bool local;
+        for (size_t p = region.tree.nodes[i].parentIndex; p != discussionNoSource && owners[p] == owner;
+                p = region.tree.nodes[p].parentIndex) {
+            auto original = region.sourceNodes[p];
+            if (original == region.replies[owner].sourceRoot) { local = true; break; }
+            if (hasAttribute(source.nodes[original],"itemscope") ||
+                    analysis.nodes[original].has(SemanticNodeFlag.reply) ||
+                    analysis.nodes[original].has(SemanticNodeFlag.discussion)) break;
+        }
+        if (!local) continue;
+        auto prev = selectedBody[owner];
+        if (prev == discussionNoSource) selectedBody[owner] = src;
+        else if (src >= analysis.nodes[prev].subtreeEnd) {
+            selectedBody[owner] = discussionNoSource;
+            ambiguousBody[owner] = true;
+        }
+    }
+    auto explicitBodies = new ProjectedText[region.replies.length];
+    auto outsideBodies = new ProjectedText[region.replies.length];
+    size_t projectionBytes;
+    foreach (i, owner; owners) {
+        if (owner == discussionNoSource || ambiguousBody[owner] ||
+                selectedBody[owner] == discussionNoSource ||
+                region.tree.nodes[i].kind != HtmlNodeKind.text) continue;
+        auto src = region.sourceNodes[i];
+        auto body = selectedBody[owner];
+        bool inside = src > body && src < analysis.nodes[body].subtreeEnd;
+        size_t block = region.replies[owner].sourceRoot;
+        // Block boundary changes preserve a separating space. Every
+        // retained text node contributes once to one projection.
+        for (size_t p = region.tree.nodes[i].parentIndex; p != discussionNoSource && owners[p] == owner;
+                p = region.tree.nodes[p].parentIndex)
+            if (blockForPlain(region.tree.nodes[p].name)) { block = region.sourceNodes[p]; break; }
+        auto projection = inside ? &explicitBodies[owner] : &outsideBodies[owner];
+        if (!projection.append(region.tree.nodes[i].text,block,projectionBytes))
+            return DiscussionGraphV1.init;
+    }
+    foreach (ordinal,ref v; result.vertices) {
+        if (explicitBodies[ordinal].bytes.length) {
+            v.explicitBodySource = selectedBody[ordinal];
+            v.explicitBody = explicitBodies[ordinal].bytes.idup;
+            if (outsideBodies[ordinal].bytes.length)
+                v.outsideBodyText = outsideBodies[ordinal].bytes.idup;
+        }
+    }
     foreach (i, owner; owners) {
         if (owner == discussionNoSource || !modifiedField(source, analysis, region, owners, i, owner)) continue;
         auto original = region.sourceNodes[i];
@@ -298,6 +441,11 @@ unittest {
     assert(second.body.canFind("February 4"));
     assert(!first.ownedNodes.canFind(second.sourceRoot));
     assert(first.ownedNodes.canFind(first.modified.sourceNode));
+    assert(first.explicitBody == "The original reader explains the timetable and asks about the next meeting.");
+    assert(first.outsideBodyText.canFind("Edited February 2"));
+    assert(second.explicitBody.canFind("February 4"));
+    assert(!first.explicitBody.canFind("The child answers"));
+    assert(first.explicitBodySource != first.modified.sourceNode);
     // The graph never lends metadata from a different retained reply.
     auto corrupted = result.regions[0];
     corrupted.replies = corrupted.replies.dup;
@@ -339,6 +487,8 @@ unittest {
         `<time itemprop="dateModified" datetime="2026-01-01T12:00+02:99">Bad offset</time>`,
         `<div itemscope itemtype="https://schema.org/Person"><time itemprop="dateModified" datetime="2026-01-02">Foreign</time></div>`,
         `<p>Inline edited <time itemprop="dateModified" datetime="2026-01-02">January 2</time></p>`,
+        `<div class="comment"><time itemprop="dateModified" datetime="2026-01-02">Nested comment</time></div>`,
+        `<div class="profile"><time itemprop="dateModified" datetime="2026-01-02">Unowned profile</time></div>`,
         `<time itemprop="dateModified datePublished" datetime="2026-01-02">Ambiguous</time>` ]) {
         auto candidate = graph(malformed);
         assert(candidate.valid && candidate.vertices[0].modified.state == DiscussionFieldState.unknown);

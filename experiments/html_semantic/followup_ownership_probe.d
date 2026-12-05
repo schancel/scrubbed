@@ -5,7 +5,7 @@ import composition.compiler : compileJob;
 import composition.job_executor : runCompiledJob;
 import content.pieces : Content, ContentPiece;
 import domain.document : Document, SourceLocator, OutputName, DocumentViewOwner;
-import domain.document_metadata : StandardMetadataKey, encodeDocumentMetadataV2;
+import domain.document_metadata : DocumentMetadata, StandardMetadataKey, encodeDocumentMetadataV2;
 import core.memory : GC;
 import effects.html_main_content_markdown_stage;
 version (FollowupDiscussionStage) import effects.html_semantic_split_stage : semanticSplitKindV1;
@@ -290,6 +290,25 @@ void main(string[] args) {
             batch.events[i].payload.content.copy == completed.events[i].payload.content.copy,
             "prior committed source changed after malformed source");
     }
+    // Annotating and extracting in one atomic stage must not publish a
+    // partial metadata mutation on extraction abstention. The old sequential
+    // pipeline legitimately has a committed earlier annotation before split.
+    if (fused) {
+        auto oldSplit = planFor("html-discussion-split", sourceIdentity, structureAll);
+        string abstaining = "<head><title>Authored metadata</title></head><body></body>";
+        auto initial = DocumentMetadata.empty.withExtensionField("upstream-marker",
+            cast(immutable(ubyte)[])"already-committed", "upstream");
+        auto value = StageDocument(root, new Content([ContentPiece.own(cast(const(ubyte)[])abstaining)]), initial);
+        auto chainedFailure = runCompiledJob(value, oldSplit);
+        auto atomicFailure = runCompiledJob(value, stage);
+        enforce(chainedFailure.length == 1 && atomicFailure.length == 1 &&
+            chainedFailure[0].kind == EventKind.quarantined && atomicFailure[0].kind == EventKind.quarantined &&
+            chainedFailure[0].reason == "semanticAbstained" && atomicFailure[0].reason == chainedFailure[0].reason,
+            "fused extraction abstention changed failure classification");
+        enforce(chainedFailure[0].payload.metadata.standardValue(StandardMetadataKey.title) == "Authored metadata" &&
+            encodeDocumentMetadataV2(root.id, atomicFailure[0].payload.metadata) == encodeDocumentMetadataV2(root.id, initial),
+            "fused stage partially committed its own metadata on abstention");
+    }
     // Close a borrowed input owner and collect scratch storage. The child
     // output and metadata must remain independently readable afterwards.
     auto backing = cast(ubyte[]) a.dup;
@@ -320,5 +339,6 @@ void main(string[] args) {
         "reply_author_timestamp_body_provenance":JSONValue(args[1] == "html-discussion-split" || args[1] == "html-ownership-split"),
         "source_identity_optin":JSONValue(sourceIdentity), "structure_optin":JSONValue(structureAll),
         "fused":JSONValue(fused), "ownership_all":JSONValue(ownershipAll),
+        "atomic_failed_metadata_checked":JSONValue(fused),
         "released_source_ownership":JSONValue(true)]).toString);
 }

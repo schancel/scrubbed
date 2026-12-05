@@ -52,7 +52,7 @@ module effects.html_metadata_annotate_stage;
 
 import domain.document_metadata : DocumentMetadata, StandardMetadataKey;
 import effects.html_metadata : MetadataField, extractHtmlMetadata;
-import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
+import effects.html_tree : HtmlTree, HtmlFailureReason, checkedHtmlByteLimit,
     defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
     StageDeclaration, StageDocument;
@@ -133,8 +133,20 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
         }
         return StageDecision.quarantine(reason);
     }
-    auto trustedSourceUrl = configured.sourceUrlFromRecordKey ? input.document.source.recordKey : null;
-    auto extracted = extractHtmlMetadata(outcome.tree, trustedSourceUrl);
+    return StageDecision.map(annotateHtmlMetadataFromTree(input, outcome.tree,
+        configured.sourceUrlFromRecordKey, configured.includeSourceIdentity));
+}
+
+/// Reused by explicit single-parse extraction paths. The tree is a borrowed,
+/// immutable view of the original source, not an editorial projection.
+/// Metadata authority and source-stage provenance are identical to the
+/// standalone annotator. Only selected fields escape, through the existing
+/// owned DocumentMetadata contract; no HtmlTree or parser handle is retained.
+package StageDocument annotateHtmlMetadataFromTree(StageDocument input,
+        const ref HtmlTree tree, bool sourceUrlFromRecordKey = false,
+        bool includeSourceIdentity = false) pure {
+    auto trustedSourceUrl = sourceUrlFromRecordKey ? input.document.source.recordKey : null;
+    auto extracted = extractHtmlMetadata(tree, trustedSourceUrl);
     auto metadata = input.metadata;
     metadata = annotateSelected(metadata, StandardMetadataKey.title, extracted.title);
     metadata = annotateSelected(metadata, StandardMetadataKey.author, extracted.author);
@@ -148,7 +160,7 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
         extracted.rights);
     metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotateModifiedDateKeyV1,
         extracted.modifiedDate);
-    if (configured.includeSourceIdentity) {
+    if (includeSourceIdentity) {
         metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotatePublisherNameKeyV1,
             extracted.publisherName);
         metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotateDeclaredLanguageKeyV1,
@@ -156,7 +168,7 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
     }
     input.metadata = metadata;
     // `content` is returned completely unmodified.
-    return StageDecision.map(input);
+    return input;
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -532,5 +544,42 @@ unittest {
                 default: assert(false, "unexpected metadata extension");
             }
         }
+    }
+}
+
+// A fused caller must produce exactly the standalone stage's metadata,
+// including selected-field provenance and preservation of incoming fields.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.executor : runCompiledStage;
+    import content.pieces : Content, ContentPiece;
+    import domain.document : Document, OutputName, SourceLocator;
+    import domain.document_metadata : encodeDocumentMetadataV2;
+    import effects.html_document_analysis : parseHtmlDocument;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+
+    auto doc = Document(SourceLocator("fixture:v1", "source", "https://example.invalid/read?x=1"), OutputName("page"));
+    enum html = `<html lang="fa"><head><title>Editorial article</title><link rel="canonical" href="/story"><meta property="og:site_name" content="Gazette"><meta property="article:published_time" content="2026-01-01"><script type="application/ld+json">{"@type":"NewsArticle","publisher":{"@type":"Organization","name":"Source Publisher"}}</script></head><article><h1>Editorial article</h1><p>Fresh report with sufficient text for the native extractor.</p></article><section class="comments"><h1>Reader heading</h1><span class="author">Reader</span></section></html>`;
+    foreach (sourceContext; [false, true]) foreach (identity; [false, true]) {
+        auto spec = parseJobJson(`{"version":3,"stages":[{"id":"annotate","implementation":"html-metadata-annotate","options":{"charset":"UTF-8","source-url-from-record-key":` ~
+            sourceContext.to!string ~ `,"include-source-identity":` ~ identity.to!string ~ `},"filters":[]}]}`);
+        auto plan = compileJob(spec);
+        auto input = StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[])html)]));
+        input.metadata = input.metadata.withExtensionField("fixture", cast(immutable(ubyte)[]) "retained", "fixture");
+        auto events = runCompiledStage([input], plan.stages[0]).events;
+        assert(events.length == 1 && events[0].kind == EventKind.emitted);
+        StageDocument fused;
+        {
+            auto bytes = cast(ubyte[]) html.dup;
+            auto analysis = parseHtmlDocument(bytes, "UTF-8", doc.source.recordKey);
+            assert(analysis.isParsed && analysis.semantic.valid);
+            fused = annotateHtmlMetadataFromTree(input, analysis.tree, sourceContext, identity);
+            bytes[] = 0;
+        } // parse-owned analysis unavailable after this point
+        assert(encodeDocumentMetadataV2(doc.id, fused.metadata) == encodeDocumentMetadataV2(doc.id, events[0].payload.metadata));
+        assert(fused.content.copy() == events[0].payload.content.copy());
+        assert(fused.metadata.standardValue(StandardMetadataKey.title) == "Editorial article");
+        assert(fused.metadata.standardSourceStage(StandardMetadataKey.title) == htmlMetadataAnnotateStageKeyV1);
     }
 }

@@ -1,0 +1,607 @@
+/// Experimental, opt-in source-owned semantic regions. No default selector
+/// changes, no learned or generated text. Shared facts are evidence; the
+/// hard ownership boundaries below precede contextual block scoring.
+module effects.html_semantic_blocks;
+
+import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxNodes;
+import effects.html_tree_walk : attribute, asciiEqualIgnoreCase, hiddenTag;
+import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag,
+    analyzeSemanticHtml, semanticNoNode;
+import std.uni : isWhite, isControl, isFormat;
+import std.utf : decode, encode, UseReplacementDchar;
+
+enum string semanticBlocksVersion = "semantic-blocks-v1";
+enum size_t maxSemanticRegions = 16;
+enum size_t maxSemanticReplies = 512;
+enum size_t maxSemanticBlocks = 8192;
+enum size_t maxSemanticReplyFieldBytes = 512;
+private enum uint noOwner = uint.max;
+
+enum SemanticRegionKind : ubyte { article, discussion, forum, other }
+enum SemanticBlockKind : ubyte {
+    interstitial, prose, heading, list, quote, code, table, figure, definition, metadata
+}
+
+/// Original source range is enclosing, not a claim of continuous retained
+/// ownership. sourceNodes in the region is the exact per-node provenance.
+struct SemanticBlock {
+    size_t sourceRoot;
+    size_t sourceEnd;
+    SemanticBlockKind kind;
+    uint visibleBytes;
+    uint linkBytes;
+    ubyte score; // 0 weak, 1 contextual, 2 independently substantive
+}
+
+struct SemanticReply {
+    size_t sourceRoot;
+    size_t parentReply = size_t.max; // ordinal in this region, not original node index
+    string author;
+    string timestamp;
+    size_t authorSource = size_t.max;
+    size_t timestampSource = size_t.max;
+}
+
+struct SemanticRegion {
+    SemanticRegionKind kind;
+    size_t sourceRoot;
+    HtmlTree tree; // owned arrays; no native/scratch aliases
+    size_t[] sourceNodes; // retained tree index -> original source node index
+    SemanticBlock[] blocks;
+    SemanticReply[] replies;
+}
+
+struct SemanticExtraction {
+    SemanticRegion[] regions;
+    bool abstained;
+    bool limitExceeded;
+    bool discussionEvidence; // even an unqualified explicit thread blocks compatibility fallback
+}
+
+private bool tokenSpace(char c) pure nothrow @nogc {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
+private bool hasToken(string value, string token) pure nothrow @nogc {
+    size_t start;
+    while (start < value.length) {
+        while (start < value.length && tokenSpace(value[start])) ++start;
+        size_t end = start;
+        while (end < value.length && !tokenSpace(value[end])) ++end;
+        if (asciiEqualIgnoreCase(value[start .. end], token)) return true;
+        start = end;
+    }
+    return false;
+}
+
+private bool classOrId(const ref HtmlNode node, string token) pure {
+    return hasToken(attribute(node, "class"), token) || hasToken(attribute(node, "id"), token);
+}
+
+private bool itemScope(const ref HtmlNode node) pure nothrow @nogc {
+    foreach (ref const a; node.attributes) if (a.name == "itemscope") return true;
+    return false;
+}
+
+private bool schemaType(const ref HtmlNode node, string type) pure {
+    if (!itemScope(node)) return false;
+    auto value = attribute(node, "itemtype");
+    size_t start;
+    while (start < value.length) {
+        while (start < value.length && tokenSpace(value[start])) ++start;
+        size_t end = start;
+        while (end < value.length && !tokenSpace(value[end])) ++end;
+        auto token = value[start .. end];
+        foreach (prefix; ["https://schema.org/", "http://schema.org/"])
+            if (token.length == prefix.length + type.length &&
+                    token[0 .. prefix.length] == prefix && token[prefix.length .. $] == type)
+                return true;
+        start = end;
+    }
+    return false;
+}
+
+private bool typedDiscussion(const ref HtmlNode node) pure {
+    return schemaType(node, "DiscussionForumPosting");
+}
+
+private bool typedReply(const ref HtmlNode node) pure {
+    return schemaType(node, "Comment");
+}
+
+private bool explicitChromeMarker(const ref HtmlNode node) pure {
+    foreach (token; ["ad", "ads", "advertisement", "advertising", "related",
+            "recommendations", "sidebar", "cookie-banner", "cookie-consent-dialog"])
+        if (classOrId(node, token)) return true;
+    return hasToken(attribute(node, "role"), "navigation") ||
+        hasToken(attribute(node, "role"), "contentinfo") ||
+        hasToken(attribute(node, "role"), "complementary");
+}
+
+private bool attributionFooter(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index) pure {
+    if (tree.nodes[index].name != "footer" || explicitChromeMarker(tree.nodes[index])) return false;
+    const ref fact = analysis.nodes[index];
+    if (fact.linkTextBytes > 0.35 * fact.visibleTextBytes) return false;
+    foreach (i; index + 1 .. cast(size_t) fact.subtreeEnd)
+        if (!analysis.nodes[i].has(SemanticNodeFlag.hidden) &&
+                (analysis.nodes[i].has(SemanticNodeFlag.byline) ||
+                    analysis.nodes[i].has(SemanticNodeFlag.timestamp))) return true;
+    return false;
+}
+
+private bool discussionKind(SemanticRegionKind kind) pure nothrow @nogc {
+    return kind == SemanticRegionKind.discussion || kind == SemanticRegionKind.forum;
+}
+
+/// A conventional nested comment wrapper is presentation within the
+/// same reply unless a separately marked reply collection intervenes.
+private bool replyBoundary(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index) pure {
+    if (typedReply(tree.nodes[index])) return true;
+    if (!analysis.nodes[index].has(SemanticNodeFlag.reply)) return false;
+    bool nestedCollection;
+    for (size_t p = tree.nodes[index].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        if (analysis.nodes[p].has(SemanticNodeFlag.reply)) return nestedCollection;
+        if (analysis.nodes[p].has(SemanticNodeFlag.discussion)) nestedCollection = true;
+    }
+    return true;
+}
+
+/// Assign each corroborated reply to the outer conventional collection or
+/// nearest explicitly typed thread. Foreign microdata cannot lend replies.
+private uint threadForReply(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index) pure {
+    uint thread = noOwner;
+    for (size_t p = tree.nodes[index].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref fact = analysis.nodes[p];
+        if (typedDiscussion(tree.nodes[p])) return cast(uint)p;
+        if (fact.has(SemanticNodeFlag.article) || fact.has(SemanticNodeFlag.articleBody))
+            break;
+        if (itemScope(tree.nodes[p]) && !typedReply(tree.nodes[p]) &&
+                !fact.has(SemanticNodeFlag.discussion)) return noOwner;
+        if (fact.has(SemanticNodeFlag.discussion)) thread = cast(uint)p;
+    }
+    return thread;
+}
+
+private SemanticBlockKind blockKind(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t i) pure {
+    const ref node = tree.nodes[i];
+    const ref f = analysis.nodes[i];
+    if (node.name == "figure" || node.name == "img") return SemanticBlockKind.figure;
+    if (f.has(SemanticNodeFlag.table)) return SemanticBlockKind.table;
+    if (f.has(SemanticNodeFlag.list)) return SemanticBlockKind.list;
+    if (f.has(SemanticNodeFlag.quote)) return SemanticBlockKind.quote;
+    if (f.has(SemanticNodeFlag.code)) return SemanticBlockKind.code;
+    if (f.has(SemanticNodeFlag.definition)) return SemanticBlockKind.definition;
+    if (f.has(SemanticNodeFlag.heading)) return SemanticBlockKind.heading;
+    if (f.has(SemanticNodeFlag.byline) || f.has(SemanticNodeFlag.timestamp))
+        return SemanticBlockKind.metadata;
+    if (f.has(SemanticNodeFlag.paragraph)) return SemanticBlockKind.prose;
+    return SemanticBlockKind.interstitial;
+}
+
+private bool genericProseTag(string tag) pure nothrow @nogc {
+    return tag == "div" || tag == "section" || tag == "span" || tag == "font" || tag == "td";
+}
+
+private size_t nodeObservation(const ref HtmlNode node) pure {
+    size_t bytes = HtmlNode.sizeof + node.name.length + node.text.length;
+    foreach (ref const a; node.attributes) bytes += HtmlAttribute.sizeof + a.name.length + a.value.length;
+    return bytes;
+}
+
+private SemanticExtraction failed(bool limit, bool discussionEvidence) pure {
+    SemanticExtraction result;
+    result.abstained = true;
+    result.limitExceeded = limit;
+    result.discussionEvidence = discussionEvidence;
+    return result;
+}
+
+/// Read visible source text within one reply only. No metadata attribute
+/// extraction from foreign or hidden nodes, and no guessing from names.
+private string replyField(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        const uint[] owner, const uint[] replyAt, uint region, uint reply, size_t root,
+        bool timestamp) pure {
+    if (analysis.nodes[root].visibleTextBytes > maxSemanticReplyFieldBytes) return null;
+    char[] bytes;
+    bool pending;
+    foreach (i; root + 1 .. cast(size_t) analysis.nodes[root].subtreeEnd) {
+        if (owner[i] != region || replyAt[i] != reply || tree.nodes[i].kind != HtmlNodeKind.text)
+            continue;
+        size_t at;
+        auto value = tree.nodes[i].text;
+        while (at < value.length) {
+            auto c = decode!(UseReplacementDchar.yes)(value, at);
+            if (isWhite(c)) { pending = bytes.length != 0; continue; }
+            if (isControl(c) || isFormat(c)) continue;
+            char[4] encoded;
+            auto len = encode(encoded, c);
+            if (bytes.length + len + (pending ? 1 : 0) > maxSemanticReplyFieldBytes) return null;
+            if (pending) bytes ~= ' ';
+            pending = false;
+            bytes ~= encoded[0 .. len];
+        }
+    }
+    if (!bytes.length) return null;
+    // A visible <time> can supply its original explicit datetime value.
+    // Do not parse relative times, infer timezone or invent a timestamp.
+    if (timestamp && tree.nodes[root].name == "time") {
+        auto explicitValue = attribute(tree.nodes[root], "datetime");
+        if (explicitValue.length && explicitValue.length <= maxSemanticReplyFieldBytes)
+            return explicitValue;
+    }
+    return bytes.idup;
+}
+
+private struct RegionPlan {
+    SemanticRegionKind kind;
+    size_t root;
+    size_t count;
+    size_t observed;
+}
+
+SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree) pure {
+    auto analysis = analyzeSemanticHtml(tree);
+    return extractSemanticBlocks(tree, analysis);
+}
+
+SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis) pure {
+    const n = tree.nodes.length;
+    if (!analysis.valid || !n || n > maxNodes || analysis.nodes.length != n) return failed(n > maxNodes, false);
+    // Validate supplied shared-analysis indexes before using them. The
+    // native parser supplies strict pre-order; an external caller must not
+    // turn mismatched facts into out-of-bounds reads.
+    foreach (i, ref const node; tree.nodes) {
+        if ((node.parentIndex != size_t.max && node.parentIndex >= i) ||
+                analysis.nodes[i].subtreeEnd <= i || analysis.nodes[i].subtreeEnd > n ||
+                (node.parentIndex != size_t.max &&
+                    analysis.nodes[i].subtreeEnd > analysis.nodes[node.parentIndex].subtreeEnd))
+            return failed(false, true);
+    }
+    bool discussionEvidence;
+    auto blocked = new bool[n];
+    auto replyThread = new uint[n];
+    replyThread[] = noOwner;
+    auto replyCounts = new uint[n];
+    auto typedCounts = new uint[n];
+    // First pass: corroborate actual reply roots, without outer footer or
+    // related-card descendants contributing to a thread.
+    foreach (i, ref const node; tree.nodes) {
+        ref const fact = analysis.nodes[i];
+        if ((fact.has(SemanticNodeFlag.discussion) || fact.has(SemanticNodeFlag.reply)) &&
+                !fact.has(SemanticNodeFlag.hidden) && fact.visibleTextBytes)
+            discussionEvidence = true;
+        blocked[i] = (node.parentIndex != size_t.max && blocked[node.parentIndex]) ||
+            fact.has(SemanticNodeFlag.hidden) || fact.has(SemanticNodeFlag.chrome);
+        if (blocked[i] || node.kind != HtmlNodeKind.element ||
+                !replyBoundary(tree, analysis, i) || fact.visibleTextBytes < 24 ||
+                fact.linkTextBytes > 0.5 * fact.visibleTextBytes) continue;
+        auto thread = threadForReply(tree, analysis, i);
+        if (thread == noOwner) continue;
+        replyThread[i] = thread;
+        ++replyCounts[thread];
+        if (typedReply(node)) ++typedCounts[thread];
+    }
+
+    auto owner = new uint[n];
+    owner[] = noOwner;
+    blocked[] = false;
+    RegionPlan[maxSemanticRegions] plans;
+    size_t count;
+    size_t totalReplies;
+    // Source order assigns every retained node exactly once. Distinct
+    // ownership boundaries never inherit the enclosing region's content.
+    foreach (i, ref const node; tree.nodes) {
+        ref const f = analysis.nodes[i];
+        auto inherited = node.parentIndex == size_t.max ? noOwner : owner[node.parentIndex];
+        bool enclosingBlocked = node.parentIndex != size_t.max && blocked[node.parentIndex];
+        bool articleOwner = inherited != noOwner && plans[inherited].kind == SemanticRegionKind.article;
+        bool discOwner = inherited != noOwner && discussionKind(plans[inherited].kind);
+        if (enclosingBlocked || f.has(SemanticNodeFlag.hidden) ||
+                (f.has(SemanticNodeFlag.chrome) &&
+                    !(articleOwner && attributionFooter(tree, analysis, i)))) {
+            blocked[i] = true;
+            continue;
+        }
+        auto selected = inherited;
+        if (node.kind == HtmlNodeKind.element) {
+            bool isDiscussion = f.has(SemanticNodeFlag.discussion);
+            bool isReply = f.has(SemanticNodeFlag.reply);
+            if (isDiscussion && !discOwner) {
+                bool standalone = typedDiscussion(node) || classOrId(node, "forum-thread");
+                bool qualified = typedCounts[i] != 0 || replyCounts[i] >= 2 ||
+                    (typedDiscussion(node) && f.visibleTextBytes >= 80);
+                if (!qualified) { blocked[i] = true; continue; }
+                if (count == maxSemanticRegions) return failed(true, discussionEvidence);
+                selected = cast(uint)count++;
+                plans[selected].root = i;
+                plans[selected].kind = standalone && !articleOwner ?
+                    SemanticRegionKind.forum : SemanticRegionKind.discussion;
+            } else if (isReply && !discOwner) {
+                // Explicit reply evidence never belongs in editorial
+                // fingerprints, even when its thread cannot be proven.
+                blocked[i] = true;
+                continue;
+            } else if (!discOwner && (f.has(SemanticNodeFlag.article) ||
+                    f.has(SemanticNodeFlag.articleBody))) {
+                // articleBody owns prose within its existing editorial
+                // document; a distinct Article scope is a separate source.
+                if (!(articleOwner && f.has(SemanticNodeFlag.articleBody))) {
+                    if (f.visibleTextBytes < 80 || f.linkTextBytes > 0.5 * f.visibleTextBytes) {
+                        blocked[i] = true;
+                        continue;
+                    }
+                    if (count == maxSemanticRegions) return failed(true, discussionEvidence);
+                    selected = cast(uint)count++;
+                    plans[selected].kind = SemanticRegionKind.article;
+                    plans[selected].root = i;
+                }
+            }
+        }
+        if (selected == noOwner) continue;
+        owner[i] = selected;
+        ++plans[selected].count;
+        plans[selected].observed += nodeObservation(node);
+    }
+    if (!count) return failed(false, discussionEvidence);
+
+    SemanticRegion[] regions = new SemanticRegion[count];
+    size_t[maxSemanticRegions] offsets;
+    auto remap = new uint[n];
+    auto replyAt = new uint[n];
+    replyAt[] = noOwner;
+    foreach (r; 0 .. count) {
+        regions[r].kind = plans[r].kind;
+        regions[r].sourceRoot = plans[r].root;
+        regions[r].tree.nodes = new HtmlNode[plans[r].count];
+        regions[r].tree.observedBytes = plans[r].observed;
+        regions[r].sourceNodes = new size_t[plans[r].count];
+    }
+
+    // Compute whether generic wrappers contain stronger structural roots.
+    auto structuralBelow = new bool[n];
+    for (size_t i = n; i-- > 0;) {
+        const p = tree.nodes[i].parentIndex;
+        if (owner[i] != noOwner && p != size_t.max && owner[p] == owner[i])
+            structuralBelow[p] |= structuralBelow[i] ||
+                blockKind(tree, analysis, i) != SemanticBlockKind.interstitial;
+    }
+
+    size_t[maxSemanticRegions] activeEnd;
+    size_t totalBlocks;
+    foreach (i, ref const node; tree.nodes) {
+        auto r = owner[i];
+        if (r == noOwner) continue;
+        auto at = offsets[r]++;
+        auto parent = node.parentIndex;
+        size_t retainedParent = parent != size_t.max && owner[parent] == r ?
+            cast(size_t)remap[parent] : size_t.max;
+        remap[i] = cast(uint)at;
+        regions[r].tree.nodes[at] = HtmlNode(node.kind, retainedParent, node.name,
+            node.text, node.attributes.dup);
+        regions[r].sourceNodes[at] = i;
+
+        if (discussionKind(regions[r].kind)) {
+            auto inheritedReply = parent != size_t.max && owner[parent] == r ? replyAt[parent] : noOwner;
+            replyAt[i] = inheritedReply;
+            if (replyThread[i] == plans[r].root) {
+                if (totalReplies == maxSemanticReplies) return failed(true, discussionEvidence);
+                ++totalReplies;
+                replyAt[i] = cast(uint)regions[r].replies.length;
+                regions[r].replies ~= SemanticReply(i,
+                    inheritedReply == noOwner ? size_t.max : cast(size_t)inheritedReply);
+            }
+        }
+
+        // Structural blocks keep their complete owned subtree. Weak
+        // interstitial text remains within the owner, never across scopes.
+        if (i >= activeEnd[r]) {
+            auto kind = blockKind(tree, analysis, i);
+            bool create = node.kind == HtmlNodeKind.text ||
+                kind != SemanticBlockKind.interstitial;
+            if (!create && genericProseTag(node.name) &&
+                    !structuralBelow[i] && analysis.nodes[i].ownTextBytes >= 40) {
+                kind = SemanticBlockKind.prose;
+                create = true;
+            }
+            if (create) {
+                if (totalBlocks == maxSemanticBlocks) return failed(true, discussionEvidence);
+                ++totalBlocks;
+                activeEnd[r] = analysis.nodes[i].subtreeEnd;
+                regions[r].blocks ~= SemanticBlock(i, activeEnd[r], kind);
+            }
+        }
+        if (node.kind == HtmlNodeKind.text && regions[r].blocks.length && i < activeEnd[r]) {
+            auto block = &regions[r].blocks[$-1];
+            block.visibleBytes += analysis.nodes[i].visibleTextBytes;
+            if (analysis.nodes[i].has(SemanticNodeFlag.inLink))
+                block.linkBytes += analysis.nodes[i].visibleTextBytes;
+        }
+    }
+
+    // Visible supplied byline/time evidence belongs to one reply. Conflicts
+    // abstain independently, never borrow a nested reply's metadata.
+    auto authorConflict = new bool[][](count);
+    auto timeConflict = new bool[][](count);
+    foreach (r; 0 .. count) {
+        authorConflict[r] = new bool[regions[r].replies.length];
+        timeConflict[r] = new bool[regions[r].replies.length];
+    }
+    foreach (i, ref const node; tree.nodes) {
+        auto r = owner[i];
+        auto reply = replyAt[i];
+        if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.element) continue;
+        bool author = analysis.nodes[i].has(SemanticNodeFlag.byline);
+        bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp);
+        if (!author && !timestamp) continue;
+        foreach (isTime; [false, true]) {
+            if (isTime ? !timestamp : !author) continue;
+            auto value = replyField(tree, analysis, owner, replyAt, r, reply, i, isTime);
+            if (!value.length) continue;
+            auto entry = &regions[r].replies[reply];
+            if (isTime) {
+                if (timeConflict[r][reply]) continue;
+                if (!entry.timestamp.length) { entry.timestamp = value; entry.timestampSource = i; }
+                else if (entry.timestamp != value) {
+                    entry.timestamp = null; entry.timestampSource = size_t.max;
+                    timeConflict[r][reply] = true;
+                }
+            } else {
+                if (authorConflict[r][reply]) continue;
+                if (!entry.author.length) { entry.author = value; entry.authorSource = i; }
+                else if (entry.author != value) {
+                    entry.author = null; entry.authorSource = size_t.max;
+                    authorConflict[r][reply] = true;
+                }
+            }
+        }
+    }
+
+    SemanticExtraction result;
+    result.discussionEvidence = discussionEvidence;
+    foreach (ref region; regions) {
+        size_t ownedBytes, strongProse;
+        // Scores are local evidence and neighboring corroboration within
+        // one owner; low scores never remove legitimate owned text.
+        foreach (ref block; region.blocks) {
+            ownedBytes += block.visibleBytes;
+            if (block.visibleBytes >= 40 && block.linkBytes <= 0.5 * block.visibleBytes &&
+                    block.kind != SemanticBlockKind.heading && block.kind != SemanticBlockKind.metadata) {
+                block.score = 2;
+                strongProse += block.visibleBytes;
+            } else if (block.kind == SemanticBlockKind.heading ||
+                    block.kind == SemanticBlockKind.metadata) block.score = 1;
+        }
+        foreach (i, ref block; region.blocks) {
+            if (block.score || !block.visibleBytes) continue;
+            bool adjacent = (i > 0 && region.blocks[i-1].score == 2) ||
+                (i+1 < region.blocks.length && region.blocks[i+1].score == 2);
+            if (adjacent && block.linkBytes <= 0.5 * block.visibleBytes) block.score = 1;
+        }
+        bool qualified = region.kind == SemanticRegionKind.article ?
+            ownedBytes >= 80 && strongProse >= 40 :
+            (region.kind == SemanticRegionKind.forum && ownedBytes >= 80) ||
+                (region.replies.length != 0 && ownedBytes >= 24);
+        if (qualified) result.regions ~= region;
+    }
+    result.abstained = !result.regions.length;
+    return result;
+}
+
+/// Plain-text probe view of the exact retained DOM. This does not alter the
+/// region tree, its source mapping or the existing Markdown renderer.
+class SemanticOutputLimit : Exception {
+    this() pure { super("semantic plain output limit"); }
+}
+
+string renderSemanticPlainText(const ref HtmlTree tree) pure {
+    enum size_t limit = 4 * 1024 * 1024;
+    char[] bytes;
+    bool pending;
+    size_t priorBlock = size_t.max;
+    foreach (i, ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.text) continue;
+        size_t block = size_t.max;
+        for (size_t p = node.parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
+            auto name = tree.nodes[p].name;
+            if (name == "p" || name == "div" || name == "section" || name == "article" ||
+                    name == "li" || name == "blockquote" || name == "pre" || name == "td" ||
+                    name == "th" || name == "figcaption" || name == "dt" || name == "dd" ||
+                    (name.length == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6')) {
+                block = p;
+                break;
+            }
+        }
+        if (block != priorBlock && bytes.length) pending = true;
+        priorBlock = block;
+        size_t at;
+        while (at < node.text.length) {
+            auto c = decode!(UseReplacementDchar.yes)(node.text, at);
+            if (isWhite(c)) { pending = bytes.length != 0; continue; }
+            if (isControl(c) || isFormat(c)) continue;
+            char[4] encoded;
+            auto len = encode(encoded, c);
+            if (bytes.length + len + (pending ? 1 : 0) > limit) throw new SemanticOutputLimit;
+            if (pending) bytes ~= ' ';
+            pending = false;
+            bytes ~= encoded[0 .. len];
+        }
+    }
+    return bytes.idup;
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_markdown : renderMarkdown;
+    import std.algorithm.searching : canFind;
+    string paragraph = "Editorial witnesses described the public meeting and the proposed change. " ~
+        "The local council published the details independently.";
+    auto html = "<article><h1>EDITORIAL HEADLINE</h1><div itemprop='articleBody'><p>" ~
+        paragraph ~ "</p><p>EDITORIAL <strong>QUOTATION</strong> remains with the article.</p>" ~
+        "<figure><img src='/photo.png' alt='Photo'><figcaption>EDITORIAL CAPTION</figcaption></figure>" ~
+        "<div class='related'><article><p>UNRELATED CARD " ~ paragraph ~ "</p></article></div>" ~
+        "</div><footer><span class='byline'>Editorial Author</span></footer>" ~
+        "<section class='comments'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<span itemprop='author'>Reply Author</span><time datetime='2026-01-01T12:00:00Z'>12:00</time>" ~
+        "<p>DISCUSSION ROOT reply about the public meeting.</p>" ~
+        "<div class='replies'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<span itemprop='author'>Nested Author</span><time datetime='2026-01-01T13:00:00Z'>13:00</time>" ~
+        "<p>DISCUSSION NESTED answer to the preceding reply.</p></div></div></div></section></article>" ~
+        "<nav>UNRELATED NAV</nav>";
+    auto parsed = parseHtml(cast(const(ubyte)[])html);
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(!result.abstained && !result.limitExceeded && result.discussionEvidence);
+    assert(result.regions.length == 2);
+    auto article = result.regions[0], discussion = result.regions[1];
+    assert(article.kind == SemanticRegionKind.article && discussion.kind == SemanticRegionKind.discussion);
+    auto articleText = renderSemanticPlainText(article.tree);
+    auto discussionText = renderSemanticPlainText(discussion.tree);
+    assert(articleText.canFind("EDITORIAL HEADLINE") && articleText.canFind("EDITORIAL CAPTION"));
+    assert(articleText.canFind("Editorial Author") && !articleText.canFind("DISCUSSION ROOT"));
+    assert(!articleText.canFind("UNRELATED CARD") && !discussionText.canFind("EDITORIAL HEADLINE"));
+    assert(discussionText.canFind("DISCUSSION ROOT") && discussionText.canFind("DISCUSSION NESTED"));
+    assert(renderMarkdown(article.tree).canFind("**QUOTATION**"));
+    assert(discussion.replies.length == 2);
+    assert(discussion.replies[0].parentReply == size_t.max && discussion.replies[1].parentReply == 0);
+    assert(discussion.replies[0].author == "Reply Author" && discussion.replies[1].author == "Nested Author");
+    assert(discussion.replies[1].timestamp == "2026-01-01T13:00:00Z");
+    auto seen = new bool[parsed.tree.nodes.length];
+    foreach (region; result.regions) {
+        assert(region.tree.nodes.length == region.sourceNodes.length);
+        foreach (i; region.sourceNodes) { assert(!seen[i]); seen[i] = true; }
+        foreach (block; region.blocks) assert(block.sourceRoot < block.sourceEnd);
+    }
+    auto repeated = extractSemanticBlocks(parsed.tree);
+    assert(repeated.regions[0].sourceNodes == article.sourceNodes &&
+        repeated.regions[1].sourceNodes == discussion.sourceNodes);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    auto forum = parseHtml(cast(const(ubyte)[])(
+        "<main><div itemscope itemtype='https://schema.org/DiscussionForumPosting'>" ~
+        "<h1>STANDALONE QUESTION</h1><p>This is a substantive standalone forum question about the library opening times.</p>" ~
+        "<div itemscope itemtype='https://schema.org/Comment'><p>STANDALONE REPLY gives useful details about the library.</p></div>" ~
+        "</div></main><nav>UNRELATED</nav>"));
+    assert(forum.isParsed);
+    auto result = extractSemanticBlocks(forum.tree);
+    assert(result.regions.length == 1 && result.regions[0].kind == SemanticRegionKind.forum);
+    assert(renderSemanticPlainText(result.regions[0].tree).canFind("STANDALONE REPLY"));
+    auto widget = parseHtml(cast(const(ubyte)[])(
+        "<article><p>Editorial prose is independently published with enough substantive words to qualify as a region.</p>" ~
+        "<div class='comments'><p>LOGIN WIDGET NOT A DISCUSSION</p></div></article>"));
+    assert(widget.isParsed);
+    result = extractSemanticBlocks(widget.tree);
+    assert(result.regions.length == 1 && result.discussionEvidence);
+    assert(!renderSemanticPlainText(result.regions[0].tree).canFind("LOGIN WIDGET"));
+    auto hidden = parseHtml(cast(const(ubyte)[])(
+        "<article hidden><p>HIDDEN BODY should never be restored; this is deliberately enough text to qualify otherwise.</p></article>"));
+    assert(hidden.isParsed);
+    assert(extractSemanticBlocks(hidden.tree).abstained);
+}

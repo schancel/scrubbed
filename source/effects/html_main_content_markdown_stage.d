@@ -54,10 +54,12 @@ private class HtmlMainContentMarkdownConfiguration : StageConfiguration {
     string charset;
     size_t byteLimit;
     bool gfmHeaderlessTables;
-    this(string charset, size_t byteLimit, bool gfmHeaderlessTables) immutable {
+    bool gfmTableSpans;
+    this(string charset, size_t byteLimit, bool gfmHeaderlessTables, bool gfmTableSpans) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.gfmHeaderlessTables = gfmHeaderlessTables;
+        this.gfmTableSpans = gfmTableSpans;
     }
 }
 
@@ -83,7 +85,8 @@ private StageDecision applyHtmlMainContentMarkdown(StageDocument input,
     }
     MainContentMarkdownResult result;
     try result = extractMainContentMarkdown(outcome.tree, MarkdownRenderOptions(
-        gfmHeaderlessTables: configured.gfmHeaderlessTables));
+        gfmHeaderlessTables: configured.gfmHeaderlessTables,
+        gfmTableSpans: configured.gfmTableSpans));
     catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
     catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
     // Issue #438: accept both success statuses, matching
@@ -112,8 +115,10 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
         checkedHtmlByteLimit(configuredLimit.asInteger());
     auto headerless = "gfm-headerless-tables" in options;
     const gfmHeaderlessTables = headerless !is null && headerless.asBoolean;
+    auto spans = "gfm-table-spans" in options;
+    const gfmTableSpans = spans !is null && spans.asBoolean;
     return ConfiguredStageTransform(&applyHtmlMainContentMarkdown,
-        new immutable HtmlMainContentMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables));
+        new immutable HtmlMainContentMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables, gfmTableSpans));
 }
 
 static this() {
@@ -124,7 +129,8 @@ static this() {
         PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
         [OptionDeclaration("charset", OptionType.text),
          OptionDeclaration("max-html-bytes", OptionType.integer),
-         OptionDeclaration("gfm-headerless-tables", OptionType.boolean)], null, null, &factory,
+         OptionDeclaration("gfm-headerless-tables", OptionType.boolean),
+         OptionDeclaration("gfm-table-spans", OptionType.boolean)], null, null, &factory,
         FilterPlacement.none, StageCardinality.oneToOne, SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;
@@ -240,5 +246,17 @@ unittest {
         enforce(enabled == legacy.replace("| A | B |", "| | |\n|---|---|\n| A | B |"));
         enforce(collectException(run(`{"gfm-headerless-tables":"true"}`)) !is null,
             "option type must be boolean");
+        enforce(run(`{"gfm-table-spans":false}`) == legacy);
+        enforce(collectException(run(`{"gfm-table-spans":"true"}`)) !is null,
+            "span option type must be boolean");
+        const original = html;
+        html = "<article><p>" ~ prose ~ "</p><table><tr><th rowspan='2'>A</th><th>B</th></tr>" ~
+            "<tr><td>C</td></tr></table></article>";
+        const unaligned = run("{}");
+        enforce(unaligned.canFind("| C |  |"));
+        const aligned = run(`{"gfm-table-spans":true}`);
+        enforce(aligned.canFind("|  | C |"));
+        enforce(!aligned.canFind("| C |  |"));
+        html = original;
     }
 }

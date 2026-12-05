@@ -21,10 +21,12 @@ private class HtmlMarkdownConfiguration : StageConfiguration {
     string charset;
     size_t byteLimit;
     bool gfmHeaderlessTables;
-    this(string charset, size_t byteLimit, bool gfmHeaderlessTables) immutable {
+    bool gfmTableSpans;
+    this(string charset, size_t byteLimit, bool gfmHeaderlessTables, bool gfmTableSpans) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.gfmHeaderlessTables = gfmHeaderlessTables;
+        this.gfmTableSpans = gfmTableSpans;
     }
 }
 
@@ -50,7 +52,8 @@ private StageDecision applyHtmlMarkdown(StageDocument input,
     }
     string markdown;
     try markdown = renderMarkdown(outcome.tree, MarkdownRenderOptions(
-        gfmHeaderlessTables: configured.gfmHeaderlessTables));
+        gfmHeaderlessTables: configured.gfmHeaderlessTables,
+        gfmTableSpans: configured.gfmTableSpans));
     catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
     input.content = new Content([ContentPiece.own(cast(const(ubyte)[])markdown)]);
     return StageDecision.map(input);
@@ -64,8 +67,10 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
         checkedHtmlByteLimit(configuredLimit.asInteger());
     auto headerless = "gfm-headerless-tables" in options;
     const gfmHeaderlessTables = headerless !is null && headerless.asBoolean;
+    auto spans = "gfm-table-spans" in options;
+    const gfmTableSpans = spans !is null && spans.asBoolean;
     return ConfiguredStageTransform(&applyHtmlMarkdown,
-        new immutable HtmlMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables));
+        new immutable HtmlMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables, gfmTableSpans));
 }
 
 static this() {
@@ -76,7 +81,8 @@ static this() {
         PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
         [OptionDeclaration("charset", OptionType.text),
          OptionDeclaration("max-html-bytes", OptionType.integer),
-         OptionDeclaration("gfm-headerless-tables", OptionType.boolean)], null, null, &factory);
+         OptionDeclaration("gfm-headerless-tables", OptionType.boolean),
+         OptionDeclaration("gfm-table-spans", OptionType.boolean)], null, null, &factory);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;
     registerStage(registration);

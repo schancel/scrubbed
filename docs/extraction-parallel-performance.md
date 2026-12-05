@@ -197,3 +197,94 @@ inferred from these opt-in tests. The optional CLI structure gates expose
 the same flags through real V3 registrations and, where supported in the
 combined runtime, exercise manifest crash/recovery and downstream ownership
 with the opt-in options.
+
+## Exact selected standalone structure performance
+
+Reviewed standalone `a6d860bc92ec8661b270b558e4000f954460cb94`, prior
+`40a4fa3`. Combined historical 96 table-rich development pages with 13
+fresh independent structure development captures (109 rows; 39 small,
+70 medium). Eight complete mode rotations per worker count. All 34,880
+ordinary **and** 34,880 counted attempts verified, 16 mode/worker complete
+event parity checks; counted timings excluded. Explicit old GFM, span option
+and three-option modes use the actual registrations, not renderer mocks.
+
+| Mode | Workers | p50 ms | p95 ms | docs/s incl verifier | peak RSS MiB | GC req/attempt | Lexbor bytes/attempt | native parses/attempt |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| prior-full-gfm | 1 | 5.644 | 86.775 | 44.7 | 81.5 | 9878.0 | 2,175,798 | 1.0000 |
+| structure-full-gfm | 1 | 5.190 | 68.456 | 55.5 | 81.6 | 9878.1 | 2,175,798 | 1.0000 |
+| structure-full-spans | 1 | 5.868 | 107.142 | 36.6 | 81.7 | 9944.0 | 2,175,798 | 1.0000 |
+| structure-full-all | 1 | 5.257 | 51.975 | 79.5 | 84.8 | 9944.2 | 2,175,798 | 1.0000 |
+| prior-article-gfm | 1 | 5.768 | 55.385 | 72.0 | 91.1 | 14951.7 | 4,351,596 | 2.0000 |
+| structure-article-gfm | 1 | 5.565 | 43.862 | 81.2 | 90.9 | 14951.6 | 4,351,596 | 2.0000 |
+| structure-article-spans | 1 | 5.785 | 57.897 | 74.2 | 90.3 | 14981.5 | 4,351,596 | 2.0000 |
+| structure-article-all | 1 | 6.151 | 96.077 | 44.7 | 89.1 | 14981.4 | 4,351,596 | 2.0000 |
+| prior-full-gfm | 4 | 7.855 | 261.789 | 75.6 | 102.6 | 9880.0 | 2,175,798 | 1.0000 |
+| structure-full-gfm | 4 | 8.295 | 238.181 | 74.9 | 103.0 | 9880.1 | 2,175,798 | 1.0000 |
+| structure-full-spans | 4 | 8.463 | 251.670 | 73.0 | 112.8 | 9945.9 | 2,175,798 | 1.0000 |
+| structure-full-all | 4 | 7.114 | 245.795 | 79.8 | 106.9 | 9946.0 | 2,175,798 | 1.0000 |
+| prior-article-gfm | 4 | 6.823 | 235.217 | 87.6 | 105.3 | 14956.4 | 4,351,596 | 2.0000 |
+| structure-article-gfm | 4 | 7.797 | 217.905 | 88.0 | 105.6 | 14956.7 | 4,351,596 | 2.0000 |
+| structure-article-spans | 4 | 8.014 | 217.586 | 92.3 | 103.7 | 14986.2 | 4,351,596 | 2.0000 |
+| structure-article-all | 4 | 7.282 | 238.925 | 83.6 | 104.5 | 14987.1 | 4,351,596 | 2.0000 |
+
+| Candidate/reference feature | Workers | matched p95 median | matched throughput median | stage GC byte ratio | RSS ratio |
+|---|---:|---:|---:|---:|---:|
+| structure-full-gfm / prior-full-gfm | 1 | 1.103 | 0.972 | 1.001 | 0.996 |
+| structure-full-gfm / prior-full-gfm | 4 | 0.937 | 0.992 | 1.000 | 1.034 |
+| structure-full-spans / structure-full-gfm | 1 | 0.886 | 1.068 | 1.000 | 1.025 |
+| structure-full-spans / structure-full-gfm | 4 | 0.998 | 0.983 | 1.000 | 1.025 |
+| structure-full-all / structure-full-spans | 1 | 0.925 | 1.132 | 1.001 | 1.000 |
+| structure-full-all / structure-full-spans | 4 | 1.007 | 1.083 | 1.000 | 0.993 |
+| structure-article-gfm / prior-article-gfm | 1 | 0.910 | 1.098 | 0.992 | 0.996 |
+| structure-article-gfm / prior-article-gfm | 4 | 1.038 | 0.968 | 1.000 | 0.989 |
+| structure-article-spans / structure-article-gfm | 1 | 1.150 | 0.881 | 1.009 | 0.980 |
+| structure-article-spans / structure-article-gfm | 4 | 0.962 | 1.012 | 1.000 | 0.999 |
+| structure-article-all / structure-article-spans | 1 | 0.838 | 1.048 | 1.000 | 0.996 |
+| structure-article-all / structure-article-spans | 4 | 1.107 | 0.922 | 1.002 | 1.025 |
+
+No systematic allocation increase, added native parse entry, or consistent
+latency penalty appeared for the explicit renderer options. Host contention
+remains visible; do not read the paired variation as precise speed gains.
+These opt-in measurements do not claim improved default performance.
+Aggregate evidence verified against actual trial rows:
+- `parallel-structure-final-counted.jsonl` SHA-256 `912c5b95226f16b4f727034c9afbbb3aab97359cb413a5b17603e91d1feadcaa`
+- `parallel-structure-final-normal.jsonl` SHA-256 `8cf7683e07c35105be9821bca3c38840a255b3390bf0428179b57b6495ab2a75`
+- `parallel-structure-final-parity.json` SHA-256 `4627cffc7763df6a386698ae29a1dbd7e6536f739045cad18f7d31fb0352091f`
+
+## Exact prospective native ownership and CLI compatibility
+
+Article `988a9edf0b90b2bacdc8d2d65d30732b52d3fb52`, discussion
+`8e29fbcfbbbe7e0c4c96acf36a7d189ff7409dd4`, and combined
+`da238f449150a4e51cddb8a9651db7e4b961f421`. From exact private source
+archives, independent actual V3 source metadata→extraction→native MinHash
+proof passed six authored paths: standalone article, standalone discussion,
+combined ordinary article/split, and combined article/split with both source
+identity booleans plus all three structure booleans. The latter verified
+root-relative canonical resolution against a synthetic trusted capture URL,
+explicit publisher and declared language, real table column alignment and
+Persian joining-control retention. Under fixed options, comment body, author
+and date mutations preserve exact editorial Markdown/native MinHash and
+source metadata; independent reply values and body/author/time source
+indices map within the original parsed reply subtree. Stable child ordinals,
+lineage, deterministic replay, cancellation before/after entire fanout,
+malformed-next isolation and retained backing after release+GC all passed.
+
+The actual combined release and separate ManifestCliHarness builds passed.
+Actual local CLI default independent split, historical semantic split, and
+full structure-opt-in independent split all passed separate child ownership,
+exact no-discussion equivalence under matching options, ordinary overwrite
+refusal, manifest/journal replay, deterministic crash after first child
+publication and explicit retry, terminal side-output guard, JSONL refusal
+before partial output, and V4 raw pass/bad route restrictions. The actual
+ordinary Markdown and main-content Markdown stage option tests also passed
+authored default-byte equivalence vs prior, explicit aligned table plus
+joining-control opt-in, invalid boolean type refusal, and retained data/
+caption. No release published. Exact local binaries:
+- release CLI SHA-256 `5f372fc25888eeb408c4921e63b9d3fd90e021cf460dbea2ac32f2d726a63240`
+- ManifestCliHarness SHA-256 `cfe4b8681c6bce960b472e1df3bd9ee502a606447a81ce389600bcd65ead8040`
+- article ownership probe SHA-256 `32b19a34ea9d3958ba3d464d6fcb5b434b7fe80873a98a770bf27385f902ebd0`
+- discussion ownership probe SHA-256 `d336a27e0961d0092af01eaaad142989a7a52fa6e4b9284e782a95250786d4f8`
+- combined ownership probe SHA-256 `43e3ebd1f94231ce7659b78b9fd54de69ccb266fc9883e93ecf06eb631a35c0e`
+
+Aggregate ownership checks `parallel-final-ownership-results.jsonl`
+SHA-256 `19f4a839cca7d0a2263b4c5499e54fcf1554e4fdd98048c88ea2de86bd854991`.

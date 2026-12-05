@@ -1918,9 +1918,24 @@ private bool mutableTextControl(const ref HtmlTree tree, size_t index) pure {
     ref const node = tree.nodes[index];
     if (node.name != "textarea") return false;
     foreach (ref attr; node.attributes)
-        if (attr.name == "readonly") return false;
-    for (size_t i = node.parentIndex; i != size_t.max; i = tree.nodes[i].parentIndex)
-        if (tree.nodes[i].name == "pre" || tree.nodes[i].name == "code") return false;
+        if (attr.name == "readonly" || attr.name == "disabled") return false;
+    size_t child = index;
+    for (size_t i = node.parentIndex; i != size_t.max; child = i, i = tree.nodes[i].parentIndex) {
+        ref const ancestor = tree.nodes[i];
+        if (ancestor.name == "pre" || ancestor.name == "code") return false;
+        if (ancestor.name != "fieldset") continue;
+        bool disabled;
+        foreach (ref attr; ancestor.attributes)
+            if (attr.name == "disabled") disabled = true;
+        if (!disabled) continue;
+        // Disabled fieldsets disable their controls except descendants of
+        // the first direct legend. Inspect the original parent chain:
+        // pruning a sibling legend must not make a later legend first.
+        if (tree.nodes[child].name != "legend") return false;
+        for (size_t j = i + 1; j < child; j = endOf(tree, j))
+            if (tree.nodes[j].kind == HtmlNodeKind.element && tree.nodes[j].name == "legend")
+                return false;
+    }
     return true;
 }
 
@@ -4917,9 +4932,17 @@ unittest {
         assert(md.markdown.canFind("public garden") && !md.markdown.canFind("Unrelated markup value"));
     }
     foreach (sample; ["<textarea readonly>READONLY FILE SAMPLE</textarea>",
+            "<textarea disabled>DISABLED FILE SAMPLE</textarea>",
+            "<fieldset disabled><legend>FILE SETTINGS</legend><textarea>INHERITED DISABLED SAMPLE</textarea></fieldset>",
+            "<fieldset disabled><legend>FIRST LEGEND</legend><legend><textarea>SECOND LEGEND DISABLED SAMPLE</textarea></legend></fieldset>",
             "<pre><textarea>EXPLICIT CODE SAMPLE</textarea></pre>"]) {
         auto parsed = parseHtml(cast(const(ubyte)[])("<article><p>" ~ prose ~ "</p>" ~ sample ~ "</article>"));
         assert(parsed.isParsed);
         assert(extractMainContent(parsed.tree).text.canFind("SAMPLE"));
     }
+    // A fieldset's first direct legend does not inherit disabledness.
+    auto legend = parseHtml(cast(const(ubyte)[])("<article><p>" ~ prose ~
+        "</p><fieldset disabled><legend><textarea>FIRST LEGEND MUTABLE CONTROL</textarea></legend></fieldset></article>"));
+    assert(legend.isParsed);
+    assert(!extractMainContent(legend.tree).text.canFind("FIRST LEGEND MUTABLE CONTROL"));
 }

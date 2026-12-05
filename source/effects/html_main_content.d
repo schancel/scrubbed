@@ -1254,18 +1254,25 @@ private bool explicitProseWrapper(const ref HtmlNode node) pure nothrow @nogc {
                 while (start < attr.value.length && isHtmlTokenSpace(attr.value[start])) ++start;
                 size_t end = start;
                 while (end < attr.value.length && !isHtmlTokenSpace(attr.value[end])) ++end;
+                // CMS component classes commonly namespace an existing
+                // content role with a delimiter (theme-articleBody). Match
+                // the exact role suffix after a delimiter, not arbitrary
+                // word substrings or role-name prefixes such as article-body-widget.
+                auto raw = attr.value[start .. end];
                 char[32] compact;
-                size_t n;
-                foreach (ch; attr.value[start .. end]) {
+                size_t write = compact.length;
+                for (size_t offset = raw.length; offset-- > 0;) {
+                    const ch = raw[offset];
                     if (ch == '-' || ch == '_') continue;
-                    if (n == compact.length) break;
-                    compact[n++] = ch;
+                    if (write == 0) break;
+                    compact[--write] = ch;
+                    if (offset && raw[offset - 1] != '-' && raw[offset - 1] != '_') continue;
+                    auto token = compact[write .. $];
+                    foreach (role; ["articlebody", "articlecontent", "articletext", "articlemaintext",
+                            "entrybody", "entrycontent", "entrytext", "postbody", "postcontent",
+                            "posttext", "storybody", "storycontent", "storytext", "bodytext"])
+                        if (sameAsciiToken(token, role)) return true;
                 }
-                auto token = compact[0 .. n];
-                foreach (role; ["articlebody", "articlecontent", "articletext", "articlemaintext",
-                        "entrybody", "entrycontent", "entrytext", "postbody", "postcontent",
-                        "posttext", "storybody", "storycontent", "storytext", "bodytext"])
-                    if (sameAsciiToken(token, role)) return true;
                 start = end;
             }
         }
@@ -4876,4 +4883,31 @@ unittest {
     auto result = extractMainContent(parsed.tree, false);
     assert(result.status == MainContentStatus.selected);
     assert(result.text.canFind("EditorialMarker") && !result.text.canFind("MetadataMarker"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string first, second, third;
+    foreach (_; 0 .. 30) first ~= "FIRST EDITORIAL BLOCK. ";
+    foreach (_; 0 .. 20) {
+        second ~= "SECOND EDITORIAL BLOCK. ";
+        third ~= "THIRD EDITORIAL BLOCK. ";
+    }
+    auto pieces = "<div><span>" ~ first ~ "</span></div><div><span>" ~ second ~
+        "</span></div><div><span>" ~ third ~ "</span></div>";
+    foreach (role; ["theme-articleBody", "layout_entry-content", "Component-article-main-text"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])("<div class='" ~ role ~ "'>" ~ pieces ~ "</div>"));
+        assert(parsed.isParsed);
+        auto chosen = extractMainContent(parsed.tree, false);
+        assert(chosen.text.canFind("FIRST EDITORIAL BLOCK") &&
+            chosen.text.canFind("SECOND EDITORIAL BLOCK") &&
+            chosen.text.canFind("THIRD EDITORIAL BLOCK"));
+    }
+    foreach (role; ["article-body-widget", "notarticlebody", "related-articleBody"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])("<div class='" ~ role ~ "'>" ~ pieces ~ "</div>"));
+        assert(parsed.isParsed);
+        assert(!(extractMainContent(parsed.tree, false).text.canFind("FIRST EDITORIAL BLOCK") &&
+            extractMainContent(parsed.tree, false).text.canFind("SECOND EDITORIAL BLOCK")));
+    }
 }

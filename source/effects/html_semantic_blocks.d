@@ -342,7 +342,8 @@ private bool conventionalArticleWrapper(const ref HtmlTree source, const ref Sem
 /// editorial wrapper evidence establishes article identity.
 private bool safeCompatibilityRegion(const ref HtmlTree source, const ref SemanticAnalysis analysis,
         const SemanticRegion[] regions, const bool[] markers, const uint[] replyThread,
-        ref SemanticRegion region, size_t ignoredRegion = size_t.max) pure {
+        ref SemanticRegion region, size_t ignoredRegion = size_t.max,
+        bool ignoreArticles = false) pure {
     auto winner = extractMainContent(source, false);
     if (winner.status != MainContentStatus.selected || winner.node >= source.nodes.length) return false;
     auto selected = selectedContentTreeWithSourceNodes(source, winner.node);
@@ -355,7 +356,8 @@ private bool safeCompatibilityRegion(const ref HtmlTree source, const ref Semant
             if (markers[p] || replyThread[p] != noOwner) return false;
         // Require complete ownership disjointness, even for empty elements.
         foreach (index, ref const previous; regions)
-            if (index != ignoredRegion && origin >= previous.sourceRoot &&
+            if (index != ignoredRegion && !(ignoreArticles && previous.kind == SemanticRegionKind.article) &&
+                    origin >= previous.sourceRoot &&
                     origin < analysis.nodes[previous.sourceRoot].subtreeEnd)
                 return false;
     }
@@ -385,6 +387,37 @@ private bool safeCompatibilityRegion(const ref HtmlTree source, const ref Semant
         }
     }
     return true;
+}
+
+/// Independent article identity needs more than a short card carrying an
+/// <article> wrapper. Require its own unlinked headline and multiple actual
+/// retained editorial paragraphs under a main landmark's sibling sequence.
+private string independentArticleHeadline(const ref HtmlTree source, const ref SemanticAnalysis analysis,
+        const ref SemanticRegion region) pure {
+    auto root = region.sourceRoot;
+    if (!analysis.nodes[root].has(SemanticNodeFlag.article)) return null;
+    auto parent = source.nodes[root].parentIndex;
+    if (parent == size_t.max || (source.nodes[parent].name != "main" &&
+            !hasToken(attribute(source.nodes[parent], "role"), "main"))) return null;
+    size_t paragraphs;
+    string headline;
+    foreach (ref const block; region.blocks) {
+        auto tag = source.nodes[block.sourceRoot].name;
+        if (tag == "p" && block.score == 2 && block.visibleBytes >= 40 &&
+                block.linkBytes <= 0.25 * block.visibleBytes) ++paragraphs;
+        if (!headline.length && (tag == "h1" || tag == "h2") && block.visibleBytes >= 8 &&
+                block.visibleBytes <= 512 && block.linkBytes == 0) {
+            char[] bytes;
+            foreach (origin; region.sourceNodes) {
+                if (origin < block.sourceRoot) continue;
+                if (origin >= block.sourceEnd) break;
+                if (source.nodes[origin].kind == HtmlNodeKind.text) bytes ~= source.nodes[origin].text;
+                if (bytes.length > 512) return null;
+            }
+            headline = bytes.idup;
+        }
+    }
+    return paragraphs >= 2 ? headline : null;
 }
 
 private size_t nodeObservation(const ref HtmlNode node) pure {
@@ -823,6 +856,69 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         hasArticle |= region.kind == SemanticRegionKind.article;
         hasForum |= region.kind == SemanticRegionKind.forum;
     }
+    if (articleCount > 1 && !hasForum) {
+        // Corroborate an actual multi-article page: independently authored
+        // sibling regions, each with a distinct headline and real prose.
+        string[maxSemanticRegions] headlines;
+        bool[maxSemanticRegions] keep;
+        foreach (i, ref const region; result.regions)
+            if (region.kind == SemanticRegionKind.article)
+                headlines[i] = independentArticleHeadline(tree, analysis, region);
+        foreach (i, ref const left; result.regions) {
+            if (!headlines[i].length) continue;
+            foreach (j, ref const right; result.regions) {
+                if (i == j || !headlines[j].length || headlines[i] == headlines[j]) continue;
+                if (tree.nodes[left.sourceRoot].parentIndex == tree.nodes[right.sourceRoot].parentIndex) {
+                    keep[i] = true;
+                    keep[j] = true;
+                }
+            }
+        }
+        bool independentlyMultiple;
+        foreach (marked; keep) independentlyMultiple |= marked;
+        if (independentlyMultiple) {
+            SemanticRegion[] corroborated;
+            foreach (i, ref region; result.regions) {
+                if (region.kind != SemanticRegionKind.article || keep[i]) corroborated ~= region;
+                else totalBlocks -= region.blocks.length;
+            }
+            result.regions = corroborated;
+        } else {
+            // A collection of wrappers/snippets is not proof of multiple
+            // articles. Preserve only an exact safe legacy winner, or one
+            // uniquely source-owned editorial root containing its winner.
+            SemanticRegion canonical;
+            bool safe = safeCompatibilityRegion(tree, analysis, result.regions, markers,
+                replyThread, canonical, size_t.max, true);
+            size_t matching = size_t.max;
+            size_t winner = safe ? canonical.sourceRoot : extractMainContent(tree, false).node;
+            foreach (i, ref const region; result.regions) {
+                if (region.kind != SemanticRegionKind.article || winner < region.sourceRoot ||
+                        winner >= analysis.nodes[region.sourceRoot].subtreeEnd) continue;
+                if (matching == size_t.max || region.sourceRoot > result.regions[matching].sourceRoot)
+                    matching = i; // deepest original source scope
+            }
+            SemanticRegion[] pruned;
+            foreach (i, ref region; result.regions) {
+                if (region.kind != SemanticRegionKind.article || (!safe && i == matching)) pruned ~= region;
+                else totalBlocks -= region.blocks.length;
+            }
+            if (safe) {
+                if (matching != size_t.max) {
+                    canonical.kind = SemanticRegionKind.article;
+                    canonical.compatibilityFallback = false;
+                }
+                if (!deriveBlocks(tree, analysis, canonical, totalBlocks)) return failed(true, discussionEvidence);
+                pruned ~= canonical;
+                import std.algorithm.sorting : sort;
+                sort!((a,b) => a.sourceRoot < b.sourceRoot)(pruned);
+            }
+            result.regions = pruned;
+            articleCount = safe ? 0 : (matching == size_t.max ? 0 : 1);
+            // Avoid running the same canonical validation a second time.
+            hasArticle = safe || matching != size_t.max;
+        }
+    }
     // If exactly one editorial document is identified, use the mature
     // legacy winner wherever its *actual retained* provenance is disjoint
     // from every other semantic document and every discussion marker.
@@ -1183,4 +1279,27 @@ unittest {
     }
     assert(renderSemanticPlainText(result.regions[0].tree).canFind("Council meeting"));
     assert(!renderSemanticPlainText(result.regions[0].tree).canFind("A reader requested"));
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string p1 = "Residents attended the public meeting and heard detailed testimony from engineers about repairs to the main water network.";
+    string p2 = "The local council released the project timeline and explained how residents may contact the district office to report future problems.";
+    auto parsed = parseHtml(cast(const(ubyte)[])("<main><article><h1>Recommendation</h1><p>UNRELATED CARD " ~ p1 ~ "</p></article>" ~
+        "<article><h1>Water network repairs</h1><p>" ~ p1 ~ "</p><p>" ~ p2 ~ "</p></article></main>"));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.regions.length == 1);
+    assert(renderSemanticPlainText(result.regions[0].tree).canFind("district office"));
+    assert(!renderSemanticPlainText(result.regions[0].tree).canFind("UNRELATED CARD"));
+    auto two = parseHtml(cast(const(ubyte)[])("<main><article><h1>Water network repairs</h1><p>" ~ p1 ~ "</p><p>" ~ p2 ~ "</p></article>" ~
+        "<article><h1>Library renovation</h1><p>Library volunteers met this afternoon to discuss the planned improvements to the reading room.</p>" ~
+        "<p>Workers prepared a separate schedule for reopening the building after inspection by the town council.</p></article></main>"));
+    assert(two.isParsed);
+    auto multiple = extractSemanticBlocks(two.tree);
+    assert(multiple.regions.length == 2 && multiple.regions[0].kind == SemanticRegionKind.article &&
+        multiple.regions[1].kind == SemanticRegionKind.article);
+    assert(!renderSemanticPlainText(multiple.regions[0].tree).canFind("Library renovation"));
 }

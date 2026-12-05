@@ -48,6 +48,8 @@ void main(string[] args) {
             item["text"] = JSONValue(cast(string) payload.content.copy);
             item["selection"] = section["selection"];
             item["kindEvidence"] = section["kindEvidence"];
+            if (auto evidence = "articleEvidence" in section.object)
+                item["articleEvidence"] = *evidence;
             auto rawReplies = section["replies"].array;
             JSONValue[] replies;
             foreach (i, ref raw; rawReplies) {

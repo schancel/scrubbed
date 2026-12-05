@@ -87,6 +87,18 @@ reply-owned plain text, excluding nested replies and author/timestamp fields).
 The body field permits independent reply replay without the original HTML;
 Markdown is retained as the primary discussion content.
 
+For multiple independently evidenced article regions only, each article
+may include `articleEvidence`: separate nullable `title`, `author`,
+`publishedDate` and `modifiedDate` fields, each containing the value,
+existing metadata rule (or literal unique visible `h1`) and the original
+`sourceNode` ordinal. This scans the exact retained child tree, not the
+whole parent, and declines conflicting, invalid or contextual inline
+prose/quote evidence. It does not overwrite inherited source metadata or
+create a title/author/date for discussion. The existing metadata extractor
+supports explicit scoped publication dates, but not body-only microdata
+modification dates: such modification evidence remains in Markdown and the
+normalized modification field is null, never converted into publication.
+
 Source locator remains unchanged, and existing rights metadata/extension
 fields remain unchanged. Existing pure `domain.source_rights` policy takes
 caller-supplied derived-artifact relations; the split event provides the actual

@@ -9,7 +9,9 @@ import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimi
 import effects.html_main_content_markdown : extractMainContentMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes;
 import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, maxSemanticReplyBodyBytes;
-import effects.html_tree : HtmlTree, HtmlFailureReason, checkedHtmlByteLimit, defaultExtractHtmlBytes, parseHtml;
+import effects.html_metadata : extractHtmlMetadata, MetadataField, maxMetadataValueBytes;
+import effects.html_tree_walk : endOf;
+import effects.html_tree : HtmlNode, HtmlNodeKind, HtmlTree, HtmlFailureReason, checkedHtmlByteLimit, defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision, StageDeclaration, StageDocument;
 import stages.registry : ConfiguredStageTransform, FilterPlacement, HtmlOutputShape,
     OptionDeclaration, OptionType, SideOutputCapability, StageCardinality, StageConfiguration,
@@ -59,6 +61,85 @@ private string jsonString(string value) pure {
     return outBytes.data;
 }
 
+private string metadataAttribute(const ref HtmlNode node, string key) pure {
+    foreach (ref const attribute; node.attributes)
+        if (attribute.name == key) return attribute.value;
+    return null;
+}
+
+/// Inherited publisher metadata is not independently authored child
+/// metadata. The local evidence path only accepts explicit fields in an
+/// owned retained tree; never use a time or byline inside substantive prose
+/// or a foreign nested structured item as the article's metadata.
+private bool localMetadataContext(const ref HtmlTree tree, size_t node, string rule) pure {
+    if (node >= tree.nodes.length) return false;
+    for (size_t p = node; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref current = tree.nodes[p];
+        if (current.name == "p" || current.name == "blockquote" || current.name == "q" ||
+            current.name == "li" || current.name == "figcaption" || current.name == "aside" ||
+            current.name == "td" || current.name == "th" || current.name == "nav") return false;
+        if (p != 0) {
+            if (current.name == "article") return false;
+            bool scopePresent;
+            foreach (ref const attribute; current.attributes)
+                if (attribute.name == "itemscope") scopePresent = true;
+            if (scopePresent && !(rule == "microdata:author-name" &&
+                    metadataAttribute(current, "itemprop") == "author")) return false;
+        }
+    }
+    return true;
+}
+
+private string localEvidenceValue(const ref SemanticRegion region, string value,
+        string rule, size_t node) pure {
+    if (!value.length || value.length > maxMetadataValueBytes ||
+        node >= region.sourceNodes.length || !localMetadataContext(region.tree, node, rule))
+        return "null";
+    return `{"value":` ~ jsonString(value) ~ `,"rule":` ~ jsonString(rule) ~
+        `,"sourceNode":` ~ region.sourceNodes[node].to!string ~ "}";
+}
+
+private string selectedLocalEvidence(const ref SemanticRegion region,
+        const ref MetadataField field) pure {
+    if (field.status != "selected" || field.conflict || field.invalidEvidence || field.overflow)
+        return "null";
+    return localEvidenceValue(region, field.value, field.rule, field.node);
+}
+
+/// A single visible, source-owned h1 is literal evidence of a headline,
+/// not a rewritten/inferred title. If the existing metadata extractor had
+/// competing/invalid title evidence, do not silently replace that conflict.
+private string visibleHeadlineEvidence(const ref SemanticRegion region) pure {
+    import std.string : strip;
+    size_t heading = size_t.max;
+    foreach (i, ref const node; region.tree.nodes)
+        if (node.name == "h1" && localMetadataContext(region.tree, i, "visible:h1")) {
+            if (heading != size_t.max) return "null";
+            heading = i;
+        }
+    if (heading == size_t.max) return "null";
+    auto bytes = appender!string;
+    foreach (ref const node; region.tree.nodes[heading + 1 .. endOf(region.tree, heading)]) {
+        if (node.kind != HtmlNodeKind.text) continue;
+        if (node.text.length > maxMetadataValueBytes - bytes.data.length) return "null";
+        bytes.put(node.text);
+    }
+    return localEvidenceValue(region, bytes.data.strip, "visible:h1", heading);
+}
+
+/// Only invoked for pages with multiple corroborated article regions.
+/// Keep source metadata unchanged and separately record local evidence,
+/// mapped back from the retained tree to original source-tree ordinals.
+private string articleEvidenceJson(const ref SemanticRegion region) pure {
+    if (region.tree.nodes.length != region.sourceNodes.length) return "null";
+    auto metadata = extractHtmlMetadata(region.tree);
+    auto title = metadata.title.status == "absent" ? visibleHeadlineEvidence(region) :
+        selectedLocalEvidence(region, metadata.title);
+    return `{"title":` ~ title ~ `,"author":` ~ selectedLocalEvidence(region, metadata.author) ~
+        `,"publishedDate":` ~ selectedLocalEvidence(region, metadata.date) ~
+        `,"modifiedDate":` ~ selectedLocalEvidence(region, metadata.modifiedDate) ~ "}";
+}
+
 /// No partially accepted child list: validate and own everything before
 /// returning the existing split decision. Source metadata is inherited
 /// unchanged, not asserted as metadata independently measured on a child.
@@ -74,6 +155,9 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
     size_t aggregate;
     size_t replies;
     size_t previousRoot;
+    size_t articleCount;
+    foreach (ref const region; result.regions)
+        if (region.kind == SemanticRegionKind.article) ++articleCount;
     foreach (i, ref region; result.regions) {
         if ((i && region.sourceRoot <= previousRoot) || (region.sourceRoot == size_t.max && !fallbackMarkdown.length))
             return StageDecision.quarantine("semanticInvalidOrder");
@@ -113,7 +197,10 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
             `","sourceRoot":` ~ (region.sourceRoot == size_t.max ? "null" : region.sourceRoot.to!string) ~
             `,"selection":"` ~ ((fallbackMarkdown.length || region.compatibilityFallback) ? "compatibility-fallback" : "semantic") ~
             `","kindEvidence":"` ~ (region.kind == SemanticRegionKind.other ?
-                "unclassified-compatibility" : "structural-inference") ~ `","replies":[`);
+                "unclassified-compatibility" : "structural-inference") ~ '"');
+        if (articleCount > 1 && region.kind == SemanticRegionKind.article)
+            section.put(`,"articleEvidence":` ~ articleEvidenceJson(region));
+        section.put(`,"replies":[`);
         size_t previousReplyRoot;
         foreach (j, ref reply; region.replies) {
             if ((j && reply.sourceRoot <= previousReplyRoot) ||
@@ -547,6 +634,55 @@ unittest {
             if (i != j) enforce(!own.canFind(foreign));
         auto ownSection = parseJSON(cast(string)multiple[i].payload.metadata.structuredSections[0].payload);
         enforce(ownSection["kind"].str == (i == 1 ? "discussion" : "article"));
+    }
+
+    // Distinct independent articles may each supply their own title,
+    // explicit author and publication date. Keep source/parent metadata
+    // unchanged and label only local evidence with original source index.
+    string localMetadata = "<main><article itemscope itemtype='https://schema.org/NewsArticle'>" ~
+        "<h1>County water report</h1><div itemprop='author' itemscope itemtype='https://schema.org/Person'>" ~
+        "<span itemprop='name'>Water Reporter</span></div>" ~
+        "<time itemprop='datePublished' datetime='2024-04-03'>Published 3 April 2024</time>" ~
+        "<time itemprop='dateModified' datetime='2024-04-05'>Updated 5 April 2024</time>" ~
+        "<p>Residents attended the public meeting and heard detailed testimony from engineers about water network repairs.</p>" ~
+        "<p>The local council released the project timeline and explained how residents may contact the district office.</p></article>" ~
+        "<article itemscope itemtype='https://schema.org/NewsArticle'><h1>Library renovation report</h1>" ~
+        "<div itemprop='author' itemscope itemtype='https://schema.org/Person'><span itemprop='name'>Library Reporter</span></div>" ~
+        "<time itemprop='dateModified' datetime='2025-05-06'>Updated 6 May 2025</time>" ~
+        "<p>Library volunteers met on <time itemprop='datePublished' datetime='2025-05-04'>4 May</time> to discuss the planned reading room improvements.</p>" ~
+        "<p>Workers prepared a separate schedule for reopening the building after inspection by the town council.</p></article></main>";
+    import domain.document_metadata : StandardMetadataKey;
+    auto localInput = input;
+    localInput.content = new Content([ContentPiece.own(cast(const(ubyte)[]) localMetadata)]);
+    localInput.metadata = localInput.metadata
+        .withStandardField(StandardMetadataKey.title, "Publisher collection title", "source")
+        .withStandardField(StandardMetadataKey.author, "Publisher collection author", "source");
+    auto localEvents = runCompiledJob(localInput, plan);
+    enforce(localEvents.length == 2);
+    auto localSource = parseHtml(cast(const(ubyte)[]) localMetadata);
+    enforce(localSource.isParsed);
+    foreach (i, ref localEvent; localEvents) {
+        enforce(localEvent.kind == EventKind.emitted && localEvent.payload.metadata.standardValue(
+            StandardMetadataKey.title) == "Publisher collection title");
+        enforce(localEvent.payload.metadata.standardValue(StandardMetadataKey.author) ==
+            "Publisher collection author" && localEvent.payload.metadata.standardSourceStage(StandardMetadataKey.author) == "source");
+        auto meta = parseJSON(cast(string)localEvent.payload.metadata.structuredSections[0].payload);
+        auto evidence = meta["articleEvidence"];
+        enforce(evidence["title"]["value"].str == (i == 0 ? "County water report" : "Library renovation report"));
+        enforce(evidence["title"]["rule"].str == "visible:h1");
+        enforce(localSource.tree.nodes[evidence["title"]["sourceNode"].integer].name == "h1");
+        enforce(evidence["author"]["value"].str == (i == 0 ? "Water Reporter" : "Library Reporter"));
+        enforce(evidence["author"]["rule"].str == "microdata:author-name");
+        enforce(metadataAttribute(localSource.tree.nodes[evidence["author"]["sourceNode"].integer], "itemprop") == "name");
+        import std.json : JSONType;
+        if (i == 0) {
+            enforce(evidence["publishedDate"]["value"].str == "2024-04-03");
+            enforce(metadataAttribute(localSource.tree.nodes[evidence["publishedDate"]["sourceNode"].integer], "itemprop") == "datePublished");
+        } else enforce(evidence["publishedDate"].type == JSONType.null_, "inline event date is not publication");
+        // The existing metadata extractor does not normalize body
+        // dateModified. Never map it to publication or invent a calendar date.
+        enforce(evidence["modifiedDate"].type == JSONType.null_);
+        enforce((cast(string)localEvent.payload.content.copy).canFind(i == 0 ? "Updated 5 April 2024" : "Updated 6 May 2025"));
     }
 
     // A bold lead is boundary corroboration, not explicit author evidence.

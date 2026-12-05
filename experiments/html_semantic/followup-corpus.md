@@ -149,3 +149,23 @@ python -m unittest test_followup_reserve test_complete_threads \
 ```
 
 26 tests passed on the private evaluation environment (2026-12-05).
+
+### Final four-way campaign
+
+`run_followup_final.py` compiles `followup_quality_probe.d` against immutable
+Git archives of the exact baseline, accepted article-only commit, frozen
+independent-discussion commit, and combined commit. The probe invokes the
+actual V3 source metadata and article Markdown or independent-discussion
+stages, preserving child roles and structured reply records. For legacy
+mixed comparisons it additionally invokes the old bounded plain-comments
+extension, which earns only region text coverage, not structured reply credit.
+It verifies both sealed reserve hashes and every source/reference byte before
+extraction. An exclusive admission marker prevents a second final campaign on
+the same new reserve. An immutable freeze report records code and binary hashes,
+Lexbor SHA-256, source commits, and evaluator commit. Article content is scored
+as actual visible Markdown, plus ordered block retention at beginning/middle/end,
+strict labeled metadata, macro/micro quality, abstention and low-overlap false
+success. On the four independently DOM-annotated article captures, rich structure
+count overlap and literal caption retention are available; no rich structure
+claim is made for ISPRAS text-only labels. Domain-cluster paired intervals and
+per-language/type/size aggregates are emitted. No record-level text is logged.

@@ -173,3 +173,69 @@ authored preservation regression retained. The retained exact
 runtime `b0e77ac889c4133df1f8b3ecf4471350f4a8f9bb` passes 42 native
 modules; final independent blinded remeasurement and actual stage
 ownership/MinHash tests pending. No final case or holdout output accessed.
+
+## Final review fixes and exact measured disposition
+
+Independent review of selected candidate `b0e77ac` confirmed previous
+guards, but an untrusted absolute canonical URL (including malformed
+authority) still authorized suppressing an apparent reply date label.
+Actual registered stage also reproduced false ownership from multiple
+visible mainEntity Questions, Person-scoped birthDate, in-header
+prose event time and nested untyped replies lending metadata to an
+independent starter. Final repair `8e29fbcfbbbe7e0c4c96acf36a7d189ff7409dd4`
+uses only fragment-local permalink evidence (no source base and globally
+unique raw target ID; never infer document identity from absolute canonical
+alone); requires unique visible direct mainEntity; excludes foreign,
+inline-prose, and nested reply evidence from initial posting ownership.
+Five authored actual-stage reproductions fail-before/pass-after.
+The existing focused native gate passed all 42 modules on this exact runtime.
+
+Final independent blind grouped metrics are exactly the same as R5 and
+previous retained candidate despite stricter ownership and pruning:
+
+| Cohort | Base | Final selected candidate |
+|---|---:|---:|
+| Fresh forum validation region correspondence | 4/13 | 9/13 |
+| Fresh forum validation identified replies | 10/43 | 25/43 |
+| Fresh forum validation exact reply bodies | 0/43 | 18/43 |
+| Fresh forum validation structured body macro F1 | 17.3844% | 69.0295% |
+| Fresh forum validation exact known authors/time | 10/43 each | 25/43 each |
+| Fresh forum validation known parents | 0 | 9 |
+| Historical validation identified replies | 33/38 | 33/38 |
+| Historical validation structured body macro F1 | 46.10% | 46.4371% |
+| Prior dev (5 captures/16 replies), exact and F1 | 2, 95.63% | 3, 96.51% |
+| Prior dev (6 captures/31 replies), exact and F1 | 5, 91.24% | 5, 91.24% |
+| Fresh typed-forum dev (8 captures/40 replies), exact and F1 | 0, 18.79% | 38, 99.94% |
+
+Fresh validation structured F1 delta +51.6451pp, family-cluster interval
+[0,+100]pp, very limited three family groups; this remains real but
+underpowered evidence. All 25 emitted structured replies body-identified,
+zero observed wrong-present known author/time, invalid topology or
+visible marker contamination. The remaining 18 replies and four regions
+are unresolved. The older plain comments extension is not a structured
+reply baseline. No claims of broad multilingual or forum reliability
+from these limited complete-visible captures.
+
+Historical full actual V3 emitted Markdown validation 2,201 pages shows
+exact aggregate parity, paired deltas all/type:article/type:forum all [0,0]
+vs exact prior combined stage base: all visible macro F1 68.2624%,
+article n=952 85.3412%, forum n=18 49.7352%. Replaying final repaired
+runtime produced byte-identical aggregate rows as prior retained candidate.
+This does not establish per-page output parity, but no aggregate content
+loss was observed on known slices.
+
+Actual native V3 ownership probe compiled against `8e29fbc`: article exact
+legacy and comment-mutation bytes, native MinHash, source editorial metadata,
+discussion changes, deterministic lineage and replay, atomic cancellation,
+malformed next source isolation, and released source backing independence
+all verified on authored cases. Full integration/CI still coordinator-owned.
+Aggregate-only replay files:
+`experiments/html_semantic/evidence/parallel-discussion-retained-development.jsonl`
+and `parallel-discussion-retained-general-validation.jsonl`. No raw
+article/comment text, source URLs, personal names or per-case predictions.
+
+Stop: R6/R7/R8 were three consecutive substantive nonmaterial blind rounds.
+New conventional forum source families remain high-value long-term but
+require independently representative real validation before accepting
+site-family-specific code. Preserve the experimental prototype branch
+and do not tune on consumed validation or the untouched final reserve.

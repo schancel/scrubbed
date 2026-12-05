@@ -310,6 +310,29 @@ private bool validDate(string value) pure {
     return true;
 }
 
+// Calendar date of an explicitly named publication timestamp. Local
+// date-times do not identify an instant; only the written date is retained.
+// Generic date evidence and modification date keep the stricter validator.
+private bool validLocalPublicationDate(string value) pure {
+    if (value.length < 16 || !validDate(value[0 .. 10]) ||
+        (value[10] != 'T' && value[10] != ' ') || value[13] != ':')
+        return false;
+    foreach (i; [11, 12, 14, 15])
+        if (value[i] < '0' || value[i] > '9') return false;
+    if (to!int(value[11 .. 13]) > 23 || to!int(value[14 .. 16]) > 59)
+        return false;
+    if (value.length == 16) return true;
+    if (value.length < 19 || value[16] != ':') return false;
+    foreach (i; [17, 18])
+        if (value[i] < '0' || value[i] > '9') return false;
+    if (to!int(value[17 .. 19]) > 59) return false;
+    if (value.length == 19) return true;
+    if (value[19] != '.' || value.length == 20) return false;
+    foreach (c; value[20 .. $])
+        if (c < '0' || c > '9') return false;
+    return true;
+}
+
 private bool validUrl(string value) pure {
     size_t start;
     if (value.length > 8 && value[0 .. 8] == "https://") start = 8;
@@ -341,9 +364,11 @@ private bool validUrl(string value) pure {
 }
 
 private void offer(ref MetadataField field, string raw, string rule,
-    size_t node, int priority, bool isDate = false, bool isUrl = false) pure {
+    size_t node, int priority, bool isDate = false, bool isUrl = false,
+    bool allowLocalPublicationDate = false) pure {
     auto value = normalized(raw);
-    if (value.length == 0 || (isDate && !validDate(value)) ||
+    if (value.length == 0 || (isDate && !validDate(value) &&
+        !(allowLocalPublicationDate && validLocalPublicationDate(value))) ||
         (isUrl && !validUrl(value))) {
         if (raw.length) field.invalidEvidence = true;
         return;
@@ -465,7 +490,7 @@ private void offerMicrodataPublicationDate(ref MetadataField field, const ref Ht
         if (article == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[article])))
             continue;
         auto value = attribute(node, node.name == "meta" ? "content" : "datetime");
-        offer(field, value, "microdata:datePublished", i, 3, true);
+        offer(field, value, "microdata:datePublished", i, 3, true, false, true);
         if (field.overflow) return;
     }
 }
@@ -509,7 +534,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             if (property == "article:author")
                 offer(result.author, content, "article:author", i, 1);
             if (property == "article:published_time")
-                offer(result.date, content, "article:published_time", i, 0, true);
+                offer(result.date, content, "article:published_time", i, 0, true, false, true);
             if (name == "date") offer(result.date, content, "date", i, 1, true);
             if (property == "article:modified_time")
                 offer(result.modifiedDate, content, "article:modified_time", i, 0, true);
@@ -636,7 +661,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
                     offer(result.title, headline.str, "ldjson:headline", i, 2);
                 auto published = "datePublished" in entry.object;
                 if (published !is null && published.type == JSONType.string)
-                    offer(result.date, published.str, "ldjson:datePublished", i, 2, true);
+                    offer(result.date, published.str, "ldjson:datePublished", i, 2, true, false, true);
                 auto modified = "dateModified" in entry.object;
                 if (modified !is null && modified.type == JSONType.string)
                     offer(result.modifiedDate, modified.str, "ldjson:dateModified", i, 1, true);
@@ -1318,4 +1343,25 @@ unittest {
     assert(modifiedOnly.date.status == "absent");
     auto primary = extractFromHtml(`<meta property="article:published_time" content="2024-04-03"><article itemscope itemtype="https://schema.org/Article"><meta itemprop="datePublished" content="2024-04-05"></article>`);
     assert(primary.date.value == "2024-04-03");
+}
+
+// Explicitly published local date-times retain their written date. The
+// general date key and modification fields still require a date or offset.
+unittest {
+    auto published = extractFromHtml(`<meta property="article:published_time" content="2024-02-29 23:59:59"><meta name="date" content="2024-03-01T12:00:00"><meta property="article:modified_time" content="2024-03-02 10:00:00">`);
+    assert(published.date.value == "2024-02-29");
+    assert(published.modifiedDate.status == "invalid");
+    auto generic = extractFromHtml(`<meta name="date" content="2024-03-01T12:00:00">`);
+    assert(generic.date.status == "invalid");
+    auto ld = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","datePublished":"2024-02-29T13:42","dateModified":"2024-03-02"}</script>`);
+    assert(ld.date.value == "2024-02-29");
+    assert(ld.modifiedDate.value == "2024-03-02");
+    auto scoped = extractFromHtml(`<article itemscope itemtype="https://schema.org/Article"><time itemprop="datePublished" datetime="2024-02-29T13:42:30.1">Written date</time></article>`);
+    assert(scoped.date.value == "2024-02-29");
+    auto malformed = extractFromHtml(`<meta property="article:published_time" content="2024-02-30 25:00:00">`);
+    assert(malformed.date.status == "invalid");
+    foreach (invalid; ["2024-02-29T23:60", "2024-02-29T24:00", "2024-02-29T10:05:60",
+        "2024-02-29T10:05.", "2024-02-29T10:05:00.", "2024-02-29T10:05:00.1x",
+        "2024-02-29T10:05:00Z", "2024-02-29T10:05:00+01:00", "2024-02-29T10"])
+        assert(!validLocalPublicationDate(invalid), invalid);
 }

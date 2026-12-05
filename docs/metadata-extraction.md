@@ -131,7 +131,14 @@ tree order; the reconciled observation is appended. Candidates are capped at 16 
   `HH:MM` or the common compact `HHMM` form. This includes fractional
   seconds described by [RFC 3339 §5.6](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6),
   plus compact offsets observed in publisher structured metadata. Timestamps emit only their
-  date portion — no timezone conversion.
+  date portion — no timezone conversion. Explicit publication fields only
+  (`article:published_time`, typed `datePublished`, scoped microdata
+  `datePublished`) also accept a validated local date-time with `T` or
+  a space separator, hours/minutes and optional seconds/fraction. As in
+  [HTML local date-time syntax](https://html.spec.whatwg.org/dev/common-microsyntaxes.html#local-dates-and-times),
+  these do not identify an instant. Only the observed calendar date is
+  returned; no timezone is inferred. Generic `meta name=date` and
+  modification-date evidence retain the original offset requirement.
 - **`url`**: absolute `http://`/`https://` only, nonempty non-bracketed
   host, numeric port 1–65535 if present. No whitespace, userinfo, quotes, or
   backslashes; relative URLs abstain. Bracketed IP-literal authorities

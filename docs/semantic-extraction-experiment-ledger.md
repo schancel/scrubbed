@@ -421,3 +421,22 @@ owner-aware evidence; repair before freeze. Stage f18a908 records nullable
 bodySource only if retained original source mapping is valid.
 Independent modification-date repair cfc95b4 verified seven authored
 fixtures, unchanged legacy metadata output, 42 modules pass.
+
+After the independent corrected reserve was sealed, rebuilt the fixed page
+model from the original development and validation manifests only, without
+changing model choice or thresholds. The canonical model JSON SHA
+f80c285a6263a978290c28d6353e503e881ac70d015aee52ecc695cb3470e6cc and
+generated D source SHA
+7521795d56aa5c02c414d070ec5db05c4455c9640de3dc169e1b6f88add19f2b
+are unchanged byte-for-byte. Initial model exploration occurred before
+corpus admission completed; reserve selection was independent and never
+inspected candidate output. The final artifact is reproducible after sealing.
+
+Rejected skip-pass complexity removed on R5 composition (84fc4a1 /
+3fb634e), while retaining the fingerprint research probe. Full all-field
+digest parity before and after removal on 8,928 dev attempts (8,889 real
+fixed, 12 authored original, 17 supplement, 10 real partial). All nine
+targeted modules passed. Owner-completeness repair c5c811a composed without
+skip wrappers as 3564532; pending independent final review. Fix is
+conservative: exact real bodies may decrease because preserving substantive
+outside-body claims takes priority over optimizing a partial benchmark.

@@ -148,3 +148,59 @@ Additional diagnostics:
   eliminates scratch GC but no reliable end-to-end gain; reject production
   adoption pending actual-stage profiling. Use direct indices/contiguous
   exact buffers; retain experimental implementation.
+
+## Round 1: conservative legacy selection + conventional discussion
+
+Development-only incremental scopes:
+- 5e141d8 established article chrome policy within owned trees, with exact
+  source-node mapping. 2d2b665 proved disjoint compatibility selection
+  beside observed discussion markers. Independent legacy probe parity across
+  8,889 dev pages is byte-identical after provenance seam f9e52f6.
+- Safe compatibility known-news dev F1 .862359 (vs .869446 legacy, -0.709pp);
+  135 recovered safe compatibility outputs, 1,574 article, 2,025 ordinary
+  legacy, 5 no article, 4 cap. P .878912, R .883441.
+- 7661262 conventional discussion and explicit linked forum support: mixed
+  dev actual stage matched 15/18 docs, 9/12 exact ordered; article F1 .897,
+  discussion .974, 6/6 thread topology, 9/9 reply count.
+
+Frozen first independent validation candidate c01f801c38dc97b48319346c73784194a4a27295:
+| Metric | v1.1.0 | R1 |
+|---|---:|---:|
+| Known news n=952 F1 | .841269 | .825867 |
+| Precision | .850863 | .829567 |
+| Recall | .857377 | .854373 |
+| Mixed n=8 article F1 | .671790 | .658986 |
+| Mixed discussion F1 | 0 | .236111 |
+| Mixed typed matches / expected | 6/12 | 6/12 |
+| Mixed exact ordered sets | 1/8 | 4/8 |
+| Reply topology exact | 0/4 | 1/4 |
+
+News paired delta -1.540pp, 193 domain clusters, 95% interval
+[-3.987,+0.031]pp. Material discussion gain on small set but inadequate
+generalization and news regression: not accepted. Only aggregate validation
+feedback relayed to implementation, not cases. Development fixes continue.
+
+Further reviewed defect (not validation-derived): generic short leading
+markup such as "Correction:" is not supplied author evidence. 90fadd6
+abstains unless explicit byline/schema evidence; preserves ambiguous lead
+in reply body. This intentionally reduces exact-author score on authored
+ambiguous-lead labels (9/9 -> 0/9) without fabricating facts. 6ae2cb6 direct
+stage test verifies null author/source and preserved body.
+cf37ba0 generic editorial wrapper requires source and retained headline +
+substantive coherent paragraphs; mixed dev article F1 .986798. Neither
+candidate evaluated on validation before freeze.
+
+Actual sustained stage executor benchmark (safe pre-7661262, f339c5e):
+three interleaved trials of 150 attempts/worker, identical input cohort,
+determinism checked each attempt vs same-mode sequential digest.
+| Workers | legacy p95 ms | semantic p95 ms | legacy peak RSS bytes | semantic peak RSS bytes |
+|---:|---:|---:|---:|---:|
+| 1 | 3.651 | 4.001 | 101122048 | 101924864 |
+| 4 | 7.086 | 7.726 | 115310592 | 115965952 |
+This is near the +10% latency guard; later frozen candidate must be remeasured.
+
+Corpus reserve admission repaired and independently reviewed pre-extraction:
+2044 pages/770 domains; explicitly labelled news 1526, generic unknown 518;
+8 separate authored final mixed pages. Corrected manifest byte-identical SHA
+05a600aceac2ebeb1aeee691334945fcfee515e697e6b07dd99d7f523ae25598.
+No features/extraction on final yet. Procedural seal, not OS isolation.

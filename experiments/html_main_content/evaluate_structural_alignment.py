@@ -20,7 +20,7 @@ from urllib.parse import unquote
 from markdown_it import MarkdownIt
 
 PARSER = MarkdownIt("commonmark").enable("table")
-FEATURES = ("headings", "list_items", "quotes", "images", "captions")
+FEATURES = ("headings", "list_items", "quotes", "images", "captions", "paragraphs")
 
 
 def norm(text):
@@ -196,6 +196,8 @@ def metrics(structures, markdown):
         result["table_shape_exact"] += g["shape"] == o["shape"]
         result["table_grid_exact"] += g["shape"] == o["shape"] and g["cells"] == o["cells"]
     for f in FEATURES:
+        if not any(f in doc for doc in structures):
+            continue
         # Captions have no intrinsic GFM caption node. Test ordered literal
         # paragraph correspondence without claiming caption semantics.
         values = out["paragraphs"] if f == "captions" else out[f]
@@ -244,7 +246,8 @@ def historical_wcxb(cases, checkout):
             "headings":[{"level":level,"text":text} for level,text in parsed["headings"]],
             "images":[{"src":src} for src in parsed["images"]],
             "quotes":[{"text":t} for t in parsed["quotes"]],
-            "list_items":[{"text":t} for t in parsed["list_items"]]
+            "list_items":[{"text":t} for t in parsed["list_items"]],
+            "paragraphs":[{"text":t} for t in parsed["paragraphs"]]
         }
         # Avoid claiming a gold caption semantics not annotated by WCXB.
         yield {**c,"documents":[{"type":"article","structure":structure}]}
@@ -255,8 +258,32 @@ def run(manifest, partition, commands, wcxb=None):
     cases = [c for c in json.loads(manifest.read_bytes()) if c["partition"] == partition]
     if wcxb is not None:
         cases=list(historical_wcxb(cases,wcxb))
-    cases=[c for c in cases if any(d.get("structure") is not None
-                                  for d in c.get("documents",[]) if d["type"]=="article")]
+    def structures(c):
+        # Standalone editorial manifest or independently owned mixed-doc gold.
+        if c.get("structure") is not None and c.get("page_type") == "article":
+            return [c["structure"]]
+        if c.get("structure_gold") is not None and c.get("page_type") == "article":
+            # Multilingual annotations are explicit source-node roles. Missing
+            # text or unsupported heading level stays unknown, not empty gold.
+            structure = collections.defaultdict(list)
+            role_keys = {"paragraph":"paragraphs", "list_item":"list_items",
+                         "quote":"quotes", "caption":"captions"}
+            for node in c["structure_gold"]:
+                role=node["role"]
+                if role=="image" and node.get("src"):
+                    structure["images"].append({"src":node["src"]})
+                elif role=="heading" and node.get("text"):
+                    m=re.fullmatch(r"h([1-6])(?:\[\d+\])?",node["xpath"].rsplit("/",1)[-1])
+                    if m:
+                        structure["headings"].append({"text":node["text"],"level":int(m.group(1))})
+                elif role in role_keys and node.get("text"):
+                    structure[role_keys[role]].append({"text":node["text"]})
+            return [dict(structure)] if structure else []
+        return [d["structure"] for d in c.get("documents",[])
+                if d["type"]=="article" and d.get("structure") is not None]
+    cases=[c for c in cases if structures(c)]
+    if not cases:
+        raise ValueError("no eligible labelled editorial structures")
     aggregate = {name:collections.Counter() for name in commands}
     domain = collections.defaultdict(lambda: {name:collections.Counter() for name in commands})
     for start in range(0,len(cases),32):
@@ -268,7 +295,7 @@ def run(manifest, partition, commands, wcxb=None):
         for name,command in commands.items():
             rows = private_probe(command,paths)
             for c, output in zip(batch,rows):
-                s = [d["structure"] for d in c["documents"] if d["type"]=="article" and d.get("structure") is not None]
+                s = structures(c)
                 m = metrics(s,output["text"])
                 m["pages"] = 1
                 m["nonempty"] = bool(output["text"])
@@ -301,13 +328,15 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("manifest",type=pathlib.Path)
     ap.add_argument("--partition",choices=("dev","validation"),required=True)
+    ap.add_argument("--whole",action="store_true",help="Whole-tree renderer diagnostic; includes chrome")
     ap.add_argument("--wcxb-checkout",type=pathlib.Path,help="Historical supplied Markdown projection; not DOM span truth")
     ap.add_argument("--mode",nargs=3,action="append",metavar=("NAME","BINARY","OPTIONS"),required=True)
     args=ap.parse_args()
-    commands={name:[str(pathlib.Path(binary).resolve()),"--options",options]
+    commands={name:[str(pathlib.Path(binary).resolve()),*(["--whole"] if args.whole else []),"--options",options]
               for name,binary,options in args.mode}
     aggregate,domain=run(args.manifest,args.partition,commands,args.wcxb_checkout)
     report={"partition":args.partition,"domain_count":len(domain),"mode":{},
+            "scope":"whole-tree diagnostic" if args.whole else "selected editorial stage",
             "gold_basis":"supplied-wcxb-markdown-projection" if args.wcxb_checkout else "independent-visible-dom-anchors"}
     baseline=next(iter(commands))
     for mode,counts in aggregate.items():

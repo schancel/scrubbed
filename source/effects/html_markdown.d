@@ -719,6 +719,43 @@ private void renderNode(const ref HtmlTree tree, size_t index,
     if (name == "a" && options.links) {
         auto href = attribute(node, "href");
         const safe = safeTarget(href);
+        // A transparent HTML anchor may wrap a complete flow heading.
+        // Keep that heading a real Markdown block, with the link inside it.
+        // A mixed-content card or link with nonheading siblings does not
+        // meet this conservative single-heading predicate.
+        if (safe && !inCell && !inlineFormattingAncestor(tree, index, options)) {
+            size_t headingChild = size_t.max;
+            int linkHeadingLevel;
+            bool onlyHeading = true;
+            for (size_t child = index + 1; child < endOf(tree, index);
+                 child = endOf(tree, child)) {
+                const ref item = tree.nodes[child];
+                if (item.parentIndex != index) continue;
+                if (item.kind == HtmlNodeKind.text && isWhitespaceOnlyText(item.text))
+                    continue;
+                if (headingChild != size_t.max || !headingLevel(item.name, linkHeadingLevel)) {
+                    onlyHeading = false;
+                    break;
+                }
+                headingChild = child;
+            }
+            if (onlyHeading && headingChild != size_t.max) {
+                Writer title;
+                renderChildren(tree, headingChild, title, depth + 2, options, cellMode);
+                const text = singleLine(title.finish());
+                if (text.length) {
+                    writer.block();
+                    foreach (_; 0 .. linkHeadingLevel) writer.put("#");
+                    writer.put(" [");
+                    writer.put(text);
+                    writer.put("](<");
+                    writer.put(markdownTarget(href));
+                    writer.put(">)");
+                    writer.block();
+                    return;
+                }
+            }
+        }
         // Issue #527 item 1: space- or newline-separated HTML inside the
         // anchor (e.g. `<a> <span>Head</span> </a>`, or the same written
         // across lines) collapses, via `clean()`, to a real leading/
@@ -2178,4 +2215,26 @@ unittest {
     assert(renderMarkdown(parsed.tree) ==
         "# Regional meeting availability\n\nOverview\n\n" ~
         "## How to apply *before Friday*\n\n### Regular heading\n\nFinal text\n");
+}
+
+// HTML's transparent anchor can contain a single heading, not just inline
+// phrasing. Preserve both link and heading, without moving mixed card text.
+unittest {
+    import effects.html_tree : parseHtml;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<article><p>Overview</p><a href='/steps'> <h2>Step<br>one</h2> </a>" ~
+        "<p>Details</p></article>"));
+    assert(parsed.isParsed);
+    assert(renderMarkdown(parsed.tree) ==
+        "Overview\n\n## [Step one](</steps>)\n\nDetails\n");
+    assert(renderMarkdown(parsed.tree, MarkdownRenderOptions(links: false)) ==
+        "Overview\n\n## Step one\n\nDetails\n");
+
+    auto mixed = parseHtml(cast(const(ubyte)[])
+        "<a href='/card'><h2>Card title</h2><p>Card description</p></a>");
+    assert(mixed.isParsed);
+    import std.algorithm.searching : canFind;
+    auto value = renderMarkdown(mixed.tree);
+    assert(value.canFind("Card title") && value.canFind("Card description"));
+    assert(!value.canFind("## [Card title](</card>)"));
 }

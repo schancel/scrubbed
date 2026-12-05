@@ -444,3 +444,103 @@ Coordinator's final frozen `aa4d4b7` differs under `source/` only by ten
 changed lines inside a `unittest` block in `html_semantic_split_stage.d`
 (assertions/import); release behavior is identical. This was checked
 independently with exact `git diff`, not assumed from commit labels.
+
+## Direct raw-stage comparison against prior extraction runtime
+
+Exact combined freeze `aa4d4b72d60068e8ec5c735970c7ba5a191eb280` vs prior
+`40a4fa3`, same original 99 development pages as the previous direct raw
+resource experiment. Six complete balanced rotations, 17,820 ordinary and
+17,820 counted verified attempts, 12 exact full event-parity mode/worker
+checks. All three structure flags together are distinct opt-in modes,
+not enabled in ordinary defaults. No source metadata stage in this
+comparison; the full V3 metadata→extract pipeline above is primary for
+assessing source metadata work.
+
+| Mode | Workers | p50 ms | p95 ms | docs/s incl verifier | peak RSS MiB | GC req/attempt | Lexbor bytes/attempt | native parses/attempt |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| prior-article | 1 | 0.264 | 4.020 | 714.9 | 104.0 | 2898.2 | 1,191,556 | 0.7980 |
+| prior-discussion | 1 | 0.342 | 6.215 | 544.4 | 105.2 | 3089.0 | 1,191,556 | 0.7980 |
+| combined-article | 1 | 0.245 | 4.261 | 664.4 | 105.8 | 2898.2 | 1,191,556 | 0.7980 |
+| combined-discussion | 1 | 0.332 | 6.779 | 513.6 | 104.9 | 3089.9 | 1,191,556 | 0.7980 |
+| combined-article-all | 1 | 0.271 | 7.205 | 541.2 | 103.5 | 2899.5 | 1,191,556 | 0.7980 |
+| combined-discussion-all | 1 | 0.341 | 6.940 | 487.1 | 104.3 | 3091.3 | 1,191,556 | 0.7980 |
+| prior-article | 4 | 0.388 | 32.670 | 595.6 | 131.8 | 2899.6 | 1,191,556 | 0.7980 |
+| prior-discussion | 4 | 0.594 | 34.751 | 496.5 | 141.1 | 3090.6 | 1,191,556 | 0.7980 |
+| combined-article | 4 | 0.475 | 39.250 | 482.3 | 128.7 | 2899.6 | 1,191,556 | 0.7980 |
+| combined-discussion | 4 | 0.595 | 35.912 | 536.1 | 138.4 | 3091.6 | 1,191,556 | 0.7980 |
+| combined-article-all | 4 | 0.473 | 31.475 | 598.7 | 114.2 | 2901.2 | 1,191,556 | 0.7980 |
+| combined-discussion-all | 4 | 0.620 | 38.588 | 496.6 | 115.3 | 3092.5 | 1,191,556 | 0.7980 |
+
+| Candidate/reference | Workers | matched p95 median (range) | matched throughput median | stage GC byte ratio | RSS ratio |
+|---|---:|---:|---:|---:|---:|
+| combined-article / prior-article | 1 | 1.118 (0.390–1.190) | 0.929 | 1.000 | 1.007 |
+| combined-article / prior-article | 4 | 1.015 (0.688–1.829) | 0.890 | 1.001 | 1.016 |
+| combined-discussion / prior-discussion | 1 | 0.970 (0.509–3.511) | 1.036 | 0.997 | 0.991 |
+| combined-discussion / prior-discussion | 4 | 0.983 (0.641–1.530) | 1.036 | 1.007 | 0.986 |
+| combined-article-all / combined-article | 1 | 1.691 (0.934–7.932) | 0.799 | 1.000 | 0.989 |
+| combined-article-all / combined-article | 4 | 0.995 (0.532–1.203) | 1.088 | 1.000 | 0.941 |
+| combined-discussion-all / combined-discussion | 1 | 1.073 (0.301–2.603) | 0.886 | 1.000 | 0.994 |
+| combined-discussion-all / combined-discussion | 4 | 1.111 (0.389–1.534) | 0.893 | 0.997 | 0.903 |
+
+Single-worker direct article p95 4.020→4.261ms, discussion
+6.215→6.779ms (same-path prior→combined). Matched ratios 1.118× and
+.970×; four-worker same-path matched 1.015×/.983× despite elevated
+absolute p95 under contention. Full structure-only opt-in single p95
+7.205ms article/6.940ms discussion, matched ratios 1.691×/1.073×
+against the exact combined defaults. This is a measurable option cost
+under the varied host load; no arbitrary veto on quality. The count
+evidence shows exactly 79 native parse calls per 99 attempts in all six
+raw-stage modes, with 20 raw-limit guards and exact worker scaling.
+
+Aggregate artifacts verified against raw rows:
+- `parallel-raw-final-counted.jsonl` SHA-256 `11d61fd524f8ed553a89c8ec8a01dcdcda76a695d779df5178cac06ae451407f`
+- `parallel-raw-final-normal.jsonl` SHA-256 `0e851cf9e41d9ffa7e8b7a5607c32ea3b6cafabd483cdf49134397acc0e092d1`
+- `parallel-raw-final-parity.json` SHA-256 `a5ab373b7c41200562ab2074a6755a73114ea3fa95e77a297cd21fc4b6be3928`
+
+## Actual combined stage and copy profiles
+
+Ten-second single-worker sampled paths from the exact `da238f4` release
+runtime probe (runtime-identical to `aa4d4b7` as verified above). Raw path
+used the 99 historical development cases; metadata pipeline paths used
+the 126 article/mixed/fresh development cases. Do not compare raw vs
+pipeline sample counts as a paired same-input timing claim. These
+are approximate wall-stack observations only; no raw stack paths are kept.
+
+| Phase | Raw independent discussion | Metadata→discussion | Metadata→discussion full options |
+|---|---:|---:|---:|
+| discussion_select | 608 | 458 | 272 |
+| executor_other | 145 | 190 | 110 |
+| legacy_article_select | 1,436 | 1,059 | 762 |
+| markdown_render | 1,364 | 1,541 | 1,410 |
+| materialize | 27 | 8 | 20 |
+| metadata | 56 | 99 | 258 |
+| parse_tree | 3,418 | 4,205 | 4,891 |
+| shared_facts | 836 | 344 | 476 |
+| total | 7,890 | 7,904 | 8,199 |
+
+| Observed stack attribution | Raw discussion | Metadata→discussion | Full options |
+|---|---:|---:|---:|
+| Overlapping allocation-related | 1,908 | 2,880 | 1,913 |
+| Overlapping copy/retention-related | 572 | 1,283 | 625 |
+| Source metadata owning frame total | 0 | 2,573 | 2,838 |
+
+Actual metadata→discussion parser samples 4,205, of which 2,432 under
+an explicit source annotation owning frame; full options 4,891 parser
+samples, 2,555 under source annotate. Sampled metadata, copy and allocator
+conditions are approximate; exact instrumented native requests/parse
+entry counts remain authoritative. Artifact
+`parallel-combined-final-profiles.json` SHA-256 `ac1157838527dde318679f12b0fbd32d21a7f16ee25843add52718bf143a0b15`.
+
+## Resource disposition
+
+Across reference, provisional structure, selected structure, core,
+full options and direct raw campaigns: 322,300 actual timed attempts
+verified in total; every instrumented final mode had complete ordinary/
+counted output parity. No accepted production runtime changes originated
+in this performance lane. Additional metadata/structure capability has
+measured resource cost, but standalone structure options have no clear
+systematic allocation increase and combined same-path relative default
+cost is modest on measured cohorts. Preserve explicit options and native
+quality/ownership evidence; do not optimize by weakening substantive
+retention or guessing metadata. No final-corpus access, release, merge,
+or deployment.

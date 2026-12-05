@@ -394,6 +394,9 @@ struct MarkdownRenderOptions {
     /// Opt in to syntax-only blank GFM headers for headerless HTML tables.
     /// Defaults false to preserve the legacy pipe-row output contract.
     bool gfmHeaderlessTables = false;
+    /// Opt in to rectangular anchor-position projection of HTML cell spans.
+    /// GFM cannot represent merged cells; their continuation slots are blank.
+    bool gfmTableSpans = false;
 }
 
 private void renderChildren(const ref HtmlTree tree, size_t parent,
@@ -760,6 +763,77 @@ private void renderChildren(const ref HtmlTree tree, size_t parent,
 // discarding it the way a naive tr-only tree walk would) keeps this
 // addition data-preserving, matching every other dimension in
 // `MarkdownRenderOptions`.
+// Project source cell anchors into a rectangular GFM grid, without duplicating
+// visible text. The HTML model reserves columns across subsequent rows; GFM
+// has no spans, so covered slots become empty. Clip row spans to actual
+// source rows of the same group rather than inventing additional rows.
+// Ambiguous overlapping spans and exceptionally wide/dense layouts retain the
+// existing text-preserving linear projection instead of fabricating positions.
+private struct CellSpan {
+    size_t columns = 1;
+    size_t rows = 1;
+}
+
+private size_t tableSpan(string raw, size_t maximum, bool allowZero) pure nothrow @nogc {
+    size_t i;
+    while (i < raw.length && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' ||
+            raw[i] == '\n' || raw[i] == '\f')) ++i;
+    if (i < raw.length && raw[i] == '+') ++i;
+    if (i == raw.length || raw[i] < '0' || raw[i] > '9') return 1;
+    size_t value;
+    while (i < raw.length && raw[i] >= '0' && raw[i] <= '9') {
+        const digit = cast(size_t)(raw[i++] - '0');
+        if (value > (maximum - digit) / 10) return maximum;
+        value = value * 10 + digit;
+    }
+    return value || allowZero ? value : 1;
+}
+
+private bool projectTableSpans(ref string[][] rows, const ref CellSpan[][] spans,
+        const ref size_t[] groups, ref size_t maxCols) pure {
+    enum size_t maxGridColumns = 4096;
+    enum size_t maxGridCells = 262_144;
+    if (!rows.length) return true;
+    size_t[] activeUntil;
+    string[][] projected;
+    size_t width, groupEnd;
+    foreach (r, row; rows) {
+        if (r == groupEnd) {
+            groupEnd = r + 1;
+            while (groupEnd < groups.length && groups[groupEnd] == groups[r]) ++groupEnd;
+        }
+        string[] aligned;
+        aligned.length = activeUntil.length;
+        size_t col;
+        foreach (c, value; row) {
+            const span = spans[r][c];
+            while (col < activeUntil.length && activeUntil[col] > r) ++col;
+            if (col > maxGridColumns || span.columns > maxGridColumns - col)
+                return false;
+            const finish = col + span.columns;
+            if (finish > maxGridCells / rows.length) return false;
+            if (finish > aligned.length) aligned.length = finish;
+            if (finish > activeUntil.length) activeUntil.length = finish;
+            const availableRows = groupEnd - r;
+            const extent = span.rows == 0 || span.rows > availableRows ?
+                availableRows : span.rows;
+            foreach (slot; col .. finish) {
+                // A malformed span crossing an already occupied slot has no
+                // unambiguous anchor in the source table model.
+                if (activeUntil[slot] > r) return false;
+                activeUntil[slot] = r + extent;
+            }
+            aligned[col] = value;
+            col = finish;
+        }
+        if (aligned.length > width) width = aligned.length;
+        projected ~= aligned;
+    }
+    rows = projected;
+    maxCols = width;
+    return true;
+}
+
 private void renderTable(const ref HtmlTree tree, size_t tableIndex,
     ref Writer writer, size_t depth, const ref MarkdownRenderOptions options) pure {
     if (depth > 128) throw new HtmlMarkdownOutputLimit;
@@ -767,6 +841,9 @@ private void renderTable(const ref HtmlTree tree, size_t tableIndex,
     bool hasCaption;
     string[][] rows;
     bool[] rowHasHeaderCell;
+    CellSpan[][] spans;
+    size_t[] groups;
+    bool hasSpan;
     size_t maxCols;
     size_t tableEnd = endOf(tree, tableIndex);
     for (size_t i = tableIndex + 1; i < tableEnd; ++i) {
@@ -797,6 +874,7 @@ private void renderTable(const ref HtmlTree tree, size_t tableIndex,
         }
         if (!ownRow) continue;
         string[] cells;
+        CellSpan[] rowSpans;
         bool hasHeaderCell;
         for (size_t child = i + 1; child < endOf(tree, i); child = endOf(tree, child)) {
             if (tree.nodes[child].parentIndex != i) continue;
@@ -811,12 +889,24 @@ private void renderTable(const ref HtmlTree tree, size_t tableIndex,
             // `renderNode`'s `inCell` doc comment for the full mechanism).
             renderChildren(tree, child, cell, depth + 1, options, true);
             cells ~= singleLine(cell.finish());
+            if (options.gfmTableSpans) {
+                auto span = CellSpan(
+                    tableSpan(attribute(tree.nodes[child], "colspan"), 1000, false),
+                    tableSpan(attribute(tree.nodes[child], "rowspan"), 65_534, true));
+                rowSpans ~= span;
+                hasSpan |= span.columns != 1 || span.rows != 1;
+            }
+        }
+        if (options.gfmTableSpans) {
+            spans ~= rowSpans;
+            groups ~= candidate.parentIndex;
         }
         if (cells.length > maxCols) maxCols = cells.length;
         rows ~= cells;
         rowHasHeaderCell ~= hasHeaderCell;
     }
     if (!hasCaption && !rows.length) return;
+    if (hasSpan) projectTableSpans(rows, spans, groups, maxCols);
     writer.block();
     if (hasCaption) {
         writer.put(captionText);
@@ -1939,4 +2029,56 @@ unittest {
     assert(renderMarkdown(tree).length <= maxMarkdownBytes);
     assertThrown!HtmlMarkdownOutputLimit(
         renderMarkdown(tree, MarkdownRenderOptions(gfmHeaderlessTables: true)));
+}
+
+
+// Span projection is opt-in. Each real source cell is rendered exactly once;
+// blank continuation cells preserve its grid position, not invented data.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    auto spans = MarkdownRenderOptions(gfmTableSpans: true);
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<table><caption>Hours</caption><thead><tr><th rowspan='2'>Office</th>" ~
+        "<th colspan='2'>Time</th></tr><tr><th>Open</th><th>Close</th></tr></thead>" ~
+        "<tbody><tr><td rowspan='0'>Harbor</td><td>9</td><td>4</td></tr>" ~
+        "<tr><td>8</td><td>3</td></tr></tbody><tbody><tr><td>Hill</td><td>7</td><td>2</td></tr></tbody></table>"));
+    assert(parsed.isParsed);
+    assert(renderMarkdown(parsed.tree, spans) ==
+        "Hours\n\n| Office | Time |  | \n|---|---|---|\n" ~
+        "|  | Open | Close | \n| Harbor | 9 | 4 | \n" ~
+        "|  | 8 | 3 | \n| Hill | 7 | 2 |\n");
+    assert(renderMarkdown(parsed.tree) ==
+        "Hours\n\n| Office | Time |  | \n|---|---|---|\n" ~
+        "| Open | Close |  | \n| Harbor | 9 | 4 | \n" ~
+        "| 8 | 3 |  | \n| Hill | 7 | 2 |\n");
+    assert(renderMarkdown(parsed.tree, MarkdownRenderOptions(tables: false, gfmTableSpans: true)) ==
+           renderMarkdown(parsed.tree, MarkdownRenderOptions(tables: false)));
+
+    auto ragged = parseHtml(cast(const(ubyte)[])
+        "<table><tr><td colspan='2'>A</td><td>B</td></tr><tr><td>C</td><td>D</td><td>E</td></tr></table>");
+    assert(ragged.isParsed);
+    auto both = MarkdownRenderOptions(gfmHeaderlessTables: true, gfmTableSpans: true);
+    assert(renderMarkdown(ragged.tree, both) ==
+        "| | | |\n|---|---|---|\n| A |  | B | \n| C | D | E |\n");
+
+    auto overlap = parseHtml(cast(const(ubyte)[])
+        "<table><tr><th>A</th><th rowspan='2'>B</th></tr><tr><td colspan='2'>C</td><td>D</td></tr></table>");
+    assert(overlap.isParsed);
+    assert(renderMarkdown(overlap.tree, spans) == renderMarkdown(overlap.tree),
+        "ambiguous overlapping span must not lose or move source cells");
+
+    string tooWide = "<table><tr><th colspan='999999999999999999'>A</th>";
+    foreach (_; 0 .. 5) tooWide ~= "<th colspan='1000'>B</th>";
+    tooWide ~= "</tr></table>";
+    auto wide = parseHtml(cast(const(ubyte)[])tooWide);
+    assert(wide.isParsed);
+    assert(renderMarkdown(wide.tree, spans) == renderMarkdown(wide.tree),
+        "span expansion beyond the bounded projection falls back to legacy rows");
+
+    auto clipped = parseHtml(cast(const(ubyte)[])(
+        "<table><thead><tr><th rowspan='9999'>A</th><th>B</th></tr></thead>" ~
+        "<tbody><tr><td>C</td><td>D</td></tr></tbody></table>"));
+    assert(clipped.isParsed);
+    assert(renderMarkdown(clipped.tree, spans) == renderMarkdown(clipped.tree));
 }

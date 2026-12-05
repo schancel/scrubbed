@@ -315,6 +315,42 @@ private size_t nearestMain(const ref HtmlTree tree, const ref SemanticAnalysis a
     return size_t.max;
 }
 
+private bool trackerForeign(const ref HtmlNode n, bool ownModal = false, bool header = false) pure {
+    if (foreignNode(n,ownModal,header)) return true;
+    if (n.name == "dialog") return true; // only reviewed div widget may be a modal exception
+    const role = attribute(n,"role");
+    foreach (r; ["alertdialog","navigation","complementary","contentinfo","banner"])
+        if (token(role,r)) return true;
+    if (!ownModal && token(role,"dialog")) return true;
+    return false;
+}
+
+private bool trackerScopePath(const ref HtmlTree tree, const ref SemanticAnalysis a,
+        size_t at, const ref TrackerScope scope_, out bool hidden) pure {
+    bool passedModal, seenHeader;
+    for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref n = tree.nodes[p];
+        bool modal = p == scope_.modal;
+        bool content = p == scope_.content;
+        bool header = passedModal && !seenHeader && n.name == "header" &&
+            nearestMain(tree,a,p) != size_t.max &&
+            nearestMain(tree,a,p) == nearestMain(tree,a,scope_.owner);
+        if (header) seenHeader = true;
+        if (trackerForeign(n,modal,header) || a.nodes[p].has(SemanticNodeFlag.discussion) ||
+                a.nodes[p].has(SemanticNodeFlag.reply) || a.nodes[p].has(SemanticNodeFlag.nav) ||
+                (n.name != "html" && n.name != "body" && a.nodes[p].has(SemanticNodeFlag.chrome)) ||
+                (p != at && n.name == "textarea") || n.name == "form") return false;
+        if (p != scope_.owner && (independentArticle(tree,a,p) ||
+                (a.nodes[p].has(SemanticNodeFlag.articleBody) && !inside(a,p,scope_.owner)))) return false;
+        if (explicitHidden(n)) {
+            if ((!modal && !content) || hasAttribute(n,"inert")) return false;
+            hidden = true;
+        }
+        if (modal) passedModal = true;
+    }
+    return passedModal;
+}
+
 private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAnalysis a) pure {
     TrackerScope r;
     // One scan of the bounded tree; malformed duplicate identities cannot
@@ -335,7 +371,7 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
     if (r.modal == size_t.max || r.content == size_t.max || r.label == size_t.max ||
             !inside(a,r.content,r.modal) || !inside(a,r.label,r.content)) return r;
     const ref modal = tree.nodes[r.modal];
-    if (!asciiEqualIgnoreCase(attribute(modal,"role"),"dialog") ||
+    if (modal.name != "div" || !asciiEqualIgnoreCase(attribute(modal,"role"),"dialog") ||
             !asciiEqualIgnoreCase(attribute(modal,"aria-modal"),"true") ||
             attribute(modal,"aria-labelledby") != trackerLabelId) return r;
     const post = attribute(modal,"data-postid");
@@ -349,8 +385,10 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
     }
     if (r.owner == size_t.max || !independentArticle(tree,a,r.owner) ||
             !ownedPath(tree,a,r.owner) || inside(a,r.owner,r.modal)) return r;
-    for (size_t p = tree.nodes[r.owner].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex)
-        if (independentArticle(tree,a,p)) return r;
+    for (size_t p = r.owner; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        if (trackerForeign(tree.nodes[p]) || (p != r.owner &&
+                (independentArticle(tree,a,p) || a.nodes[p].has(SemanticNodeFlag.articleBody)))) return r;
+    }
     // If the modal is attached outside its owner (a common editorial
     // masthead placement), require the same independently declared main
     // region rather than borrowing the first article from a page.
@@ -358,6 +396,28 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
         const main = nearestMain(tree,a,r.owner);
         if (main == size_t.max || nearestMain(tree,a,r.modal) != main) return r;
     }
+    // An ID alone cannot lend semantic authority from an unrelated hidden
+    // label in the modal. Require an explicit heading and the same complete
+    // scoped path as the payload, without arbitrary hidden/foreign wrappers.
+    const ref label = tree.nodes[r.label];
+    if (!a.nodes[r.label].has(SemanticNodeFlag.heading)) return r;
+    bool labelHidden;
+    if (!trackerScopePath(tree,a,r.label,r,labelHidden)) return r;
+    bool nonempty;
+    size_t labelBytes;
+    if (a.nodes[r.label].subtreeEnd-r.label > 128) return r;
+    for (size_t i = r.label+1; i < a.nodes[r.label].subtreeEnd; ++i) {
+        const ref child = tree.nodes[i];
+        if (child.kind == HtmlNodeKind.element) {
+            // Hidden labels or nested foreign controls are not source proof.
+            if (!trackerScopePath(tree,a,i,r,labelHidden) || child.name == "textarea") return r;
+        } else {
+            if (child.text.length > 4096-labelBytes) return r;
+            labelBytes += child.text.length;
+            foreach (c; child.text) if (!asciiWhite(c)) { nonempty = true; break; }
+        }
+    }
+    if (!nonempty) return r;
     r.valid = true;
     return r;
 }
@@ -367,31 +427,7 @@ private bool trackerPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
     if (!scope_.valid || (at != scope_.html && at != scope_.plainText) ||
             !inside(a,at,scope_.content) || !hasAttribute(tree.nodes[at],"readonly") ||
             asciiEqualIgnoreCase(attribute(tree.nodes[at],"aria-readonly"),"false")) return false;
-    bool passedModal, seenHeader;
-    for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
-        const ref n = tree.nodes[p];
-        bool modal = p == scope_.modal;
-        bool content = p == scope_.content;
-        // A single editorial header is presentation, not a foreign site
-        // banner, when the same explicit main owns both source and modal.
-        bool header = passedModal && !seenHeader && n.name == "header" &&
-            nearestMain(tree,a,p) != size_t.max &&
-            nearestMain(tree,a,p) == nearestMain(tree,a,scope_.owner);
-        if (header) seenHeader = true;
-        if (foreignNode(n,modal,header) || a.nodes[p].has(SemanticNodeFlag.discussion) ||
-                a.nodes[p].has(SemanticNodeFlag.reply) || a.nodes[p].has(SemanticNodeFlag.nav) ||
-                (n.name != "html" && n.name != "body" && a.nodes[p].has(SemanticNodeFlag.chrome)) ||
-                (p != at && n.name == "textarea") || n.name == "form") return false;
-        if (p != scope_.owner && independentArticle(tree,a,p)) return false;
-        if (explicitHidden(n)) {
-            // Only the exact widget modal/content shell may be hidden.
-            // Ancestor consent/hidden/foreign source scopes are never waived.
-            if ((!modal && !content) || hasAttribute(n,"inert")) return false;
-            hidden = true;
-        }
-        if (modal) passedModal = true;
-    }
-    return passedModal;
+    return trackerScopePath(tree,a,at,scope_,hidden);
 }
 
 /// Normalize whitespace only, without case folding, Unicode format control
@@ -1205,6 +1241,15 @@ unittest {
     assert(run("<main>" ~ article ~ "<div itemscope itemtype='https://schema.org/Product'>" ~ controls ~ "</div></main>").records.length == 0);
     assert(run("<main>" ~ article ~ controls.replace("aria-modal='true'","aria-modal='false'") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ article ~ controls.replace("aria-labelledby='republish-modal-label'","aria-labelledby='another-label'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<dialog open>" ~ controls ~ "</dialog></main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<div role='region alertdialog'>" ~ controls ~ "</div></main>").records.length == 0);
+    assert(run("<main><dialog>" ~ article ~ "</dialog>" ~ controls ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<div itemprop='articleBody'>" ~ controls ~ "</div></main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("<h2 id='republish-modal-label'>Republish this article</h2>",
+        "<aside><h2 id='republish-modal-label'>Republish this article</h2></aside>") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("<h2 id='republish-modal-label'>Republish this article</h2>",
+        "<div hidden><h2 id='republish-modal-label'>Republish this article</h2></div>") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("Republish this article","") ~ "</main>").records.length == 0);
     auto onlyLiteral = run("<main>" ~ article ~ controls.replace("Editorial correction.</textarea>","Literal &lt;p&gt;not HTML&lt;/p&gt;.</textarea>") ~ "</main>");
     assert(onlyLiteral.records.length == 2 && onlyLiteral.records[1].payload[$-"Literal <p>not HTML</p>.".length .. $] == "Literal <p>not HTML</p>.");
     assert(onlyLiteral.records[1].paragraphSpans.length == 3 && onlyLiteral.records[1].paragraphSpans[$-1].witnessNode == size_t.max);

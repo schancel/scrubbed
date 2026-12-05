@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from evaluate_parallel_metadata import evaluate, metrics
+from evaluate_parallel_metadata import evaluate, metrics, normalized_gold_date
 
 
 class TestMetadataMetrics(unittest.TestCase):
@@ -23,6 +23,16 @@ class TestMetadataMetrics(unittest.TestCase):
         self.assertEqual(score["publish_date_known"], 1)
         self.assertEqual(score["publish_date_semantic_known"], 0)
         self.assertEqual(score["title_emitted"], 0)
+
+    def test_complete_timestamp_and_declared_language_labels(self):
+        self.assertEqual(normalized_gold_date("2024-02-29T23:59:00-08:00", "en"), "2024-02-29")
+        self.assertIsNone(normalized_gold_date("2024-02-29T24:00:00Z", "en"))
+        self.assertIsNone(normalized_gold_date("2024-02-29T23:00:00+09:60", "en"))
+        self.assertIsNone(normalized_gold_date("2024-02-29T23:00:00Z event", "en"))
+        self.assertEqual(normalized_gold_date("发布时间：2024年2月29日 09:10", "zh-CN"), "2024-02-29")
+        self.assertIsNone(normalized_gold_date("2024年2月30日 09:10", "zh-CN"))
+        out=metrics({"metadata":{"language":"fa"},"language":"ar"}, {"declared_language":"fa"})
+        self.assertEqual(out["declared_language_strict_exact"],1)
 
     def test_refuses_final_and_unknown_legacy_holdout(self):
         with tempfile.TemporaryDirectory() as tmp:

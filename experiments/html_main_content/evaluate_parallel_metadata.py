@@ -8,13 +8,15 @@ shape. The reported denominator excludes unknown/unsupported normalized dates.
 import argparse
 from collections import Counter, defaultdict
 import hashlib
+from datetime import date
+import re
 import json
 from pathlib import Path
 import subprocess
 import unicodedata
-from evaluate_locale_dates import gold_date
+from evaluate_locale_dates import gold_date, normalized_label
 
-FIELDS = ("title", "author", "publish_date", "modified_date", "canonical_url", "site_name", "declared_language", "description")
+FIELDS = ("title", "author", "publish_date", "modified_date", "canonical_url", "site_name", "publisher_name", "declared_language", "description")
 DATES = ("publish_date", "modified_date")
 # Historical validation files predate the explicit validation partition tag.
 # Only these exact known manifests may use the older "heldout" label here.
@@ -31,10 +33,51 @@ def normalize_text(value):
     return " ".join(unicodedata.normalize("NFC", value or "").casefold().split())
 
 
+# Gold can be a complete explicit ISO-like timestamp, not just the already
+# day-normalized locale labels handled by the historical scorer. Validate the
+# entire date/time/offset, then preserve the written calendar day. Never
+# timezone-shift it or discard arbitrary trailing content.
+ISO_GOLD = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})(?:[T ]"
+                      r"(?P<h>[0-9]{2}):(?P<m>[0-9]{2})(?::(?P<s>[0-9]{2})(?:\.[0-9]+)?)?"
+                      r"(?: ?(?:Z|(?P<sign>[+-])(?P<zh>[0-9]{2}):?(?P<zm>[0-9]{2})))?)?")
+ZH_GOLD = re.compile(r"(?:(?:发布时间|發佈時間|发布日期|發表時間)[：:] ?)?"
+                     r"([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日"
+                     r"(?: ([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?)?")
+
+
+def normalized_gold_date(value, lang):
+    match = ISO_GOLD.fullmatch(value.strip())
+    if match:
+        try:
+            day = date.fromisoformat(match["day"])
+            checks = (("h",23),("m",59),("s",59),("zh",23),("zm",59))
+            if any(match[key] is not None and int(match[key]) > bound for key,bound in checks):
+                return None
+            return day.isoformat()
+        except ValueError:
+            return None
+    if lang.lower().split("-")[0] == "zh":
+        match = ZH_GOLD.fullmatch(normalized_label(value))
+        if match:
+            y,m,d,h,minute,sec = match.groups()
+            try:
+                if any(x is not None and int(x)>lim for x,lim in ((h,23),(minute,59),(sec,59))):
+                    return None
+                return date(int(y),int(m),int(d)).isoformat()
+            except ValueError:
+                return None
+    return gold_date(value, lang)[0]
+
+
 def metrics(case, row):
     out = Counter(pages=1, parse_ok=int(row.get("parse") == "ok"))
     for field in FIELDS:
-        want = case.get("metadata", {}).get(field)
+        metadata = case.get("metadata", {})
+        want = metadata.get(field)
+        if field == "declared_language" and want is None:
+            want = metadata.get("language")
+        if field == "publisher_name" and want is None:
+            want = metadata.get("publisher")
         if not isinstance(want, str) or not want.strip():
             continue
         got = row.get(field, "")
@@ -43,7 +86,7 @@ def metrics(case, row):
         out[field + "_strict_exact"] += got == want
         out[field + "_text_normalized_exact"] += normalize_text(got) == normalize_text(want)
         if field in DATES:
-            normalized, _ = gold_date(want, case.get("language") or "en")
+            normalized = normalized_gold_date(want, case.get("language") or "en")
             out[field + "_semantic_known"] += bool(normalized)
             out[field + "_semantic_exact"] += bool(normalized and got == normalized)
     return out

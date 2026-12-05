@@ -100,3 +100,45 @@ have distinct ownership/revision. Re-run against frozen combined Scrubbed.
 Dev audit (compatibility, not extraction quality): seven article scopes, 18
 admitted replies, three standalone forums excluded. Production atomicity and
 permissions remain explicit future integration prerequisites.
+
+### Prospective combined validation (before review corrections)
+
+Prospective exact runtime `109bcc012a789eccc623987103179588d18efde4`,
+discussion-only `c667edc2d00c70a39ed6c048ba1fb93a3b2c09fc`, article-only
+`84344ee3862d6742e554e5ad23b634e78e825b62`. Actual V3 rendered visible
+Markdown and metadata from the same 952 articles /193 domains and 15 mixed
+captures /15 domains:
+
+| Mode | Article macro F1 | Micro F1 | Mixed editorial macro F1 (14) | Positive discussion regions | Structured body F1 |
+|---|---:|---:|---:|---:|---:|
+| Legacy | 83.7279% | 87.2961% | 83.6101% | type overlap only (plain comments) | unavailable |
+| Article | 84.9985% | 87.4450% | 90.3506% | type overlap only (plain comments) | unavailable |
+| Discussion | 84.0706% | 87.3329% | 83.6101% | 3/5 | 46.10% |
+| Combined | 85.3412% | 87.4819% | 90.3506% | 3/5 | 46.10% |
+
+Combined editorial macro delta +1.6134pp, paired domain-bootstrap 95% CI
+[+0.2258,+3.6086]pp. All modes nonempty 926/952; no zero-overlap successes.
+Ordered paragraphs 10305→10330/15949. Both discussion modes 33/38 identified
+(35 emitted), 24/37 authors, 1/3 dates, 32/37 topology, rendered body F1
+43.06%; zero false regions among 10 negatives, no incorrect-present known
+attribution or visible contamination. Legacy *library* plain comments (not
+independently emitted children) rendered F1 75.46% but 10/10 false regions and
+no structured posts. Strict body exactness remains a weakness.
+Aggregate evidence SHA-256: article
+`ca54906602eaba687b95467d92f16ad98942f2eae0b59e13075d838535d7f311`, mixed
+`eb558b18ef13391e5a1055edb307670edc53e8e1000cc7d71e8f7e94dfb46c0e`.
+Prospective hardware measurement and tests are not final acceptance.
+
+Independent evaluator review found topology credit, visible Markdown,
+region correspondence, admission, and error privacy issues; verified by
+separate reviewer; fixed in `b73a490`, strengthened exact sealed bytes in
+`ad5a92c`, re-reviewed authored counterexamples. Historical structured
+metrics reproduced unchanged. Final reserve remains untouched.
+
+Prospective native full suite 106 modules passed. Independent combined
+review found three material authored edge cases: structured NewsArticle
+alongside standalone forum loses compatibility article; modified reply date
+misattributed as posting time; unresolved explicit parent ignored by inferred
+sibling topology. Correct these on the discussion branch before re-review,
+resource remeasurement or final admission. Downstream four tests passed on
+prospective combined (`e73e007` FairGazette evidence-only commit); rerun final.

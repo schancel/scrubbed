@@ -1,0 +1,219 @@
+// Independently authored, actual V3 stage + native MinHash compatibility.
+module experiments.html_semantic.followup_ownership_probe;
+
+import composition.compiler : compileJob;
+import composition.job_executor : runCompiledJob;
+import content.pieces : Content, ContentPiece;
+import domain.document : Document, SourceLocator, OutputName, DocumentViewOwner;
+import domain.document_metadata : StandardMetadataKey, encodeDocumentMetadataV2;
+import core.memory : GC;
+import effects.html_main_content_markdown_stage;
+version (FollowupDiscussionStage) import effects.html_semantic_split_stage : semanticSplitKindV1;
+else version (PriorSemanticStage) import effects.html_semantic_split_stage : semanticSplitKindV1;
+else private enum semanticSplitKindV1 = "semantic-document-kind";
+import effects.html_metadata_annotate_stage;
+import effects.similarity_signature_annotate_stage : similaritySignatureSectionIdV1,
+    decodeSimilaritySignaturePayload;
+import job.json : parseJobJson;
+import stages.contract : StageDocument, StageEvent, EventKind,
+    StageDeclaration, StageTransform, ResourceDeclaration, runStage;
+import std.exception : enforce;
+import std.json : JSONValue;
+import std.stdio : writeln;
+
+private auto planFor(string stage) {
+    auto specification = parseJobJson(`{"version":3,"stages":[
+        {"id":"source-meta","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"},"filters":[]},
+        {"id":"extract","implementation":"` ~ stage ~ `","options":{"charset":"UTF-8"},"filters":[]},
+        {"id":"native-minhash","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`);
+    return compileJob(specification);
+}
+
+private string fixture(string body, bool attach) {
+    auto editorial = `<html><head><title>Council publishes transport report</title>
+        <meta name="author" content="Staff Reporter">
+        <meta property="article:published_time" content="2025-02-01">
+        </head><body><main><article><h1>Council publishes transport report</h1>
+        <div itemprop="articleBody">
+        <p>The council released its annual transportation spending report on Tuesday.
+        Residents can submit feedback until the end of the month. The report includes
+        a separate section describing proposals for footpaths and cycle routes.</p>
+        <p>Local library staff will hold a public information meeting next week.
+        The meeting will explain how the council chooses projects and reviews feedback.</p>
+        </div>`;
+    auto thread = attach ? (`<section class="comments"><h2>Reader comments</h2>
+        <div itemscope itemtype="https://schema.org/Comment"><span itemprop="author">Reader One</span>
+        <time itemprop="datePublished" datetime="2025-02-02T13:00:00Z">February 2</time>
+        <p itemprop="text">` ~ body ~ `</p></div></section>`) : "";
+    return editorial ~ thread ~ "</article></main></body></html>";
+}
+
+private auto invoke(Plan)(const ref Document root, const ref Plan plan, string source) {
+    auto events = runCompiledJob(StageDocument(root,
+        new Content([ContentPiece.own(cast(const(ubyte)[]) source)])),plan);
+    enforce(events.length > 0, "empty executor event array");
+    foreach (event; events) {
+        enforce(event.kind == EventKind.emitted && event.sideOutputs.length == 0,
+            "authored page did not produce normal events");
+    }
+    return events;
+}
+
+private string kind(const ref StageEvent event) {
+    foreach (field; event.payload.metadata.extensionFields)
+        if (field.key == semanticSplitKindV1) return cast(string)field.value;
+    return "";
+}
+private immutable(ubyte)[] signature(const ref StageEvent event) {
+    foreach (section; event.payload.metadata.structuredSections)
+        if (section.sectionId == similaritySignatureSectionIdV1) {
+            enforce(decodeSimilaritySignaturePayload(section.payload).hasKeys,
+                "native MinHash did not emit real keys");
+            return section.payload;
+        }
+    throw new Exception("native MinHash payload missing");
+}
+private StageEvent ownedArticle(StageEvent[] events) {
+    StageEvent[] articles;
+    foreach (event; events) {
+        auto role = kind(event);
+        if (role == "article" || role == "other" || (!role.length && events.length == 1))
+            articles ~= event;
+    }
+    enforce(articles.length == 1, "did not find exactly one primary article");
+    return articles[0];
+}
+private StageEvent ownedDiscussion(StageEvent[] events) {
+    StageEvent[] discussions;
+    foreach (event; events)
+        if (kind(event) == "discussion" || kind(event) == "forum")
+            discussions ~= event;
+    enforce(discussions.length == 1, "did not find exactly one discussion");
+    return discussions[0];
+}
+
+void main(string[] args) {
+    enforce(args.length == 2 && (args[1] == "html-discussion-split" ||
+        args[1] == "html-semantic-split" || args[1] == "html-main-content-markdown"),
+        "specify experiment stage");
+    auto stage = planFor(args[1]);
+    auto legacy = planFor("html-main-content-markdown");
+    auto root = Document(SourceLocator("synthetic", "proof", "same-source.html"),
+        OutputName("same-source.html"));
+    auto a = fixture("I commute by bicycle and think a protected route would help students reach class safely.", true);
+    auto b = fixture("I usually take the bus, and weekend frequency would improve trips to the library.", true);
+    auto bare = fixture("", false);
+
+    auto base = ownedArticle(invoke(root,legacy,bare));
+    if (args[1] == "html-main-content-markdown") {
+        auto articleA = ownedArticle(invoke(root, stage, a));
+        auto articleB = ownedArticle(invoke(root, stage, b));
+        enforce(!articleA.isChild && !articleB.isChild &&
+            articleA.payload.document.id == root.id && articleB.payload.document.id == root.id,
+            "article-only mode changed document identity");
+        enforce(articleA.payload.content.copy == articleB.payload.content.copy &&
+            signature(articleA) == signature(articleB),
+            "comment mutation changed article-only editorial text or MinHash");
+        enforce(articleA.payload.content.copy == base.payload.content.copy &&
+            signature(articleA) == signature(base),
+            "article-only output retained attached comments");
+        writeln(JSONValue(["article_only":JSONValue(true),"fixture_count":JSONValue(3),
+            "root_identity":JSONValue(true),"article_exact_mutation":JSONValue(true),
+            "article_exact_comment_free":JSONValue(true),"real_minhash":JSONValue(true)]).toString);
+        return;
+    }
+    auto first = invoke(root,stage,a);
+    auto second = invoke(root,stage,b);
+    auto replay = invoke(root,stage,a);
+    auto primaryA = ownedArticle(first), primaryB = ownedArticle(second);
+    auto discussionA = ownedDiscussion(first), discussionB = ownedDiscussion(second);
+    enforce(first.length == 2 && second.length == 2 && replay.length == 2,
+        "unexpected child cardinality");
+    enforce(primaryA.childOrdinal == 0 && primaryB.childOrdinal == 0 &&
+        discussionA.childOrdinal == 1 && discussionB.childOrdinal == 1,
+        "children not in source-root order");
+    foreach (i; 0 .. first.length) {
+        enforce(first[i].isChild && second[i].isChild &&
+            first[i].parentId == root.id && second[i].parentId == root.id &&
+            first[i].childOrdinal == i && second[i].childOrdinal == i &&
+            first[i].payload.document.id == second[i].payload.document.id,
+            "unstable child identity or lineage");
+        enforce(first[i].payload.document.id == replay[i].payload.document.id &&
+            first[i].payload.content.copy == replay[i].payload.content.copy && signature(first[i]) == signature(replay[i]),
+            "nondeterministic replay");
+    }
+    enforce(primaryA.payload.document.id != discussionA.payload.document.id,
+        "duplicate child identity");
+    enforce(primaryA.payload.content.copy == primaryB.payload.content.copy &&
+        signature(primaryA) == signature(primaryB),
+        "reader mutation changed editorial content or native MinHash");
+    enforce(discussionA.payload.content.copy != discussionB.payload.content.copy &&
+        signature(discussionA) != signature(discussionB),
+        "discussion mutation did not affect independently owned content");
+    enforce(primaryA.payload.content.copy == base.payload.content.copy &&
+        signature(primaryA) == signature(base),
+        "article differs from comment-free legacy reference");
+    foreach (article; [primaryA, primaryB]) {
+        enforce(article.payload.metadata.standardValue(StandardMetadataKey.author) == "Staff Reporter" &&
+            article.payload.metadata.standardValue(StandardMetadataKey.title) == "Council publishes transport report" &&
+            article.payload.metadata.standardValue(StandardMetadataKey.date) == "2025-02-01",
+            "editorial metadata not retained");
+    }
+
+    // Actual configured extraction transform at the StageDecision boundary:
+    // cancellation must expose neither a half split nor the next input.
+    auto configured = stage.stages[1].transform;
+    auto registration = stage.stages[1].declaration;
+    auto declaration = StageDeclaration(stage.stages[1].id, registration.passMode,
+        ResourceDeclaration(registration.resources.cpuSlots, registration.resources.memoryBytes,
+            registration.resources.exclusiveNames.dup));
+    StageTransform transform = (StageDocument input) => configured(input);
+    auto raw = StageDocument(root, new Content([ContentPiece.own(cast(const(ubyte)[]) a)]));
+    auto badRoot = Document(SourceLocator("synthetic", "proof", "invalid-source.html"),
+        OutputName("invalid-source.html"));
+    auto malformed = StageDocument(badRoot, new Content([ContentPiece.own([cast(ubyte)0xff])]));
+    auto cancelled = runStage([raw, malformed], declaration, transform, () => true);
+    enforce(cancelled.cancelled && cancelled.processed == 0 && cancelled.events.length == 0,
+        "cancel before source emitted a partial decision");
+    int polls;
+    auto completed = runStage([raw, malformed], declaration, transform, () => ++polls > 1);
+    enforce(completed.cancelled && completed.processed == 1 && completed.events.length == 2,
+        "cancel after source exposed incomplete split or visited next source");
+    auto batch = runStage([raw, malformed], declaration, transform);
+    enforce(!batch.cancelled && batch.processed == 2 && batch.events.length == 3 &&
+        batch.events[2].kind == EventKind.quarantined && !batch.events[2].isChild,
+        "malformed second source emitted a partial child");
+    foreach(i; 0 .. 2) {
+        enforce(batch.events[i].kind == EventKind.emitted &&
+            batch.events[i].payload.document.id == completed.events[i].payload.document.id &&
+            batch.events[i].payload.content.copy == completed.events[i].payload.content.copy,
+            "prior committed source changed after malformed source");
+    }
+    // Close a borrowed input owner and collect scratch storage. The child
+    // output and metadata must remain independently readable afterwards.
+    auto backing = cast(ubyte[]) a.dup;
+    bool released;
+    auto owner = new DocumentViewOwner(backing,
+        () { backing[] = 0xAA; released = true; });
+    auto borrowed = StageDocument(root,
+        new Content([ContentPiece.borrow(owner.view(0, backing.length))]));
+    auto retained = runStage([borrowed], declaration, transform);
+    owner.close();
+    enforce(released, "source release callback not invoked");
+    GC.collect();
+    enforce(retained.events.length == 2, "borrowed input did not split");
+    foreach(i; 0 .. 2) {
+        enforce(retained.events[i].payload.content.copy == batch.events[i].payload.content.copy &&
+            encodeDocumentMetadataV2(retained.events[i].payload.document.id,
+                retained.events[i].payload.metadata) ==
+            encodeDocumentMetadataV2(batch.events[i].payload.document.id,
+                batch.events[i].payload.metadata),
+            "child retained invalid borrowed/scratch backing");
+    }
+    writeln(JSONValue(["fixture_count":JSONValue(3),"replay":JSONValue(true),
+        "lineage":JSONValue(true),"article_exact_legacy":JSONValue(true),
+        "article_exact_mutation":JSONValue(true), "real_minhash":JSONValue(true),
+        "discussion_changes":JSONValue(true), "editorial_metadata":JSONValue(true),
+        "atomic_cancellation":JSONValue(true), "malformed_next_source":JSONValue(true),
+        "released_source_ownership":JSONValue(true)]).toString);
+}

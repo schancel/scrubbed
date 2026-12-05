@@ -7,7 +7,7 @@ import domain.document : OutputName;
 import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructuredSectionsAggregatePayloadBytes;
 import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
-import effects.html_owned_regions : selectOwnedEditorialFromFacts;
+import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, selectedContentTreeWithSourceNodes;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
@@ -543,6 +543,10 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             if (candidateOrigin < rec.sourceArticleRoot ||
                     candidateOrigin >= analysis.nodes[rec.sourceArticleRoot].subtreeEnd ||
                     analysis.nodes[candidateOrigin].has(SemanticNodeFlag.hidden)) break;
+            auto candidateMap = selectedContentTreeWithSourceNodes(next.tree, candidate.node);
+            foreach (ref src; candidateMap.sourceNodes) src = next.origins[src];
+            if (!isOwnedEditorialSelectionFromFacts(source, analysis, rec.sourceArticleRoot,
+                    candidateMap.sourceNodes)) break;
             // Source containment, not similarity, authorizes this change.
             // The exact raw alternate remains in the separate wire section.
             projected = next;

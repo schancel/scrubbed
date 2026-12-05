@@ -522,6 +522,31 @@ unittest {
         enforce(reconstructed == markdown && offset == markdown.length);
     }
 
+    // Two independently authored sibling articles, one attached thread,
+    // and a recommendation card: emitted files preserve source order and
+    // independently owned material, not every <article> wrapper.
+    string independent = "<main><article><h1>Recommendation</h1><p>UNRELATED CARD " ~
+        "Readers can discover another public report with interesting background information about the neighborhood.</p></article>" ~
+        "<article><h1>WATER NETWORK REPAIRS</h1><p>Residents attended the public meeting and heard detailed testimony from engineers about repairs to the water network.</p>" ~
+        "<p>The local council released the project timeline and explained how residents may contact the district office to report future problems.</p>" ~
+        "<section class='comments'><div itemscope itemtype='https://schema.org/Comment'><span itemprop='author'>Local Reader</span>" ~
+        "<p>THREAD RESPONSE questions the proposed repair schedule and the planned water shutdown.</p></div></section></article>" ~
+        "<article><h1>LIBRARY RENOVATION</h1><p>Library volunteers met this afternoon to discuss planned improvements to the reading room.</p>" ~
+        "<p>Workers prepared a separate schedule for reopening the building after inspection by the town council.</p></article></main>";
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) independent)]);
+    auto multiple = runCompiledJob(input, plan);
+    enforce(multiple.length == 3);
+    foreach (i, marker; ["WATER NETWORK REPAIRS", "THREAD RESPONSE", "LIBRARY RENOVATION"]) {
+        auto own = cast(string)multiple[i].payload.content.copy;
+        enforce(multiple[i].kind == EventKind.emitted && multiple[i].isChild &&
+            multiple[i].parentId == input.document.id && multiple[i].childOrdinal == i &&
+            own.canFind(marker) && !own.canFind("UNRELATED CARD"));
+        foreach (j, foreign; ["WATER NETWORK REPAIRS", "THREAD RESPONSE", "LIBRARY RENOVATION"])
+            if (i != j) enforce(!own.canFind(foreign));
+        auto ownSection = parseJSON(cast(string)multiple[i].payload.metadata.structuredSections[0].payload);
+        enforce(ownSection["kind"].str == (i == 1 ? "discussion" : "article"));
+    }
+
     // A bold lead is boundary corroboration, not explicit author evidence.
     // Preserve the lead and reply content; record unknown author rather
     // than turn an editorial correction into an invented author.

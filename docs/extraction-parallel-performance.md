@@ -288,3 +288,24 @@ caption. No release published. Exact local binaries:
 
 Aggregate ownership checks `parallel-final-ownership-results.jsonl`
 SHA-256 `19f4a839cca7d0a2263b4c5499e54fcf1554e4fdd98048c88ea2de86bd854991`.
+
+## Source identity option cost measurement
+
+The full source metadata lane also introduces explicit
+`source-url-from-record-key: true` and `include-source-identity: true`.
+Resource aliases `metadata-article-source` / `metadata-discussion-source`
+pass both options to the preceding actual metadata stage;
+`metadata-article-source-all` / `metadata-discussion-source-all` enable
+those plus all three extraction rendering options. To exercise actual
+root-relative canonical normalization, every mode in the core campaign uses
+an identical deterministic synthetic absolute record key
+`https://resource.invalid/capture/<ordinal>.html` (no network access,
+no actual source URL exposure). Earlier reference/structure campaigns used
+numeric synthetic keys; compare cost only within the same campaign.
+Runtime quality evaluations use the independently annotated source URLs,
+not these resource-only synthetic keys. Synthetic actual article/split
+checks prove enabling source identity changes complete metadata/event
+digests while preserving extraction byte counts and exact deterministic
+repeatability. The independent ownership probe additionally asserts exact
+canonical/publisher/language values. All 21 resource/profile/harness tests
+passed with real ordinary/counted/structure/source-capable binaries.

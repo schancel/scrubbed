@@ -357,3 +357,31 @@ strictly synthetic smoke-only two-page labelled input, all six reports
 produced. Actual sealed final not accessed. Driver requires exact clean
 frozen HEAD, verifies manifests/HTML/gold and compiles immutable 806f404
 reference and candidate from frozen source; outputs private aggregates.
+
+Scope-safety review follow-ups:
+- 91dc5d7/81067dd/f471c97: typed Product or mixed author type is not an
+  identity; typed or untyped explicit author wrappers resolve only a unique
+  own name, never nested employer/foreign names. If ambiguous, abstain and
+  retain body. Independent original fail-before Product/Person/untyped
+  employer, two own names and foreign-without-name fixtures now pass;
+  42 modules green.
+- Multi-article stage 1c92f52 attaches bounded independent articleEvidence
+  only where >1 editorial region; source mapping, distinct titles/bylines,
+  explicit publication separate, no event-date inference. cfc95b4 augments
+  strict own typed modification-date evidence without changing old extractor;
+  independent review pending. Inherited root metadata retains original
+  provenance and is not a child assertion.
+- Evaluator review 3e1371d/004ca42: raw confidence calibration vs selective
+  accuracy separated, failed feature parse counted in explicit presence
+  denominator, invalid duplicate/forward reply topology cannot score exact.
+  19 independent protocol/evaluation tests pass.
+- 2a94e0d skip-reply-work paired actual stage before→after: 3x1000
+  attempts/worker, single p95 3.823→3.886ms (+1.6%), four 9.260→8.564ms
+  (-7.5%), GC bytes ~-.2%, four RSS 127.5→154.0MB (noisy). Not a
+  compelling material benefit; preserve experimental evidence, prefer
+  simpler original passes if reverting does not introduce regressions.
+- Interim full release-unittest run failed one unchanged PDF execve timing
+  fixture (`grandchild never started`, 800ms wall budget) under concurrent
+  experiment load; all other modules passed. Earlier full run 107 modules
+  green. Rerun exact frozen candidate on quiet host; do not change unrelated
+  PDF source or consider a failed gate green.

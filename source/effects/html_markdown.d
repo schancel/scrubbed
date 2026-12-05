@@ -298,16 +298,35 @@ unittest {
     assert(clean("first\r\nsecond", true) == "first\n\nsecond");
 }
 
-private string markdownTarget(string target) pure {
+private string markdownTarget(string target, bool inCell = false) pure {
     Writer writer;
     size_t runStart;
     foreach (i, c; target) {
-        if (c != '&') continue;
+        if (c != '&' && !(inCell && c == '|')) continue;
         if (runStart < i) writer.put(target[runStart .. i]);
-        writer.put("&amp;");
+        writer.put(c == '&' ? "&amp;" : "\\|");
         runStart = i + 1;
     }
     if (runStart < target.length) writer.put(target[runStart .. $]);
+    return writer.finish();
+}
+
+// GFM splits on pipes before parsing inline code spans or link targets.
+// In code, add one table escape regardless of prior literal backslashes:
+// the table parser removes exactly that escape and inline code preserves
+// the original backslashes as code content, not Markdown escapes.
+private string escapeCodeTablePipes(string value) pure {
+    import std.algorithm.searching : canFind;
+    if (!value.canFind('|')) return value;
+    Writer writer;
+    size_t start;
+    foreach (i, c; value) {
+        if (c != '|') continue;
+        writer.put(value[start .. i]);
+        writer.put("\\|");
+        start = i + 1;
+    }
+    writer.put(value[start .. $]);
     return writer.finish();
 }
 
@@ -399,14 +418,16 @@ struct MarkdownRenderOptions {
     bool gfmTableSpans = false;
 }
 
+private enum CellMode { none, inert, pipe }
+
 private void renderChildren(const ref HtmlTree tree, size_t parent,
     ref Writer writer, size_t depth, const ref MarkdownRenderOptions options,
-    bool inCell = false) pure;
+    CellMode cellMode = CellMode.none) pure;
 
 private void renderTable(const ref HtmlTree tree, size_t tableIndex,
     ref Writer writer, size_t depth, const ref MarkdownRenderOptions options) pure;
 
-// `inCell` marks that `writer` is accumulating content that a caller further
+// A non-none `cellMode` marks that `writer` is accumulating content that a caller further
 // up the stack (a `renderTable` data/header cell, or an already-flattened
 // nested table/row reached via this same flag) will pass through
 // `singleLine()` and fold into ONE GFM table cell. `singleLine()` only
@@ -419,9 +440,9 @@ private void renderTable(const ref HtmlTree tree, size_t tableIndex,
 // into the outer table's data cell). Ordinary text content is unaffected:
 // `clean()` already backslash-escapes a literal `|`/`-` in real text, so
 // only the renderer's OWN literal structural characters are the hazard.
-// While `inCell` is set, `table` and `tr` nodes take a degraded, inert path
+// While `cellMode` is non-none, `table` and `tr` nodes take a degraded, inert path
 // (see their branches below) instead of emitting that literal syntax, and
-// every recursive call propagates `inCell` unchanged so a table nested
+// every recursive call propagates `cellMode` unchanged so a table nested
 // arbitrarily deep inside a cell (e.g. `<td><div><table>...`) degrades the
 // same way rather than reverting to real table syntax one level down.
 // Markdown link labels and emphasis runs cannot contain blank paragraph
@@ -442,8 +463,10 @@ private bool inlineFormattingAncestor(const ref HtmlTree tree, size_t index,
 
 private void renderNode(const ref HtmlTree tree, size_t index,
     ref Writer writer, size_t depth, const ref MarkdownRenderOptions options,
-    bool inCell = false) pure {
+    CellMode cellMode = CellMode.none) pure {
     if (depth > 128) throw new HtmlMarkdownOutputLimit;
+    const inCell = cellMode != CellMode.none;
+    const inPipeCell = cellMode == CellMode.pipe;
     ref const node = tree.nodes[index];
     if (node.kind == HtmlNodeKind.text) {
         writer.putText(clean(node.text));
@@ -474,7 +497,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
                 writer.put("![");
                 writer.put(alt);
                 writer.put("](<");
-                writer.put(markdownTarget(src));
+                writer.put(markdownTarget(src, inPipeCell));
                 writer.put(">)");
                 return;
             }
@@ -491,7 +514,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
         writer.block();
         writer.put(fence);
         writer.put("\n");
-        writer.put(content);
+        writer.put(inPipeCell ? escapeCodeTablePipes(content) : content);
         if (!content.length || content[$ - 1] != '\n') writer.put("\n");
         writer.put(fence);
         writer.block();
@@ -505,7 +528,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
         const padded = content[0] == '`' || content[$ - 1] == '`';
         writer.put(ticks);
         if (padded) writer.put(" ");
-        writer.put(content);
+        writer.put(inPipeCell ? escapeCodeTablePipes(content) : content);
         if (padded) writer.put(" ");
         writer.put(ticks);
         return;
@@ -537,12 +560,12 @@ private void renderNode(const ref HtmlTree tree, size_t index,
                 // #516 too).
                 if (tree.nodes[child].kind == HtmlNodeKind.text &&
                     isWhitespaceOnlyText(tree.nodes[child].text)) continue;
-                renderNode(tree, child, writer, depth + 1, options, inCell); continue;
+                renderNode(tree, child, writer, depth + 1, options, cellMode); continue;
             }
             if (!first) writer.put("\n");
             first = false;
             Writer item;
-            renderChildren(tree, child, item, depth + 1, options, inCell);
+            renderChildren(tree, child, item, depth + 1, options, cellMode);
             item.trim();
             item.trimLeading();
             size_t prefixLength = 2;
@@ -568,7 +591,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
     }
     if (name == "blockquote" && options.quotes) {
         Writer quote;
-        renderChildren(tree, index, quote, depth + 1, options, inCell);
+        renderChildren(tree, index, quote, depth + 1, options, cellMode);
         quote.trim();
         writer.block();
         writer.put("> ");
@@ -592,7 +615,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
             // reaches this same `table`/`tr` degrade for anything nested
             // deeper, and every real cell's text still survives (only the
             // pipe/dash structure marking it as a table is lost).
-            renderChildren(tree, index, writer, depth + 1, options, true);
+            renderChildren(tree, index, writer, depth + 1, options, cellMode);
             return;
         }
         renderTable(tree, index, writer, depth, options);
@@ -615,7 +638,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
                     continue;
                 if (!firstCell) writer.put(" ");
                 firstCell = false;
-                renderChildren(tree, child, writer, depth + 1, options, true);
+                renderChildren(tree, child, writer, depth + 1, options, cellMode);
             }
             writer.block();
             return;
@@ -629,7 +652,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
             if (!first) writer.put(" | ");
             first = false;
             Writer cell;
-            renderChildren(tree, child, cell, depth + 1, options, true);
+            renderChildren(tree, child, cell, depth + 1, options, CellMode.inert);
             writer.put(singleLine(cell.finish()));
         }
         writer.block();
@@ -638,7 +661,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
     if ((name == "figure" || name == "figcaption") &&
             inlineFormattingAncestor(tree, index, options)) {
         Writer inlineFigure;
-        renderChildren(tree, index, inlineFigure, depth + 1, options, inCell);
+        renderChildren(tree, index, inlineFigure, depth + 1, options, cellMode);
         auto flattened = singleLine(inlineFigure.finish());
         if (flattened.length) {
             writer.putText(" ");
@@ -666,7 +689,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
     if (options.formatting &&
         (name == "strong" || name == "b" || name == "em" || name == "i")) {
         Writer emphasized;
-        renderChildren(tree, index, emphasized, depth + 1, options, inCell);
+        renderChildren(tree, index, emphasized, depth + 1, options, cellMode);
         auto content = emphasized.finish();
         size_t left, right = content.length;
         while (left < right && content[left] == ' ') ++left;
@@ -694,7 +717,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
         // and move any leading/trailing space outside the brackets, exactly
         // mirroring the `strong`/`em` trim above.
         Writer linked;
-        renderChildren(tree, index, linked, depth + 1, options, inCell);
+        renderChildren(tree, index, linked, depth + 1, options, cellMode);
         auto content = linked.finish();
         size_t left, right = content.length;
         while (left < right && content[left] == ' ') ++left;
@@ -704,21 +727,21 @@ private void renderNode(const ref HtmlTree tree, size_t index,
         if (left < right) writer.putText(content[left .. right]);
         if (safe) {
             writer.put("](<");
-            writer.put(markdownTarget(href));
+            writer.put(markdownTarget(href, inPipeCell));
             writer.put(">)");
         }
         writer.putText(content[right .. $]);
-    } else renderChildren(tree, index, writer, depth + 1, options, inCell);
+    } else renderChildren(tree, index, writer, depth + 1, options, cellMode);
     if (block) writer.block();
 }
 
 private void renderChildren(const ref HtmlTree tree, size_t parent,
     ref Writer writer, size_t depth, const ref MarkdownRenderOptions options,
-    bool inCell = false) pure {
+    CellMode cellMode = CellMode.none) pure {
     for (size_t child = parent + 1; child < endOf(tree, parent);
          child = endOf(tree, child))
         if (tree.nodes[child].parentIndex == parent)
-            renderNode(tree, child, writer, depth, options, inCell);
+            renderNode(tree, child, writer, depth, options, cellMode);
 }
 
 // Issue #478 real GFM-shaped pipe table, modeled on pinned trafilatura==
@@ -876,18 +899,32 @@ private void renderTable(const ref HtmlTree tree, size_t tableIndex,
         string[] cells;
         CellSpan[] rowSpans;
         bool hasHeaderCell;
+        // GFM layer escapes are only decoded by a recognized pipe table.
+        // A headerless legacy row projection must keep its old bytes.
+        bool pipeTable = options.gfmHeaderlessTables ||
+            (rowHasHeaderCell.length && rowHasHeaderCell[0]);
+        if (!pipeTable && !rows.length) {
+            for (size_t child = i + 1; child < endOf(tree, i);
+                 child = endOf(tree, child)) {
+                if (tree.nodes[child].parentIndex == i && tree.nodes[child].name == "th") {
+                    pipeTable = true;
+                    break;
+                }
+            }
+        }
         for (size_t child = i + 1; child < endOf(tree, i); child = endOf(tree, child)) {
             if (tree.nodes[child].parentIndex != i) continue;
             if (tree.nodes[child].name != "td" && tree.nodes[child].name != "th") continue;
             if (tree.nodes[child].name == "th") hasHeaderCell = true;
             Writer cell;
-            // `inCell: true` -- this cell's content is about to be flattened
+            // This cell's content is about to be flattened
             // by `singleLine()` and folded into ONE cell of THIS table's own
             // grid; a nested `<table>` (or its `tr`) reached from here must
             // degrade to inert prose rather than emit its own real pipe-
             // table syntax into this same Writer (issue #493; see
-            // `renderNode`'s `inCell` doc comment for the full mechanism).
-            renderChildren(tree, child, cell, depth + 1, options, true);
+            // `renderNode`'s `cellMode` doc comment for the full mechanism).
+            renderChildren(tree, child, cell, depth + 1, options,
+                pipeTable ? CellMode.pipe : CellMode.inert);
             cells ~= singleLine(cell.finish());
             if (options.gfmTableSpans) {
                 auto span = CellSpan(
@@ -2081,4 +2118,37 @@ unittest {
         "<tbody><tr><td>C</td><td>D</td></tr></tbody></table>"));
     assert(clipped.isParsed);
     assert(renderMarkdown(clipped.tree, spans) == renderMarkdown(clipped.tree));
+}
+
+// Table splitting precedes inline parsing. Every pipe in a code span or
+// target needs an additional table-layer escape, without changing literal
+// backslashes in code or escaping links outside of table cells.
+unittest {
+    import effects.html_tree : parseHtml;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<table><tr><th>Sample</th><th>Meaning</th></tr>" ~
+        "<tr><td><code>a|b</code></td><td>Union</td></tr>" ~
+        "<tr><td><a href='/route?a=x|y'>Link</a></td><td>Destination</td></tr>" ~
+        "<tr><td><code>path\\|value</code></td><td>Backslash</td></tr>" ~
+        "<tr><td><img alt='Image' src='/graph?a=x|y'></td><td>Graph</td></tr>" ~
+        "<tr><td><pre>one|two</pre></td><td>Literal</td></tr></table>"));
+    assert(parsed.isParsed);
+    assert(renderMarkdown(parsed.tree) ==
+        "| Sample | Meaning | \n|---|---|\n" ~
+        "| `a\\|b` | Union | \n" ~
+        "| [Link](</route?a=x\\|y>) | Destination | \n" ~
+        "| `path\\\\|value` | Backslash | \n" ~
+        "| ![Image](</graph?a=x\\|y>) | Graph | \n" ~
+        "| ``` one\\|two ``` | Literal |\n");
+    auto outside = parseHtml(cast(const(ubyte)[])"<p><code>a|b</code> <a href='/route?a=x|y'>Link</a></p>");
+    assert(outside.isParsed);
+    assert(renderMarkdown(outside.tree) == "`a|b` [Link](</route?a=x|y>)\n");
+    auto headerless = parseHtml(cast(const(ubyte)[])
+        "<table><tr><td><code>a|b</code></td><td>Union</td></tr></table>");
+    assert(headerless.isParsed);
+    assert(renderMarkdown(headerless.tree) == "| `a|b` | Union |\n");
+    assert(renderMarkdown(headerless.tree, MarkdownRenderOptions(tables: false)) ==
+        "- `a|b` | Union\n");
+    assert(renderMarkdown(headerless.tree, MarkdownRenderOptions(gfmHeaderlessTables: true)) ==
+        "| | |\n|---|---|\n| `a\\|b` | Union |\n");
 }

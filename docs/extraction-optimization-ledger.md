@@ -221,3 +221,52 @@ and small denominators below remain explicitly disclosed. No runtime changes,
 no final or validation extraction in this audit. Metadata improvements are
 now measured on supported explicit evidence rather than claimed from
 favorable aggregate availability alone.
+
+### Final convergence rounds
+After the material documentation structure improvement, the subsequent three
+meaningful content rounds on the frozen pooled validation denominator were:
+
+| Round | Candidate | Pooled news F1 delta | Decision |
+|---|---|---:|---|
+| 1 | Bounded legacy qualifying runner-up (reviewed integration 210c903) | +0.0630 pp | Accept targeted repair (#652); subthreshold |
+| 2 | Malformed anchor navigation evidence (scratch, reverted) | 0.0000 pp | Reject |
+| 3 | Corroborated direct-sibling prose ownership (scratch, reverted) | 0.0000 pp | Reject |
+
+Round 2 tested only already-visible prose, not extracting or decoding link
+attributes. Arabic dev 85.3310 -> 86.2423%, but all matches came from 18
+pages of one publisher, every independent corpus and validation unchanged.
+Seven targeted modules passed, p95 Zyte unchanged within noise. Rejected
+single-domain evidence. Round 3 required three direct same-tag siblings,
+individual score/length floors, independent retained prose, complete member
+retention and bounded scope. DAnIEL dev 91.0861 -> 92.0105%, two remaining
+below-threshold pages from one publisher recovered; all other dev and pooled
+validation unchanged, low-precision count 34 -> 34. Seven modules pass;
+DAnIEL process p95 +8.6%, not justified by no generalization. Reverted.
+Neither experimental candidate landed.
+
+Further meaningful gains likely require explicitly segmented visible DOM blocks,
+contextual scores, ownership-constrained aggregation and independently calibrated
+abstention. Enlarging top-16 roots or broadening ancestor heuristics risks merging
+independent article scopes; repeated independent review found that boundary.
+Do not undertake a runtime model or unbounded architecture rewrite within this
+iteration. Metadata opportunities likewise tapered after publication evidence
+recovery; no new significant known regression from accepted candidates.
+
+### Performance-only bounded consent index
+Issue #651 found repeated nested consent subtree traversal; exact combined
+candidate b4b7936 replaces it with a linear immutable per-tree index, max
+one byte/node (64 KiB at existing cap), no new selection heuristic. Independent
+reviews and 103-module full gate pass. Exact combined parity 11,130 dev and
+validation path comparisons (some overlap) across all three modes, including
+status, text, comments, Markdown and candidate representation. Deep consent
+2,070-node/depth64 selection 6.309 -> 2.133 ms; smaller 870-node example
+2.767 -> 0.912 ms. Neutral largest 2.093 -> 2.173 ms; Zyte p95 421 -> 424 us,
+median process RSS 18.44 -> 17.10 MB (noisy measurements). PR #654 merged
+`14ee6107e875a977da9ed15dc73deb57dc652438`.
+
+**Optimization frozen:** 14ee610 is the exact final extraction source.
+Three consecutive subthreshold quality rounds, no unresolved significant
+review regression, performance-only accepted refactor preserves bytes.
+Final 525-document reserve admitted once against its frozen manifest and
+raw source digests. No further tuning from held-out results. Final report
+to follow from actual evaluation and release checks.

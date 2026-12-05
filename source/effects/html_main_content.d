@@ -1901,9 +1901,30 @@ HtmlTree selectedContentTree(const ref HtmlTree tree, size_t root,
         consentOverlayIndex(tree));
 }
 
+/// Additive provenance view of the exact existing pruning pass. The
+/// ordinary selector does not allocate this mapping.
+struct SelectedContentWithSourceNodes {
+    HtmlTree tree;
+    size_t[] sourceNodes;
+}
+
+SelectedContentWithSourceNodes selectedContentTreeWithSourceNodes(
+        const ref HtmlTree tree, size_t root,
+        ExtractionMode mode = ExtractionMode.standard) pure {
+    const n = tree.nodes.length;
+    auto prevSibling = new size_t[n];
+    auto nextSibling = new size_t[n];
+    linkSiblings(tree, prevSibling, nextSibling);
+    SelectedContentWithSourceNodes result;
+    result.tree = selectedContentTreeWithSiblings(tree, root, mode, prevSibling, nextSibling,
+        consentOverlayIndex(tree), null, &result.sourceNodes);
+    return result;
+}
+
 private HtmlTree selectedContentTreeWithSiblings(const ref HtmlTree tree, size_t root,
         ExtractionMode mode, const size_t[] prevSibling, const size_t[] nextSibling,
-        const ubyte[] consent, const ubyte[] suppliedDiscussionMask = null) pure {
+        const ubyte[] consent, const ubyte[] suppliedDiscussionMask = null,
+        size_t[]* sourceNodes = null) pure {
     HtmlTree result;
     result.observedBytes = tree.observedBytes;
     const end = endOf(tree, root);
@@ -1927,6 +1948,7 @@ private HtmlTree selectedContentTreeWithSiblings(const ref HtmlTree tree, size_t
         size_t parent = i == root ? size_t.max : remap[node.parentIndex - root];
         result.nodes ~= HtmlNode(node.kind, parent, node.name, node.text,
             node.attributes.dup);
+        if (sourceNodes !is null) (*sourceNodes) ~= i;
         ++i;
     }
     return result;
@@ -4691,4 +4713,29 @@ unittest {
     assert(facts.length == parsed.tree.nodes.length);
     foreach (i; 0 .. facts.length)
         assert(confirmedConsentOverlay(facts, i) == referenceConsentOverlay(parsed.tree, i));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<article><p>Same text.</p><div class='related'><p>Same text.</p></div>" ~
+        "<p>Same text.</p><nav>Navigation</nav><p><b>Other text.</b></p></article>"));
+    assert(parsed.isParsed);
+    size_t root = size_t.max;
+    foreach (i, ref const node; parsed.tree.nodes) if (node.name == "article") root = i;
+    assert(root != size_t.max);
+    foreach (mode; [ExtractionMode.standard, ExtractionMode.precision, ExtractionMode.recall]) {
+        auto original = selectedContentTree(parsed.tree, root, mode);
+        auto mapped = selectedContentTreeWithSourceNodes(parsed.tree, root, mode);
+        assert(original.nodes == mapped.tree.nodes && original.observedBytes == mapped.tree.observedBytes);
+        assert(mapped.sourceNodes.length == mapped.tree.nodes.length && mapped.sourceNodes[0] == root);
+        foreach (i, source; mapped.sourceNodes) {
+            const ref node = parsed.tree.nodes[source];
+            assert(mapped.tree.nodes[i].name == node.name && mapped.tree.nodes[i].text == node.text);
+            if (i) {
+                assert(source > mapped.sourceNodes[i-1]);
+                assert(mapped.sourceNodes[mapped.tree.nodes[i].parentIndex] == node.parentIndex);
+            }
+        }
+    }
 }

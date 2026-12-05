@@ -6,7 +6,7 @@ import content.pieces : Content, ContentPiece;
 import domain.document : OutputName;
 import domain.document_metadata : maxStructuredSectionPayloadBytes;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus;
-import effects.html_main_content_markdown : extractMainContentMarkdown;
+import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes;
 import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, maxSemanticReplyBodyBytes;
 import effects.html_semantic_features : analyzeSemanticHtml, SemanticNodeFlag;
@@ -373,6 +373,13 @@ private StageDecision independentDiscussionSplit(StageDocument input, const ref 
             for (auto p = origin; p != size_t.max; p = source.nodes[p].parentIndex)
                 if (analysis.nodes[p].has(SemanticNodeFlag.articleBody) ||
                         analysis.nodes[p].has(SemanticNodeFlag.article)) { editorial = true; break; }
+        if (hasForum && primary.status == MainContentStatus.selectedStructuredData) {
+            // Legacy's broad structured fallback also accepts reviews,
+            // FAQs and recipes. A forum companion may only use explicit
+            // NewsArticle articleBody retained outside the forum scope.
+            primary.markdown = independentNewsArticleMarkdown(projection);
+            editorial = primary.markdown.length != 0;
+        }
         if (editorial) {
             SemanticRegion region;
             region.kind = SemanticRegionKind.other;
@@ -1233,4 +1240,63 @@ unittest {
             assert(evidence["replies"][0]["author"].str == "Fixture Reader");
             assert(section.sourceStage == discussionSplitStageKeyV1);
         }
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON, JSONType;
+
+    // A forum-only page is not an editorial document, but independently
+    // typed NewsArticle.articleBody in retained JSON-LD is legitimate
+    // editorial content even without a visible article DOM root.
+    auto spec = parseJobJson(`{"version":3,"stages":[
+        {"id":"reader","implementation":"html-discussion-split","options":{},"filters":[]}]}`);
+    auto plan = compileJob(spec);
+    auto document = Document(SourceLocator("synthetic", "fixture", "structured-news"),
+        OutputName("structured-news.html"));
+    enum article = "The municipal council independently published its report on the local library and the proposed timetable after examining records and testimony. " ~
+        "The report describes the committee process, the published schedule, and the evidence gathered from several local residents during public consultations.";
+    enum forum = `<section class="forum-thread"><article class="forum-post" id="a">
+        <div class="message-user"><a class="username" href="/u">Fixture Reader</a></div>
+        <div class="message-content">A resident presents a separate forum contribution discussing access and timing.</div>
+        </article></section>`;
+    string head(string ld) {
+        return `<html><head><script type="application/ld+json">` ~ ld ~ "</script></head><body>";
+    }
+    auto run(string ld) {
+        return runCompiledJob(StageDocument(document, new Content([
+            ContentPiece.own(cast(const(ubyte)[])(head(ld) ~ forum ~ "</body></html>"))])), plan);
+    }
+    enum typed = `{"@context":"https://schema.org","@type":"NewsArticle","articleBody":"` ~ article ~ `"}`;
+    enum faq = `{"@type":"FAQPage","mainEntity":{"acceptedAnswer":{"text":"FOREIGN FAQ ` ~ article ~ `"}}}`;
+    enum howto = `{"@type":"HowTo","step":["FOREIGN HOWTO ` ~ article ~ `"]}`;
+    enum unrelated = `{"@type":"DiscussionForumPosting","articleBody":"FOREIGN FORUM ` ~ article ~ `"}`;
+    enum conflicting = `{"@type":["NewsArticle","Comment"],"articleBody":"FOREIGN CONFLICT ` ~ article ~ `"}`;
+    enum foreignEntity = `{"@type":"Comment","mainEntity":` ~ typed ~ "}";
+    foreach (ld; [typed, `{"@graph":[` ~ typed ~ "," ~ faq ~ "," ~ howto ~ "]}", 
+            `{"@type":"WebPage","mainEntity":` ~ typed ~ "}"]) {
+        auto events = run(ld);
+        assert(events.length == 2 && events[0].kind == EventKind.emitted && events[1].kind == EventKind.emitted);
+        auto legacy = extractMainContentMarkdown(parseHtml(cast(const(ubyte)[])(head(typed) ~ "</body></html>")).tree);
+        assert(legacy.status == MainContentStatus.selectedStructuredData);
+        assert(cast(string)events[1].payload.content.copy == legacy.markdown);
+        assert(!(cast(string)events[0].payload.content.copy).canFind("municipal council"));
+        assert(!(cast(string)events[1].payload.content.copy).canFind("Fixture Reader"));
+        foreach (section; events[1].payload.metadata.structuredSections)
+            if (section.sectionId == semanticSplitSectionV1) {
+                auto evidence = parseJSON(cast(string)section.payload);
+                assert(evidence["kind"].str == "other");
+                assert(evidence["sourceRoot"].type == JSONType.null_);
+            }
+    }
+    foreach (ld; [faq, howto, unrelated, conflicting, foreignEntity]) {
+        auto events = run(ld);
+        assert(events.length == 1 && events[0].kind == EventKind.emitted);
+        assert(!(cast(string)events[0].payload.content.copy).canFind("FOREIGN"));
+    }
 }

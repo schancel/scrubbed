@@ -83,8 +83,18 @@ def validate_plan(plan):
     allowed={'article-only':set(),'discussion-only':{'discussion_options'},'metadata-only':{'metadata_options'},'structure-only':{'editorial_options'}}
     for label,permitted in allowed.items():
         if any(modes[label].get(k) for k in {'editorial_options','metadata_options','discussion_options'}-permitted):raise ValueError('lane options cross semantic boundary')
-    for key,owner in [('editorial_options','structure-only'),('metadata_options','metadata-only'),('discussion_options','discussion-only')]:
+    for key,owner in [('editorial_options','structure-only'),('metadata_options','metadata-only')]:
         if modes['combined'].get(key,{})!=modes[owner].get(key,{}):raise ValueError('combined options differ from isolated lane')
+    # Integration explicitly forwards the reviewed renderer options to the
+    # combined ordered region renderer. Standalone structural + discussion
+    # ablations remain separate and cannot silently opt into each other.
+    forwarded={'gfm-headerless-tables','gfm-table-spans','preserve-join-controls'}
+    split_opts=dict(modes['discussion-only'].get('discussion_options',{}))
+    for key,value in modes['combined'].get('editorial_options',{}).items():
+        if key in forwarded:
+            if key in split_opts and split_opts[key]!=value:raise ValueError('conflicting forwarded renderer option')
+            split_opts[key]=value
+    if modes['combined'].get('discussion_options',{})!=split_opts:raise ValueError('combined split options differ from seam contract')
     for label,m in modes.items():
         if label!='legacy':
             git(['merge-base','--is-ancestor',PRIOR,m['commit']])

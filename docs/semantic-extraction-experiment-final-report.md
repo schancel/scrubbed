@@ -119,8 +119,9 @@ structure/image/caption gold for all 2,044 pages; no fabricated score.
 | Exact reply topology | 0/4 | 0/4 |
 | Known timestamps exact | 0/1 | 1/1 |
 
-Missing discussion regions: 3 of 4 under each; documentation F1 zero both.
-Author exact 0/7 both (candidate does not guess ambiguous leads).
+Matched discussion channels empty or absent: 3 of 4 under each;
+documentation F1 zero both. Author exact 0/7 both; the aggregate does
+not establish why every author was missed.
 Final mixed authored corpus is small, but neither this nor independent
 validation supports broad reliable separation.
 

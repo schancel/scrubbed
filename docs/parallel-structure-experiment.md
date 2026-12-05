@@ -18,6 +18,7 @@ not adopted. No candidate modifies the article selector or discussion extractor.
 | S4 | `a7cf31792dd5b9b4588d4bbbb65e8ebab38ffc42` | A sole anchor-wrapped heading emitted invalid multiline link instead of heading; authored repair, historical dev +16 exact headings, validation and fresh unchanged | Reject: no independent gain |
 | S5 | `ad38832c003f469d819763e15150e2ae91b33c97` (selected cherry-pick `f38d329`) | Preserve explicit U+200C/U+200D only in visible DOM text/code/alt; fresh Persian/Arabic dev 60→152 exact paragraphs of 351 known; blind non-Persian validation unchanged | Retain opt-in and disclose independent coverage limitations |
 | S6 | `1a66406681d5f0e4ad06e9776cee1fa31361ba77` | DL term/definition source boundaries glued words; authored repair but historical dev −1 exact paragraph with +34 output paragraphs; val exact unchanged, +7 output and tiny lower F1 | Reject: no material independent gain |
+| S7 | `693c26683ddf543490efe79dc7f6bf9a4658e6ea` | Semantic flow section/address direct text can glue adjacent blocks; authored real whole-stage fix. Historical actual selected Markdown dev and validation structural aggregates identical across every metric, no improvement | Reject: no material independent gain |
 
 Rejected experiments preserved together at `experiment/parallel-structure-extended-report`
 (`0d555518b2e3cc4ee3d298045eaed6a7b1a9b055`), plus exact intermediate commits.
@@ -164,6 +165,27 @@ penalizes retaining original orthography, so no broad gain is claimed.
 Keep option explicit and judge original-spelling fidelity using independently
 labelled visible DOM text, not historical joiner-stripped references.
 Val macro F1 delta +.00275pp CI [0,+.00889]pp, not material.
+
+## Convergence and remaining bounded-research limit
+
+S3/S4/S6/S7 each exercised an independently reproducible source shape and
+actual stage, with no material held-out structural gain; S6/S7 were additional
+rounds after the join-control hypothesis. S5 remains an explicit capability
+with limited independent language coverage. The remaining large gap is
+editorial structure availability to the renderer, as demonstrated by the
+whole-tree diagnostic, not another renderer-wide fallback. A larger output
+contract (e.g. sanitized, typed HTML table representation rather than GFM)
+would be required to preserve exact nested tables, merged-cell semantics,
+multiple header rows, or true caption association. That is a separate product
+and compatibility decision, not a reason to inject raw HTML or infer missing
+cells. The current candidate does not undertake that unbounded rewrite.
+
+S7 rejected prototype branch `experiment/parallel-structure-block-boundaries`
+contains the exact source and passing 28-module test, but the historical
+dev/validation aggregate reports are identical to all selected structural
+scores. Retain the measured negative. Further article retention changes
+belong to the separate article lane and must be evaluated on the exact
+combined candidate.
 
 ## Native checks and exact artifacts
 

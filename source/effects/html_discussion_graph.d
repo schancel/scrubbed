@@ -403,8 +403,15 @@ package DiscussionGraphV1 buildDiscussionGraphFromFacts(const ref HtmlTree sourc
     auto selectedBody = new size_t[region.replies.length];
     selectedBody[] = discussionNoSource;
     auto ambiguousBody = new bool[region.replies.length];
+    foreach (ordinal,ref const reply; region.replies) {
+        if(reply.bodyEvidenceSource!=discussionNoSource) {
+            if(!ownedField(reply.bodyEvidenceSource,ordinal)) return DiscussionGraphV1.init;
+            selectedBody[ordinal]=reply.bodyEvidenceSource;
+        }
+    }
     foreach (i, owner; owners) {
-        if (owner == discussionNoSource || ambiguousBody[owner]) continue;
+        if (owner == discussionNoSource || ambiguousBody[owner] ||
+                region.replies[owner].bodyEvidenceSource!=discussionNoSource) continue;
         auto src = region.sourceNodes[i];
         if (src == region.replies[owner].sourceRoot || !bodyRole(source.nodes[src]) ||
                 !analysis.nodes[src].visibleTextBytes) continue;

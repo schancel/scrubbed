@@ -46,6 +46,7 @@ struct SemanticReply {
     size_t timestampSource = size_t.max;
     string body; // visible source-owned text, excluding nested replies and supplied metadata
     size_t bodySource = size_t.max; // explicit retained body root, when independently identifiable
+    size_t bodyEvidenceSource = size_t.max; // independent architecture projection; residual preserved separately
 }
 
 struct SemanticRegion {
@@ -1827,6 +1828,177 @@ private void markDetachedCommentCollections(const ref HtmlTree tree,
     }
 }
 
+private struct ConventionalPostingEvidence {
+    uint body=semanticNoNode;
+    uint author=semanticNoNode;
+    uint posted=semanticNoNode;
+}
+
+private bool strictIsoPostingTime(string value) pure {
+    if (value.length<10 || value[4]!='-' || value[7]!='-' ||
+        !fieldDigits(value[0..4],4,4) || !fieldDigits(value[5..7],2,2) || !fieldDigits(value[8..10],2,2) ||
+        !validCalendarDay(fieldNumber(value[0..4]),fieldNumber(value[5..7]),fieldNumber(value[8..10]))) return false;
+    if (value.length==10) return true;
+    if (value.length<16 || (value[10]!='T' && value[10]!=' ') ||
+        !clockToken(value[11..16],false)) return false;
+    size_t p=16;
+    if (p<value.length && value[p]==':') {
+        if (p+3>value.length || !fieldDigits(value[p+1..p+3],2,2) || fieldNumber(value[p+1..p+3])>59) return false;
+        p+=3;
+        if (p<value.length && value[p]=='.') {
+            auto start=++p;
+            while(p<value.length && value[p]>='0' && value[p]<='9') ++p;
+            if(p==start) return false;
+        }
+    }
+    if (p==value.length) return true;
+    if (value[p]=='Z') return p+1==value.length;
+    if ((value[p]!='+' && value[p]!='-') || p+6!=value.length || !clockToken(value[p+1..$],false)) return false;
+    return true;
+}
+
+private uint localProfileAnchor(const ref HtmlTree tree,const ref SemanticAnalysis analysis,
+        size_t root, size_t excluded=size_t.max) pure {
+    uint result=semanticNoNode;
+    for (size_t i=root+1;i<analysis.nodes[root].subtreeEnd;++i) {
+        const ref node=tree.nodes[i]; const ref f=analysis.nodes[i];
+        if (i==excluded || f.has(SemanticNodeFlag.hidden) || itemScope(node) ||
+                node.name=="blockquote" || explicitReplyRoot(node,analysis,i)) {i=f.subtreeEnd-1;continue;}
+        if (node.name!="a" || (!classOrId(node,"username") && !hasToken(attribute(node,"rel"),"author")) ||
+            !attribute(node,"href").length || !f.visibleTextBytes || f.visibleTextBytes>maxSemanticReplyFieldBytes) continue;
+        if (result!=semanticNoNode) return semanticNoNode;
+        result=cast(uint)i;
+    }
+    return result;
+}
+
+/// Recognize independent conventional posting cards only when the same
+/// source-supplied visible profile identity is repeated in a distinct
+/// posting header, the content branch is singular, and a machine time is
+/// explicitly supplied by that posting. CSS role names alone are never
+/// sufficient; the collection gate below verifies repeated ownership.
+private ConventionalPostingEvidence conventionalPosting(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis,size_t root) pure {
+    const ref node=tree.nodes[root];
+    if (node.name!="div" || itemScope(node) || !classOrId(node,"post") ||
+        !attribute(node,"id").length || attribute(node,"id").length>maxSemanticReplyFieldBytes) return ConventionalPostingEvidence.init;
+    size_t wrapper=root;
+    // Permit precisely one non-semantic wrapper (layout shell) only when
+    // it is the sole substantive direct child of the source post.
+    size_t substantiveChildren, shell;
+    for(size_t i=root+1;i<analysis.nodes[root].subtreeEnd;i=analysis.nodes[i].subtreeEnd)
+        if(analysis.nodes[i].visibleTextBytes && !analysis.nodes[i].has(SemanticNodeFlag.hidden)) {
+            ++substantiveChildren; shell=i;
+        }
+    if (substantiveChildren==1 && tree.nodes[shell].name=="div" && !itemScope(tree.nodes[shell]))
+        wrapper=shell;
+    size_t profile=size_t.max,posting=size_t.max;
+    for(size_t i=wrapper+1;i<analysis.nodes[wrapper].subtreeEnd;i=analysis.nodes[i].subtreeEnd) {
+        const ref f=analysis.nodes[i]; const ref child=tree.nodes[i];
+        if(f.has(SemanticNodeFlag.hidden) || !f.visibleTextBytes) continue;
+        if (itemScope(child) || f.has(SemanticNodeFlag.article) || f.has(SemanticNodeFlag.discussion)) return ConventionalPostingEvidence.init;
+        if(classOrId(child,"postprofile")) {
+            if(profile!=size_t.max) return ConventionalPostingEvidence.init;
+            profile=i;
+        } else if(classOrId(child,"postbody")) {
+            if(posting!=size_t.max) return ConventionalPostingEvidence.init;
+            posting=i;
+        } else return ConventionalPostingEvidence.init;
+    }
+    if(profile==size_t.max || posting==size_t.max) return ConventionalPostingEvidence.init;
+    uint content=semanticNoNode;
+    for(size_t i=posting+1;i<analysis.nodes[posting].subtreeEnd;++i) {
+        const ref f=analysis.nodes[i]; const ref child=tree.nodes[i];
+        if(f.has(SemanticNodeFlag.hidden) || itemScope(child) || explicitReplyRoot(child,analysis,i) || child.name=="blockquote") {i=f.subtreeEnd-1;continue;}
+        if(child.name=="div" && classOrId(child,"content") && f.visibleTextBytes) {
+            if(content!=semanticNoNode) return ConventionalPostingEvidence.init;
+            content=cast(uint)i;
+            i=f.subtreeEnd-1;
+        }
+    }
+    if(content==semanticNoNode) return ConventionalPostingEvidence.init;
+    auto a=localProfileAnchor(tree,analysis,profile);
+    auto b=localProfileAnchor(tree,analysis,posting,content);
+    if(a==semanticNoNode || b==semanticNoNode ||
+        attribute(tree.nodes[a],"href")!=attribute(tree.nodes[b],"href") ||
+        directFieldText(tree,analysis,a)!=directFieldText(tree,analysis,b) ||
+        !directFieldText(tree,analysis,a).length) return ConventionalPostingEvidence.init;
+    uint posted=semanticNoNode;
+    for(size_t i=posting+1;i<analysis.nodes[posting].subtreeEnd;++i) {
+        const ref f=analysis.nodes[i]; const ref child=tree.nodes[i];
+        if(i==content || f.has(SemanticNodeFlag.hidden) || itemScope(child) || child.name=="blockquote" ||
+                explicitReplyRoot(child,analysis,i)) {i=f.subtreeEnd-1;continue;}
+        if(child.name!="time" || !strictIsoPostingTime(attribute(child,"datetime")) ||
+                modificationTimeContext(tree,i,root) || !f.visibleTextBytes) continue;
+        // Require the independently matched author and time in the same
+        // explicit author header; an unrelated event sibling is not time.
+        bool sameHeader;
+        for(size_t p=child.parentIndex;p!=size_t.max && p!=posting;p=tree.nodes[p].parentIndex) {
+            if (itemScope(tree.nodes[p])) break;
+            if(classOrId(tree.nodes[p],"author") && b>=p && b<analysis.nodes[p].subtreeEnd) {sameHeader=true;break;}
+        }
+        if(!sameHeader) continue;
+        if(posted!=semanticNoNode) return ConventionalPostingEvidence.init;
+        posted=cast(uint)i;
+    }
+    if(posted==semanticNoNode) return ConventionalPostingEvidence.init;
+    return ConventionalPostingEvidence(content,b,posted);
+}
+
+private void markConventionalCollections(const ref HtmlTree tree,const ref SemanticAnalysis analysis,
+        ref bool[] markers,ref bool[] forumRoots,ref ConventionalPostingEvidence[] posts) pure {
+    // IDs must be unique across the source, including non-reply nodes.
+    uint[string] idCounts;
+    foreach(ref const node;tree.nodes) {
+        auto id=attribute(node,"id");
+        if(id.length && id.length<=maxSemanticReplyFieldBytes) ++idCounts[id];
+    }
+    foreach(root,ref const node;tree.nodes) {
+        const ref f=analysis.nodes[root];
+        if(!f.has(SemanticNodeFlag.main) || f.has(SemanticNodeFlag.article) ||
+                f.has(SemanticNodeFlag.hidden) || f.has(SemanticNodeFlag.chrome) || itemScope(node) ||
+                markers[root]) continue;
+        bool foreign;
+        for(size_t p=node.parentIndex;p!=size_t.max;p=tree.nodes[p].parentIndex)
+            if(markers[p] || itemScope(tree.nodes[p]) || analysis.nodes[p].has(SemanticNodeFlag.article)) {foreign=true;break;}
+        if(foreign) continue;
+        size_t[] candidates;
+        ConventionalPostingEvidence[] values;
+        bool heading,qualified=true;
+        for(size_t i=root+1;i<f.subtreeEnd;i=analysis.nodes[i].subtreeEnd) {
+            const ref child=tree.nodes[i]; const ref cf=analysis.nodes[i];
+            if(!cf.visibleTextBytes || cf.has(SemanticNodeFlag.hidden)) continue;
+            if(cf.has(SemanticNodeFlag.article) || cf.has(SemanticNodeFlag.articleBody) || itemScope(child)) {qualified=false;break;}
+            if((child.name=="h1" || child.name=="h2") && classOrId(child,"topic-title")) { if(heading){qualified=false;break;} heading=true;continue; }
+            auto posting=conventionalPosting(tree,analysis,i);
+            if(posting.body!=semanticNoNode) {
+                if(idCounts[attribute(child,"id")]!=1 || candidates.length==maxSemanticReplies) {qualified=false;break;}
+                candidates~=i; values~=posting; continue;
+            }
+            // Explicit action/landmark UI can coexist with the thread.
+            // A short text-only ancillary source fragment is retained in
+            // the region, not attributed to any post. Never claim a
+            // separate editorial prose/card source as part of the thread.
+            if(classOrId(child,"action-bar") || child.name=="nav" || child.name=="form" ||
+                cf.has(SemanticNodeFlag.nav) || cf.has(SemanticNodeFlag.chrome)) continue;
+            if(child.name=="div" && !attribute(child,"class").length && !attribute(child,"id").length &&
+                    cf.visibleTextBytes<=128 && cf.paragraphCount==0) {
+                bool independent;
+                for(size_t j=i+1;j<cf.subtreeEnd;++j) {
+                    const ref jf=analysis.nodes[j]; const ref descendant=tree.nodes[j];
+                    independent|=jf.has(SemanticNodeFlag.article)||jf.has(SemanticNodeFlag.articleBody)||
+                        jf.has(SemanticNodeFlag.paragraph)||jf.has(SemanticNodeFlag.heading)||itemScope(descendant);
+                }
+                if(!independent) continue; // retained as unassigned context
+            }
+            qualified=false; break;
+        }
+        if(!qualified || !heading || candidates.length<2) continue;
+        markers[root]=true; forumRoots[root]=true;
+        foreach(i,source; candidates) posts[source]=values[i];
+    }
+}
+
 /// Some nested comment lists place the parent reply body and its reply
 /// list in *siblings* under one list item. This source-supplied nesting
 /// represents the same parent relation as a reply inside its parent's
@@ -1913,10 +2085,13 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         if (analysis.nodes[root].visibleTextBytes) discussionEvidence = true;
     }
     uint[] detachedOwners;
+    ConventionalPostingEvidence[] conventionalPosts;
     if (architecture) {
         detachedOwners = new uint[n];
         detachedOwners[] = semanticNoNode;
         markDetachedCommentCollections(tree,analysis,markers,detachedOwners);
+        conventionalPosts=new ConventionalPostingEvidence[n];
+        markConventionalCollections(tree,analysis,markers,forumRoots,conventionalPosts);
         foreach (i, marker; markers) discussionEvidence |= marker && analysis.nodes[i].visibleTextBytes != 0;
     }
     SemanticExtraction landmarkOrUnknown() pure {
@@ -1947,6 +2122,12 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         blocked[i] = (node.parentIndex != size_t.max && blocked[node.parentIndex]) ||
             fact.has(SemanticNodeFlag.hidden) || fact.has(SemanticNodeFlag.chrome);
         if (blocked[i] || node.kind != HtmlNodeKind.element || !fact.visibleTextBytes) continue;
+        if (conventionalPosts.length && conventionalPosts[i].body!=semanticNoNode) {
+            replyCandidates[i]=true;
+            replyBodyRoots[i]=conventionalPosts[i].body;
+            replyLeads[i]=conventionalPosts[i].author;
+            continue;
+        }
         bool explicitRoot = explicitReplyRoot(node, analysis, i);
         // A visible directly owned starter inside a standalone typed
         // forum has an independent text and author/time boundary even
@@ -2214,6 +2395,8 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                     parentReply = size_t.max; // malformed or self-referential explicit topology
                 auto newReply = SemanticReply(i, parentReply);
                 if (replyBodyRoots[i] != semanticNoNode) newReply.bodySource = replyBodyRoots[i];
+                if (conventionalPosts.length && conventionalPosts[i].body!=semanticNoNode)
+                    newReply.bodyEvidenceSource=conventionalPosts[i].body;
                 regions[r].replies ~= newReply;
             }
         }
@@ -2227,9 +2410,12 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
     foreach (r; 0 .. count) {
         authorConflict[r] = new bool[regions[r].replies.length];
         authorPrioritySeen[r] = new ubyte[regions[r].replies.length];
-        foreach (i, ref reply; regions[r].replies)
+        foreach (i, ref reply; regions[r].replies) {
             if (reply.bodySource != size_t.max &&
                     (owner[reply.bodySource] != r || replyAt[reply.bodySource] != i)) reply.bodySource = size_t.max;
+            if (reply.bodyEvidenceSource != size_t.max &&
+                    (owner[reply.bodyEvidenceSource]!=r || replyAt[reply.bodyEvidenceSource]!=i)) reply.bodyEvidenceSource=size_t.max;
+        }
         timeConflict[r] = new bool[regions[r].replies.length];
     }
     foreach (i, ref const node; tree.nodes) {
@@ -2237,6 +2423,19 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         auto reply = replyAt[i];
         if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.element) continue;
         const ref activeReply = regions[r].replies[reply];
+        if(conventionalPosts.length && conventionalPosts[activeReply.sourceRoot].body!=semanticNoNode) {
+            const ref proof=conventionalPosts[activeReply.sourceRoot];
+            if (i==proof.author || i==proof.posted) {
+                auto value=replyField(tree,analysis,owner,replyAt,r,reply,i,i==proof.posted);
+                if(value.length) {
+                    auto entry=&regions[r].replies[reply];
+                    if(i==proof.author) {entry.author=value;entry.authorSource=i;}
+                    else {entry.timestamp=value;entry.timestampSource=i;}
+                }
+            }
+            continue; // independently proved fields only, no borrowed fallback
+        }
+
         bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp) &&
             !modificationTimeContext(tree, i, activeReply.sourceRoot);
         auto postingHeader = discussionOnly && timestamp

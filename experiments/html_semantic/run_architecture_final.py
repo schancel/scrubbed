@@ -152,9 +152,28 @@ def authored_smoke(modes,binaries,out):
     (root/'authored.html').write_bytes(raw)
     text='A reading room contains painted wooden toys arranged by size and shape for visitors. Cube Two A second paragraph describes the novel toy arrangements.'
     (root/'authored.txt').write_text(text)
-    c=dict(path='authored.html',sha256=hashlib.sha256(raw).hexdigest(),gold='authored.txt',reference_sha256=hashlib.sha256(text.encode()).hexdigest(),url='https://authored.invalid/a',publisher_family='authored.invalid',registrable_domain='authored.invalid',language='en',page_type='article',alternate_representations=[],ownership_regions=[dict(role='editorial',blocks=[text])])
-    result=list(evaluate({'smoke':dict(kind='editorial',root=root,cases=[c])},modes,binaries))
-    if not result:raise ValueError('authored smoke empty')
+    c=dict(path='authored.html',sha256=hashlib.sha256(raw).hexdigest(),gold='authored.txt',reference_sha256=hashlib.sha256(text.encode()).hexdigest(),url='https://authored.invalid/a',publisher_family='authored.invalid',registrable_domain='authored.invalid',language='en',page_type='article',alternate_representations=[dict(kind='republish-control',
+        source_payload='<p>A reading room contains painted wooden toys arranged by size and shape for visitors.</p>',
+        source_text='A reading room contains painted wooden toys arranged by size and shape for visitors.',residual_paragraphs=[])],
+        ownership_regions=[dict(role='editorial',blocks=[text])],
+        structure={'tables':[{'rows':[[{'row':0,'column':0,'text':'Cube','header':False},{'row':0,'column':1,'text':'Two','header':False}]]}]})
+    body='I arranged the wooden toys on a shelf.'
+    thread=('<html><body><main itemscope itemtype="https://schema.org/DiscussionForumPosting">'
+           '<div itemscope itemtype="https://schema.org/Comment" id="post-1">'
+           '<span itemprop="author">Writer</span><time itemprop="datePublished" datetime="2026-01-01T10:00:00Z">Morning</time>'
+           '<meta itemprop="dateModified" content="2026-01-01T12:00:00Z">'
+           '<p itemprop="text">'+body+'</p></div></main></body></html>').encode()
+    (root/'thread.html').write_bytes(thread);(root/'thread.txt').write_text(body)
+    forum=dict(path='thread.html',sha256=hashlib.sha256(thread).hexdigest(),url='https://forum.invalid/a',
+        publisher_family='forum.invalid',registrable_domain='forum.invalid',language='en',page_type='forum',
+        discussion_scope='complete-visible-capture',explicit_discussion_absent=False,
+        documents=[dict(type='discussion',gold='thread.txt',reference_sha256=hashlib.sha256(body.encode()).hexdigest(),
+            required=[body],forbidden=[],replies=[dict(id='post-1',body=body,text=body,parent_known=True,parent_id=None,
+                author_known=True,author='Writer',timestamp_known=True,timestamp='2026-01-01T10:00:00Z',
+                modified_timestamp='2026-01-01T12:00:00Z')])])
+    result=list(evaluate({'smoke':dict(kind='editorial',root=root,cases=[c]), 'thread':dict(kind='mixed',root=root,cases=[forum])},modes,binaries))
+    if not {'editorial','discussion','metadata','structure','ownership-evidence','projection-evidence'} <= {r['channel'] for r in result}:
+        raise ValueError('authored smoke incomplete')
     return len(result)
 
 
@@ -165,9 +184,11 @@ def main():
     p.add_argument('--out',type=Path,required=True);p.add_argument('--partition',choices=['validation','final'],required=True)
     p.add_argument('--acknowledge-converged',action='store_true')
     a=p.parse_args();os.umask(0o077)
-    if sha(a.plan)!=a.plan_sha or git(['status','--porcelain']):raise ValueError('sealed clean evaluator required')
+    plan_bytes=a.plan.read_bytes()
+    if hashlib.sha256(plan_bytes).hexdigest()!=a.plan_sha or git(['status','--porcelain']):raise ValueError('sealed clean evaluator required')
+    evaluator_commit=pin('HEAD')
     if a.partition=='final' and not a.acknowledge_converged:raise ValueError('final explicit freeze required')
-    modes=validate_plan(json.loads(a.plan.read_bytes()))
+    modes=validate_plan(json.loads(plan_bytes))
     cohorts=verified_cohorts(a.cohorts,FROZEN) if a.partition=='final' else validation_cohorts(a.cohorts)
     summary=summarize_cohorts(cohorts)
     out=a.out.resolve();lex=a.lexbor.resolve(strict=True)
@@ -180,8 +201,9 @@ def main():
     smoke=authored_smoke(modes,binaries,out)
     current=verified_cohorts(a.cohorts,FROZEN) if a.partition=='final' else validation_cohorts(a.cohorts)
     if summary!=summarize_cohorts(current):raise ValueError('cohorts changed after build')
+    if pin('HEAD')!=evaluator_commit or git(['status','--porcelain']):raise ValueError('evaluator changed after build')
     frozen=dict(input_seals=sorted(v['digest'] for v in current.values()),cohorts=summary,plan_sha=a.plan_sha,modes=modes,
-        lexbor_sha=sha(lex),binaries={k:sha(v) for k,v in binaries.items()},evaluation_commit=pin('HEAD'),projection_evaluator_commit=PROJECTION_EVALUATOR,smoke_rows=smoke)
+        lexbor_sha=sha(lex),binaries={k:sha(v) for k,v in binaries.items()},evaluation_commit=evaluator_commit,projection_evaluator_commit=PROJECTION_EVALUATOR,smoke_rows=smoke)
     (out/'freeze.json').write_text(json.dumps(frozen,indent=2))
     if a.partition=='final':admit(frozen,Path.home()/'Library/Caches/scrubd-arch-private/final-run-admissions')
     with (out/'aggregate.jsonl').open('x') as f:

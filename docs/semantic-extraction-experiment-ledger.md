@@ -251,3 +251,30 @@ Frozen dev/validation raw ordered reference digest side evidence:
 and 39409eaaf74f28ff8172cc4dc191a9f301806786b5c45b0079dbc4f67337e511;
 zero nonempty NFC/whitespace-normalized exact reference hash overlap.
 No manifest changes. Final corrected seal remains untouched.
+
+R2 actual Markdown validation (2201 total, primary projection from independently
+known type where available, first source-order otherwise):
+| Type | n | Legacy macro F1 | R2 |
+|---|---:|---:|---:|
+| All | 2201 | .672806 | .674724 |
+| Article | 952 | .837279 | .837077 |
+| Unknown | 1124 | .578361 | .580607 |
+| Collection | 27 | .187053 | .187053 |
+| Documentation | 12 | .684418 | .684418 |
+| Forum | 18 | .340668 | .475077 |
+| Listing | 17 | .261027 | .229798 |
+| Product | 16 | .066832 | .066832 |
+| Service | 35 | .250787 | .250787 |
+
+Forum delta +13.441pp, domain CI [+3.429,+25.694]pp; listing delta
+-3.123pp CI [-7.437,-0.294]pp. Small class counts limit scope; listing
+regression is actionable. R2 news Markdown structure on 138 reference-labelled
+WCXB articles: exact nonempty parity 131, ordered reference blocks 5542→5543
+of 9448, heading overlap 1305→1305, tables 9→9, quotes 8→8, lists 1161→1161.
+No gold images; no image fidelity conclusion.
+
+Recommendation review correction 076f2f3+43422ed retains genuine standalone
+editorial article and ambiguous generic cards, but removes explicit
+recommendation-marked sibling teaser from multi-emission. Exact independent
+review pending. Additional authored dev-only corpus requested independently
+to test new discussion/other layouts, without exposing validation/final cases.

@@ -76,3 +76,16 @@ accuracy (-0.17 percentage points), consistent with the unresolved distinction
 between editorial articles and conversational pages. Measured batch wall time
 3.88 s candidate, 4.43 s base, 80.35 s Trafilatura, 217.94 s Readability on this
 machine; not controlled peak-memory or per-page latency measurements.
+
+## Per-page process resource measurements
+On the 35-page Zyte holdout, measured with `measure_probe_resources.py`
+and macOS /usr/bin/time -l, one new process per page (startup included):
+
+| Tool | p50 | p95 | Maximum RSS |
+|---|---:|---:|---:|
+| Scrubbed native probe | 15.9 ms | 21.8 ms | 7.2 MiB |
+| Trafilatura | 229.2 ms | 363.5 ms | 76.7 MiB |
+| Mozilla Readability | 474.0 ms | 745.6 ms | 183.0 MiB |
+
+These are adapter/process results on one machine, not pure library timings,
+and should not be extrapolated to production or to the complete corpus.

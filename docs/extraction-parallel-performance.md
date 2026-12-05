@@ -73,3 +73,45 @@ that stage itself reuses one parsed tree. A fused stage is a separate
 architecture decision, not an unreviewed performance tweak in this cycle.
 Prior rejected arena, facts-only and absence-preflight experiments remain
 historical; no arbitrary 10% veto is imposed on quality improvements.
+
+## Initial balanced reference campaign
+
+Mac arm64, same 99 historical development pages (51 <64 KiB, 28 <=1 MiB,
+20 raw-limit guard inputs), six mode rotations. Reference `9781f21`
+(v1.1.0 runtime), prior candidate `40a4fa3` (`ddee73b` runtime). All 35,640
+ordinary and 17,820 counted timed attempts verified, with exact full event
+parity across the ordinary and count-instrumented binaries, repetitions,
+and worker counts. These are **initial** resource measurements under
+substantial host contention from concurrent quality worker builds; do not
+compare their absolute latency directly with the previous experiment.
+Pair and remeasure all accepted exact revisions in one later campaign.
+
+| Mode | Workers | p50 ms | p95 ms | docs/s incl verifier | peak RSS MiB | GC request/attempt | Lexbor requested bytes/attempt | actual native parses/attempt |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| legacy-extraction | 1 | 0.236 | 21.805 | 265.9 | 108.6 | 2899.2 | 1,191,556 | 0.7980 |
+| legacy-annotated | 1 | 0.335 | 37.343 | 181.9 | 113.6 | 5549.7 | 2,383,113 | 1.5960 |
+| prior-extraction | 1 | 0.269 | 14.364 | 276.9 | 108.0 | 2898.2 | 1,191,556 | 0.7980 |
+| prior-discussion | 1 | 0.299 | 26.907 | 202.4 | 106.8 | 3089.0 | 1,191,556 | 0.7980 |
+| prior-annotated | 1 | 0.360 | 38.828 | 151.8 | 114.1 | 5548.7 | 2,383,113 | 1.5960 |
+| prior-annotated-discussion | 1 | 0.437 | 55.808 | 124.2 | 114.0 | 5740.6 | 2,383,113 | 1.5960 |
+| legacy-extraction | 4 | 0.476 | 34.081 | 620.6 | 138.4 | 2900.0 | 1,191,556 | 0.7980 |
+| legacy-annotated | 4 | 0.720 | 52.236 | 396.2 | 157.2 | 5550.8 | 2,383,113 | 1.5960 |
+| prior-extraction | 4 | 0.387 | 31.341 | 611.9 | 128.5 | 2899.1 | 1,191,556 | 0.7980 |
+| prior-discussion | 4 | 0.607 | 44.934 | 489.8 | 143.8 | 3090.0 | 1,191,556 | 0.7980 |
+| prior-annotated | 4 | 0.484 | 58.200 | 384.0 | 138.5 | 5550.1 | 2,383,113 | 1.5960 |
+| prior-annotated-discussion | 4 | 0.970 | 63.152 | 320.7 | 130.9 | 5741.9 | 2,383,113 | 1.5960 |
+
+Actual standalone parser-entry total is 79 per 99 attempts; both metadata-
+then-extraction jobs call native parse 158 times, with the same counts
+scaled by four workers. The 20 raw-limit inputs cause no native parse.
+This is counted directly at the native C entry, not inferred from allocator
+activity. The one-stage discussion extractor and ordinary article stage
+use one parse per admitted source; the explicit prior metadata enrichment
+pipeline uses two. Source metadata annotation has a substantial measured
+additional cost; it does not justify silently fusing stage authority.
+
+Aggregate-only evidence in `experiments/html_semantic/evidence`:
+- `parallel-baseline-normal.jsonl`: SHA-256 `1e00a998aa5f5f77aac49493af6b783277424356c44d042198fc99d39445b673`
+- `parallel-baseline-counted.jsonl`: SHA-256 `84ecf069dc99985b7b8ed4b5ce08450bffb96bc103ff52a58eae94b22a5d538d`
+- `parallel-baseline-parity.json`: verification of exact output/event parity,
+  trial coverage and recomputed medians, including direct parse-entry counts.

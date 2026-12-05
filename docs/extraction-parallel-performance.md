@@ -159,3 +159,30 @@ speed improvement or impose an arbitrary latency veto. Continue quality
 selection and remeasure the accepted exact option/runtime against the
 same-path reference. Aggregate data `parallel-provisional-structure-normal.jsonl` SHA-256
 `73991ec4ed7f96bbe59a6997e8bffe6f243276ff34ae1ee4a237b84f0319188f`.
+
+## Actual prior pipeline stack sampling
+
+The same 99 development input pages and prior runtime probe were sampled
+for ten seconds per path in a single worker. These are approximate
+exclusive wall-stack observations, not exact CPU or invocation counts.
+
+| Phase | Discussion extraction only | Metadata→discussion pipeline |
+|---|---:|---:|
+| discussion_select | 655 | 513 |
+| executor_other | 92 | 207 |
+| legacy_article_select | 1,722 | 1,342 |
+| markdown_render | 2,145 | 1,433 |
+| materialize | 24 | 4 |
+| metadata | 33 | 79 |
+| parse_tree | 3,228 | 4,604 |
+| shared_facts | 557 | 451 |
+| total | 8,456 | 8,633 |
+
+Within the pipeline's actual 4,604 `parse_tree` samples, 2,957 were
+under an explicit source `html_metadata_annotate_stage` owning frame.
+3,071/8,633 stage samples (35.6%) were attributed to that stage overall.
+Optimized/inlined-away owning frames cannot be attributed exactly, hence
+these are observed sample counts only. Native count instrumentation above
+remains the authority for actual entry calls. No new parser fusion is
+authorized by this profile alone. Aggregate-only evidence `parallel-prior-pipeline-profiles.json`
+SHA-256 `586be87bb6a07a68bca247bf28490ff631d3184065e8fe475697b479f5c5a099`.

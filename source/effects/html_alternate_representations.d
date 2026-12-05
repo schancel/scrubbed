@@ -150,7 +150,7 @@ private bool foreignScope(const ref HtmlNode n) pure {
 }
 
 private bool foreignNode(const ref HtmlNode n, bool permittedDialog = false) pure {
-    if (n.kind != HtmlNodeKind.element || n.name == "html" || n.name == "body") return false;
+    if (n.kind != HtmlNodeKind.element) return false;
     if (foreignScope(n)) return true;
     foreach (name; ["nav","aside","footer","header","button","pre","code","select","template","style"])
         if (n.name == name) return true;
@@ -158,7 +158,7 @@ private bool foreignNode(const ref HtmlNode n, bool permittedDialog = false) pur
         if (asciiEqualIgnoreCase(attribute(n, "role"), role) && !(permittedDialog && role == "dialog")) return true;
     foreach (name; ["comment","comments","commentlist","wp-block-comments","discussion",
             "comment-thread","discussion-thread","forum-thread","forum","replies","reply",
-            "messageList","message-list","recommendations","related","sidebar","ads","ad",
+            "messagelist","message-list","recommendations","related","sidebar","ads","ad",
             "advertisement","cookie-banner","cookie-consent-dialog"])
         if (marker(n, name)) return true;
     return false;
@@ -569,7 +569,8 @@ private void comparePayload(ref AlternateEvidence rec, scope const WitnessGroup[
     else rec.relation = AlternateRelation.partialParagraphText;
 }
 
-/// Retain every byte that was not exactly corroborated. This includes
+/// Retain the byte complement of matched paragraph spans, not a claim
+/// of byte-level corroboration of matched markup. This includes
 /// wrappers, opaque markup and unmatched substantive text, so the ranges
 /// are not classified as unique editorial content or authorized attribution.
 private void locateUncorroborated(ref AlternateEvidence rec) pure {
@@ -583,14 +584,25 @@ private void locateUncorroborated(ref AlternateEvidence rec) pure {
         rec.uncorroboratedRanges ~= AlternatePayloadRange(cursor,rec.payload.length);
 }
 
-private bool exactNewsObject(const ref JSONValue node) pure {
+private bool schemaContext(string value) pure {
+    return value == "https://schema.org" || value == "https://schema.org/" ||
+        value == "http://schema.org" || value == "http://schema.org/";
+}
+
+private bool schemaTerm(string value, bool compact) pure {
+    import std.algorithm.searching : startsWith;
+    return compact || value.startsWith("https://schema.org/") ||
+        value.startsWith("http://schema.org/");
+}
+
+private bool exactNewsObject(const ref JSONValue node, bool compact) pure {
     auto type = "@type" in node.object;
     if (type is null) return false;
     bool article;
-    if (type.type == JSONType.string) return allowedArticleType(type.str);
+    if (type.type == JSONType.string) return schemaTerm(type.str,compact) && allowedArticleType(type.str);
     if (type.type != JSONType.array) return false;
     foreach (ref const value; type.array) {
-        if (value.type != JSONType.string) return false;
+        if (value.type != JSONType.string || !schemaTerm(value.str,compact)) return false;
         if (allowedArticleType(value.str)) article = true;
         else if (!allowedContainerType(value.str) || value.str == "WebPage" ||
                 value.str == "https://schema.org/WebPage" || value.str == "http://schema.org/WebPage") return false;
@@ -598,27 +610,42 @@ private bool exactNewsObject(const ref JSONValue node) pure {
     return article;
 }
 
-private bool graphContainer(const ref JSONValue node) pure {
+private bool graphContainer(const ref JSONValue node, bool compact) pure {
     auto type = "@type" in node.object;
     if (type is null) return true;
-    return type.type == JSONType.string && (type.str == "WebPage" ||
+    return type.type == JSONType.string && schemaTerm(type.str,compact) && (type.str == "WebPage" ||
         type.str == "https://schema.org/WebPage" || type.str == "http://schema.org/WebPage");
 }
 
-private void collectBodies(ref const JSONValue node, ref string[] bodies) pure {
+private void collectBodies(ref const JSONValue node, ref string[] bodies, bool compact = false) pure {
     if (bodies.length > maxAlternateRepresentations) return;
     if (node.type == JSONType.array) {
-        foreach (ref const child; node.array) collectBodies(child,bodies);
+        foreach (ref const child; node.array) collectBodies(child,bodies,compact);
     } else if (node.type == JSONType.object) {
-        if (exactNewsObject(node)) {
-            auto value = "articleBody" in node.object;
+        auto ctx = "@context" in node.object;
+        if (ctx !is null) {
+            // Do not resolve remote contexts, custom aliases, term remappings
+            // or multiple conflicting contexts in this bounded projection.
+            if (ctx.type != JSONType.string || !schemaContext(ctx.str)) return;
+            compact = true;
+        }
+        if (exactNewsObject(node,compact)) {
+            const(JSONValue)* value;
+            foreach (key; ["articleBody","https://schema.org/articleBody","http://schema.org/articleBody"]) {
+                if (key == "articleBody" && !compact) continue;
+                auto entry = key in node.object;
+                if (entry is null) continue;
+                if (value !is null) return; // conflicting property spellings
+                value = entry;
+            }
             if (value !is null && value.type == JSONType.string && value.str.length)
                 bodies ~= value.str;
         }
-        if (graphContainer(node)) {
-            foreach (key; ["@graph","mainEntity"]) {
+        if (graphContainer(node,compact)) {
+            foreach (key; ["@graph","mainEntity","https://schema.org/mainEntity","http://schema.org/mainEntity"]) {
+                if (key == "mainEntity" && !compact) continue;
                 auto child = key in node.object;
-                if (child !is null) collectBodies(*child,bodies);
+                if (child !is null) collectBodies(*child,bodies,compact);
             }
         }
     }
@@ -897,7 +924,7 @@ unittest {
 
 unittest {
     import effects.html_tree : parseHtml;
-    enum body = "{\"@type\":\"NewsArticle\",\"articleBody\":\"Visible paragraph.\"}";
+    enum body = "{\"@context\":\"https://schema.org\",\"@type\":\"NewsArticle\",\"articleBody\":\"Visible paragraph.\"}";
     string article = "<article><p>Visible paragraph.</p></article>";
     auto check(string structured, string suffix = "", bool hidden = false) {
         auto p = parseHtml(cast(const(ubyte)[])("<html><head><script type='application/ld+json'" ~
@@ -917,6 +944,17 @@ unittest {
     assert(check("{\"@type\":\"NewsArticle\",\"@type\":\"Comment\",\"articleBody\":\"Conflict\"}").records.length == 0);
     assert(check("{\"@type\":\"Comment\",\"\\u0040type\":\"NewsArticle\",\"articleBody\":\"Conflict\"}").records.length == 0);
     assert(check(body,"",true).records.length == 0);
+    assert(check("{\"@type\":\"NewsArticle\",\"articleBody\":\"No context\"}").records.length == 0);
+    assert(check("{\"@context\":\"https://foreign.invalid/\",\"@type\":\"NewsArticle\",\"articleBody\":\"Foreign meaning\"}").records.length == 0);
+    assert(check("{\"@context\":{\"NewsArticle\":\"https://foreign.invalid/Comment\"},\"@type\":\"NewsArticle\",\"articleBody\":\"Remapped type\"}").records.length == 0);
+    assert(check("{\"@context\":[\"https://schema.org\",{\"articleBody\":\"https://foreign.invalid/description\"}],\"@type\":\"NewsArticle\",\"articleBody\":\"Remapped property\"}").records.length == 0);
+    assert(check("{\"@type\":\"https://schema.org/NewsArticle\",\"https://schema.org/articleBody\":\"Explicit expanded value\"}").records.length == 1);
+    assert(check("{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"NewsArticle\",\"articleBody\":\"Inherited context\"}]}").records.length == 1);
+    foreach (tag; ["html","body"]) {
+        auto p = parseHtml(cast(const(ubyte)[])("<" ~ tag ~ " itemscope itemtype='https://schema.org/Product'><textarea class='republish'>&lt;p&gt;Foreign typed scope&lt;/p&gt;</textarea></" ~ tag ~ ">"));
+        assert(p.isParsed && collectAlternateRepresentations(p.tree,cast(size_t[])[]).records.length == 0);
+    }
+    assert(check("{}","<div class='messageList'><textarea class='republish'>&lt;p&gt;Foreign thread&lt;/p&gt;</textarea></div>").records.length == 0);
     assert(check("{}","<div itemscope itemtype='https://schema.org/Product'><script type='application/ld+json'>" ~
         body ~ "</script></div>").records.length == 0);
     assert(check("{}","<div class='comments'><textarea class='republish'>&lt;p&gt;reader&lt;/p&gt;</textarea></div>").records.length == 0);

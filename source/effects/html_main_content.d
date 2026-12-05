@@ -1644,6 +1644,104 @@ private bool mainLandmark(const ref HtmlNode node) pure {
     return node.name == "main" || attributeValue(node, "role") == "main";
 }
 
+// Legacy pages often put adjacent paragraphs in a table cell or
+// font/span wrapper. Qualify a generic runner-up only by actual retained
+// prose from at least two independent text-bearing elements, not by raw
+// cumulative bytes or a relaxed selection floor.
+private bool legacyProseContainer(string name) pure nothrow @nogc {
+    return name == "div" || name == "section" || name == "td" ||
+        name == "span" || name == "font" || name == "blockquote";
+}
+
+private bool legacyProseCoherent(const ref HtmlTree tree, size_t retainedBytes) pure {
+    size_t[32] owners;
+    CollapsingWriter[32] prose;
+    size_t ownerCount;
+    foreach (ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.text || node.parentIndex == size_t.max) continue;
+        size_t owner = size_t.max;
+        bool excluded;
+        for (size_t j = node.parentIndex; j != size_t.max; j = tree.nodes[j].parentIndex) {
+            auto name = tree.nodes[j].name;
+            if (name == "a" || name == "ul" || name == "ol" || name == "li" ||
+                    hiddenTag(name) || tagWeightFor(name) < 0.0 ||
+                    startsMicrodataScope(tree.nodes[j])) {
+                excluded = true;
+                break;
+            }
+            // Inline font/span/emphasis within a paragraph belongs to
+            // the paragraph's complete visible prose, not a second block.
+            if (name == "p" || (owner == size_t.max && legacyProseContainer(name)))
+                owner = j;
+        }
+        if (excluded || owner == size_t.max) continue;
+        size_t position;
+        while (position < ownerCount && owners[position] != owner) ++position;
+        if (position == ownerCount) {
+            if (ownerCount == owners.length) return false;
+            owners[ownerCount++] = owner;
+        }
+        prose[position].feed(node.text);
+    }
+    size_t proseBytes, blocks;
+    foreach (i; 0 .. ownerCount) {
+        const bytes = prose[i].writer.bytes;
+        if (bytes.length < minParagraphTextBytes) continue;
+        foreach (j; 0 .. i)
+            if (bytes == prose[j].writer.bytes) return false;
+        proseBytes += bytes.length;
+        ++blocks;
+    }
+    return blocks >= 2 && proseBytes >= 0.7 * retainedBytes;
+}
+
+private bool legacyForeignScope(const ref HtmlNode node) pure {
+    if (!startsMicrodataScope(node)) return false;
+    // An ordinary editorial microdata ancestor can describe the article
+    // containing this cell; Product/Person/etc cannot lend prose evidence.
+    foreach (type; editorialSchemaTypes)
+        if (schemaItem(node, type)) return false;
+    return true;
+}
+
+// Optional recovery is deliberately stricter than ordinary visibility
+// selection. An explicit hidden marker cannot prove a generic body, even
+// when the actual CSS/JS rendering state is unavailable offline.
+private bool legacyHiddenMarker(const ref HtmlNode node) pure {
+    foreach (ref attr; node.attributes) {
+        if (attr.name == "hidden" ||
+                (attr.name == "aria-hidden" && sameAsciiToken(attr.value, "true"))) return true;
+        if (attr.name != "class" && attr.name != "id") continue;
+        size_t start;
+        while (start < attr.value.length) {
+            while (start < attr.value.length && isHtmlTokenSpace(attr.value[start])) ++start;
+            size_t end = start;
+            while (end < attr.value.length && !isHtmlTokenSpace(attr.value[end])) ++end;
+            if (sameAsciiToken(attr.value[start .. end], "hidden")) return true;
+            start = end;
+        }
+    }
+    return false;
+}
+
+private bool legacyScopeSafe(const ref HtmlTree tree) pure {
+    foreach (i, ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element) continue;
+        // A layout table root is not admissible; a bounded cell may be.
+        // Never broaden into another table, article, iframe or control.
+        if (node.name == "table" || node.name == "article" || node.name == "iframe" ||
+                node.name == "object" || node.name == "embed" ||
+                (tagWeightFor(node.name) < 0.0 && node.name != "figure") ||
+                wrapperExpansionBoundary(node, i != 0) || nodeHasNegativeKeyword(node) ||
+                legacyHiddenMarker(node) ||
+                (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
+                    !schemaItem(node, "ImageObject")) ||
+                (i != 0 && explicitProseWrapper(node)))
+            return false;
+    }
+    return true;
+}
+
 private bool isDiscussionReplyPath(const ubyte[] mask, size_t offset) pure nothrow @nogc {
     return mask.length && (mask[offset] & (replyContent | replyPath)) != 0;
 }
@@ -2195,8 +2293,61 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 } else break;
             }
         }
-        if (!found || tied)
-            return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
+        if (!found || tied) {
+            auto previous = abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
+            if (tied || mode == ExtractionMode.precision || hiddenArticle ||
+                    previous.status == MainContentStatus.selectedStructuredData)
+                return previous;
+
+            // Old markup may lack every semantic body marker. Consider
+            // only the existing top-16 qualifying candidates, with
+            // unchanged score/length floors and independent visible prose.
+            size_t[] prev, next;
+            MainContentCandidate alternative;
+            string alternativeText;
+            foreach (candidate; top[0 .. topCount]) {
+                if (candidate.score < thresholds.minScore) break;
+                if (candidate.textLength < thresholds.minTextBytes ||
+                        !legacyProseContainer(tree.nodes[candidate.node].name) ||
+                        cumulativeLinkText[candidate.node] >= 0.15 * cumulativeText[candidate.node] ||
+                        hasNegativeTagAncestor(tree, candidate.node) ||
+                        hasNegativeKeywordContext(tree, candidate.node) ||
+                        descendantArticle[candidate.node]) continue;
+                bool chromeAncestor;
+                for (size_t i = candidate.node; i != size_t.max; i = tree.nodes[i].parentIndex)
+                    if (tree.nodes[i].name == "a" || wrapperExpansionBoundary(tree.nodes[i], false) ||
+                            legacyHiddenMarker(tree.nodes[i]) || legacyForeignScope(tree.nodes[i])) {
+                        chromeAncestor = true;
+                        break;
+                    }
+                if (chromeAncestor) continue;
+                if (alternativeText.length && candidate.score < alternative.score) break;
+                if (!prev.length) {
+                    prev = new size_t[n];
+                    next = new size_t[n];
+                    linkSiblings(tree, prev, next);
+                }
+                try {
+                    auto retained = selectedContentTreeWithSiblings(tree, candidate.node, mode, prev, next);
+                    if (!legacyScopeSafe(retained)) continue;
+                    CollapsingWriter text;
+                    collectPlainSubtreeText(retained, 0, retained.nodes.length, text);
+                    if (text.writer.bytes.length < thresholds.minTextBytes ||
+                            !legacyProseCoherent(retained, text.writer.bytes.length)) continue;
+                    if (alternativeText.length) return previous;  // equally plausible runner-ups
+                    alternative = candidate;
+                    alternativeText = text.writer.bytes.idup;
+                } catch (HtmlMainContentOutputLimit) {
+                    // A speculative alternate cannot invalidate explicit abstention.
+                }
+            }
+            if (!alternativeText.length) return previous;
+            result.status = MainContentStatus.selected;
+            result.node = alternative.node;
+            result.score = alternative.score;
+            result.text = alternativeText;
+            return result;
+        }
         thresholdFallback = true;
     } else if (topCount >= 2 && top[1].score == best.score) {
         if (mode == ExtractionMode.precision || hiddenArticle ||
@@ -4394,4 +4545,49 @@ unittest {
         "</article><section><h2>Outside heading</h2><p>UNRELATED OUTSIDE</p><pre>code outside()</pre></section></main>"));
     assert(article.isParsed);
     assert(!extractMainContent(article.tree, false).text.canFind("UNRELATED OUTSIDE"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import std.algorithm.searching : canFind;
+    string first, second;
+    foreach (_; 0 .. 8) {
+        first ~= "FIRST LEGACY PARAGRAPH. ";
+        second ~= "NEXT LEGACY PARAGRAPH. ";
+    }
+    auto prose = "<p>" ~ first ~ "</p><p>" ~ second ~ "</p>";
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<table><tr><td>" ~ prose ~ "</td></tr></table>"));
+    assert(parsed.isParsed);
+    auto result = extractMainContent(parsed.tree, false);
+    auto md = extractMainContentMarkdown(parsed.tree);
+    assert(result.status == MainContentStatus.selected);
+    assert(result.text.canFind("FIRST LEGACY PARAGRAPH"));
+    assert(result.text.canFind("NEXT LEGACY PARAGRAPH"));
+    assert(md.markdown.canFind("FIRST LEGACY PARAGRAPH"));
+    assert(md.markdown.canFind("NEXT LEGACY PARAGRAPH"));
+    assert(extractMainContent(parsed.tree, false, ExtractionMode.precision).text.length == 0);
+    auto distinctFormatting = parseHtml(cast(const(ubyte)[])(
+        "<table><tr><td><p>" ~ first ~ "</p><p>" ~ second[0 .. $ - 11] ~
+        "<em>" ~ second[$ - 11 .. $] ~ "</em></p></td></tr></table>"));
+    assert(distinctFormatting.isParsed);
+    assert(extractMainContent(distinctFormatting.tree, false).text.canFind("NEXT LEGACY PARAGRAPH"));
+
+    foreach (markup; [
+            "<div itemscope itemtype='https://schema.org/Product'><table><tr><td>" ~ prose ~ "</td></tr></table></div>",
+            "<table><tr><td><p>" ~ first ~ "</p><p>" ~ first[0 .. $ - 11] ~
+                "<em>" ~ first[$ - 11 .. $] ~ "</em></p></td></tr></table>",
+            "<table><tr><td class='related'>" ~ prose ~ "</td></tr></table>",
+            "<table><tr><td><p>" ~ first ~ "</p><p>" ~ first ~ "</p></td></tr></table>",
+            "<div role='navigation'>" ~ prose ~ "</div>",
+            "<div style='display:none'>" ~ prose ~ "</div>",
+            "<div class='hidden'>" ~ prose ~ "</div>",
+            "<div aria-hidden='true'>" ~ prose ~ "</div>",
+            "<div hidden>" ~ prose ~ "</div>",
+            "<table><tr><td>" ~ prose ~ "<form>UNRELATED CONTROL</form></td></tr></table>"]) {
+        auto bad = parseHtml(cast(const(ubyte)[])markup);
+        assert(bad.isParsed);
+        assert(extractMainContent(bad.tree, false).text.length == 0);
+    }
 }

@@ -5,7 +5,7 @@ import composition.compiler : compileJob;
 import composition.job_executor : runCompiledJob;
 import content.pieces : Content, ContentPiece;
 import domain.document : Document, SourceLocator, OutputName;
-import domain.document_metadata : encodeDocumentMetadataV2;
+import domain.document_metadata : encodeDocumentMetadataV2, StandardMetadataKey;
 // Stage registration is module-initializer driven. Import the reference
 // unconditionally, and opt into the experimental stage in candidate builds.
 import effects.html_main_content_markdown_stage;
@@ -51,7 +51,7 @@ struct Sample {
     }
     version (ParallelParseCount) ulong parseCalls;
     long verificationNs;
-    ubyte[32] digest;
+    ubyte[32] digest, contentDigest, payloadValuesDigest;
 }
 struct WorkerResult {
     Sample[] samples;
@@ -65,6 +65,17 @@ private auto planFor(string stage) {
     string prefix, extraOptions;
     auto original = stage;
     switch (original) {
+        case "ownership-default":
+        case "ownership-fused":
+        case "ownership-fused-source":
+        case "ownership-editorial":
+        case "ownership-alternates":
+        case "ownership-region":
+        case "ownership-discussion":
+        case "ownership-all":
+        case "ownership-all-source":
+            stage = "html-ownership-split";
+            break;
         case "metadata-article":
         case "metadata-article-gfm":
         case "metadata-article-spans":
@@ -103,12 +114,33 @@ private auto planFor(string stage) {
             metadataOptions = `,"source-url-from-record-key":true,"include-source-identity":true`;
         prefix = `{"id":"source-metadata","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ metadataOptions ~ `},"filters":[]},`;
     }
-    if (original.endsWith("-gfm") || original.endsWith("-spans") || original.endsWith("-all"))
+    if (!original.startsWith("ownership-") &&
+        (original.endsWith("-gfm") || original.endsWith("-spans") || original.endsWith("-all")))
         extraOptions = `,"gfm-headerless-tables":true`;
-    if (original.endsWith("-spans") || original.endsWith("-all"))
+    if (!original.startsWith("ownership-") && (original.endsWith("-spans") || original.endsWith("-all")))
         extraOptions ~= `,"gfm-table-spans":true`;
-    if (original.endsWith("-all"))
+    if (!original.startsWith("ownership-") && original.endsWith("-all"))
         extraOptions ~= `,"preserve-join-controls":true`;
+    // Ownership modes are explicit actual registration/option combinations, never
+    // silently fall back to the previous stages. Default/fused comparisons use
+    // the same extraction options; independent modes toggle one evidence lane.
+    if (original == "ownership-fused" || original == "ownership-fused-source" ||
+        original == "ownership-all" || original == "ownership-all-source")
+        extraOptions ~= `,"annotate-source-metadata":true`;
+    if (original == "ownership-fused-source" || original == "ownership-all-source")
+        extraOptions ~= `,"source-url-from-record-key":true,"include-source-identity":true`;
+    if (original == "ownership-editorial" || original == "ownership-all" || original == "ownership-all-source")
+        extraOptions ~= `,"owned-editorial":true`;
+    if (original == "ownership-alternates" || original == "ownership-all" || original == "ownership-all-source")
+        extraOptions ~= `,"include-alternates":true`;
+    if (original == "ownership-region" || original == "ownership-all" || original == "ownership-all-source")
+        extraOptions ~= `,"include-region-evidence":true`;
+    if (original == "ownership-discussion" || original == "ownership-all" || original == "ownership-all-source")
+        extraOptions ~= `,"include-discussion-graph":true`;
+    // "ownership-all" means all architecture evidence options; explicit
+    // source/structure options are a distinct mode, not conflated with them.
+    if (original == "ownership-all-source")
+        extraOptions ~= `,"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true`;
     auto spec = parseJobJson(`{"version":3,"stages":[` ~ prefix ~ `{"id":"bench","implementation":"` ~ stage ~
         `","options":{"charset":"UTF-8"` ~ extraOptions ~ `},"filters":[]}]}`);
     return compileJob(spec);
@@ -142,8 +174,12 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
     verify.start();
     // Digest check outside measured executor work. It includes event ordering,
     // output bytes and structured metadata evidence, not source text in logs.
-    ubyte[] fingerprint;
+    ubyte[] fingerprint, contentFingerprint, valuesFingerprint;
     foreach (ref event; events) {
+        contentFingerprint ~= cast(ubyte)event.kind;
+        contentFingerprint ~= cast(ubyte)event.isChild;
+        contentFingerprint ~= sha256Of(cast(const(ubyte)[])event.childOrdinal.to!string)[];
+        valuesFingerprint ~= cast(ubyte)event.kind;
         {
             fingerprint ~= cast(ubyte)event.kind;
             fingerprint ~= cast(ubyte)event.isChild;
@@ -160,18 +196,44 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
                 enforce(event.kind == EventKind.rejected, "unexpected event kind");
                 ++result.rejected;
             }
-            fingerprint ~= sha256Of(cast(const(ubyte)[])event.reason)[];
+            auto reason = sha256Of(cast(const(ubyte)[])event.reason);
+            fingerprint ~= reason[];
+            contentFingerprint ~= reason[];
             continue;
         }
         ++result.emitted;
         result.bytes += event.payload.content.size;
         {
-            fingerprint ~= sha256Of(event.payload.content.copy)[];
+            const bytesHash = sha256Of(event.payload.content.copy);
+            fingerprint ~= bytesHash[];
+            contentFingerprint ~= bytesHash[];
+            // Cross-stage value parity ignores stage-specific output identities
+            // and sourceStage labels, not the values, presence or source-node
+            // evidence inside structured payloads. Complete event digest above
+            // remains authoritative for deterministic replay and provenance.
+            auto payloadMetadata = event.payload.metadata;
+            foreach (field; [StandardMetadataKey.title, StandardMetadataKey.author, StandardMetadataKey.date, StandardMetadataKey.url]) {
+                bool present = payloadMetadata.hasStandardField(field);
+                valuesFingerprint ~= cast(ubyte)present;
+                if (present) valuesFingerprint ~= sha256Of(cast(const(ubyte)[])payloadMetadata.standardValue(field))[];
+            }
+            valuesFingerprint ~= sha256Of(cast(const(ubyte)[])payloadMetadata.extensionFields.length.to!string)[];
+            foreach (field; payloadMetadata.extensionFields) {
+                valuesFingerprint ~= sha256Of(cast(const(ubyte)[])field.key)[];
+                valuesFingerprint ~= sha256Of(field.value)[];
+            }
+            valuesFingerprint ~= sha256Of(cast(const(ubyte)[])payloadMetadata.structuredSections.length.to!string)[];
+            foreach (section; payloadMetadata.structuredSections) {
+                valuesFingerprint ~= sha256Of(cast(const(ubyte)[])section.sectionId)[];
+                valuesFingerprint ~= sha256Of(section.payload)[];
+            }
             auto metadata = encodeDocumentMetadataV2(event.payload.document.id,event.payload.metadata);
             fingerprint ~= sha256Of(cast(const(ubyte)[])metadata)[];
         }
     }
     result.digest = sha256Of(fingerprint);
+    result.contentDigest = sha256Of(contentFingerprint);
+    result.payloadValuesDigest = sha256Of(valuesFingerprint);
     verify.stop();
     result.verificationNs = verify.peek.total!"nsecs";
     return result;
@@ -189,6 +251,8 @@ private Thread workerThread(size_t id, string stage, const Input[] inputs,
             auto index = (i + id * 17) % inputs.length;
             samples[i] = runInput(inputs[index],plan);
             enforce(samples[i].digest == expected[index].digest &&
+                samples[i].contentDigest == expected[index].contentDigest &&
+                samples[i].payloadValuesDigest == expected[index].payloadValuesDigest &&
                 samples[i].emitted == expected[index].emitted &&
                 samples[i].rejected == expected[index].rejected &&
                 samples[i].quarantined == expected[index].quarantined &&
@@ -274,12 +338,18 @@ void main(string[] args) {
     }
     sort(latency);
     enforce(latency.length==docs*workers,"missing document attempts");
-    ubyte[] expectedFingerprint;
-    foreach(ref sample; expected) expectedFingerprint ~= sample.digest[];
+    ubyte[] expectedFingerprint, expectedContent, expectedPayloadValues;
+    foreach(ref sample; expected) {
+        expectedFingerprint ~= sample.digest[];
+        expectedContent ~= sample.contentDigest[];
+        expectedPayloadValues ~= sample.payloadValuesDigest[];
+    }
     import std.digest : toHexString;
     import std.string : toLower;
     auto cohortHash = toHexString(sha256Of(expectedFingerprint));
     auto cohortDigest = toLower(cohortHash[]);
+    auto cohortContent = toHexString(sha256Of(expectedContent));
+    auto cohortValues = toHexString(sha256Of(expectedPayloadValues));
     JSONValue[string] groupMetrics;
     string[] bucketNames = ["small", "medium", "oversized"];
     foreach(i, ref group; groupedLatency) {
@@ -302,6 +372,8 @@ void main(string[] args) {
         "gc_bytes":JSONValue(gcBytes),"stage_gc_bytes":JSONValue(stageGcBytes),
         "stage_ns":JSONValue(stageNs),"verification_ns":JSONValue(verificationNs),
         "cohort_output_sha256":JSONValue(cohortDigest),
+        "cohort_content_sha256":JSONValue(toLower(cohortContent[])),
+        "cohort_metadata_values_sha256":JSONValue(toLower(cohortValues[])),
         "gc_cycles":JSONValue(gcAfter.numCollections-gcBefore.numCollections),
         "gc_pause_ns":JSONValue((gcAfter.totalPauseTime-gcBefore.totalPauseTime).total!"nsecs"),
         "deterministic_attempts":JSONValue(latency.length)];

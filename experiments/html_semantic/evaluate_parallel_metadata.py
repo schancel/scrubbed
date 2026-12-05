@@ -40,21 +40,23 @@ def field_counts(c,row):
         actual=row.get(key) if key in row else row.get(ALIASES.get(key,key))
         out[f'{key}:known']+=1
         out[f'{key}:present']+=bool(literal(actual))
-        out[f'{key}:literal_exact']+=literal(value)==literal(actual)
+        out[f'{key}:literal_exact']+=value==actual
         if key in DATES:
             comparable,exact=equivalent_date(value,actual,lang)
             out[f'{key}:day_comparable']+=comparable
             out[f'{key}:day_exact']+=exact
-        elif key=='language':
+        elif key in ('language','declared_language'):
             # Language subtags are meaningful; compare case-insensitively only.
             out[f'{key}:normalized_exact']+=literal(value).casefold()==literal(actual).casefold()
         else:out[f'{key}:normalized_exact']+=literal(value)==literal(actual)
-        if literal(actual) and literal(value)!=literal(actual):
+        if literal(actual):
             if key in DATES:
                 comparable,exact=equivalent_date(value,actual,lang)
                 out[f'{key}:incorrect_present']+=bool(comparable and not exact)
                 out[f'{key}:incomparable_present']+=not comparable
-            else:out[f'{key}:incorrect_present']+=1
+            elif key in ('language','declared_language'):
+                out[f'{key}:incorrect_present']+=literal(value).casefold()!=literal(actual).casefold()
+            else:out[f'{key}:incorrect_present']+=literal(value)!=literal(actual)
     for key in c.get('metadata_explicit_absent',[]):
         if key in c.get('metadata',{}) and literal(c['metadata'][key]):raise ValueError('conflicting metadata gold')
         actual=row.get(key) if key in row else row.get(ALIASES.get(key,key))

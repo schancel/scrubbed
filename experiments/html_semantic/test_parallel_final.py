@@ -1,7 +1,7 @@
-import tempfile,unittest,json,hashlib
+import tempfile,unittest,json,hashlib,os,importlib.util
 from pathlib import Path
 from unittest.mock import patch
-from run_parallel_final import verified_cohorts,summarize_cohorts,admit,validate_plan,BASE,PRIOR,REQUIRED_MODES,metadata_delta,structures
+from run_parallel_final import verified_cohorts,summarize_cohorts,admit,validate_plan,BASE,PRIOR,REQUIRED_MODES,metadata_delta,structures,authored_smoke
 
 def digest(b):return hashlib.sha256(b).hexdigest()
 
@@ -33,10 +33,36 @@ class FinalGate(unittest.TestCase):
         modes={k:{'commit':PRIOR,'split':True} for k in REQUIRED_MODES}
         modes['legacy']=dict(commit=BASE,split=False)
         plan={'modes':modes,'structure_evaluator_commit':PRIOR}
-        with patch('run_parallel_final.pin',side_effect=lambda x:x):
+        with patch('run_parallel_final.pin',side_effect=lambda x:x), patch('run_parallel_final.git',return_value=''):
             self.assertEqual(validate_plan(plan),modes)
             modes['prior']['editorial_options']={'bad':True}
             with self.assertRaises(ValueError):validate_plan(plan)
+    def test_combined_and_lane_flags_locked(self):
+        modes={k:{'commit':PRIOR,'split':True} for k in REQUIRED_MODES}
+        modes['legacy']=dict(commit=BASE,split=False)
+        plan={'modes':modes,'structure_evaluator_commit':PRIOR}
+        with patch('run_parallel_final.pin',side_effect=lambda x:x), patch('run_parallel_final.git',return_value=''):
+            modes['combined-default']['split']=False
+            with self.assertRaises(ValueError):validate_plan(plan)
+            modes['combined-default']['split']=True
+            modes['article-only']['metadata_options']={'context':True}
+            with self.assertRaises(ValueError):validate_plan(plan)
+            modes['article-only']['metadata_options']={}
+            modes['metadata-only']['metadata_options']={'context':True}
+            with self.assertRaises(ValueError):validate_plan(plan)
+            modes['combined']['metadata_options']={'context':True}
+            self.assertEqual(validate_plan(plan),modes)
+    @unittest.skipUnless(os.environ.get('SCRUBD_PARALLEL_AUTHORED_PROBE') and os.environ.get('SCRUBD_PARALLEL_STRUCTURE_EVALUATOR'),'native authored smoke requires reviewed binary/evaluator')
+    def test_authored_native_complete_campaign(self):
+        evaluator=Path(os.environ['SCRUBD_PARALLEL_STRUCTURE_EVALUATOR'])
+        spec=importlib.util.spec_from_file_location('frozen_structural',evaluator)
+        mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+        modes={label:dict(split=label!='legacy') for label in REQUIRED_MODES}
+        binaries={label:Path(os.environ['SCRUBD_PARALLEL_AUTHORED_PROBE']) for label in modes}
+        with tempfile.TemporaryDirectory() as p:
+            summary=authored_smoke(modes,binaries,mod,Path(p))
+            self.assertEqual(summary['modes'],8)
+            self.assertGreater(summary['aggregate_rows'],600)
     def test_metadata_pair_golden_denominators(self):
         b=[('one',{'t:known':1,'t:literal_exact':0}),('two',{'t:known':1,'t:literal_exact':1})]
         c=[('one',{'t:known':1,'t:literal_exact':1}),('two',{'t:known':1,'t:literal_exact':1})]

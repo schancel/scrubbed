@@ -65,7 +65,7 @@ def summarize_cohorts(cohorts):
 
 def validate_plan(plan):
     modes=plan['modes']
-    if not isinstance(modes,dict) or not REQUIRED_MODES <= set(modes):raise ValueError('incomplete ablation plan')
+    if not isinstance(modes,dict) or set(modes)!=REQUIRED_MODES:raise ValueError('exact ablation mode set required')
     for label,v in modes.items():
         if not MODE_NAME.fullmatch(label):raise ValueError('bad mode name')
         commit=v['commit']
@@ -78,7 +78,16 @@ def validate_plan(plan):
     if modes['legacy']['commit']!=BASE or modes['legacy']['split']:raise ValueError('legacy reference changed')
     if modes['prior']['commit']!=PRIOR or not modes['prior']['split']:raise ValueError('prior reference changed')
     if any(modes['legacy'].get(k) or modes['prior'].get(k) for k in ('editorial_options','metadata_options','discussion_options')):raise ValueError('baseline options changed')
-    if modes['combined-default']['commit']!=modes['combined']['commit'] or any(modes['combined-default'].get(k) for k in ('editorial_options','metadata_options','discussion_options')):raise ValueError('combined default ablation invalid')
+    if any(not modes[label]['split'] for label in modes if label!='legacy'):raise ValueError('prior-derived mode must preserve split route')
+    if modes['combined-default']['commit']!=modes['combined']['commit'] or modes['combined-default']['split']!=modes['combined']['split'] or any(modes['combined-default'].get(k) for k in ('editorial_options','metadata_options','discussion_options')):raise ValueError('combined default ablation invalid')
+    allowed={'article-only':set(),'discussion-only':{'discussion_options'},'metadata-only':{'metadata_options'},'structure-only':{'editorial_options'}}
+    for label,permitted in allowed.items():
+        if any(modes[label].get(k) for k in {'editorial_options','metadata_options','discussion_options'}-permitted):raise ValueError('lane options cross semantic boundary')
+    for key,owner in [('editorial_options','structure-only'),('metadata_options','metadata-only'),('discussion_options','discussion-only')]:
+        if modes['combined'].get(key,{})!=modes[owner].get(key,{}):raise ValueError('combined options differ from isolated lane')
+    for label,m in modes.items():
+        if label!='legacy':
+            git(['merge-base','--is-ancestor',PRIOR,m['commit']])
     evaluator=plan['structure_evaluator_commit']
     if len(evaluator)!=40 or pin(evaluator)!=evaluator:raise ValueError('unfrozen evaluator')
     return modes
@@ -98,7 +107,7 @@ def build(label,m,out,lexbor):
 
 def run_native(binary,m,route,batch,root):
     meta=m.get('metadata_options',{})
-    opts=m.get('editorial_options',{}) if route=='article' else m.get('discussion_options',{}) if route=='discussion' else {}
+    opts=m.get('editorial_options',{}) if route in ('article','legacy-mixed') else m.get('discussion_options',{}) if route=='discussion' else {}
     for c in batch:verify_case_bytes(c,root,'documents' in c)
     args=[str(binary),route,canonical(opts).decode(),canonical(meta).decode()]
     for c in batch:args.extend([str(root/c['path']),c.get('final_url') or c['url']])
@@ -168,7 +177,12 @@ def evaluate(cohorts,modes,binaries,structural):
                     for c,row in zip(batch,outputs):
                         put('discussion',label,name,c,root,thread_metrics(c,row,'markdown'))
                         t=next((d for d in c['documents'] if d['type']=='article'),None)
-                        if t:put('mixed-editorial',label,name,c,root,article_metrics(c,row,root,t))
+                        if t:
+                            put('mixed-editorial',label,name,c,root,article_metrics(c,row,root,t))
+                            s=structures(c)
+                            if s:
+                                doc,_=article_primary(row);st=structural.metrics(s,doc.get('text',''));st['pages']=1
+                                put('structure',label,name,c,root,st)
                     continue
                 outputs=run_native(binaries[label],m,'article',batch,root)
                 # Metadata-only execution distinguishes source metadata from
@@ -231,7 +245,50 @@ def evaluate(cohorts,modes,binaries,structural):
                         if f!=g:raise ValueError('structure source group changed')
                         d[f]['prior'].update(b);d[f]['candidate'].update(c)
                     yield dict(channel=channel,group=group,pair=['prior',label],
-                        cell_anchor_f1_delta_pp_ci95=structural.paired_interval(d,'prior','candidate'),domains=len(d))
+                        paired_structural_rate_delta_pp_ci95=structural.paired_intervals(d,'prior','candidate'),domains=len(d))
+
+def authored_smoke(modes,binaries,structural,out):
+    # This redistributable authored fixture is unrelated to any final input.
+    # Exercise every exact route/option and every aggregate/paired API before
+    # exclusive final admission, including structure metrics and metadata.
+    root=out/'authored-smoke';root.mkdir()
+    pages=[(
+        'editorial',b'<html lang="en"><head><title>Independent toy catalogue</title><meta property="og:title" content="Independent toy catalogue"><meta property="article:published_time" content="2026-01-20T10:00:00Z"><link rel="canonical" href="/a"></head><body><article><h1>Independent toy catalogue</h1><p>A reader arranged painted wooden blocks by shape and size in a small cabinet. The brightly colored pieces form an independently authored test of the visible editorial stage.</p><table><thead><tr><th>Shape</th><th>Count</th></tr></thead><tbody><tr><td>Cube</td><td>Two</td></tr></tbody></table><p>A second paragraph restores sequence evidence after the table and allows a visible comparison with the original authored document.</p></article></body></html>',
+        '''A reader arranged painted wooden blocks by shape and size in a small cabinet. The brightly colored pieces form an independently authored test of the visible editorial stage.
+
+Shape Count Cube Two
+
+A second paragraph restores sequence evidence after the table and allows a visible comparison with the original authored document.'''
+      ),(
+        'mixed',b'<html><head><title>Independent authored thread</title></head><body><main itemscope itemtype="https://schema.org/DiscussionForumPosting"><div itemscope itemtype="https://schema.org/Comment" id="post-1"><span itemprop="author">Writer</span><time itemprop="datePublished" datetime="2026-01-20T10:00:00Z">Morning</time><p itemprop="text">I made a small wooden toy.</p></div><div itemscope itemtype="https://schema.org/Comment" id="post-2"><span itemprop="author">Reader</span><p itemprop="text">Thank you for sharing the toy.</p></div></main></body></html>',
+        '''I made a small wooden toy.
+
+Thank you for sharing the toy.'''
+      )]
+    cohorts={}
+    for kind,raw,gold in pages:
+        name='authored-'+kind;fname=name+'.html';gname=name+'.txt'
+        (root/fname).write_bytes(raw);(root/gname).write_text(gold)
+        c=dict(partition='final',split='heldout',language='en',page_type='article' if kind=='editorial' else 'forum',
+               registrable_domain=name+'.invalid',publisher_family=name+'.invalid',path=fname,sha256=hashlib.sha256(raw).hexdigest(),
+               url='https://'+name+'.invalid/a')
+        d=dict(type='article' if kind=='editorial' else 'discussion',gold=gname,reference_sha256=hashlib.sha256(gold.encode()).hexdigest())
+        if kind=='editorial':
+            c.update(gold=gname,reference_sha256=d['reference_sha256'],metadata={'title':'Independent toy catalogue','publish_date':'2026-01-20','canonical_url':c['url']},
+                     structure={'tables':[{'rows':[[{'row':0,'column':0,'text':'Shape','header':True},{'row':0,'column':1,'text':'Count','header':True}],
+                                                 [{'row':1,'column':0,'text':'Cube'},{'row':1,'column':1,'text':'Two'}]]}]})
+        else:
+            c.update(discussion_scope='complete-visible-capture',explicit_discussion_absent=False,
+                documents=[{**d,'required':['I made a small wooden toy.','Thank you for sharing the toy.'],'forbidden':[],
+                   'replies':[{'id':'1','text':'I made a small wooden toy.','parent_id':None,'parent_known':True,'author':'Writer','author_known':True,'timestamp':'2026-01-20T10:00:00Z','timestamp_known':True},
+                              {'id':'2','text':'Thank you for sharing the toy.','parent_id':None,'parent_known':False,'author':'Reader','author_known':True,'timestamp':None,'timestamp_known':False}]}])
+        cohorts[name]={'kind':kind,'root':root,'cases':[c]}
+    rows=list(evaluate(cohorts,modes,binaries,structural))
+    channels={r['channel'] for r in rows}
+    if not {'editorial','editorial-optin-route','metadata-only-stage','structure','discussion'}<=channels:
+        raise ValueError('authored smoke channels incomplete')
+    if not any(r.get('channel')=='structure' and 'pair' in r for r in rows):raise ValueError('structural paired smoke missing')
+    return {'channels':sorted(channels),'aggregate_rows':len(rows),'modes':len(modes)}
 
 def admit(frozen,ledger_root=None):
     # One canonical ledger for this exact parallel campaign. The seal set is
@@ -265,6 +322,9 @@ def main():
         subprocess.run(['git','-C',str(REPO),'show',plan['structure_evaluator_commit']+':experiments/html_main_content/evaluate_structural_alignment.py'],stdout=f,check=True)
     spec=importlib.util.spec_from_file_location('frozen_structural_alignment',evaluator)
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+    if not callable(getattr(mod,'metrics',None)) or not callable(getattr(mod,'paired_intervals',None)):raise ValueError('unexpected structural evaluator interface')
+    smoke=authored_smoke(modes,bins,mod,out)
+    (out/'authored-smoke-result.json').write_text(json.dumps(smoke,indent=2))
     # Verify the exact post-build manifests in memory again. No candidate probe
     # has run yet, and neither compiler nor evaluator module receives cases.
     current=verified_cohorts(a.cohorts)

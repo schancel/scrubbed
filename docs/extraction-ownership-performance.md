@@ -35,7 +35,7 @@ parse. Host includes concurrent experimental workers, so absolute latency
 should not be compared to prior quiet campaigns. Remeasure on identical
 inputs and balanced trial order with the exact integrated stage.
 
-Artifacts in `experiments/html_semantic/evidence/`: 
+Artifacts in `experiments/html_semantic/evidence/`:
 - `arch-baseline-normal.jsonl`
 - `arch-baseline-counted.jsonl`
 - `arch-baseline-parity.json`

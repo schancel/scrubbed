@@ -1735,3 +1735,42 @@ unittest {
     }
     assert(sawGrid && sawReader);
 }
+
+// The old selector can choose a large hidden readonly republish control as
+// primary. The new combined flags may replace only that exact winner within
+// a strictly proven article owner and only with full inert payload retention.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.json : parseJSON;
+    import std.algorithm.searching : canFind;
+    string visible = `<h1>Visible editorial title</h1><p>VISIBLEMARKER the local council resumed the bridge replacement project after safety inspectors confirmed that its supporting foundations were intact. Engineers will restore the footpaths and bicycle lanes during construction and notify residents before every temporary closure.</p><p>Local officials consulted municipal records and residents before publishing a detailed timeline for the bridge repairs. The meeting minutes are available and the project manager will announce any schedule changes.</p>`;
+    string raw, escaped;
+    foreach (_; 0..100) {
+        raw ~= "<p>UNIQUEMARKER the source provides separate republishing attribution and additional detail not present in the visible document.</p>";
+        escaped ~= "&lt;p&gt;UNIQUEMARKER the source provides separate republishing attribution and additional detail not present in the visible document.&lt;/p&gt;";
+    }
+    string modal = `<div class="wp-block-fixture-republish-link"><div class="wp-block-fixture-republish-link__modal" role="dialog" aria-hidden="true"><textarea readonly>` ~ escaped ~ `</textarea></div></div>`;
+    auto baselineSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-alternates":true},"filters":[]}]}`);
+    auto candidateSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-alternates":true,"owned-editorial":true},"filters":[]}]}`);
+    auto baseline = compileJob(baselineSpec), candidate = compileJob(candidateSpec);
+    auto root = Document(SourceLocator("synthetic", "fixture", "protected-alternate"), OutputName("page.html"));
+    auto input = StageDocument(root,new Content([ContentPiece.own(cast(const(ubyte)[])("<article>"~visible~modal~"</article>"))]));
+    auto a=runCompiledJob(input,baseline), b=runCompiledJob(input,candidate);
+    assert(a.length==1 && b.length==1 && a[0].kind==EventKind.emitted && b[0].kind==EventKind.emitted);
+    assert((cast(string)a[0].payload.content.copy).canFind("UNIQUEMARKER"));
+    auto actual=cast(string)b[0].payload.content.copy;
+    assert(actual.canFind("VISIBLEMARKER") && !actual.canFind("UNIQUEMARKER"),actual);
+    bool retained;
+    foreach(s;b[0].payload.metadata.structuredSections) if(s.sectionId==alternateRepresentationSectionV1) {
+        auto evidence=parseJSON(cast(string)s.payload);
+        assert(evidence["representations"].array.length==1);
+        assert(evidence["representations"][0]["payload"].str==raw);
+        assert(evidence["routing"]["excludedControl"].integer==evidence["representations"][0]["sourceNode"].integer);
+        retained=true;
+    }
+    assert(retained);
+}

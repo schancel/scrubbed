@@ -491,3 +491,84 @@ throughput cost, and substantial independent discussion capability should
 be traded explicitly; keep the stage opt-in and the ordinary legacy path
 unchanged. Do not imply discussion extraction is free. The additional
 preflight and earlier facts-only experiments did not earn integration.
+
+## Final corrected actual stage stack and copy profiles
+
+Ten-second single-worker samples on the same 99-page resource cohort,
+same exact binaries as the ordinary four-way comparison. Aggregate-only
+profile artifact (no raw stack paths/records):
+`experiments/html_semantic/evidence/followup-stage-profiles.json`, SHA-256 `edb4e5718ba141aee144ec51c3de398346dbd70ad1141b37569b9fb9314ab3af`.
+
+| Phase | Legacy | Article | Discussion | Combined |
+|---|---:|---:|---:|---:|
+| parse_tree | 3,348 | 3,467 | 3,532 | 3,136 |
+| legacy_article_select | 1,511 | 1,817 | 1,551 | 1,300 |
+| shared_facts | 0 | 0 | 712 | 741 |
+| discussion_select | 0 | 0 | 792 | 929 |
+| markdown_render | 2,093 | 2,674 | 1,439 | 1,648 |
+| materialize | 0 | 0 | 26 | 32 |
+| metadata | 0 | 0 | 54 | 35 |
+| executor_other | 222 | 121 | 140 | 241 |
+| total stage observations | 7,174 | 8,079 | 8,246 | 8,062 |
+
+Overlapping sampled allocator/copy paths (not exact invocation count/time):
+
+| Mode | allocator-related observations | copy/retention-related observations |
+|---|---:|---:|
+| legacy | 2,916 | 1,542 |
+| article | 2,879 | 1,408 |
+| discussion | 1,759 | 656 |
+| combined | 2,323 | 828 |
+
+Combined shared facts and discussion selection together account for
+1,670/8,062 (20.7%) actual stage-stack observations. Parsing and D-owned tree
+construction still account for 38.9%, legacy selection 16.1%, Markdown
+20.4%. These are approximate wall-clock samples during a loaded host, not
+precise phase latencies. The separate exact request-count experiment is
+the allocation authority. Source-owned projection/remapping and copied
+output ownership are required for the split; extra raw parsing is not.
+The data does not justify a slab/arena or fused architecture rewrite in
+this follow-up; a sound no-thread preflight was measured and rejected.
+
+## Final corrected actual ownership and CLI compatibility
+
+Exact independent discussion `55941e137ea32cd8eff1e4b57eafa3628effc9bd`
+and combined `ddee73b14a59c09fbdea030ca51ee798b559fdb0` both passed the
+independently authored actual V3 metadata→extraction→native similarity
+signature ownership probe: exact article bytes and canonical 64-lane native
+MinHash against clean legacy and changed comments, changed discussion bytes
+and signatures, retained editorial source metadata, separate/stable child
+identity and lineage, deterministic replay, cancellation before/after an
+entire source fanout, a malformed next source quarantining without changing
+the committed prior children, and retained child content+encoded metadata
+after borrowed input backing was overwritten by the release callback and
+GC collected. The combined candidate additionally reran the probe with an
+explicit assertion of source-root order (article ordinal 0, discussion
+ordinal 1). Main and article-only candidate also passed native MinHash and
+visible article mutation invariance, with stable root identity. All 12
+resource/evaluator/profile/native harness tests passed with the ordinary
+and counted main probes supplied.
+
+From the exact combined runtime, both full `dub build --compiler=ldc2
+--build=release` and separate `--d-version=ManifestCliHarness` builds passed.
+Local ordinary artifact SHA-256
+`c6bd9294f9fcbfb0fe02e0a3c8628f11226a0591c37ffde15880eda9aa1483c7`;
+local hook artifact SHA-256
+`8f4ea6804929ecb471c3d87174b40f7b0e74fe002624bf780fe0c8f9e1c18583`.
+These are test builds, not published artifacts or a release.
+
+`check_followup_stage_cli.py` passed **both** opt-in independent
+`html-discussion-split` and historical `html-semantic-split` modes against
+the exact combined ordinary/hook pair:
+
+- separately owned editorial and discussion files, no cross-contamination;
+  exact no-discussion legacy output for the independent stage;
+- ordinary overwrite refusal and stage-specific option contract;
+- manifest and error-journal replay to identical bytes;
+- deterministic crash after first child publication, uncertain local
+  ledger state, explicit manifest retry into identical committed children;
+- terminal side output guard and JSONL refusal before partial stdout;
+- V4 HTML pass preserves bytes and incompatible route refuses fanout.
+
+This evidence is separate from corpus quality and final-reserve evaluation.
+It does not authorize a default stage change, release or downstream deploy.

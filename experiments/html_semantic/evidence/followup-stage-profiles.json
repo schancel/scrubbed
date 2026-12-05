@@ -1,0 +1,178 @@
+{
+  "article": {
+    "allocator_stack_observations": {
+      "executor_other": 41,
+      "legacy_article_select": 623,
+      "markdown_render": 1625,
+      "parse_tree": 590
+    },
+    "binary_sha256": "d26529c0e6f0bdbb66b12679c112b55a165e05c01824586a3c3fb74abe40830d",
+    "cohort": 99,
+    "copy_stack_observations": {
+      "executor_other": 2,
+      "legacy_article_select": 118,
+      "markdown_render": 981,
+      "parse_tree": 307
+    },
+    "duration": 10,
+    "manifest_sha256": [
+      "ffa311842b512a01aebce2b5533e0c296a9462511d9bd24dc1b890a471dddc29",
+      "c2caca5e86a5307f550cf53addb70d344b697b3fc7ced51267ef789f6934e3b9",
+      "9cd79a61900ef978b33e890259a710c803e7b59020ae873942a762e02665fdd3",
+      "370ef24289c2810a2e635e0eb5ff3bed804fc94f5e98a6732d5a4d1e52450a5b"
+    ],
+    "ordered_input_sha256": "43af6aa1ffaca6ce971a6c2d0cc87a8f68061df2e3c1a6cde7e0065827c5ae0d",
+    "phase_observations": {
+      "executor_other": 121,
+      "legacy_article_select": 1817,
+      "markdown_render": 2674,
+      "parse_tree": 3467
+    },
+    "size_counts": {
+      "medium": 28,
+      "oversized": 20,
+      "small": 51
+    },
+    "stage": "html-main-content-markdown",
+    "stage_stack_observations": 8079,
+    "workers": 1
+  },
+  "combined": {
+    "allocator_stack_observations": {
+      "discussion_select": 22,
+      "executor_other": 161,
+      "legacy_article_select": 217,
+      "markdown_render": 1056,
+      "materialize": 12,
+      "metadata": 24,
+      "parse_tree": 786,
+      "shared_facts": 45
+    },
+    "binary_sha256": "a0e08186a337a795e75eaea52914224407e9e6b99d96c6371f7b0a4789d81147",
+    "cohort": 99,
+    "copy_stack_observations": {
+      "discussion_select": 1,
+      "executor_other": 12,
+      "legacy_article_select": 18,
+      "markdown_render": 462,
+      "materialize": 13,
+      "metadata": 8,
+      "parse_tree": 285,
+      "shared_facts": 29
+    },
+    "duration": 10,
+    "manifest_sha256": [
+      "ffa311842b512a01aebce2b5533e0c296a9462511d9bd24dc1b890a471dddc29",
+      "c2caca5e86a5307f550cf53addb70d344b697b3fc7ced51267ef789f6934e3b9",
+      "9cd79a61900ef978b33e890259a710c803e7b59020ae873942a762e02665fdd3",
+      "370ef24289c2810a2e635e0eb5ff3bed804fc94f5e98a6732d5a4d1e52450a5b"
+    ],
+    "ordered_input_sha256": "43af6aa1ffaca6ce971a6c2d0cc87a8f68061df2e3c1a6cde7e0065827c5ae0d",
+    "phase_observations": {
+      "discussion_select": 929,
+      "executor_other": 241,
+      "legacy_article_select": 1300,
+      "markdown_render": 1648,
+      "materialize": 32,
+      "metadata": 35,
+      "parse_tree": 3136,
+      "shared_facts": 741
+    },
+    "size_counts": {
+      "medium": 28,
+      "oversized": 20,
+      "small": 51
+    },
+    "stage": "html-discussion-split",
+    "stage_stack_observations": 8062,
+    "workers": 1
+  },
+  "discussion": {
+    "allocator_stack_observations": {
+      "discussion_select": 32,
+      "executor_other": 35,
+      "legacy_article_select": 259,
+      "markdown_render": 790,
+      "materialize": 5,
+      "metadata": 39,
+      "parse_tree": 580,
+      "shared_facts": 19
+    },
+    "binary_sha256": "99eda6987c56b7db7650d5bede68434c7f871fd48f21e39ef08956f840988589",
+    "cohort": 99,
+    "copy_stack_observations": {
+      "discussion_select": 3,
+      "executor_other": 6,
+      "legacy_article_select": 29,
+      "markdown_render": 375,
+      "materialize": 5,
+      "metadata": 5,
+      "parse_tree": 222,
+      "shared_facts": 11
+    },
+    "duration": 10,
+    "manifest_sha256": [
+      "ffa311842b512a01aebce2b5533e0c296a9462511d9bd24dc1b890a471dddc29",
+      "c2caca5e86a5307f550cf53addb70d344b697b3fc7ced51267ef789f6934e3b9",
+      "9cd79a61900ef978b33e890259a710c803e7b59020ae873942a762e02665fdd3",
+      "370ef24289c2810a2e635e0eb5ff3bed804fc94f5e98a6732d5a4d1e52450a5b"
+    ],
+    "ordered_input_sha256": "43af6aa1ffaca6ce971a6c2d0cc87a8f68061df2e3c1a6cde7e0065827c5ae0d",
+    "phase_observations": {
+      "discussion_select": 792,
+      "executor_other": 140,
+      "legacy_article_select": 1551,
+      "markdown_render": 1439,
+      "materialize": 26,
+      "metadata": 54,
+      "parse_tree": 3532,
+      "shared_facts": 712
+    },
+    "size_counts": {
+      "medium": 28,
+      "oversized": 20,
+      "small": 51
+    },
+    "stage": "html-discussion-split",
+    "stage_stack_observations": 8246,
+    "workers": 1
+  },
+  "legacy": {
+    "allocator_stack_observations": {
+      "executor_other": 156,
+      "legacy_article_select": 435,
+      "markdown_render": 1593,
+      "parse_tree": 732
+    },
+    "binary_sha256": "5e223c29be4401aa745da8f5645988f933a6bce6a24c400d5f97aba334d81140",
+    "cohort": 99,
+    "copy_stack_observations": {
+      "executor_other": 2,
+      "legacy_article_select": 140,
+      "markdown_render": 973,
+      "parse_tree": 427
+    },
+    "duration": 10,
+    "manifest_sha256": [
+      "ffa311842b512a01aebce2b5533e0c296a9462511d9bd24dc1b890a471dddc29",
+      "c2caca5e86a5307f550cf53addb70d344b697b3fc7ced51267ef789f6934e3b9",
+      "9cd79a61900ef978b33e890259a710c803e7b59020ae873942a762e02665fdd3",
+      "370ef24289c2810a2e635e0eb5ff3bed804fc94f5e98a6732d5a4d1e52450a5b"
+    ],
+    "ordered_input_sha256": "43af6aa1ffaca6ce971a6c2d0cc87a8f68061df2e3c1a6cde7e0065827c5ae0d",
+    "phase_observations": {
+      "executor_other": 222,
+      "legacy_article_select": 1511,
+      "markdown_render": 2093,
+      "parse_tree": 3348
+    },
+    "size_counts": {
+      "medium": 28,
+      "oversized": 20,
+      "small": 51
+    },
+    "stage": "html-main-content-markdown",
+    "stage_stack_observations": 7174,
+    "workers": 1
+  }
+}

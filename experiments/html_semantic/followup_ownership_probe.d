@@ -129,6 +129,9 @@ void main(string[] args) {
     auto discussionA = ownedDiscussion(first), discussionB = ownedDiscussion(second);
     enforce(first.length == 2 && second.length == 2 && replay.length == 2,
         "unexpected child cardinality");
+    enforce(primaryA.childOrdinal == 0 && primaryB.childOrdinal == 0 &&
+        discussionA.childOrdinal == 1 && discussionB.childOrdinal == 1,
+        "children not in source-root order");
     foreach (i; 0 .. first.length) {
         enforce(first[i].isChild && second[i].isChild &&
             first[i].parentId == root.id && second[i].parentId == root.id &&

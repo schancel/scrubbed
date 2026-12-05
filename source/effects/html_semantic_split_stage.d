@@ -8,7 +8,8 @@ import domain.document_metadata : maxStructuredSectionPayloadBytes;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus;
 import effects.html_main_content_markdown : extractMainContentMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes;
-import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, maxSemanticReplyBodyBytes;
+import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, maxSemanticReplyBodyBytes;
+import effects.html_semantic_features : analyzeSemanticHtml, SemanticNodeFlag;
 import effects.html_metadata : extractHtmlMetadata, MetadataField, maxMetadataValueBytes,
     explicitOwnedArticleModificationDate;
 import effects.html_tree_walk : endOf;
@@ -23,6 +24,7 @@ import std.array : appender;
 import std.utf : validate, UTFException;
 
 enum semanticSplitStageKeyV1 = "html-semantic-split";
+enum discussionSplitStageKeyV1 = "html-discussion-split";
 enum semanticSplitSectionV1 = "semantic-document:v1";
 enum semanticSplitKindV1 = "semantic-document-kind";
 enum size_t maxSemanticChildrenV1 = 16;
@@ -33,10 +35,12 @@ private class SemanticSplitConfiguration : StageConfiguration {
     string charset;
     size_t byteLimit;
     bool retainDiscussion;
-    this(string charset, size_t byteLimit, bool retainDiscussion) immutable {
+    bool discussionOnly;
+    this(string charset, size_t byteLimit, bool retainDiscussion, bool discussionOnly = false) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.retainDiscussion = retainDiscussion;
+        this.discussionOnly = discussionOnly;
     }
 }
 
@@ -201,7 +205,8 @@ private bool retainedReplySource(const ref SemanticRegion region,
 /// unchanged, not asserted as metadata independently measured on a child.
 /// The typed section records the source-root ordinal, not a stable HTML ID.
 private StageDecision splitRegions(StageDocument input, SemanticExtraction result,
-        bool retainDiscussion, string fallbackMarkdown = null) pure {
+        bool retainDiscussion, string fallbackMarkdown = null,
+        string stageKey = semanticSplitStageKeyV1) pure {
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
         return StageDecision.quarantine("semanticAbstained");
@@ -215,7 +220,8 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
     foreach (ref const region; result.regions)
         if (region.kind == SemanticRegionKind.article) ++articleCount;
     foreach (i, ref region; result.regions) {
-        if ((i && region.sourceRoot <= previousRoot) || (region.sourceRoot == size_t.max && !fallbackMarkdown.length))
+        bool renderLegacy = fallbackMarkdown.length && !region.tree.nodes.length;
+        if ((i && region.sourceRoot <= previousRoot) || (region.sourceRoot == size_t.max && !renderLegacy))
             return StageDecision.quarantine("semanticInvalidOrder");
         previousRoot = region.sourceRoot;
         const discussion = region.kind == SemanticRegionKind.discussion ||
@@ -232,7 +238,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
             if (sectioningBlockTag(node.name)) node.name = "div";
         string markdown;
         try {
-            if (fallbackMarkdown.length) markdown = fallbackMarkdown;
+            if (renderLegacy) markdown = fallbackMarkdown;
             else if (region.compatibilityFallback)
                 markdown = renderMarkdownFrom(tree, 0);
             else markdown = renderMarkdown(tree);
@@ -251,7 +257,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         auto section = appender!string;
         section.put(`{"version":"` ~ semanticSplitSectionV1 ~ `","kind":"` ~ kind ~
             `","sourceRoot":` ~ (region.sourceRoot == size_t.max ? "null" : region.sourceRoot.to!string) ~
-            `,"selection":"` ~ ((fallbackMarkdown.length || region.compatibilityFallback) ? "compatibility-fallback" : "semantic") ~
+            `,"selection":"` ~ ((renderLegacy || region.compatibilityFallback) ? "compatibility-fallback" : "semantic") ~
             `","kindEvidence":"` ~ (region.kind == SemanticRegionKind.other ?
                 "unclassified-compatibility" : "structural-inference") ~ '"');
         if (articleCount > 1 && region.kind == SemanticRegionKind.article)
@@ -299,19 +305,87 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         try {
             child.metadata = input.metadata
                 .withExtensionField(semanticSplitKindV1, cast(immutable(ubyte)[]) kind,
-                    semanticSplitStageKeyV1)
+                    stageKey)
                 .withStructuredSection(semanticSplitSectionV1, cast(immutable(ubyte)[]) encoded,
-                    semanticSplitStageKeyV1);
+                    stageKey);
         } catch (Exception) {
             return StageDecision.quarantine("semanticMetadataConflict");
         }
         child.document.outputName = OutputName(input.document.outputName.text ~
-            ".semantic-v1-" ~ children.length.to!string ~ "-" ~ kind ~ ".md");
+            (stageKey == discussionSplitStageKeyV1 ? ".discussion-v1-" : ".semantic-v1-") ~
+            children.length.to!string ~ "-" ~ kind ~ ".md");
         child.content = new Content([ContentPiece.own(cast(const(ubyte)[]) markdown)]);
         children ~= child;
     }
     if (!children.length) return StageDecision.quarantine("semanticNoRetainedRegions");
     return StageDecision.split(children);
+}
+
+/// Apply the mature primary selector on an editorial-only projection.
+/// Source-owned discussion subtrees are removed *before* scoring, not just
+/// rendering, so changes in a recognized thread cannot affect the winner.
+/// No recognized discussion means the exact legacy path, not a semantic
+/// re-selection. Unknown source roots stay unknown (structured fallback).
+private StageDecision independentDiscussionSplit(StageDocument input, const ref HtmlTree source) pure {
+    auto analysis = analyzeSemanticHtml(source);
+    auto result = extractDiscussionBlocks(source, analysis);
+    if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
+    if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
+
+    HtmlTree projection;
+    size_t[] origins;
+    bool hasForum;
+    foreach (ref const region; result.regions) hasForum |= region.kind == SemanticRegionKind.forum;
+    if (result.regions.length) {
+        // Regions are sorted, disjoint source scopes from the same parse.
+        // Remove the full enclosing scope even if its retained discussion
+        // tree pruned UI, to avoid treating that UI as editorial evidence.
+        auto remap = new size_t[source.nodes.length];
+        size_t regionAt;
+        for (size_t i; i < source.nodes.length;) {
+            if (regionAt < result.regions.length && result.regions[regionAt].sourceRoot == i) {
+                i = analysis.nodes[i].subtreeEnd;
+                ++regionAt;
+                continue;
+            }
+            auto p = source.nodes[i].parentIndex;
+            auto node = HtmlNode(source.nodes[i].kind,
+                p == size_t.max ? size_t.max : remap[p], source.nodes[i].name, source.nodes[i].text,
+                source.nodes[i].attributes.dup);
+            remap[i] = projection.nodes.length;
+            projection.nodes ~= node;
+            origins ~= i;
+            ++i;
+        }
+        projection.observedBytes = source.observedBytes;
+    }
+    auto primary = result.regions.length ? extractMainContentMarkdown(projection) :
+        extractMainContentMarkdown(source);
+    string markdown;
+    if (primary.status == MainContentStatus.selected || primary.status == MainContentStatus.selectedStructuredData) {
+        auto origin = primary.node;
+        if (result.regions.length && origin != size_t.max) origin = origins[origin];
+        // A forum-only page is not an editorial publication. A second
+        // genuine editorial scope or independent structured article is
+        // needed to label its other selection as a primary document.
+        bool editorial = !hasForum;
+        if (hasForum && origin != size_t.max)
+            for (auto p = origin; p != size_t.max; p = source.nodes[p].parentIndex)
+                if (analysis.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                        analysis.nodes[p].has(SemanticNodeFlag.article)) { editorial = true; break; }
+        if (editorial) {
+            SemanticRegion region;
+            region.kind = SemanticRegionKind.other;
+            region.sourceRoot = origin;
+            region.compatibilityFallback = true;
+            result.regions ~= region;
+            import std.algorithm.sorting : sort;
+            sort!((a,b) => a.sourceRoot < b.sourceRoot)(result.regions);
+            markdown = primary.markdown;
+        }
+    }
+    result.abstained = !result.regions.length;
+    return splitRegions(input, result, true, markdown, discussionSplitStageKeyV1);
 }
 
 private StageDecision applySemanticSplit(StageDocument input,
@@ -333,6 +407,11 @@ private StageDecision applySemanticSplit(StageDocument input,
         return StageDecision.quarantine(reason);
     }
     SemanticExtraction regions;
+    if (configured.discussionOnly) {
+        try return independentDiscussionSplit(input, outcome.tree);
+        catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+        catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+    }
     try regions = extractSemanticBlocks(outcome.tree);
     catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
     catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
@@ -370,6 +449,15 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
             value == "retain"));
 }
 
+private ConfiguredStageTransform discussionFactory(const ref StageOptions options) {
+    auto charset = "charset" in options;
+    auto limit = "max-html-bytes" in options;
+    return ConfiguredStageTransform(&applySemanticSplit,
+        new immutable SemanticSplitConfiguration(charset is null ? null : charset.asText(),
+            limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
+            true, true));
+}
+
 static this() {
     auto registration = StageRegistration(StageDeclaration(semanticSplitStageKeyV1,
         PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
@@ -377,6 +465,14 @@ static this() {
         OptionDeclaration("max-html-bytes", OptionType.integer),
         OptionDeclaration("discussion-policy", OptionType.text)],
         null, null, &factory, FilterPlacement.none, StageCardinality.maySplit,
+        SideOutputCapability.none);
+    registration.requiresRawHtmlInput = true;
+    registration.producesHtmlShape = HtmlOutputShape.nonHtml;
+    registerStage(registration);
+    registration = StageRegistration(StageDeclaration(discussionSplitStageKeyV1,
+        PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
+        [OptionDeclaration("charset", OptionType.text), OptionDeclaration("max-html-bytes", OptionType.integer)],
+        null, null, &discussionFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;
@@ -1064,4 +1160,77 @@ unittest {
         enforce(failure.original.msg.canFind(attachedDiscussion ?
             "exactly one terminal event" : "must not split or derive a child"));
     }
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import effects.similarity_signature_annotate_stage : similaritySignatureSectionIdV1,
+        decodeSimilaritySignaturePayload;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+
+    // Independent path uses the legacy selector, not the experimental
+    // article choice. The article bytes, actual native MinHash and child
+    // identity remain identical across changes to a proven thread.
+    auto spec = parseJobJson(`{"version":3,"stages":[
+        {"id":"reader","implementation":"html-discussion-split","options":{},"filters":[]},
+        {"id":"signature","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`);
+    auto plan = compileJob(spec);
+    auto root = Document(SourceLocator("synthetic", "fixture", "reader-source"),
+        OutputName("reader-source.html"));
+    string editorial = `<html><body><main><h1>Independent reporting</h1>
+        <p>The municipal library publishes its annual collection survey and upcoming schedule.
+        The council will examine the findings at the quarterly meeting before a final decision.</p>
+        <p>Residents contributed written feedback through the city consultation. Their quoted
+        comments are part of this editorial reporting and should remain with the article.</p>
+        </main>`;
+    string closing = "</body></html>";
+    auto run(string html) {
+        return runCompiledJob(StageDocument(root,
+            new Content([ContentPiece.own(cast(const(ubyte)[])html)])), plan);
+    }
+    string reply(string body) {
+        return `<section class="comments"><div itemscope itemtype="https://schema.org/Comment">
+        <span itemprop="author">Fixture Reader</span><p>` ~ body ~ "</p></div></section>";
+    }
+    auto noComments = run(editorial ~ closing);
+    auto first = run(editorial ~ reply("READER FIRST discusses an unrelated schedule and additional service.") ~ closing);
+    auto second = run(editorial ~ reply("READER SECOND provides significantly different details and requests.") ~ closing);
+    assert(noComments.length == 1 && first.length == 2 && second.length == 2);
+    foreach (ev; [noComments[0], first[0], second[0], first[1], second[1]]) {
+        assert(ev.kind == EventKind.emitted && ev.isChild && ev.parentId == root.id);
+    }
+    auto legacy = extractMainContentMarkdown(parseHtml(cast(const(ubyte)[])(editorial ~ closing)).tree);
+    assert(legacy.status == MainContentStatus.selected);
+    assert(legacy.markdown == cast(string)noComments[0].payload.content.copy);
+    assert(noComments[0].payload.content.copy == first[0].payload.content.copy);
+    assert(first[0].payload.content.copy == second[0].payload.content.copy);
+    assert(first[0].payload.document.id == second[0].payload.document.id);
+    assert(first[1].payload.document.id == second[1].payload.document.id);
+    assert((cast(string)first[0].payload.content.copy).canFind("written feedback"));
+    auto signature(StageDocument d) {
+        foreach (section; d.metadata.structuredSections)
+            if (section.sectionId == similaritySignatureSectionIdV1)
+                return section.payload;
+        assert(0, "missing real similarity signature");
+    }
+    auto articleSignature = signature(first[0].payload);
+    assert(decodeSimilaritySignaturePayload(articleSignature).hasKeys);
+    assert(articleSignature == signature(noComments[0].payload) &&
+        articleSignature == signature(second[0].payload));
+    assert(signature(first[1].payload) != signature(second[1].payload));
+    auto discussion = cast(string)first[1].payload.content.copy;
+    assert(discussion.canFind("READER FIRST") && !discussion.canFind("Independent reporting"));
+    foreach (section; first[1].payload.metadata.structuredSections)
+        if (section.sectionId == semanticSplitSectionV1) {
+            auto evidence = parseJSON(cast(string)section.payload);
+            assert(evidence["kind"].str == "discussion");
+            assert(evidence["replies"].array.length == 1);
+            assert(evidence["replies"][0]["author"].str == "Fixture Reader");
+            assert(section.sourceStage == discussionSplitStageKeyV1);
+        }
 }

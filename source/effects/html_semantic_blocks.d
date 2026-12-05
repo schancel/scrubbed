@@ -1046,6 +1046,18 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree) pure {
 
 SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         const ref SemanticAnalysis analysis) pure {
+    return extractOwnedBlocks(tree, analysis, false);
+}
+
+/// Recover discussion without ranking or allocating experimental editorial
+/// regions. The caller owns selecting the primary document.
+SemanticExtraction extractDiscussionBlocks(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis) pure {
+    return extractOwnedBlocks(tree, analysis, true);
+}
+
+private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, bool discussionOnly) pure {
     const n = tree.nodes.length;
     if (!analysis.valid || !n || n > maxNodes || analysis.nodes.length != n) return failed(n > maxNodes, false);
     // Validate supplied shared-analysis indexes before using them. The
@@ -1103,8 +1115,9 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         result.regions ~= landmark;
         return result;
     }
+    if (discussionOnly && !discussionEvidence) return failed(false, false);
     bool[] shortCards;
-    if (!discussionEvidence && visibleArticleWrappers >= 3)
+    if (!discussionOnly && !discussionEvidence && visibleArticleWrappers >= 3)
         shortCards = repeatedArticleCardMask(tree, analysis);
     blocked = new bool[n];
     replyThread = new uint[n];
@@ -1202,7 +1215,15 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
                 if (count == maxSemanticRegions) return failed(true, discussionEvidence);
                 selected = cast(uint)count++;
                 plans[selected].root = i;
-                plans[selected].kind = standalone && !articleOwner ?
+                bool enclosingEditorial = articleOwner;
+                if (discussionOnly && standalone)
+                    for (size_t p = node.parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex)
+                        if (analysis.nodes[p].has(SemanticNodeFlag.article) ||
+                                analysis.nodes[p].has(SemanticNodeFlag.articleBody)) {
+                            enclosingEditorial = true;
+                            break;
+                        }
+                plans[selected].kind = standalone && !enclosingEditorial ?
                     SemanticRegionKind.forum : SemanticRegionKind.discussion;
             } else if (discOwner && node.parentIndex == plans[inherited].root &&
                     (node.name == "form" || (forumRoots[plans[inherited].root] && node.name == "aside"))) {
@@ -1223,7 +1244,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
                 // fingerprints, even when its thread cannot be proven.
                 blocked[i] = true;
                 continue;
-            } else if (!discOwner && (f.has(SemanticNodeFlag.article) ||
+            } else if (!discussionOnly && !discOwner && (f.has(SemanticNodeFlag.article) ||
                     f.has(SemanticNodeFlag.articleBody))) {
                 // articleBody owns prose within its existing editorial
                 // document; a distinct Article scope is a separate source.
@@ -1245,6 +1266,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         plans[selected].observed += nodeObservation(node);
     }
     if (!count && !discussionEvidence) return landmarkOrUnknown();
+    if (discussionOnly && !count) return failed(false, discussionEvidence);
 
     SemanticRegion[] regions = new SemanticRegion[count];
     size_t[maxSemanticRegions] offsets;
@@ -1485,6 +1507,10 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
             (region.kind == SemanticRegionKind.forum && ownedBytes >= 80) ||
                 (region.replies.length != 0 && ownedBytes >= 24);
         if (qualified) result.regions ~= region;
+    }
+    if (discussionOnly) {
+        result.abstained = !result.regions.length;
+        return result;
     }
     bool hasArticle, hasForum;
     size_t articleCount, articleIndex;

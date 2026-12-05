@@ -15,6 +15,8 @@ import subprocess
 MODES = ("legacy", "article", "discussion", "combined")
 BUCKETS = ("small", "medium", "oversized")
 MAX_HTML_BYTES = 1024 * 1024
+GC_REQUEST_FIELDS = ("stage_gc_alloc_requests", "stage_gc_realloc_requests",
+                     "stage_gc_extend_requests", "stage_gc_extend_successes")
 
 
 @dataclass(frozen=True)
@@ -22,6 +24,7 @@ class Mode:
     name: str
     binary: Path
     implementation: str
+    instrumented: bool = False
 
 
 def sha256file(path):
@@ -99,6 +102,7 @@ def cohort_summary(paths, manifests):
 def run(mode, workers, docs, paths):
     mac = platform.system() == "Darwin"
     args = ["/usr/bin/time", "-l" if mac else "-v", str(mode.binary),
+            *(["--DRT-gcopt=gc:scrubd-bench"] if mode.instrumented else []),
             mode.implementation, str(workers), str(docs), *map(str, paths)]
     # Do not let an exception carrying the command or input file paths
     # escape into normal reports.
@@ -118,6 +122,11 @@ def run(mode, workers, docs, paths):
             or row["attempts"] != workers * docs
             or row["deterministic_attempts"] != row["attempts"]):
         raise ValueError("missing or inconsistent verified attempts")
+    if bool(row.get("gc_request_instrumented", False)) != mode.instrumented:
+        raise ValueError("allocation request instrumentation mismatch")
+    if mode.instrumented and (any(k not in row for k in GC_REQUEST_FIELDS)
+            or row["stage_gc_alloc_requests"] <= 0):
+        raise ValueError("missing GC allocation request counters")
     row["rss_bytes"] = int(match[1]) * (1 if mac else 1024)
     row["mode"] = mode.name
     row["docs_per_second_with_verifier"] = row["attempts"] * 1e9 / row["wall_ns"]
@@ -150,6 +159,8 @@ def benchmark(modes, paths, cycles, repetitions, workers_list):
               "p50_ns", "p95_ns", "wall_ns", "stage_ns", "verification_ns",
               "gc_bytes", "stage_gc_bytes", "stage_gc_bytes_per_doc",
               "gc_cycles", "gc_pause_ns", "rss_bytes", "docs_per_second_with_verifier")
+    if modes[0].instrumented:
+        fields += GC_REQUEST_FIELDS
     for (workers, name), rows in sorted(results.items()):
         yield {"summary": True, "workers": workers, "mode": name,
                "trials": len(rows), "cohort_output_sha256": outputs[name],
@@ -167,11 +178,13 @@ def main():
                    metavar=("LABEL", "BINARY", "STAGE"))
     p.add_argument("--baseline-only", action="store_true",
                    help="measure baseline without presenting it as 4-way evidence")
+    p.add_argument("--gc-requests", action="store_true",
+                   help="separate instrumented request-count run; not a normal speed measurement")
     p.add_argument("--cycles", type=int, default=8)
     p.add_argument("--repetitions", type=int, default=4)
     p.add_argument("--cap-per-size", type=int, default=20)
     args = p.parse_args()
-    modes = [Mode(n, Path(b).resolve(), stage) for n, b, stage in args.mode]
+    modes = [Mode(n, Path(b).resolve(), stage, args.gc_requests) for n, b, stage in args.mode]
     expected = {"legacy"} if args.baseline_only else set(MODES)
     if (len(modes) != len(expected) or {m.name for m in modes} != expected
             or not 1 <= args.cycles <= 100 or not 2 <= args.repetitions <= 10
@@ -183,6 +196,7 @@ def main():
                       "binary_sha256": {m.name: sha256file(m.binary) for m in modes},
                       "implementations": {m.name: m.implementation for m in modes},
                       "baseline_only": args.baseline_only,
+                      "gc_request_instrumented": args.gc_requests,
                       "cycles": args.cycles, "repetitions": args.repetitions,
                       "platform": platform.platform()}), flush=True)
     for row in benchmark(modes, paths, args.cycles, args.repetitions, (1, 4)):

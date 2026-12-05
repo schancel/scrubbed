@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from followup_resource_evaluation import (Mode, benchmark, cohort, cohort_summary,
-                                           schedule, size_bucket, run)
+                                           schedule, size_bucket, run, GC_REQUEST_FIELDS)
 
 
 class CohortTests(unittest.TestCase):
@@ -113,6 +113,23 @@ class NativeProbeTests(unittest.TestCase):
             self.assertEqual(multi["quarantined"], 4)
             self.assertEqual(multi["size_metrics"]["oversized"]["attempts"], 4)
             self.assertGreater(single["stage_gc_bytes"], 0)
+
+    @unittest.skipUnless(os.getenv("SCRUBD_FOLLOWUP_COUNTED_PROBE"),
+                         "counted native probe not supplied")
+    def test_counting_collector_output_and_byte_parity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "article.html"
+            path.write_text("<html><body><article><h1>City budget released</h1>"
+                            "<p>The council voted to repair local roads following a public meeting.</p>"
+                            "</article></body></html>")
+            ordinary = run(Mode("legacy", Path(os.environ["SCRUBD_FOLLOWUP_PROBE"]),
+                                "html-main-content-markdown"), 1, 2, [path])
+            counted = run(Mode("legacy", Path(os.environ["SCRUBD_FOLLOWUP_COUNTED_PROBE"]),
+                               "html-main-content-markdown", True), 1, 2, [path])
+            self.assertEqual(counted["cohort_output_sha256"], ordinary["cohort_output_sha256"])
+            self.assertEqual(counted["stage_gc_bytes"], ordinary["stage_gc_bytes"])
+            self.assertGreater(counted[GC_REQUEST_FIELDS[0]], 0)
+            self.assertGreaterEqual(counted["stage_gc_extend_requests"], counted["stage_gc_extend_successes"])
 
 
 if __name__ == "__main__":

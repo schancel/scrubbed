@@ -24,6 +24,9 @@ import std.datetime.stopwatch : StopWatch;
 import std.exception : enforce;
 import std.stdio : File, writeln;
 import std.json : JSONValue;
+version (FollowupAllocationProbe)
+    import experiments.html_semantic.followup_gc_counter : GcRequestCounts,
+        gcRequests, gcCounterActive;
 
 struct Input {
     immutable(ubyte)[] bytes;
@@ -34,6 +37,7 @@ struct Sample {
     size_t emitted, rejected, quarantined, bytes;
     uint sizeBucket;
     ulong stageGcBytes;
+    version (FollowupAllocationProbe) GcRequestCounts stageRequests;
     long verificationNs;
     ubyte[32] digest;
 }
@@ -58,11 +62,13 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
     auto content = new Content([ContentPiece.own(input.bytes)]);
     StopWatch timer;
     auto stageGcBefore = GC.allocatedInCurrentThread;
+    version (FollowupAllocationProbe) auto requestsBefore = gcRequests;
     timer.start();
     auto events = runCompiledJob(StageDocument(document, content), plan);
     timer.stop();
     result.elapsedNs = timer.peek.total!"nsecs";
     result.stageGcBytes = GC.allocatedInCurrentThread - stageGcBefore;
+    version (FollowupAllocationProbe) result.stageRequests = gcRequests.delta(requestsBefore);
     StopWatch verify;
     verify.start();
     // Digest check outside measured executor work. It includes event ordering,
@@ -125,6 +131,8 @@ private Thread workerThread(size_t id, string stage, const Input[] inputs,
 }
 
 void main(string[] args) {
+    version (FollowupAllocationProbe)
+        enforce(gcCounterActive, "instrumented build requires --DRT-gcopt=gc:scrubd-bench");
     enforce(args.length >= 5, "usage: followup-resource-probe IMPLEMENTATION workers docs-per-worker HTML...");
     auto stage = args[1];
     // This is an internal experiment, not a generic job loader: a stage may
@@ -163,6 +171,7 @@ void main(string[] args) {
     ulong[3] groupedStageGc;
     size_t emitted, rejected, quarantined, bytes;
     ulong gcBytes, stageGcBytes;
+    version (FollowupAllocationProbe) GcRequestCounts stageRequests;
     long stageNs, verificationNs;
     foreach (ref result;results) {
         enforce(result.samples.length==docs,"worker result cardinality mismatch");
@@ -174,6 +183,7 @@ void main(string[] args) {
             emitted += sample.emitted;
             rejected += sample.rejected;
             stageGcBytes += sample.stageGcBytes;
+            version (FollowupAllocationProbe) stageRequests.add(sample.stageRequests);
             stageNs += sample.elapsedNs;
             verificationNs += sample.verificationNs;
             quarantined += sample.quarantined;
@@ -199,7 +209,7 @@ void main(string[] args) {
             "p95_ns":JSONValue(group[(group.length*95-1)/100]),
             "stage_gc_bytes":JSONValue(groupedStageGc[i])]);
     }
-    writeln(JSONValue([
+    JSONValue[string] result = [
         "size_metrics":JSONValue(groupMetrics),
         "implementation":JSONValue(stage),"workers":JSONValue(workers),
         "attempts":JSONValue(latency.length),"emitted":JSONValue(emitted),
@@ -212,5 +222,13 @@ void main(string[] args) {
         "cohort_output_sha256":JSONValue(cohortDigest),
         "gc_cycles":JSONValue(gcAfter.numCollections-gcBefore.numCollections),
         "gc_pause_ns":JSONValue((gcAfter.totalPauseTime-gcBefore.totalPauseTime).total!"nsecs"),
-        "deterministic_attempts":JSONValue(latency.length)]).toString);
+        "deterministic_attempts":JSONValue(latency.length)];
+    version (FollowupAllocationProbe) {
+        result["gc_request_instrumented"] = JSONValue(true);
+        result["stage_gc_alloc_requests"] = JSONValue(stageRequests.allocationRequests);
+        result["stage_gc_realloc_requests"] = JSONValue(stageRequests.reallocRequests);
+        result["stage_gc_extend_requests"] = JSONValue(stageRequests.extendRequests);
+        result["stage_gc_extend_successes"] = JSONValue(stageRequests.extendSuccesses);
+    }
+    writeln(JSONValue(result).toString);
 }

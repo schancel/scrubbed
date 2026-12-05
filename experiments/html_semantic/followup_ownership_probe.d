@@ -7,7 +7,9 @@ import content.pieces : Content, ContentPiece;
 import domain.document : Document, SourceLocator, OutputName;
 import domain.document_metadata : DocumentMetadata, StandardMetadataKey;
 import effects.html_main_content_markdown_stage;
-import effects.html_semantic_split_stage : semanticSplitKindV1;
+version (FollowupDiscussionStage) import effects.html_semantic_split_stage : semanticSplitKindV1;
+else version (PriorSemanticStage) import effects.html_semantic_split_stage : semanticSplitKindV1;
+else private enum semanticSplitKindV1 = "semantic-document-kind";
 import effects.html_metadata_annotate_stage;
 import effects.similarity_signature_annotate_stage : similaritySignatureSectionIdV1,
     decodeSimilaritySignaturePayload;
@@ -90,7 +92,8 @@ private StageEvent ownedDiscussion(StageEvent[] events) {
 
 void main(string[] args) {
     enforce(args.length == 2 && (args[1] == "html-discussion-split" ||
-        args[1] == "html-semantic-split"), "specify experiment stage");
+        args[1] == "html-semantic-split" || args[1] == "html-main-content-markdown"),
+        "specify experiment stage");
     auto stage = planFor(args[1]);
     auto legacy = planFor("html-main-content-markdown");
     auto root = Document(SourceLocator("synthetic", "proof", "same-source.html"),
@@ -100,6 +103,23 @@ void main(string[] args) {
     auto bare = fixture("", false);
 
     auto base = ownedArticle(invoke(root,legacy,bare));
+    if (args[1] == "html-main-content-markdown") {
+        auto articleA = ownedArticle(invoke(root, stage, a));
+        auto articleB = ownedArticle(invoke(root, stage, b));
+        enforce(!articleA.isChild && !articleB.isChild &&
+            articleA.payload.document.id == root.id && articleB.payload.document.id == root.id,
+            "article-only mode changed document identity");
+        enforce(articleA.payload.content.copy == articleB.payload.content.copy &&
+            signature(articleA) == signature(articleB),
+            "comment mutation changed article-only editorial text or MinHash");
+        enforce(articleA.payload.content.copy == base.payload.content.copy &&
+            signature(articleA) == signature(base),
+            "article-only output retained attached comments");
+        writeln(JSONValue(["article_only":JSONValue(true),"fixture_count":JSONValue(3),
+            "root_identity":JSONValue(true),"article_exact_mutation":JSONValue(true),
+            "article_exact_comment_free":JSONValue(true),"real_minhash":JSONValue(true)]).toString);
+        return;
+    }
     auto first = invoke(root,stage,a);
     auto second = invoke(root,stage,b);
     auto replay = invoke(root,stage,a);

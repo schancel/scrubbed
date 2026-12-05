@@ -59,10 +59,16 @@ the probe also reports the verifier time separately. Stage GC bytes measure
 the per-thread GC allocation counter at the exact timed boundary. Full-loop
 GC bytes include input creation/verification; GC cycles and pause time are
 process-wide. LDC 1.43.0 does not support `-profile=gc`, and its public
-`GC.Stats` does not expose allocation call count. We therefore report actual
-GC bytes, cycles and allocator stack observations separately, rather than
-mislabel stack samples as an allocation event count. Lexbor/native malloc
-allocation bytes are not part of the D GC counter (process RSS includes both).
+`GC.Stats` does not expose allocation call count. The separate experiment-only
+`followup_gc_counter.d` registers an instrumented subclass of the *same*
+conservative collector, recording count-only thread-local public GC
+allocation requests (malloc/qalloc/calloc), realloc requests, and extend
+requests/successes. We validate event digest parity with the ordinary
+collector; timings from the counted build do **not** enter the normal resource
+assessment. The counters track the actual API requests, not physical heap
+pages, live objects, or C allocations inside Lexbor/process libraries.
+Lexbor/native malloc allocation bytes are not part of the D GC counter
+(process RSS includes both).
 
 `followup_stack_profile.py` samples the same executable at the worker
 executor boundary on Darwin; it reports exclusive stack samples classified
@@ -163,6 +169,59 @@ SCRUBD_FOLLOWUP_PROBE=/private/tmp/legacy \
   python3 -m unittest test_followup_resource_evaluation test_followup_stack_profile
 ```
 
-9 tests passed on the initial harness. The accepted-candidate ablations and
-final reserve evidence are still pending; this document does not claim
-accepted runtime changes.
+10 tests passed after adding native counted-collector output and allocated-byte
+parity. The accepted-candidate ablations and final reserve evidence are still
+pending; this document does not claim accepted runtime changes.
+
+## Allocation-request count experiment
+
+Compile the same probe with an additional source import path to the perf
+harness root and explicit instrumentation version:
+
+```sh
+ldc2 -O2 -gline-tables-only -preview=dip1000 -Isource -i \
+  -d-version=FollowupAllocationProbe -I/path/to/perf/worktree \
+  -of=/private/tmp/legacy-counted /path/to/followup_resource_probe.d \
+  "$HOME/repos/scrubd/.dub/lexbor/liblexbor_static.a"
+```
+
+Pass `--gc-requests` to the runner with counted binaries; it adds the
+`--DRT-gcopt=gc:scrubd-bench` runtime option and rejects a mismatched build.
+No collector change is compiled into normal probes or production.
+Baseline-only count run with 2 cycles/repetitions on the same 99 inputs:
+
+| Workers | attempts/run | allocation requests/doc | realloc requests/doc | extend requests/doc | extend successes/doc |
+|---|---:|---:|---:|---:|---:|
+| 1 | 198 | 2,899.2 | 0 | 37.95 | 15.28 |
+| 4 | 792 | 2,899.6 | 0 | 35.99 | 12.87 |
+
+Cohort event digest exactly matches the ordinary baseline across all counted
+trials. Request counts are medians divided by equal trial attempts. Recount
+the final four modes separately; do not mix instrumentation timings into
+ordinary ablation speed/RSS judgments.
+
+## Provisional separate-lane comparisons (not accepted candidates)
+
+Each pair was executed interleaved in four balanced trials, same development
+cohort and 4 cycles. Do not compare unrelated pair baselines: host load varied
+substantially. All attempts replay-verified.
+
+| Candidate pair | Workers | baseline/candidate p50 ms | baseline/candidate p95 ms | baseline/candidate docs/sec | RSS MiB baseline/candidate |
+|---|---:|---:|---:|---:|---:|
+| Initial discussion `025fa61` | 1 | .230/.295 | 7.207/10.928 | 482/419 | 110.4/109.7 |
+| Initial discussion `025fa61` | 4 | .490/.679 | 16.694/17.214 | 939/887 | 142.5/156.8 |
+| Article-only `84344ee` | 1 | .226/.240 | 6.958/6.801 | 535/484 | 108.8/108.7 |
+| Article-only `84344ee` | 4 | .303/.269 | 43.308/42.340 | 448/459 | 146.0/143.7 |
+
+Initial discussion stage increased per-document GC allocated bytes by about
+5.5% (single and four-worker) while materially increasing emitted documents
+(280→372 emits per 396 attempts). Article-only left emit/quarantine counts
+unchanged, removed 0.26% of output bytes, and had essentially unchanged GC
+bytes. The article-only p95 times do not show persuasive slowdown, given the
+larger timing variation from host load. All timings are provisional.
+
+The article-only mode of the native ownership probe verified stable root
+document identity and exact editorial content and native MinHash when source
+comments changed (and compared to a comment-free version). Passed on both
+main and exact article-only candidate `84344ee3862d6742e554e5ad23b634e78e825b62`.
+The discussion ownership probe retains stricter child lineage checks.

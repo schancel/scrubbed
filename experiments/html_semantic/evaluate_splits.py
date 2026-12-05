@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Aggregate semantic-document evaluation; private probe protocol, no text output.
+
+Expected mixed manifests contain ordered documents with type, gold path,
+required/forbidden literal markers and optional reply labels. Missing labels
+are neither positive nor negative. The native probe returns status, documents
+of {type,text,replies?}; replies are compared only where explicitly supplied.
+"""
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "html_main_content"))
+from compare_corpus import probe, score, words
+
+def evaluate_page(case, result, root):
+    docs = result.get("documents", [])
+    expected = case.get("documents")
+    out = Counter(pages=1)
+    out["nonempty"] = bool(docs)
+    out["emitted_documents"] = len(docs)
+    if expected is None:
+        return out
+    out["fully_labelled_pages"] = 1
+    e = Counter(x["type"] for x in expected)
+    a = Counter(x["type"] for x in docs)
+    out["expected_documents"] = sum(e.values())
+    out["labelled_emitted_documents"] = sum(a.values())
+    out["matching_document_types"] = sum((e & a).values())
+    out["exact_type_order"] = [x["type"] for x in expected] == [x["type"] for x in docs]
+    # For repeated types, deterministic first-to-first matching; missing
+    # documents count as empty rather than being excluded from averages.
+    pending = defaultdict(list)
+    for d in docs:
+        pending[d["type"]].append(d)
+    for target in expected:
+        typ = target["type"]
+        actual = pending[typ].pop(0) if pending[typ] else {}
+        text = actual.get("text", "")
+        if target.get("gold"):
+            ref = words((root / target["gold"]).read_text())
+            p,r,f = score(ref, text)
+            out[f"{typ}_gold_documents"] += 1
+            out[f"{typ}_p_sum"] += p
+            out[f"{typ}_r_sum"] += r
+            out[f"{typ}_f1_sum"] += f
+            out[f"{typ}_empty"] += not bool(text)
+        for field,correct in (("required",True),("forbidden",False)):
+            for marker in target.get(field, []):
+                if not isinstance(marker,str) or not marker: raise ValueError("invalid marker")
+                out[f"{typ}_{field}_total"] += 1
+                out[f"{typ}_{field}_correct"] += bool(actual) and ((marker in text)==correct)
+        if "replies" in target:
+            out["reply_labelled_threads"] += 1
+            expected_replies = target["replies"]
+            actual_replies = actual.get("replies", [])
+            out["expected_replies"] += len(expected_replies)
+            out["matched_reply_count"] += min(len(expected_replies),len(actual_replies))
+            out["reply_count_exact"] += len(expected_replies)==len(actual_replies)
+            # Compare source-order parent relationships, not arbitrary IDs.
+            def topology(rows):
+                ids={r["id"]:i for i,r in enumerate(rows)}
+                if len(ids)!=len(rows): raise ValueError("duplicate reply id")
+                return [None if r.get("parent_id") is None else ids.get(r["parent_id"],-1) for r in rows]
+            out["reply_topology_exact"] += topology(expected_replies)==topology(actual_replies)
+            for ex,ac in zip(expected_replies,actual_replies):
+                for k in ("author","timestamp"):
+                    if k in ex and ex[k] is not None:
+                        out[f"reply_{k}_expected"]+=1
+                        out[f"reply_{k}_exact"]+=ex[k]==ac.get(k)
+    return out
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("manifest",type=Path)
+    p.add_argument("--probe",action="append",nargs=2,required=True,metavar=("NAME","BINARY"))
+    p.add_argument("--partition",choices=("dev","validation","final"),required=True)
+    p.add_argument("--allow-final",action="store_true",help="Explicit frozen final campaign only")
+    a=p.parse_args()
+    if a.partition=="final" and not a.allow_final:p.error("final reserve requires explicit admission")
+    cases=[c for c in json.loads(a.manifest.read_text()) if c.get("partition")==a.partition]
+    if not cases:p.error("empty partition")
+    root=a.manifest.resolve().parent
+    for name,binary in a.probe:
+        totals=defaultdict(Counter)
+        for start in range(0,len(cases),32):
+            batch=cases[start:start+32]
+            results,_=probe([binary],[root/c["path"] for c in batch])
+            for case,result in zip(batch,results):
+                metrics=evaluate_page(case,result,root)
+                for group in ("all","type:"+str(case.get("page_type")),"lang:"+str(case.get("language"))):
+                    totals[group].update(metrics)
+        for group,metrics in sorted(totals.items()):
+            result=dict(metrics)
+            for typ in ("article","discussion","forum","other","documentation","listing"):
+                n=metrics[f"{typ}_gold_documents"]
+                if n:
+                    for m in ("p","r","f1"):
+                        result[f"{typ}_macro_{m}"]=metrics[f"{typ}_{m}_sum"]/n
+            print(json.dumps({"tool":name,"group":group,"partition":a.partition,**result}))
+if __name__=="__main__":main()

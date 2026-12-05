@@ -2326,7 +2326,18 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             if (ownTagWeight > 0.0) ownTagWeight = 0.0;
             if (ownKeywordScore > 0.0) ownKeywordScore = 0.0;
         }
-        double base = cast(double) ownDirectText[i] + cast(double) paragraphAccum[i] +
+        // Explicit editorial scopes own their nested paragraphs, even
+        // when a CMS wraps each paragraph in a separate div. Propagate
+        // only independently retained non-link prose through a single
+        // non-nested article/body scope; a generic layout or listing
+        // container receives no new evidence.
+        auto paragraphEvidence = paragraphAccum[i];
+        if (descendantProse.length && !descendantArticle[i] &&
+                (node.name == "article" || attributeValue(node, "itemprop") == "articleBody") &&
+                !hasNegativeTagAncestor(tree, i) && !hasNegativeKeywordContext(tree, i) &&
+                descendantProse[i] > paragraphEvidence)
+            paragraphEvidence = descendantProse[i];
+        double base = cast(double) ownDirectText[i] + cast(double) paragraphEvidence +
             clusterBonus + ownTagWeight + ownKeywordScore;
         double score = base;
         if (cumulativeText[i] > 0) {
@@ -4876,4 +4887,20 @@ unittest {
     auto result = extractMainContent(parsed.tree, false);
     assert(result.status == MainContentStatus.selected);
     assert(result.text.canFind("EditorialMarker") && !result.text.canFind("MetadataMarker"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum string first = "City engineers inspected flood barriers near the river last week and reported an improvement in flow rates after equipment was repaired. Volunteers helped clear branches from drains and restored several pedestrian paths near the site.";
+    enum string second = "The council agreed to publish a timetable for the remaining maintenance work and hold public meetings with residents before selecting contractors for the next phase of the restoration programme.";
+    enum string third = "Residents will monitor water levels through the summer months and report problems to municipal officials. Engineers plan to hold consultations with people who live downstream.";
+    string unrelated;
+    foreach (_; 0 .. 7) unrelated ~= "Unrelated customer support and local service information for nearby customers. ";
+    enum string body = "<div><p>" ~ first ~ "</p></div><div><p>" ~ second ~ "</p></div><div><p>" ~ third ~ "</p></div>";
+    auto parsed = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~ "</article><div><p>" ~ unrelated ~ "</p></div>"));
+    assert(parsed.isParsed);
+    auto chosen = extractMainContent(parsed.tree);
+    assert(chosen.text.canFind(first) && chosen.text.canFind(second) && chosen.text.canFind(third));
+    assert(!chosen.text.canFind("Unrelated customer support"));
 }

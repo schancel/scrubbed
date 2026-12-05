@@ -73,7 +73,7 @@ structured-data fallback carries no DOM root ordinal. If no selector safely
 returns content, the root is quarantined.
 
 Child metadata uses extension key `semantic-document-kind` (one of
-`article`, `discussion`, `forum`, `other`) and structured section
+`article`, `discussion`, `forum`, `other`, `documentation`, `listing`) and structured section
 `semantic-document:v1`, a fixed-field-order JSON object with `version`,
 `kind`, `sourceRoot` (nullable), `selection` (`semantic` or
 `compatibility-fallback`) and `replies`. Each reply includes

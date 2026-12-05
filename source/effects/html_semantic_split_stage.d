@@ -601,6 +601,31 @@ unittest {
     auto omitted = runCompiledJob(input, omitPlan);
     enforce(omitted.length == 1 && omitted[0].kind == EventKind.quarantined &&
         omitted[0].reason == "semanticNoRetainedRegions");
+    // Omit only discussion/forum. Independently evidenced documentation
+    // and listing regions remain typed children, with stable naming.
+    auto docs = "<nav>ACCOUNT LINKS</nav><main><h1>Installation instructions</h1>" ~
+        "<section><h2>Connect the sensor</h2><p>Attach the sensor to the available input socket and check that the indicator flashes before proceeding.</p>" ~
+        "<pre><code>meter status --local</code></pre></section><section><h2>Record the result</h2>" ~
+        "<p>Use the displayed measurement to enter the date and calibration values into the report after recording the sample.</p><ul><li>Check battery</li></ul></section></main>";
+    auto listing = "<main><h1>Workshop schedule</h1><div>" ~
+        "<a href='/one'><h2>Repair bicycles</h2><p>Saturday morning at the market</p></a>" ~
+        "<a href='/two'><h2>Plant exchange</h2><p>Sunday afternoon at the gardens</p></a>" ~
+        "<a href='/three'><h2>Book group</h2><p>Monday evening at the library</p></a></div></main>";
+    foreach (i, fixture; [docs, listing]) {
+        string kind = i == 0 ? "documentation" : "listing";
+        input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) fixture)]);
+        auto retained = runCompiledJob(input, omitPlan);
+        enforce(retained.length == 1 && retained[0].kind == EventKind.emitted &&
+            retained[0].isChild && retained[0].payload.document.outputName.text ==
+                input.document.outputName.text ~ ".semantic-v1-0-" ~ kind ~ ".md");
+        auto meta = parseJSON(cast(string)retained[0].payload.metadata.structuredSections[0].payload);
+        enforce(meta["kind"].str == kind && meta["selection"].str == "semantic");
+        auto markdown = cast(string)retained[0].payload.content.copy;
+        if (i == 0) enforce(markdown.canFind("meter status --local") &&
+            markdown.canFind("Record the result") && !markdown.canFind("ACCOUNT LINKS"));
+        else enforce(markdown.canFind("Repair bicycles") && markdown.canFind("Plant exchange") &&
+            markdown.canFind("Book group"));
+    }
     input.content = new Content([ContentPiece.own([cast(ubyte)0xff])]);
     auto malformed = runCompiledJob(input, plan);
     enforce(malformed.length == 1 && malformed[0].kind == EventKind.quarantined);

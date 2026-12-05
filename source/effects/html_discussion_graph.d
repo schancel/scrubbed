@@ -33,6 +33,10 @@ struct DiscussionVertexV1 {
     string body;
     size_t bodySource = discussionNoSource; // explicit retained body root, when known
     size_t[] ownedNodes; // retained source nodes only; not an assertion each is in body text
+    // Explicit nonrendered source metadata nodes are separately
+    // typed evidence. They may also be in ownedNodes when the region
+    // retained the metadata element (not its rendered text).
+    size_t[] explicitMetadataNodes;
     // An explicit body projection is independent of the conservative
     // legacy replay body. Non-body retained text is preserved, even when
     // it looks like author or control metadata; no destructive filtering.
@@ -456,6 +460,34 @@ package DiscussionGraphV1 buildDiscussionGraphFromFacts(const ref HtmlTree sourc
         auto value = uniqueAttribute(source.nodes[original], "datetime", duplicate);
         if (!duplicate && explicitMachineDate(value)) addField(result.vertices[owner].modified, value, original);
     }
+    // Explicit dateModified meta fields may be nonrendered by design.
+    // A verified posted <time> supplies the authority anchor: only its
+    // exact source siblings under the same retained reply-owned parent
+    // are considered. An arbitrary hidden meta element or a foreign/body
+    // scope cannot lend a modification date to a reply.
+    foreach (ordinal,ref v; result.vertices) {
+        if (v.posted.state != DiscussionFieldState.present) continue;
+        auto postedSource=v.posted.sourceNode;
+        const ref postedNode=source.nodes[postedSource];
+        if (postedNode.name!="time") continue;
+        auto parent=postedNode.parentIndex;
+        if (!ownedField(parent,ordinal)) continue;
+        if (v.explicitBodySource!=discussionNoSource &&
+                parent>=v.explicitBodySource && parent<analysis.nodes[v.explicitBodySource].subtreeEnd) continue;
+        for (size_t i=parent+1;i<analysis.nodes[parent].subtreeEnd;i=analysis.nodes[i].subtreeEnd) {
+            const ref node=source.nodes[i];
+            if (node.name!="meta" || (retained[i]!=discussionNoSource && owners[retained[i]]!=ordinal) ||
+                    hasAttribute(node,"itemscope") || hasAttribute(node,"name") ||
+                    hasAttribute(node,"property") || hasAttribute(node,"http-equiv") ||
+                    hasAttribute(node,"hidden") || hasAttribute(node,"style") || hasAttribute(node,"aria-hidden")) continue;
+            bool duplicate;
+            if (uniqueAttribute(node,"itemprop",duplicate)!="dateModified" || duplicate) continue;
+            auto value=uniqueAttribute(node,"content",duplicate);
+            if (duplicate || !explicitMachineDate(value)) continue;
+            v.explicitMetadataNodes ~= i;
+            addField(v.modified,value,i);
+        }
+    }
     if (region.explicitEditorialOwner != discussionNoSource) {
         auto editorial = region.explicitEditorialOwner;
         if (editorial >= n || retained[editorial] != discussionNoSource ||
@@ -625,10 +657,11 @@ private struct GraphJsonWriter {
 
     void field(const ref DiscussionFieldV1 f) pure {
         string state;
-        final switch (f.state) {
+        switch (f.state) {
             case DiscussionFieldState.unknown: state="unknown"; break;
             case DiscussionFieldState.present: state="present"; break;
             case DiscussionFieldState.conflicting: state="conflicting"; break;
+            default: ok=false; return;
         }
         if ((f.state==DiscussionFieldState.present) != (f.value.length!=0) ||
                 (f.state==DiscussionFieldState.present) != (f.sourceNode!=discussionNoSource)) {
@@ -659,6 +692,8 @@ string encodeDiscussionGraphV1(const ref DiscussionGraphV1 graph,
     w.ordinal(graph.explicitEditorialOwner);
     w.put(`,"vertices":[`);
     size_t totalNodes;
+    auto sourceOwner=new uint[maxNodes];
+    sourceOwner[]=uint.max;
     foreach (i,ref const v; graph.vertices) {
         if (!w.ok || v.sourceRoot>=maxNodes || v.sourceRoot<graph.sourceRoot ||
                 (i && v.sourceRoot<=graph.vertices[i-1].sourceRoot) ||
@@ -671,9 +706,9 @@ string encodeDiscussionGraphV1(const ref DiscussionGraphV1 graph,
                 v.sourceId.length>maxSemanticReplyFieldBytes ||
                 v.body.length>maxSemanticReplyBodyBytes || v.explicitBody.length>maxSemanticReplyBodyBytes ||
                 v.outsideBodyText.length>maxSemanticReplyBodyBytes ||
-                v.ownedNodes.length>maxNodes-totalNodes || !v.ownedNodes.length ||
+                v.ownedNodes.length>maxNodes-totalNodes || v.explicitMetadataNodes.length>maxNodes-totalNodes-v.ownedNodes.length || !v.ownedNodes.length ||
                 v.ownedNodes[0]!=v.sourceRoot) return null;
-        totalNodes += v.ownedNodes.length;
+        totalNodes += v.ownedNodes.length + v.explicitMetadataNodes.length;
         foreach (field; [v.author,v.posted,v.modified])
             if (field.value.length>maxSemanticReplyFieldBytes ||
                 (field.sourceNode!=discussionNoSource && field.sourceNode>=maxNodes)) return null;
@@ -685,10 +720,11 @@ string encodeDiscussionGraphV1(const ref DiscussionGraphV1 graph,
         w.put(`,"parentOrdinal":`);
         w.ordinal(v.parentOrdinal);
         string relation;
-        final switch (v.parentEvidence) {
+        switch (v.parentEvidence) {
             case DiscussionParentEvidence.unknown: relation="unknown"; break;
             case DiscussionParentEvidence.explicitId: relation="explicitId"; break;
             case DiscussionParentEvidence.retainedStructure: relation="retainedStructure"; break;
+            default: return null;
         }
         w.put(`,"parentEvidence":"`~relation~`","author":`);
         w.field(v.author);
@@ -702,11 +738,25 @@ string encodeDiscussionGraphV1(const ref DiscussionGraphV1 graph,
         w.ordinal(v.bodySource);
         w.put(`,"ownedNodes":[`);
         foreach (j,src; v.ownedNodes) {
-            if (src>=maxNodes || (j && src<=v.ownedNodes[j-1])) return null;
+            if (src>=maxNodes || (j && src<=v.ownedNodes[j-1]) || sourceOwner[src]!=uint.max) return null;
+            sourceOwner[src]=cast(uint)i;
             if (j) w.put(",");
             w.ordinal(src);
             if (!w.ok) return null;
         }
+        w.put(`],"explicitMetadataNodes":[`);
+        foreach (j,src; v.explicitMetadataNodes) {
+            if (src>=maxNodes || src<v.sourceRoot || (j && src<=v.explicitMetadataNodes[j-1]) ||
+                (sourceOwner[src]!=uint.max && sourceOwner[src]!=i)) return null;
+            sourceOwner[src]=cast(uint)i;
+            if (j) w.put(",");
+            w.ordinal(src);
+            if (!w.ok) return null;
+        }
+        // All positive evidence source ordinals must be owned by this
+        // reply or explicitly classified nonrendered source metadata.
+        foreach (source; [v.author.sourceNode,v.posted.sourceNode,v.modified.sourceNode,v.bodySource,v.explicitBodySource])
+            if (source!=discussionNoSource && sourceOwner[source]!=i) return null;
         w.put(`],"explicitBody":`);
         w.quote(v.explicitBody);
         w.put(`,"explicitBodySource":`);
@@ -736,4 +786,38 @@ unittest {
     assert(!encodeDiscussionGraphV1(graph,encoded.length-1).length);
     graph.vertices[0].parentOrdinal=0;
     assert(!encodeDiscussionGraphV1(graph).length);
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_semantic_features : analyzeSemanticHtml;
+    import effects.html_semantic_blocks : extractDiscussionBlocks;
+    enum prefix = `<section class="comments"><div itemscope itemtype="https://schema.org/Comment" id="r"><span itemprop="author">Fixture Reader</span><div class="comment-meta"><time itemprop="datePublished" datetime="2026-01-01">January 1</time>`;
+    enum validMeta = `<meta itemprop="dateModified" content="2026-01-03T10:30:00Z">`;
+    enum body = `</div><p itemprop="text">The reader offers a question about the timetable and proposes a correction.</p></div></section>`;
+    auto graph(string extra) {
+        auto parsed=parseHtml(cast(const(ubyte)[])(prefix~extra~body));
+        auto facts=analyzeSemanticHtml(parsed.tree);
+        auto region=extractDiscussionBlocks(parsed.tree,facts).regions[0];
+        return buildDiscussionGraphFromFacts(parsed.tree,facts,region);
+    }
+    auto good=graph(validMeta);
+    assert(good.valid && good.vertices.length==1);
+    const ref entry=good.vertices[0];
+    assert(entry.posted.value=="2026-01-01" && entry.modified.value=="2026-01-03T10:30:00Z",entry.posted.value~"|"~entry.modified.value);
+    assert(entry.explicitMetadataNodes.length==1 && entry.explicitMetadataNodes[0]==entry.modified.sourceNode);
+    import std.algorithm.searching : canFind;
+    assert(entry.explicitMetadataNodes.canFind(entry.modified.sourceNode));
+    assert(encodeDiscussionGraphV1(good).length);
+    auto conflict=graph(validMeta~`<meta itemprop="dateModified" content="2026-01-04">`);
+    assert(conflict.valid && conflict.vertices[0].modified.state==DiscussionFieldState.conflicting &&
+        conflict.vertices[0].explicitMetadataNodes.length==2);
+    foreach (bad; [`<meta itemprop="dateModified" content="2026-02-99">`,
+        `<span itemscope itemtype="https://schema.org/Person">`~validMeta~`</span>`,
+        `<span class="comment-body">`~validMeta~`</span>`,
+        `<meta itemprop="dateModified" property="article:published_time" content="2026-01-02">`]) {
+        auto rejected=graph(bad);
+        assert(rejected.valid && rejected.vertices[0].modified.state==DiscussionFieldState.unknown);
+    }
 }

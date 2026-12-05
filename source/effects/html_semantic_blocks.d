@@ -1156,6 +1156,37 @@ SemanticExtraction extractDiscussionBlocks(const ref HtmlTree tree,
     return extractOwnedBlocks(tree, analysis, true);
 }
 
+/// Some nested comment lists place the parent reply body and its reply
+/// list in *siblings* under one list item. This source-supplied nesting
+/// represents the same parent relation as a reply inside its parent's
+/// body, but inheritance alone cannot observe it. Require a marked list,
+/// a list-item wrapper and exactly one preceding directly owned reply.
+private size_t nestedSiblingReplyParent(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, const bool[] markers,
+        const uint[] owner, const uint[] replyAt, const uint[] replyThread,
+        uint region, size_t root, size_t reply) pure {
+    for (size_t p = tree.nodes[reply].parentIndex;
+            p != size_t.max && p != root && owner[p] == region;
+            p = tree.nodes[p].parentIndex) {
+        if (!markers[p] || (tree.nodes[p].name != "ul" && tree.nodes[p].name != "ol")) continue;
+        auto wrapper = tree.nodes[p].parentIndex;
+        if (wrapper == size_t.max || owner[wrapper] != region || tree.nodes[wrapper].name != "li") continue;
+        size_t parent = size_t.max;
+        size_t children;
+        for (size_t i = wrapper+1; i < analysis.nodes[wrapper].subtreeEnd;
+                i = analysis.nodes[i].subtreeEnd) {
+            if (++children > 64) return size_t.max;
+            if (i == p || owner[i] != region || replyThread[i] != root) continue;
+            // Source order matters: a later sibling cannot parent an
+            // earlier reply, and multiple possible siblings are ambiguous.
+            if (i >= p || parent != size_t.max || replyAt[i] == noOwner) return size_t.max;
+            parent = replyAt[i];
+        }
+        if (parent != size_t.max) return parent;
+    }
+    return size_t.max;
+}
+
 private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         const ref SemanticAnalysis analysis, bool discussionOnly) pure {
     const n = tree.nodes.length;
@@ -1450,6 +1481,12 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                 ++totalReplies;
                 replyAt[i] = cast(uint)regions[r].replies.length;
                 size_t parentReply = inheritedReply == noOwner ? size_t.max : cast(size_t)inheritedReply;
+                bool siblingParent;
+                if (discussionOnly && parentReply == size_t.max) {
+                    parentReply = nestedSiblingReplyParent(tree, analysis, markers,
+                        owner, replyAt, replyThread, r, plans[r].root, i);
+                    siblingParent = parentReply != size_t.max;
+                }
                 auto explicitParent = attribute(node, "data-parent-id");
                 if (explicitParent.length && explicitParent.length <= 512) {
                     size_t matched = size_t.max;
@@ -1461,6 +1498,8 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                     }
                     if (!ambiguous && matched != size_t.max &&
                             (parentReply == size_t.max || parentReply == matched)) parentReply = matched;
+                    else if (siblingParent && (ambiguous || (matched != size_t.max && matched != parentReply)))
+                        parentReply = size_t.max; // conflicting independent topology
                 }
                 auto newReply = SemanticReply(i, parentReply);
                 if (replyBodyRoots[i] != semanticNoNode) newReply.bodySource = replyBodyRoots[i];
@@ -2638,4 +2677,29 @@ unittest {
     auto negative = parseHtml(cast(const(ubyte)[])cards);
     auto nf = analyzeSemanticHtml(negative.tree);
     assert(extractDiscussionBlocks(negative.tree, nf).regions.length == 0);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // Nested replies may be siblings of the parent body inside one
+    // source list-item wrapper. A comment's sibling nested list is not
+    // a separate thread, and two candidate sibling parents are ambiguous.
+    enum head = `<ul class="comments"><li><div class="comment" id="a">
+        <span class="comment-author">Fixture A</span><div class="comment-content">The first contributor reports the results of the field measurement.</div></div>`;
+    enum tail = `<ul class="comments"><li><div class="comment" id="b">
+        <span class="comment-author">Fixture B</span><div class="comment-content">The second contributor asks for the measurement timing details.</div></div>
+        </li></ul></li></ul>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])(head ~ tail));
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies.length == 2);
+    assert(result.regions[0].replies[0].parentReply == size_t.max &&
+        result.regions[0].replies[1].parentReply == 0);
+    enum sibling = `<div class="comment" id="c"><span class="comment-author">Fixture C</span>
+        <div class="comment-content">A third potential parent provides a different independent observation.</div></div>`;
+    auto ambiguous = parseHtml(cast(const(ubyte)[])(head ~ sibling ~ tail));
+    auto af = analyzeSemanticHtml(ambiguous.tree);
+    auto ar = extractDiscussionBlocks(ambiguous.tree, af);
+    assert(ar.regions.length == 1 && ar.regions[0].replies.length == 3);
+    assert(ar.regions[0].replies[2].parentReply == size_t.max);
 }

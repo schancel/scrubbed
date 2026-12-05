@@ -98,10 +98,15 @@ takedown/retention across reachable child artifacts.
   quarantine, and nested generic splitting derives from the immediate parent.
   The semantic stage itself cannot be applied to its own Markdown output.
 - V3 local-file/directory `run`: uses the existing child output names,
-  collision preflight and atomic per-file writes. Normal runs refuse existing
-  derived destinations; durable runs use their existing root event ledger
-  for intent/commit/retry. Per-file atomicity is **not multi-child publication
-  atomicity** if later I/O fails. No changes to the publication contract.
+  collision preflight and atomic per-file writes. The bounded local worker
+  coordination/runner already processes ordered root-event batches. Normal
+  runs refuse existing derived destinations; `--manifest` (manifest v2)
+  and `--error-journal` (failure journal v3) local routes share the existing
+  root event ledger for intent/commit/retry. Authored CLI probes verify both
+  replay routes and a separately compiled harness interrupts after the first
+  published child, then requires an explicit retry. Per-file atomicity is
+  **not multi-child publication atomicity** if later I/O fails. No changes to
+  the publication contract.
 - JSONL field-map execution rejects any child event (even a single child)
   as unsupported fanout in `effects.jsonl_job.checkedOutcome`; do not use
   this experimental stage in an inline field transformation.
@@ -117,12 +122,32 @@ takedown/retention across reachable child artifacts.
   other one-to-one, no-terminal-side-output stages may follow, subject to
   their own contracts/caps. Do not assume inline metadata is written to
   standard output or exported as a sidecar.
-- V4 dispatch common-stage compilation uses the same linear compiler;
-  assess routing/extractor output shape and split-compatible terminal sinks
-  before deployment. Corpus prune workflows requiring metadata sidecar
-  publication cannot compose it after split with the current guard.
-- Structured chunking remains a separate document transformation. Semantic
-  child boundaries do not imply chunk boundaries or a new chunk identity.
+- V4 dispatch is **not split-compatible**. Common-stage compilation uses
+  the linear compiler, but the actual dispatch executor admits exactly one
+  terminal event and no child identity (even a singleton split is refused).
+  A fixture-only raw HTML extractor test exercises both rejections through
+  the real `runDispatchJobV1` path; no route was added. The shipped plain-text
+  extractor does not accept the HTML outcome; an HTML pass action bypasses
+  common processing and writes original bytes. Both behaviors are covered by
+  authored CLI probes. A future fanout-aware v4 would need a separate plan,
+  record, root-decision and durable event contract, not a removed guard.
+- Corpus prune workflows requiring metadata sidecar publication cannot
+  compose it after split with the current guard. The existing binary shard
+  v1/overlay formats carry source-only IDs and cannot represent derived
+  child identity without a separately versioned format and readers.
+- No network/durable remote worker executing these compiled plans currently
+  ships in this repository; the JetStream experiment is a separately scoped
+  transport capability probe, not a dispatch worker. No remote queue,
+  distributed lease or object-storage publication contract is modified or
+  proven by this local test.
+- Structured chunking remains a separate document transformation. The pure
+  `chunkStructured` library accepts each actual semantic child ID and a
+  caller-supplied span tree over child bytes, with its own 1 MiB input cap.
+  Tests pass the child's exact SHA-256 revision, split each independently
+  using a simple whole-document span, verify byte reconstruction and
+  `encodeChunkJsonl`/decode round-trip of the child's identity. This does
+  not infer HTML paragraph/page hierarchy, write a data shard or add a CLI
+  structured chunk stage.
 
 This is a versioned experiment, not a change to the default extraction or
 production routing contracts.

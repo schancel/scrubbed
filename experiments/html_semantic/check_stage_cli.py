@@ -82,6 +82,18 @@ def main():
             assert conn.execute("SELECT count(*) FROM final_event WHERE state='committed'").fetchone() == (2,)
             assert conn.execute("SELECT count(*) FROM root_state WHERE state='complete'").fetchone() == (1,)
 
+        journal = root / "errors.db"
+        initialized = subprocess.run([binary, "errors-init", "--journal", str(journal)],
+                                     capture_output=True, timeout=30)
+        assert initialized.returncode == 0
+        journal_output = root / "journal-output"
+        journal_cmd = [*base, "--output", str(journal_output), *stage,
+                       "--error-journal", str(journal)]
+        invoke(journal_cmd)
+        assert verify_pair(journal_output) == expected
+        invoke(journal_cmd)
+        assert verify_pair(journal_output) == expected
+
         if args.manifest_hook:
             # Deterministically interrupt after the first output publication,
             # before its DB commit and before the second child. The release
@@ -120,7 +132,36 @@ def main():
                               *stage], data=original, success=False)
         assert not unsupported.stdout, "unsupported fanout must not publish a partial JSONL record"
 
-        print("semantic CLI split, omit, ordinary collision refusal, manifest replay, terminal guard, JSONL refusal: PASS")
+        # The shipped v4 extractor registry has no raw-HTML route. An
+        # HTML pass action bypasses common stages by contract and must
+        # preserve the unchanged source, not pretend to execute fanout.
+        v4_input = root / "v4-input"
+        v4_input.mkdir()
+        raw = "<!DOCTYPE html><html><body>" + HTML + "</body></html>"
+        (v4_input / "page.html").write_text(raw)
+        v4_spec = json.loads((Path(__file__).resolve().parents[2] /
+                              "scrubbed.dispatch.example.json").read_text())
+        v4_spec["common"]["stages"] = [{"id": "semantic-v1",
+            "implementation": "html-semantic-split", "options": {}, "filters": []}]
+        actions = v4_spec["dispatch"]["actions"]
+        html_index = next(i for i, action in enumerate(actions) if action["outcome"] == "html")
+        actions[html_index] = {"outcome": "html", "action": "pass", "reason": "authored-smoke"}
+        config = root / "v4.json"
+        config.write_text(json.dumps(v4_spec))
+        v4_output = root / "v4-output"
+        invoke(["--input", str(v4_input), "--output", str(v4_output),
+                "--config", str(config), "--threads", "1"])
+        assert (v4_output / "page.html").read_text() == raw
+        assert len([f for f in v4_output.rglob("*") if f.is_file()]) == 1
+        actions[html_index] = {"outcome": "html", "action": "route", "route": "text"}
+        config.write_text(json.dumps(v4_spec))
+        bad_v4_output = root / "v4-rejected"
+        invoke(["--input", str(v4_input), "--output", str(bad_v4_output),
+                "--config", str(config), "--threads", "1"], success=False)
+        assert not bad_v4_output.exists()
+        print("semantic v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused")
+
+        print("semantic CLI split, omit, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS")
 
 
 if __name__ == "__main__":

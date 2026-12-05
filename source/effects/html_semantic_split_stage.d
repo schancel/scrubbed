@@ -494,6 +494,34 @@ unittest {
         replies[1]["body"].str.canFind("NESTED REPLY"));
     enforce(replies[0]["author"].str == "Root Author" &&
         replies[1]["author"].str == "Nested Author");
+    // Structured chunking is a separate library operation over a derived
+    // semantic child. Supply a deliberately simple span covering each
+    // complete Markdown document; do not invent an HTML/chunk hierarchy.
+    import domain.structured_chunks : ChunkMetadata, StructuredSpan, SpanKind, chunkStructured;
+    import effects.chunk_jsonl : encodeChunkJsonl, decodeChunkJsonl;
+    import crypto.sha256 : sha256Of;
+    import std.digest : toHexString, LetterCase;
+    foreach (ref event; events) {
+        auto bytes = event.payload.content.copy;
+        auto markdown = cast(string) bytes;
+        auto revision = toHexString!(LetterCase.lower)(sha256Of(bytes)).idup;
+        auto chunks = chunkStructured(event.payload.document.id, revision, markdown,
+            [StructuredSpan(SpanKind.paragraph, 0, markdown.length, [0])],
+            ChunkMetadata.init, 64);
+        string reconstructed;
+        size_t offset;
+        foreach (ref chunk; chunks) {
+            enforce(chunk.documentId == event.payload.document.id && chunk.start == offset);
+            enforce(chunk.end - chunk.start == chunk.text.length);
+            auto roundTrip = decodeChunkJsonl(encodeChunkJsonl(chunk));
+            enforce(roundTrip.documentId == event.payload.document.id &&
+                roundTrip.id == chunk.id && roundTrip.text == chunk.text);
+            reconstructed ~= chunk.text;
+            offset = chunk.end;
+        }
+        enforce(reconstructed == markdown && offset == markdown.length);
+    }
+
     // A bold lead is boundary corroboration, not explicit author evidence.
     // Preserve the lead and reply content; record unknown author rather
     // than turn an editorial correction into an invented author.
@@ -623,4 +651,74 @@ unittest {
     auto discussionSignature = signature(first[1].payload.metadata);
     enforce(decodeSimilaritySignaturePayload(discussionSignature).hasKeys &&
         discussionSignature != signature(second[1].payload.metadata));
+}
+
+version (unittest) {
+    import extraction.contracts : TextDocumentV1, ExtractionProvenanceV1;
+    import extraction.port : ExtractionInputV1, ExtractorConfigurationV1,
+        ConfiguredExtractorV1, ExtractorOptionsV1;
+
+    // Fixture-only identity extractor. No new shipped HTML dispatch route
+    // or routing behavior is introduced by this test.
+    private TextDocumentV1 rawHtmlFixtureExtractor(ExtractionInputV1 input,
+            immutable(ExtractorConfigurationV1)) pure {
+        ubyte[] bytes;
+        input.source.stream((const(ubyte)[] value) { bytes ~= value; });
+        return TextDocumentV1.extractedOwned(input.document, bytes, input.detection,
+            "raw-html-fixture", "raw-html-fixture:v1", [],
+            ExtractionProvenanceV1(input.detection.outcome, input.routeName, input.source.size));
+    }
+
+    private ConfiguredExtractorV1 rawHtmlFixtureFactory(const ref ExtractorOptionsV1 options) {
+        enforce(options.length == 0, "fixture takes no options");
+        return ConfiguredExtractorV1(&rawHtmlFixtureExtractor);
+    }
+}
+
+unittest {
+    // V4's common stage compiler shares the V3 compiler, but the actual V4
+    // routed executor has an exactly-one-root contract, not child fanout.
+    import composition.dispatch_compiler : compileDispatchJobV1;
+    import composition.dispatch_executor : runDispatchJobV1, DispatchExecutionFailureV1;
+    import domain.document : Document, SourceLocator;
+    import extraction.contracts : DetectionOutcomeV1;
+    import extraction.port : ExtractorRegistrationV1, ExtractorRegistryV1, ExtractorResourcesV1;
+    import job.dispatch_spec : DispatchActionKindV1, DispatchActionSpecV1,
+        DispatchContainerSpecV1, DispatchDetectorSpecV1, DispatchJobSpecV1,
+        DispatchOutcomeV1, DispatchRouteSpecV1, DispatchSpecV1;
+    import job.spec : JobSpec, JobStageSpec;
+    import std.algorithm.searching : canFind;
+    import std.exception : collectException, enforce;
+
+    ExtractorRegistryV1 extractors;
+    extractors.add(ExtractorRegistrationV1("raw-html-fixture", "raw-html-fixture:v1",
+        [DetectionOutcomeV1.html], ExtractorResourcesV1(1, 4096), null, &rawHtmlFixtureFactory));
+    DispatchActionSpecV1[] actions;
+    foreach (i; 0 .. cast(size_t) DispatchOutcomeV1.max + 1) {
+        auto outcome = cast(DispatchOutcomeV1) i;
+        if (outcome == DispatchOutcomeV1.html)
+            actions ~= DispatchActionSpecV1.route(outcome, "html");
+        else actions ~= DispatchActionSpecV1.policy(outcome, DispatchActionKindV1.reject, "not selected");
+    }
+    JobSpec common;
+    common.stages = [JobStageSpec("semantic-v1", semanticSplitStageKeyV1)];
+    auto spec = DispatchJobSpecV1(DispatchSpecV1(
+        DispatchDetectorSpecV1(4096, 16, 8),
+        DispatchContainerSpecV1(1024, 2048, 10, 2, 100),
+        [DispatchRouteSpecV1("html", "raw-html-fixture")], actions), common);
+    auto compiled = compileDispatchJobV1(spec, &extractors);
+    auto doc = Document(SourceLocator("synthetic", "dispatch", "page.html"), OutputName("page.html"));
+    string article = "<!DOCTYPE html><html><body><article><h1>Local Report</h1>" ~
+        "<p>The council published new documents about local library repairs and the public hearing. Residents can examine those reports.</p>";
+    string comments = "<section class='comments'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<p>The library meeting prompted public discussion of the proposed opening hours.</p></div></section>";
+    foreach (attachedDiscussion; [false, true]) {
+        auto html = article ~ (attachedDiscussion ? comments : "") ~ "</article></body></html>";
+        auto root = StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[]) html)]));
+        auto failure = collectException!DispatchExecutionFailureV1(
+            runDispatchJobV1(root, compiled, "text/html", "page.html"));
+        enforce(failure !is null && failure.phase == "common");
+        enforce(failure.original.msg.canFind(attachedDiscussion ?
+            "exactly one terminal event" : "must not split or derive a child"));
+    }
 }

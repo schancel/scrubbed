@@ -418,6 +418,22 @@ private void renderTable(const ref HtmlTree tree, size_t tableIndex,
 // every recursive call propagates `inCell` unchanged so a table nested
 // arbitrarily deep inside a cell (e.g. `<td><div><table>...`) degrades the
 // same way rather than reverting to real table syntax one level down.
+// Markdown link labels and emphasis runs cannot contain blank paragraph
+// boundaries. A figure nested in one of those HTML wrappers must keep its
+// caption and image/text on the same line instead of breaking the wrapper.
+private bool inlineFormattingAncestor(const ref HtmlTree tree, size_t index,
+        const ref MarkdownRenderOptions options) pure {
+    for (size_t i = tree.nodes[index].parentIndex; i != size_t.max;
+            i = tree.nodes[i].parentIndex) {
+        ref const node = tree.nodes[i];
+        if (options.links && node.name == "a" && safeTarget(attribute(node, "href")))
+            return true;
+        if (options.formatting && (node.name == "strong" || node.name == "b" ||
+                node.name == "em" || node.name == "i")) return true;
+    }
+    return false;
+}
+
 private void renderNode(const ref HtmlTree tree, size_t index,
     ref Writer writer, size_t depth, const ref MarkdownRenderOptions options,
     bool inCell = false) pure {
@@ -613,6 +629,18 @@ private void renderNode(const ref HtmlTree tree, size_t index,
         writer.block();
         return;
     }
+    if ((name == "figure" || name == "figcaption") &&
+            inlineFormattingAncestor(tree, index, options)) {
+        Writer inlineFigure;
+        renderChildren(tree, index, inlineFigure, depth + 1, options, inCell);
+        auto flattened = singleLine(inlineFigure.finish());
+        if (flattened.length) {
+            writer.putText(" ");
+            writer.putText(flattened);
+            writer.putText(" ");
+        }
+        return;
+    }
     int headingDepth;
     bool heading = headingLevel(name, headingDepth);
     // "pre" and "blockquote" only ever reach here when their own dedicated,
@@ -622,7 +650,8 @@ private void renderNode(const ref HtmlTree tree, size_t index,
     // plain-paragraph degrade `MarkdownRenderOptions`'s doc comment
     // describes: same blank-line block separation, no fence/`> ` marker.
     bool block = heading || name == "p" || name == "div" || name == "li" ||
-        name == "table" || name == "pre" || name == "blockquote";
+        name == "table" || name == "pre" || name == "blockquote" ||
+        name == "figure" || name == "figcaption";
     if (block) writer.block();
     if (heading) {
         foreach (_; 0 .. headingDepth) writer.put("#");
@@ -1825,4 +1854,35 @@ unittest {
         "must not leave a stray space on the continuation line, and a " ~
         "formatting-only text node between two <br>s must not leave a " ~
         "spaces-only line: " ~ afterBrMd);
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // The HTML figure and its caption are block-level content, even when
+    // their text/image children are inline and source markup has no spaces.
+    auto outcome = parseHtml(cast(const(ubyte)[])
+        "<div>Lead<figure><img src='/chart.png' alt='Chart'><figcaption>Figure caption</figcaption></figure>After</div>");
+    assert(outcome.isParsed);
+    assert(renderMarkdown(outcome.tree) ==
+        "Lead\n\n![Chart](</chart.png>)\n\nFigure caption\n\nAfter\n");
+    assert(renderMarkdown(outcome.tree, MarkdownRenderOptions(images: false)) ==
+        "Lead\n\nChart\n\nFigure caption\n\nAfter\n");
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    auto link = parseHtml(cast(const(ubyte)[])
+        "<a href='/report'><figure><img src='/chart.png' alt='Chart'><figcaption><p>Figure caption</p></figcaption></figure></a>");
+    assert(link.isParsed);
+    assert(renderMarkdown(link.tree) == "[![Chart](</chart.png>) Figure caption](</report>)\n");
+    assert(renderMarkdown(link.tree, MarkdownRenderOptions(images: false)) ==
+        "[Chart Figure caption](</report>)\n");
+    assert(renderMarkdown(link.tree, MarkdownRenderOptions(links: false)) ==
+        "![Chart](</chart.png>)\n\nFigure caption\n");
+    auto emphasis = parseHtml(cast(const(ubyte)[])
+        "<strong><figure>Chart<figcaption><p>Figure caption</p></figcaption></figure></strong>");
+    assert(emphasis.isParsed);
+    assert(renderMarkdown(emphasis.tree) == "**Chart Figure caption**\n");
 }

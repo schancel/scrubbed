@@ -107,10 +107,9 @@ package string independentNewsArticleMarkdown(const ref HtmlTree tree,
 /// renders `.markdown`: for `selected`, the winning subtree (and only that
 /// subtree) via `renderMarkdownFrom(..., options)`; for
 /// `selectedStructuredData`, `selection.text` reflowed as flat Markdown
-/// paragraphs (`structuredDataMarkdown`, above -- `options` does not apply
+/// paragraphs (`structuredDataMarkdown`, above). Structural options do not apply
 /// there: JSON-LD recovery has no DOM inline elements to format, link, or
-/// embed an image from in the first place, only flat escaped text, exactly
-/// as before issue #477). A genuine abstention carries no `.markdown` (same
+/// embed an image from; the explicit joining-control text option does apply. A genuine abstention carries no `.markdown` (same
 /// reasoning as `MainContentResult.text` being empty on abstention: there is
 /// no recovered content to render).
 ///
@@ -624,4 +623,23 @@ unittest {
     size_t sections;
     foreach (ref node; tree.nodes) if (node.name == "section") ++sections;
     assert(sections == 1, "extractMainContentMarkdown must not mutate its input tree");
+}
+
+// A fixed opt-in must reach both ordinary and independently owned structured
+// article paths; renderer-only preservation cannot recover characters already
+// removed by the plain selector.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string body;
+    foreach (_; 0 .. 25) body ~= "The Persian word می\u200cرود and joined emoji 👩\u200d💻 remain orthographic text. ";
+    auto parsed = parseHtml(cast(const(ubyte)[])(`<nav>Home</nav><script type="application/ld+json">{"@type":"NewsArticle","articleBody":"` ~ body ~ `"}</script>`));
+    assert(parsed.isParsed);
+    auto legacy = extractMainContentMarkdown(parsed.tree);
+    auto chosen = extractMainContentMarkdown(parsed.tree, MarkdownRenderOptions(preserveJoinControls: true));
+    assert(legacy.status == MainContentStatus.selectedStructuredData && chosen.status == legacy.status);
+    assert(!legacy.markdown.canFind("\u200c") && !legacy.markdown.canFind("\u200d"));
+    assert(chosen.markdown.canFind("می\u200cرود") && chosen.markdown.canFind("👩\u200d💻"));
+    assert(independentNewsArticleMarkdown(parsed.tree, true) == chosen.markdown);
+    assert(independentNewsArticleMarkdown(parsed.tree) == legacy.markdown);
 }

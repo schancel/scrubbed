@@ -116,10 +116,11 @@ private bool space(char c) pure nothrow @nogc {
 // Declare only valid, explicitly bounded numerals. The HTML renderer's
 // forgiving fallback is useful for Markdown; it is not evidence of a valid
 // source geometry, so malformed spans leave the geometry unknown here.
-private bool span(string raw, size_t maximum, bool allowZero, ref size_t value) pure {
+private bool span(string raw, bool present, size_t maximum, bool allowZero, ref size_t value) pure {
+    if (!present) { value = 1; return true; }
     while (raw.length && space(raw[0])) raw = raw[1..$];
     while (raw.length && space(raw[$-1])) raw = raw[0..$-1];
-    if (!raw.length) { value = 1; return true; }
+    if (!raw.length) return false;
     if (raw[0] == '+') raw = raw[1..$];
     if (!raw.length) return false;
     size_t result;
@@ -148,20 +149,43 @@ private bool rowGroup(const ref HtmlTree source, size_t table, size_t row,
     return false;
 }
 
+private bool textBlock(string name) pure {
+    switch (name) {
+        case "p": case "div": case "li": case "dt": case "dd":
+        case "blockquote": case "h1": case "h2": case "h3": case "h4":
+        case "h5": case "h6": case "pre": case "section": case "article":
+        case "figure": case "figcaption": case "address": return true;
+        default: return false;
+    }
+}
 private bool captureText(const ref HtmlTree source, const ref SemanticAnalysis facts,
         const size_t[] retained, ref Anchor a) pure {
     auto bytes = appender!string;
+    size_t priorBlock = none;
+    bool pendingSeparator;
     for (size_t i = a.node+1; i < facts.nodes[a.node].subtreeEnd;) {
         const ref node = source.nodes[i];
         if (facts.nodes[i].has(SemanticNodeFlag.hidden) || node.name == "table") {
             i = facts.nodes[i].subtreeEnd;
             continue;
         }
+        if (node.name == "br") {
+            if (retained[i] != none) pendingSeparator = true;
+            else a.textComplete = false;
+        }
         if (node.kind == HtmlNodeKind.text) {
             if (retained[i] == none) a.textComplete = false;
-            else {
-                if (node.text.length > maxAnchorTextBytes-bytes.data.length) return false;
+            else if (node.text.length) {
+                size_t block = a.node;
+                for (size_t p = node.parentIndex; p != a.node; p = source.nodes[p].parentIndex)
+                    if (textBlock(source.nodes[p].name)) { block = p; break; }
+                bool separated = bytes.data.length && (pendingSeparator || priorBlock != block) &&
+                    !space(bytes.data[$-1]) && !space(node.text[0]);
+                if (node.text.length + (separated ? 1 : 0) > maxAnchorTextBytes-bytes.data.length) return false;
+                if (separated) bytes.put(' ');
                 bytes.put(node.text);
+                priorBlock = block;
+                pendingSeparator = false;
             }
         }
         ++i;
@@ -196,10 +220,15 @@ private bool grid(const ref HtmlTree source, const ref SemanticAnalysis facts,
             Anchor a;
             a.node = j; a.rowNode = i; a.groupNode = row.group;
             a.header = cell.name == "th";
-            if (!span(attribute(cell, "rowspan"), 65534, true, a.rowSpan)) {
+            bool rowSpanPresent, colSpanPresent;
+            foreach (ref const attr; cell.attributes) {
+                rowSpanPresent |= attr.name == "rowspan";
+                colSpanPresent |= attr.name == "colspan";
+            }
+            if (!span(attribute(cell, "rowspan"), rowSpanPresent, 65534, true, a.rowSpan)) {
                 a.rowSpan = none; malformed = true;
             }
-            if (!span(attribute(cell, "colspan"), 1000, false, a.columnSpan)) {
+            if (!span(attribute(cell, "colspan"), colSpanPresent, 1000, false, a.columnSpan)) {
                 a.columnSpan = none; malformed = true;
             }
             if (!captureText(source, facts, retained, a)) return false;
@@ -362,7 +391,9 @@ private void localField(ref JsonBuffer outbuf, const ref SemanticRegion region,
     outbuf.put(`,"sourceNode":`); outbuf.number(region.sourceNodes[f.node]); outbuf.put("}");
 }
 
-ProjectionEvidence projectRegionEvidence(const ref HtmlTree source, const ref SemanticAnalysis facts,
+// Trusted effects-only seam: facts must have been computed from this exact
+// immutable source. External consumers use the recomputing public overload.
+package ProjectionEvidence projectRegionEvidence(const ref HtmlTree source, const ref SemanticAnalysis facts,
         const ref SemanticRegion region) pure {
     size_t[] retained;
     if (!validMap(source, facts, region, retained)) return ProjectionEvidence.init;
@@ -537,4 +568,18 @@ unittest {
     r.kind = SemanticRegionKind.discussion;
     auto other = parseJSON(projectRegionEvidence(parsed.tree,facts,r).json)["regionMetadata"];
     assert(other["author"].type == JSONType.null_ && other["modifiedDate"].type == JSONType.null_);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.json : parseJSON, JSONType;
+    auto parsed = parseHtml(cast(const(ubyte)[])`<article><table><tr><td><p>First</p><p>Second<br>Third</p>Tail<span>Inline</span></td></tr></table><table><tr><td rowspan=" ">Malformed</td></tr></table></article>`);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto r = fixtureRegion(parsed.tree,facts);
+    auto evidence = projectRegionEvidence(parsed.tree,r);
+    assert(evidence.status == ProjectionStatus.projected);
+    auto grids = parseJSON(evidence.json)["tables"].array;
+    assert(grids[0]["anchors"].array[0]["text"].str == "First Second Third TailInline");
+    assert(grids[1]["status"].str == "ambiguous");
+    assert(grids[1]["anchors"].array[0]["declaredRowSpan"].type == JSONType.null_);
 }

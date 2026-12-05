@@ -58,6 +58,29 @@ the header, is padded to the widest row's column count, and the delimiter uses
 that width. A table without a first-row header still uses pipe rows but does
 not invent a header or delimiter. Literal cell pipes are escaped.
 
+Both Markdown stages accept an opt-in boolean `gfm-headerless-tables`,
+default `false`. With `true`, a headerless table gets an empty syntactic
+header row and a GFM delimiter row. Every original HTML row remains a
+data row; no heading labels or source words are invented. Tables with
+a real first-row header are unchanged. The existing default and explicit
+`false` preserve legacy pipe-row bytes, and all writes still obey the
+4 MiB Markdown output cap.
+
+To enable in a main-content Markdown job:
+
+```json
+{"version":3,"stages":[{"id":"extract","implementation":"html-main-content-markdown","options":{"gfm-headerless-tables":true},"filters":[]}]}
+```
+
+Save as `headerless.json` and use
+`scrubbed extract --format=main-content-markdown --config headerless.json -i page.html -o page.md`
+(or pass the job to `scrubbed run --config headerless.json`). Use
+`implementation: "html-markdown"` and `--format=markdown` for whole-page
+rendering. The explicit option participates in the existing canonical job
+identity; callers retaining extraction results should version the selected
+configuration accordingly. The offline Markdown probe also accepts
+`--gfm-headerless-tables` before its input paths for benchmark comparisons.
+
 Block whitespace inside a cell is flattened to spaces. Rowspan and colspan
 are not interpreted, and parser-repaired malformed rows retain tree order.
 With table rendering disabled, each row degrades to a plain `- ` line with

@@ -1,0 +1,540 @@
+/// Experimental source-owned structural evidence. A GFM rendering is not a
+/// representation of the source grid: merged cells have one source anchor.
+/// This module projects evidence only from an already selected region; it
+/// never chooses ownership, appends editorial text, or changes legacy output.
+module effects.html_ownership_projection;
+
+import effects.html_tree : HtmlTree, HtmlNodeKind, maxNodes;
+import effects.html_tree_walk : attribute;
+import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml, semanticNoNode;
+import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind;
+import effects.html_metadata : MetadataField, extractHtmlMetadata, explicitOwnedArticleModificationDate;
+import domain.document_metadata : maxStructuredSectionPayloadBytes;
+import std.array : appender;
+import std.conv : to;
+import std.utf : validate, UTFException;
+
+/// Additive experimental structured section; all indices are original
+/// parsed preorder node ordinals, never durable publisher identifiers.
+enum ownershipRegionSectionV1 = "ownership-region:v1";
+enum ProjectionStatus : ubyte { projected, invalidSourceMap, limitExceeded }
+struct ProjectionEvidence {
+    ProjectionStatus status = ProjectionStatus.invalidSourceMap;
+    string json;
+}
+private enum none = size_t.max;
+private enum size_t maxGridColumns = 4096;
+private enum size_t maxGridSlots = 262_144;
+private enum size_t maxProjectedAnchors = 8192;
+private enum size_t maxProjectedBlocks = 8192;
+private enum size_t maxProjectedTables = 256;
+private enum size_t maxAnchorTextBytes = 64 * 1024;
+
+/// A region map is a source-ordered physical projection, not a set of
+/// approximate or synthesized matches. Validate the complete mapped node
+/// payload and direct parent edge, not just source indices.
+private bool validMap(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        const ref SemanticRegion region, ref size_t[] retained) pure {
+    if (!facts.valid || facts.nodes.length != source.nodes.length ||
+            source.nodes.length > maxNodes ||
+            region.tree.nodes.length != region.sourceNodes.length ||
+            !region.sourceNodes.length || region.sourceRoot >= source.nodes.length ||
+            region.sourceNodes[0] != region.sourceRoot)
+        return false;
+    // Facts are borrowed from the exact source tree. Check their range/
+    // ancestry shape before any traversal to fail closed on invalid input.
+    foreach (i, ref const f; facts.nodes) {
+        if (f.subtreeEnd <= i || f.subtreeEnd > source.nodes.length) return false;
+        auto p = source.nodes[i].parentIndex;
+        if (p != none && (p >= i || facts.nodes[p].subtreeEnd < f.subtreeEnd)) return false;
+    }
+    if (source.nodes[region.sourceRoot].kind != HtmlNodeKind.element) return false;
+    retained = new size_t[source.nodes.length];
+    retained[] = none;
+    foreach (i, src; region.sourceNodes) {
+        if (src >= source.nodes.length || (i && src <= region.sourceNodes[i-1])) return false;
+        const ref a = source.nodes[src];
+        const ref b = region.tree.nodes[i];
+        if (a.kind != b.kind || a.name != b.name || a.text != b.text || a.attributes != b.attributes)
+            return false;
+        if (!i) {
+            if (b.parentIndex != none) return false;
+        } else if (b.parentIndex >= i || region.sourceNodes[b.parentIndex] != a.parentIndex)
+            return false;
+        if (facts.nodes[src].has(SemanticNodeFlag.hidden)) return false;
+        retained[src] = i;
+    }
+    return true;
+}
+
+private string structureRole(string name) pure {
+    switch (name) {
+        case "p": return "paragraph";
+        case "h1": case "h2": case "h3": case "h4": case "h5": case "h6": return "heading";
+        case "ul": case "ol": case "dl": return "list";
+        case "li": case "dt": case "dd": return "list-item";
+        case "blockquote": case "q": return "quotation";
+        case "pre": case "code": return "code";
+        case "figure": return "figure";
+        case "figcaption": case "caption": return "caption";
+        case "img": return "image";
+        case "table": return "table";
+        default: return null;
+    }
+}
+
+private struct Anchor {
+    size_t node;
+    size_t rowNode;
+    size_t groupNode;
+    size_t row = none;
+    size_t column = none;
+    size_t rowSpan = 1;
+    size_t columnSpan = 1;
+    size_t effectiveRows = none;
+    bool header;
+    bool textComplete = true;
+    string text;
+}
+private struct SourceRow {
+    size_t node;
+    size_t group = none;
+    size_t[] anchors;
+}
+private struct Grid {
+    string status = "complete";
+    size_t root;
+    size_t[] captions;
+    size_t rows;
+    size_t columns;
+    Anchor[] anchors;
+}
+
+private bool space(char c) pure nothrow @nogc {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+// Declare only valid, explicitly bounded numerals. The HTML renderer's
+// forgiving fallback is useful for Markdown; it is not evidence of a valid
+// source geometry, so malformed spans leave the geometry unknown here.
+private bool span(string raw, size_t maximum, bool allowZero, ref size_t value) pure {
+    while (raw.length && space(raw[0])) raw = raw[1..$];
+    while (raw.length && space(raw[$-1])) raw = raw[0..$-1];
+    if (!raw.length) { value = 1; return true; }
+    if (raw[0] == '+') raw = raw[1..$];
+    if (!raw.length) return false;
+    size_t result;
+    foreach (char c; raw) {
+        if (c < '0' || c > '9') return false;
+        auto digit = cast(size_t)(c-'0');
+        if (result > (maximum-digit)/10) return false;
+        result = result*10+digit;
+    }
+    if (!allowZero && !result) return false;
+    value = result;
+    return true;
+}
+
+// Row groups are direct table children (Lexbor inserts tbody for implied
+// rows); nested table rows are a separate grid. Unknown markup is not
+// promoted into a row group solely because it encloses a tr.
+private bool rowGroup(const ref HtmlTree source, size_t table, size_t row,
+        ref size_t group) pure {
+    size_t parent = source.nodes[row].parentIndex;
+    if (parent == table) { group = table; return true; }
+    if (parent == none || parent >= row) return false;
+    auto tag = source.nodes[parent].name;
+    if ((tag == "thead" || tag == "tbody" || tag == "tfoot") &&
+        source.nodes[parent].parentIndex == table) { group = parent; return true; }
+    return false;
+}
+
+private bool captureText(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        const size_t[] retained, ref Anchor a) pure {
+    auto bytes = appender!string;
+    for (size_t i = a.node+1; i < facts.nodes[a.node].subtreeEnd;) {
+        const ref node = source.nodes[i];
+        if (facts.nodes[i].has(SemanticNodeFlag.hidden) || node.name == "table") {
+            i = facts.nodes[i].subtreeEnd;
+            continue;
+        }
+        if (node.kind == HtmlNodeKind.text) {
+            if (retained[i] == none) a.textComplete = false;
+            else {
+                if (node.text.length > maxAnchorTextBytes-bytes.data.length) return false;
+                bytes.put(node.text);
+            }
+        }
+        ++i;
+    }
+    a.text = bytes.data;
+    return true;
+}
+
+private bool grid(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        const size_t[] retained, size_t root, ref Grid result, ref size_t anchorCount) pure {
+    result.root = root;
+    SourceRow[] rows;
+    bool incomplete;
+    bool malformed;
+    for (size_t i = root+1; i < facts.nodes[root].subtreeEnd;) {
+        const ref node = source.nodes[i];
+        if (node.name == "table") { i = facts.nodes[i].subtreeEnd; continue; }
+        if (node.kind != HtmlNodeKind.element) { ++i; continue; }
+        if (node.name == "caption" && node.parentIndex == root) {
+            if (retained[i] != none) result.captions ~= i;
+        }
+        if (node.name != "tr") { ++i; continue; }
+        SourceRow row;
+        row.node = i;
+        if (!rowGroup(source, root, i, row.group)) malformed = true;
+        if (retained[i] == none) incomplete = true;
+        for (size_t j = i+1; j < facts.nodes[i].subtreeEnd; j = facts.nodes[j].subtreeEnd) {
+            const ref cell = source.nodes[j];
+            if (cell.parentIndex != i || (cell.name != "td" && cell.name != "th")) continue;
+            if (retained[j] == none) { incomplete = true; continue; }
+            if (++anchorCount > maxProjectedAnchors) return false;
+            Anchor a;
+            a.node = j; a.rowNode = i; a.groupNode = row.group;
+            a.header = cell.name == "th";
+            if (!span(attribute(cell, "rowspan"), 65534, true, a.rowSpan)) {
+                a.rowSpan = none; malformed = true;
+            }
+            if (!span(attribute(cell, "colspan"), 1000, false, a.columnSpan)) {
+                a.columnSpan = none; malformed = true;
+            }
+            if (!captureText(source, facts, retained, a)) return false;
+            row.anchors ~= result.anchors.length;
+            result.anchors ~= a;
+        }
+        rows ~= row;
+        i = facts.nodes[i].subtreeEnd;
+    }
+    if (incomplete || malformed) {
+        result.status = malformed ? "ambiguous" : "incomplete";
+        return true;
+    }
+    result.rows = rows.length;
+    size_t[] occupiedUntil;
+    size_t groupEnd;
+    foreach (r, row; rows) {
+        if (r == groupEnd) {
+            groupEnd = r+1;
+            while (groupEnd < rows.length && rows[groupEnd].group == row.group) ++groupEnd;
+        }
+        size_t col;
+        foreach (index; row.anchors) {
+            ref a = result.anchors[index];
+            while (col < occupiedUntil.length && occupiedUntil[col] > r) ++col;
+            if (col > maxGridColumns || a.columnSpan > maxGridColumns-col ||
+                col+a.columnSpan > maxGridSlots/rows.length) {
+                result.status = "bounded";
+                break;
+            }
+            auto finish = col+a.columnSpan;
+            if (finish > occupiedUntil.length) occupiedUntil.length = finish;
+            auto available = groupEnd-r;
+            auto extent = !a.rowSpan || a.rowSpan > available ? available : a.rowSpan;
+            foreach (slot; col..finish) {
+                if (occupiedUntil[slot] > r) { result.status = "ambiguous"; break; }
+                occupiedUntil[slot] = r+extent;
+            }
+            if (result.status != "complete") break;
+            a.row = r; a.column = col; a.effectiveRows = extent;
+            if (finish > result.columns) result.columns = finish;
+            col = finish;
+        }
+        if (result.status != "complete") break;
+    }
+    // Never serialize a partial grid as complete geometry. Preserve source
+    // anchors and text even if the grid is malformed or exceeds bounds.
+    if (result.status != "complete") {
+        result.rows = result.columns = 0;
+        foreach (ref a; result.anchors) a.row = a.column = a.effectiveRows = none;
+    }
+    return true;
+}
+
+private struct JsonBuffer {
+    string value;
+    bool over;
+    void put(string s) pure {
+        if (over) return;
+        if (s.length > maxStructuredSectionPayloadBytes-value.length) { over = true; return; }
+        value ~= s;
+    }
+    void number(size_t n) pure { put(n == none ? "null" : n.to!string); }
+    void boolean(bool b) pure { put(b ? "true" : "false"); }
+    void quoted(string s) pure {
+        // The native source decoder owns valid UTF-8. Reject inconsistent
+        // library inputs rather than emitting invalid JSON or invented text.
+        try validate(s); catch (UTFException) { over = true; return; }
+        put("\"");
+        size_t start;
+        immutable hex = "0123456789abcdef";
+        foreach (i, char c; s) {
+            if (c != '"' && c != '\\' && cast(ubyte)c >= 0x20) continue;
+            put(s[start..i]);
+            if (c == '"') put("\\\"");
+            else if (c == '\\') put("\\\\");
+            else put("\\u00"~hex[(cast(ubyte)c)>>4]~hex[(cast(ubyte)c)&15]);
+            start = i+1;
+        }
+        put(s[start..$]); put("\"");
+    }
+    void field(string key) pure { quoted(key); put(":"); }
+}
+private void gridJson(ref JsonBuffer outbuf, const ref Grid g) pure {
+    outbuf.put(`{"tableNode":`); outbuf.number(g.root);
+    outbuf.put(`,"status":`); outbuf.quoted(g.status);
+    outbuf.put(`,"rows":`); outbuf.number(g.status == "complete" ? g.rows : none);
+    outbuf.put(`,"columns":`); outbuf.number(g.status == "complete" ? g.columns : none);
+    outbuf.put(`,"captionNodes":[`);
+    foreach (i, n; g.captions) { if (i) outbuf.put(","); outbuf.number(n); }
+    outbuf.put(`],"anchors":[`);
+    foreach (i, ref const a; g.anchors) {
+        if (i) outbuf.put(",");
+        outbuf.put(`{"cellNode":`); outbuf.number(a.node);
+        outbuf.put(`,"rowNode":`); outbuf.number(a.rowNode);
+        outbuf.put(`,"rowGroupNode":`); outbuf.number(a.groupNode);
+        outbuf.put(`,"row":`); outbuf.number(a.row);
+        outbuf.put(`,"column":`); outbuf.number(a.column);
+        outbuf.put(`,"declaredRowSpan":`); outbuf.number(a.rowSpan);
+        outbuf.put(`,"declaredColumnSpan":`); outbuf.number(a.columnSpan);
+        outbuf.put(`,"effectiveRowSpan":`); outbuf.number(a.effectiveRows);
+        outbuf.put(`,"header":`); outbuf.boolean(a.header);
+        outbuf.put(`,"ownedTextComplete":`); outbuf.boolean(a.textComplete);
+        outbuf.put(`,"text":`); outbuf.quoted(a.text); outbuf.put("}");
+        if (outbuf.over) break;
+    }
+    outbuf.put("]}");
+}
+
+// Region-level metadata is *not* the parent document's source metadata.
+// Require owned typed article properties, and reuse the existing strict
+// metadata extractor and role guards. A region without explicit authority
+// keeps null rather than inheriting reader/contextual/foreign evidence.
+private bool typedArticle(const ref HtmlTree tree) pure {
+    if (!tree.nodes.length || tree.nodes[0].name != "article") return false;
+    auto item = attribute(tree.nodes[0], "itemtype");
+    return item == "https://schema.org/NewsArticle" || item == "https://schema.org/Article" ||
+        item == "http://schema.org/NewsArticle" || item == "http://schema.org/Article";
+}
+private bool hasScope(const ref HtmlTree tree, size_t i) pure {
+    foreach (ref const attr; tree.nodes[i].attributes) if (attr.name == "itemscope") return true;
+    return false;
+}
+private bool sourceArticleAuthority(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        size_t root) pure {
+    if (facts.nodes[root].nearestDiscussion != semanticNoNode ||
+            facts.nodes[root].nearestReply != semanticNoNode) return false;
+    for (size_t p = source.nodes[root].parentIndex; p != none; p = source.nodes[p].parentIndex) {
+        auto name = source.nodes[p].name;
+        if (name == "article" || name == "aside" || name == "nav" || name == "blockquote" ||
+                name == "li" || name == "td" || name == "th" || name == "q") return false;
+        if (hasScope(source,p)) {
+            auto typ = attribute(source.nodes[p],"itemtype");
+            if (typ != "https://schema.org/WebPage" && typ != "http://schema.org/WebPage" &&
+                    typ != "https://schema.org/WebSite" && typ != "http://schema.org/WebSite") return false;
+        }
+    }
+    return true;
+}
+private bool localContext(const ref HtmlTree tree, size_t i, bool author) pure {
+    if (i >= tree.nodes.length) return false;
+    for (size_t p = i; p != none; p = tree.nodes[p].parentIndex) {
+        auto name = tree.nodes[p].name;
+        if (name == "p" || name == "blockquote" || name == "q" || name == "li" ||
+            name == "caption" || name == "figcaption" || name == "aside" || name == "td" ||
+            name == "th" || name == "nav" || (p && name == "article")) return false;
+        if (p && hasScope(tree,p) && !(author && attribute(tree.nodes[p],"itemprop") == "author"))
+            return false;
+    }
+    return true;
+}
+private void localField(ref JsonBuffer outbuf, const ref SemanticRegion region,
+        const ref MetadataField f, string requiredRule, bool author=false) pure {
+    if (f.status != "selected" || f.conflict || f.invalidEvidence || f.overflow ||
+            f.rule != requiredRule || !f.value.length || !localContext(region.tree, f.node, author)) {
+        outbuf.put("null"); return;
+    }
+    outbuf.put(`{"value":`); outbuf.quoted(f.value);
+    outbuf.put(`,"rule":`); outbuf.quoted(f.rule);
+    outbuf.put(`,"sourceNode":`); outbuf.number(region.sourceNodes[f.node]); outbuf.put("}");
+}
+
+ProjectionEvidence projectRegionEvidence(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        const ref SemanticRegion region) pure {
+    size_t[] retained;
+    if (!validMap(source, facts, region, retained)) return ProjectionEvidence.init;
+    JsonBuffer outbuf;
+    outbuf.put(`{"version":"`~ownershipRegionSectionV1~`","role":`);
+    outbuf.quoted(region.kind.to!string);
+    outbuf.put(`,"ownerRoot":`); outbuf.number(region.sourceRoot);
+    outbuf.put(`,"selection":`); outbuf.quoted(region.compatibilityFallback ? "compatibility-fallback" : "owned-region");
+    outbuf.put(`,"structuralNodes":[`);
+    size_t blocks;
+    foreach (i; region.sourceNodes) {
+        auto role = structureRole(source.nodes[i].name);
+        if (!role.length || source.nodes[i].kind != HtmlNodeKind.element) continue;
+        if (++blocks > maxProjectedBlocks) return ProjectionEvidence(ProjectionStatus.limitExceeded);
+        if (blocks > 1) outbuf.put(",");
+        outbuf.put(`{"node":`); outbuf.number(i); outbuf.put(`,"role":`); outbuf.quoted(role);
+        outbuf.put(`,"sourceTag":`); outbuf.quoted(source.nodes[i].name); outbuf.put("}");
+    }
+    outbuf.put(`],"tables":[`);
+    size_t tables, anchors;
+    foreach (i; region.sourceNodes) {
+        if (source.nodes[i].name != "table" || source.nodes[i].kind != HtmlNodeKind.element) continue;
+        if (++tables > maxProjectedTables) return ProjectionEvidence(ProjectionStatus.limitExceeded);
+        Grid g;
+        if (!grid(source, facts, retained, i, g, anchors)) return ProjectionEvidence(ProjectionStatus.limitExceeded);
+        if (tables > 1) outbuf.put(",");
+        gridJson(outbuf, g);
+        if (outbuf.over) return ProjectionEvidence(ProjectionStatus.limitExceeded);
+    }
+    outbuf.put(`],"regionMetadata":{"author":`);
+    if (region.kind == SemanticRegionKind.article && !region.compatibilityFallback &&
+        typedArticle(region.tree) && hasScope(region.tree,0) &&
+        sourceArticleAuthority(source, facts, region.sourceRoot)) {
+        auto meta = extractHtmlMetadata(region.tree);
+        localField(outbuf, region, meta.author, "microdata:author-name", true);
+        outbuf.put(`,"publishedDate":`); localField(outbuf, region, meta.date, "microdata:datePublished");
+        outbuf.put(`,"modifiedDate":`);
+        // Explicit typed modification time is independently checked by the
+        // existing metadata authority helper. Conflicting candidates abstain.
+        string value; size_t node = none; bool conflict;
+        foreach (i, ref const n; region.tree.nodes) {
+            if (n.name != "time" || attribute(n,"itemprop") != "dateModified" || !localContext(region.tree,i,false)) continue;
+            auto v = explicitOwnedArticleModificationDate(region.tree,i);
+            if (!v.length || (value.length && value != v)) conflict = true;
+            else if (!value.length) { value = v; node = i; }
+        }
+        if (conflict || !value.length || (meta.modifiedDate.status != "absent" &&
+            (meta.modifiedDate.status != "selected" || meta.modifiedDate.value != value || meta.modifiedDate.conflict || meta.modifiedDate.invalidEvidence || meta.modifiedDate.overflow)))
+            outbuf.put("null");
+        else {
+            outbuf.put(`{"value":`); outbuf.quoted(value);
+            outbuf.put(`,"rule":"microdata:dateModified","sourceNode":`);
+            outbuf.number(region.sourceNodes[node]); outbuf.put("}");
+        }
+    } else outbuf.put(`null,"publishedDate":null,"modifiedDate":null`);
+    outbuf.put("}}");
+    return outbuf.over ? ProjectionEvidence(ProjectionStatus.limitExceeded) :
+        ProjectionEvidence(ProjectionStatus.projected, outbuf.value);
+}
+
+ProjectionEvidence projectRegionEvidence(const ref HtmlTree source, const ref SemanticRegion region) pure {
+    auto facts = analyzeSemanticHtml(source);
+    return projectRegionEvidence(source, facts, region);
+}
+
+version(unittest) private SemanticRegion fixtureRegion(const ref HtmlTree tree,
+        const ref SemanticAnalysis facts, string rootTag = "article", size_t omit = none) pure {
+    SemanticRegion r;
+    r.kind = SemanticRegionKind.article;
+    size_t root = none;
+    foreach (i, ref const n; tree.nodes) if (n.name == rootTag) { root = i; break; }
+    assert(root != none);
+    r.sourceRoot = root;
+    size_t[] remap = new size_t[tree.nodes.length]; remap[] = none;
+    for (size_t i = root; i < facts.nodes[root].subtreeEnd;) {
+        if (i == omit || facts.nodes[i].has(SemanticNodeFlag.hidden)) {
+            i = facts.nodes[i].subtreeEnd; continue;
+        }
+        auto p = i == root ? none : remap[tree.nodes[i].parentIndex];
+        import effects.html_tree : HtmlNode;
+        remap[i] = r.tree.nodes.length;
+        const ref n = tree.nodes[i];
+        r.tree.nodes ~= HtmlNode(n.kind,p,n.name,n.text,n.attributes.dup);
+        r.sourceNodes ~= i;
+        ++i;
+    }
+    return r;
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.json : parseJSON, JSONType;
+    auto parsed = parseHtml(cast(const(ubyte)[])`<article><h1>Report</h1><p>Residents will discuss the findings.</p><table><caption>Schedule</caption><thead><tr><th rowspan="2">Office</th><th colspan="2">Hours</th></tr><tr><th>Open</th><th>Close</th></tr></thead><tbody><tr><td rowspan="0">A</td><td>08:00</td><td>16:00</td></tr><tr><td>09:00</td><td>15:00</td></tr></tbody><tbody><tr><td>B</td><td></td><td><table><tr><td>Nested</td></tr></table>Other</td></tr></tbody></table><figure><img alt="Map"><figcaption>Map caption</figcaption></figure></article>`);
+    assert(parsed.isParsed);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto r = fixtureRegion(parsed.tree,facts);
+    auto evidence = projectRegionEvidence(parsed.tree,facts,r);
+    assert(evidence.status == ProjectionStatus.projected);
+    assert(projectRegionEvidence(parsed.tree,r).json == evidence.json);
+    auto j = parseJSON(evidence.json);
+    assert(j["ownerRoot"].integer == r.sourceRoot && j["role"].str == "article");
+    assert(j["tables"].array.length == 2);
+    auto outer = j["tables"].array[0];
+    assert(outer["status"].str == "complete" && outer["rows"].integer == 5 && outer["columns"].integer == 3);
+    assert(outer["captionNodes"].array.length == 1);
+    auto a = outer["anchors"].array;
+    assert(a.length == 12);
+    assert(a[0]["text"].str == "Office" && a[0]["effectiveRowSpan"].integer == 2);
+    assert(a[1]["column"].integer == 1 && a[1]["declaredColumnSpan"].integer == 2);
+    assert(a[2]["row"].integer == 1 && a[2]["column"].integer == 1);
+    assert(a[4]["declaredRowSpan"].integer == 0 && a[4]["effectiveRowSpan"].integer == 2);
+    assert(a[7]["row"].integer == 3 && a[7]["column"].integer == 1);
+    assert(a[9]["row"].integer == 4 && a[9]["column"].integer == 0);
+    assert(a[$-1]["text"].str == "Other");
+    auto nested = j["tables"].array[1];
+    assert(nested["anchors"].array.length == 1 && nested["anchors"].array[0]["text"].str == "Nested");
+    // Header/paragraph/figure/caption/image nodes are independently mapped.
+    bool paragraph, heading, image, caption;
+    foreach (n; j["structuralNodes"].array) {
+        auto sourceNode = cast(size_t)n["node"].integer;
+        assert(parsed.tree.nodes[sourceNode].name == n["sourceTag"].str);
+        paragraph |= n["role"].str == "paragraph";
+        heading |= n["role"].str == "heading";
+        image |= n["role"].str == "image";
+        caption |= n["role"].str == "caption";
+    }
+    assert(paragraph && heading && image && caption);
+    // A deliberately pruned anchor has no invented coordinates in an
+    // "incomplete" table, but the remaining owned anchor is not discarded.
+    auto pruned = fixtureRegion(parsed.tree,facts,"article",cast(size_t)a[2]["cellNode"].integer);
+    auto partial = parseJSON(projectRegionEvidence(parsed.tree,facts,pruned).json)["tables"].array[0];
+    assert(partial["status"].str == "incomplete");
+    assert(partial["rows"].type == JSONType.null_ && partial["anchors"].array.length == a.length-1);
+    foreach (x; partial["anchors"].array) assert(x["row"].type == JSONType.null_ && x["column"].type == JSONType.null_);
+    // Source payload and source-map mismatches must not project evidence.
+    auto bad = r;
+    bad.tree.nodes = bad.tree.nodes.dup;
+    bad.tree.nodes[1].name = "invented";
+    assert(projectRegionEvidence(parsed.tree,facts,bad).status == ProjectionStatus.invalidSourceMap);
+    bad = r; bad.sourceNodes = bad.sourceNodes.dup;
+    bad.sourceNodes[1] = bad.sourceNodes[0];
+    assert(projectRegionEvidence(parsed.tree,facts,bad).status == ProjectionStatus.invalidSourceMap);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.json : parseJSON, JSONType;
+    auto parsed = parseHtml(cast(const(ubyte)[])`<article><table><tr><td rowspan="2">A</td><td>B</td><td rowspan="2">C</td></tr><tr><td colspan="2">Collision</td></tr></table><table><tr><td colspan="1001">Overspan</td></tr></table><table><tr><td hidden>Hidden</td><td>Kept</td></tr></table></article>`);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto r = fixtureRegion(parsed.tree,facts); auto evidence = projectRegionEvidence(parsed.tree,facts,r);
+    assert(evidence.status == ProjectionStatus.projected);
+    auto tables = parseJSON(evidence.json)["tables"].array;
+    assert(tables.length == 3);
+    assert(tables[0]["status"].str == "ambiguous" && tables[1]["status"].str == "ambiguous");
+    assert(tables[2]["status"].str == "incomplete" && tables[2]["anchors"].array.length == 1);
+    assert(tables[2]["anchors"].array[0]["text"].str == "Kept");
+    foreach (t; tables) foreach (a; t["anchors"].array) assert(a["row"].type == JSONType.null_);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.json : parseJSON, JSONType;
+    auto parsed = parseHtml(cast(const(ubyte)[])`<article itemscope itemtype="https://schema.org/NewsArticle"><h1>Editorial</h1><div itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">Owned Writer</span></div><time itemprop="datePublished" datetime="2026-01-02">January 2</time><time itemprop="dateModified" datetime="2026-01-03">January 3</time><p>Observed event <time itemprop="datePublished" datetime="2024-02-02">February 2</time>.</p><section class="comments" itemscope itemtype="https://schema.org/Comment"><div itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">Foreign Reader</span></div><time itemprop="datePublished" datetime="2026-02-03">Reader Date</time></section></article>`);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto r = fixtureRegion(parsed.tree,facts);
+    auto md = parseJSON(projectRegionEvidence(parsed.tree,facts,r).json)["regionMetadata"];
+    assert(md["author"]["value"].str == "Owned Writer");
+    // Conflicting owned explicit date inside prose must abstain, not silently
+    // select a different candidate; modified date remains independent.
+    assert(md["publishedDate"].type == JSONType.null_);
+    assert(md["modifiedDate"]["value"].str == "2026-01-03");
+    r.kind = SemanticRegionKind.discussion;
+    auto other = parseJSON(projectRegionEvidence(parsed.tree,facts,r).json)["regionMetadata"];
+    assert(other["author"].type == JSONType.null_ && other["modifiedDate"].type == JSONType.null_);
+}

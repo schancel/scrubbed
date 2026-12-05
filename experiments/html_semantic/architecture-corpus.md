@@ -125,3 +125,33 @@ the legacy body score does not claim to measure a graph-only improvement.
 Aggregate all/language results are in
 `evidence/arch-integrated-4699dba.json`, with private full-report SHA-256
 for each independently evaluated campaign.
+
+## Reviewed evaluator correction and routing marker candidate
+
+The independent reviewer found the original authored smoke was
+subthreshold and could pass with an empty native output, and that prior
+editorial block scoring had not resolved sealed XPath labels. The corrected
+preflight rejects empty/quarantined output or missing requested source
+sections, requires actual substantial article and forum emission, exact title,
+one positive republish payload, source table anchors and exact graph modified
+and posted times. It checks disabled sections remain absent. One-to-one
+editorial *content correspondence* is now distinguished from source ownership
+identity (which cannot be established by comparing XPath with native ordinals).
+The scorer maps exact sealed reference blocks and requires non-overlapping
+native candidate matches. Residual score credits only verified UTF-8 byte-range
+complement of exact witnessed spans and records corroborated source text
+remaining in uncorroborated ranges. Synthetic fail-before/pass-after tests
+cover merged regions, contradictory residual intervals, output-limit and
+missing-section failures.
+
+Exact candidate b3934a7 repeated all 92 previously admitted dev/validation
+pages with the corrected evaluator: 27 fresh development, 22 fresh blind,
+43 historical non-final validation. The earlier quality and structural metrics
+reproduced. Fresh editorial dev: 5/11 corresponding regions and 442/656 exact
+blocks prior, 6/11 and 468/656 combined. Fresh blind: 13/13 corresponding
+regions and 343/401 exact blocks unchanged. Combined development emits exactly
+one valid protected alternate routing marker, none in blind validation.
+All six known development residual chunks are retained, but 26 independently
+corroborated source chunks appear in uncorroborated ranges. These conservative
+ranges are explicitly not unique editorial claims or proof of conflict.
+The corrected aggregate evidence is `evidence/arch-integrated-b3934a7.json`.

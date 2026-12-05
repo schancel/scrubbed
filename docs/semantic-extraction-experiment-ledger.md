@@ -484,3 +484,46 @@ pre-freeze safety/listing fixes did not move primary metric. Treat this as
 the bounded experiment's convergence/architecture boundary. Candidate is
 research-only unless the frozen final evidence and resource gate justify
 a separate opt-in decision; default remains v1.1.0. No release authorized.
+
+### Frozen candidate compatibility and resource evidence
+
+Runtime 9fb2ca03ab6bf629574a5695da9346478802fb20 independently reviewed.
+`dub test --compiler=ldc2 --build=release-unittest`: all 107 modules
+passed (earlier unrelated PDF timing flake rerun passed). Existing release
+build and separate ManifestCliHarness build pass; local CLI split/omit,
+collision refusal, journal/manifest replay, real interrupted first-child
+publication and explicit retry, JSONL/terminal guard and V4 inventory
+pass. Legacy CLI and version goldens pass using an actual canonical
+`scrubbed` executable path (first invocation used noncanonical /tmp/
+renamed executable, causing expected completion-path golden failure).
+Gallery closure and all eight pipeline checkers pass. No release or
+deployment. 42 independent linked modules and all research Python tests
+green. No actual final input accessed yet.
+
+Exact current actual executor resource trial, same 72-page mixed ordered
+cohort SHA f7c6a6230abe4aaf50d09120b856d4945f5c9747f20e04eda16451e641e8c34a,
+3 interleaved trials x1,000 attempts/worker; full event/metadata/lineage
+determinism verified, 30,000 total attempts. Shared host had unrelated
+build load; measurements are wall-time diagnostics, not isolated hardware
+microbenchmarks.
+
+| Workers | Legacy p50 | Semantic p50 | Legacy p95 | Semantic p95 | Legacy peak RSS | Semantic peak RSS |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | .476ms | .570ms | 4.004ms | 4.477ms | 104005632 B | 104660992 B |
+| 4 | .936ms | 1.070ms | 9.894ms | 11.538ms | 124698624 B | 124682240 B |
+
+p95 overhead +11.8%/+16.6%, beyond desired +10%; peak RSS roughly
+unchanged. GC allocated bytes 8.309→8.415GB single and
+33.724→34.131GB four (includes verification overhead). Median wall
+throughput 662→630 attempts/s single and 1036→990 four (includes
+verification). Native phase diagnostic 1,140 observations per mode:
+legacy p50/p95 1.569/5.459ms; semantic 1.921/6.468ms; model observation
+1.898/6.405ms (model never routes). Parse/feature/inference/selection/
+render reported separately in private aggregate; no compulsory model.
+
+Resource gate not met for a production recommendation. Together with
+unchanged independent mixed validation, remaining listing regression and
+lack of full real-thread labels, this is a negative adoption result,
+not a pretext for unbounded further heuristics. Freeze exact runtime,
+evaluate independently sealed final once for research evidence, and
+do not change default or release.

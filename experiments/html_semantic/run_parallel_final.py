@@ -283,9 +283,25 @@ Thank you for sharing the toy.'''
                    'replies':[{'id':'1','text':'I made a small wooden toy.','parent_id':None,'parent_known':True,'author':'Writer','author_known':True,'timestamp':'2026-01-20T10:00:00Z','timestamp_known':True},
                               {'id':'2','text':'Thank you for sharing the toy.','parent_id':None,'parent_known':False,'author':'Reader','author_known':True,'timestamp':None,'timestamp_known':False}]}])
         cohorts[name]={'kind':kind,'root':root,'cases':[c]}
+    # Additionally exercise attached article/discussion structure scoring,
+    # distinct from the standalone forum fixture above.
+    name='authored-attached';fname=name+'.html';article_name=name+'.article.txt';discussion_name=name+'.discussion.txt'
+    article_text='A toy library opened a reading room for children and families. Volunteers arranged the shelves and prepared new reading tables for the independently authored example.'
+    discussion_text='I enjoyed the reading room.'
+    raw=(f'<html><head><title>Reading room</title></head><body><article><p>{article_text}</p><table><tr><th>Object</th></tr><tr><td>Book</td></tr></table></article><section id="comments"><article class="comment" id="c1"><span class="comment-author">Reader</span><p>{discussion_text}</p></article></section></body></html>').encode()
+    gold=article_text+' Object Book'
+    (root/fname).write_bytes(raw);(root/article_name).write_text(gold);(root/discussion_name).write_text(discussion_text)
+    c=dict(partition='final',split='heldout',language='en',page_type='article',registrable_domain=name+'.invalid',publisher_family=name+'.invalid',
+           path=fname,sha256=hashlib.sha256(raw).hexdigest(),url='https://'+name+'.invalid/a',discussion_scope='complete-visible-capture',explicit_discussion_absent=False,
+           documents=[
+             {'type':'article','gold':article_name,'reference_sha256':hashlib.sha256(gold.encode()).hexdigest(),'required':[article_text],'forbidden':[discussion_text],
+              'structure':{'tables':[{'rows':[[{'row':0,'column':0,'text':'Object','header':True}],[{'row':1,'column':0,'text':'Book'}]]}]}},
+             {'type':'discussion','gold':discussion_name,'reference_sha256':hashlib.sha256(discussion_text.encode()).hexdigest(),'required':[discussion_text],'forbidden':[article_text],
+              'replies':[{'id':'c1','text':discussion_text,'parent_known':True,'parent_id':None,'author':'Reader','author_known':True,'timestamp_known':False,'timestamp':None}]}])
+    cohorts[name]={'kind':'mixed','root':root,'cases':[c]}
     rows=list(evaluate(cohorts,modes,binaries,structural))
     channels={r['channel'] for r in rows}
-    if not {'editorial','editorial-optin-route','metadata-only-stage','structure','discussion'}<=channels:
+    if not {'editorial','editorial-optin-route','mixed-editorial','metadata-only-stage','structure','discussion'}<=channels:
         raise ValueError('authored smoke channels incomplete')
     if not any(r.get('channel')=='structure' and 'pair' in r for r in rows):raise ValueError('structural paired smoke missing')
     return {'channels':sorted(channels),'aggregate_rows':len(rows),'modes':len(modes)}

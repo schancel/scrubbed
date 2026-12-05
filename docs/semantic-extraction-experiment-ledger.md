@@ -312,3 +312,48 @@ p95 isolates runCompiledJob. Not within desired +10% latency guard.
 90f2020 lazy cached legacy rank and provenance mapping, exact block-output
 parity on 3826 dev pages, paired batch time -4.7%; integrated executor
 measurement pending. Do not count a narrower microbenchmark as pipeline win.
+
+## Round 4: explicit typed and conventional threaded content
+
+Frozen R4 b828989 (9e90f8f + 3811040): direct typed Article.comment without
+wrapper, explicit body/author and conventional nested or linked reply
+lists. Original authored dev remains 18/18 types. Supplement 24/27
+typed matches, 14/17 ordered, article raw/visible .914825, discussion
+raw .869381 / visible .872923, topology 10/11, 19/20 explicitly authored
+authors, all four known timestamps, reply body F1 .897. No ambiguous lead
+is promoted to supplied author. Validation 952 article and 8 mixed
+exactly unchanged from R2/R3; second consecutive subthreshold round.
+Real threaded generalization remains the highest-value hypothesis.
+
+Independent real development-only partial annotation set: 10 distinct
+domains (7 attached, 3 standalone), 28 exact visible reply bodies, 28
+explicit authors, 16 machine timestamps, 19 known parent positions incl 4
+nested; 9 unknown parent positions. SHA
+370ef24289c2810a2e635e0eb5ff3bed804fc94f5e98a6732d5a4d1e52450a5b.
+Original source/independent primary gold inspected before candidate output,
+not pseudo-labels. Attached discussion gold is partial, **not** whole-thread
+F1. Evaluator matches body content first, weak overlap cannot establish
+metadata identity, unknown parent/date not negative. R4 4/10 discussion
+regions, 4/28 exact reply bodies, 11/28 substantially body-identified,
+3/28 author, 3/16 timestamp, 5/19 known parent, 0/4 nested.
+Article visible required 12/13 (legacy plain 10/13); article primary
+visible Markdown F1 .834054 vs legacy plain .826924 on seven selected
+pages; paired Markdown-only comparison preferred on full validation.
+Discussion visible partial markers 15/29; no real whole-thread claim.
+Current development evidence does not support reliable discussion adoption.
+
+90f2020 lazy ranking/mapping independent all-field parity 8,901 dev;
+actual stage parity all29 original+supplement. Actual longer workload still
+p95 +15% single/+20% four under interleaved trials, RSS +3.4%/-2.0%;
+timing variability, no material integrated improvement proved.
+Facts-only specialization #665 ba681f4 rejected: exact facts parity on
+8,820 accepted, full-vector JSON parity, analysis p95 -5.0%, selector
+sample p95 -4.5%; insufficient added complexity. Isolated branch retained.
+Further skip-reply-work hypothesis in development; do not count
+microbenchmark-only speed as validation improvement.
+
+One-shot final evaluation driver bfb601b successfully executed on a
+strictly synthetic smoke-only two-page labelled input, all six reports
+produced. Actual sealed final not accessed. Driver requires exact clean
+frozen HEAD, verifies manifests/HTML/gold and compiles immutable 806f404
+reference and candidate from frozen source; outputs private aggregates.

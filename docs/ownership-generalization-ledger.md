@@ -55,3 +55,15 @@ Historical Persian 8 F1 11.846→12.888%, Russian 3 unchanged 73.769%.
 Prior dev 9/9 complete grids and 591/591 nonempty anchors, 598 exact spans.
 Prior native 105 inputs 184→92 exact parser calls, shared p95 10.907→7.042 ms.
 Reference only; new campaign reruns fresh.
+
+Tracker: [#674](https://github.com/schancel/scrubbed/issues/674).
+A's claim now includes experimental opt-in helper seams in
+`html_main_content.d` / `html_main_content_markdown.d`; A and C coordinate
+distinct containment vs sibling-cluster hypotheses. G's isolated mapped
+Markdown companion touches the latter file and common stage only after
+negotiation; coordinator owns final integration. B's new representation
+protocol is evidence-only; coordinator must gate protected replacement on
+`protectedRoutingEligible` (false default, true only original proven route).
+Separate main adoption approved explicit `annotate-source-metadata:true`
+on existing plain and Markdown main-content stages, defaults untouched;
+main has no semantic split, so no experimental stack dependency.

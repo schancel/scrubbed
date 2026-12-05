@@ -16,6 +16,7 @@ class SourceProjectionTest(unittest.TestCase):
         m=evidence_metrics(gold,evidence)
         self.assertEqual(m['table_corresponding'],1)
         self.assertEqual(m['source_grid_unknown'],1)
+        self.assertEqual(m['cell_corresponding'],3)
         self.assertEqual(m['cell_anchor_exact'],0)
         self.assertEqual(m['source_span_exact'],0)
 

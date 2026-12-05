@@ -1419,6 +1419,14 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     auto ownDirectText = new size_t[n];
     auto paragraphAccum = new size_t[n];
     auto paragraphCount = new size_t[n];
+    // A selected root must not originate within an explicit chrome subtree.
+    // Pre-order parent propagation avoids a separate ancestor walk per node.
+    auto inExplicitChrome = new bool[n];
+    foreach (i, ref const node; tree.nodes) {
+        inExplicitChrome[i] = (node.parentIndex != size_t.max &&
+            inExplicitChrome[node.parentIndex]) ||
+            (node.kind == HtmlNodeKind.element && explicitChromeContainer(node));
+    }
 
     MainContentCandidate[maxMainContentCandidates] top;
     size_t topCount;
@@ -1442,7 +1450,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         } else {
             if (node.name == "a") cumulativeLinkText[i] = cumulativeText[i];
 
-            ++elementCandidates;
+            if (!inExplicitChrome[i]) ++elementCandidates;
             double clusterBonus = (paragraphCount[i] > maxParagraphClusterBonusCount ?
                 maxParagraphClusterBonusCount : paragraphCount[i]) * paragraphClusterUnit;
             double ownTagWeight = tagWeightFor(node.name);
@@ -1467,11 +1475,12 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             }
             auto candidate = MainContentCandidate(i, score, cumulativeText[i], node.name);
             if (attributeValue(node, "itemprop") == "articleBody" &&
-                    !explicitChromeContainer(node)) {
+                    !inExplicitChrome[i]) {
                 ++explicitBodyCount;
                 explicitBody = candidate;
             }
-            insertCandidate(top, topCount, result.candidatesOverflow, candidate);
+            if (!inExplicitChrome[i])
+                insertCandidate(top, topCount, result.candidatesOverflow, candidate);
         }
 
         if (node.parentIndex != size_t.max) {
@@ -1502,18 +1511,28 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         return abstainOrRescue(tree, result, MainContentStatus.abstainedTie);
 
     // A unique enclosing schema.org articleBody is a stronger structural
-    // signal than the winning direct-paragraph score. It may contain
-    // multiple nested CMS wrappers; do not expand beyond that body.
+    // signal than the winning direct-paragraph score. Require actual
+    // retained text, not just unfiltered bytes, before using that signal.
+    CollapsingWriter collapsing;
+    auto content = selectedContentTree(tree, best.node, mode);
+    collectPlainSubtreeText(content, 0, content.nodes.length, collapsing);
     const bodyRoot = explicitBody.node;
     if (mode != ExtractionMode.precision && explicitBodyCount == 1 &&
             bodyRoot < best.node && best.node < endOf(tree, bodyRoot) &&
             cumulativeVisibleText[bodyRoot] > 1.25 * cumulativeVisibleText[best.node] &&
-            cumulativeLinkText[bodyRoot] < 0.2 * cumulativeText[bodyRoot])
-        best = explicitBody;
+            cumulativeLinkText[bodyRoot] < 0.2 * cumulativeText[bodyRoot]) {
+        CollapsingWriter bodyText;
+        auto body = selectedContentTree(tree, bodyRoot, mode);
+        collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
+        if (bodyText.writer.bytes.length >= thresholds.minTextBytes &&
+                bodyText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length) {
+            best = explicitBody;
+            collapsing = bodyText;
+        }
+    }
 
-    CollapsingWriter collapsing;
-    auto content = selectedContentTree(tree, best.node, mode);
-    collectPlainSubtreeText(content, 0, content.nodes.length, collapsing);
+    if (collapsing.writer.bytes.length == 0)
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold);
     result.status = MainContentStatus.selected;
     result.node = best.node;
     result.score = best.score;
@@ -2583,8 +2602,8 @@ unittest {
     // enclosing articleBody preserves the other sections without selecting
     // the surrounding article header, navigation, or unrelated cards.
     auto html = "<article><section itemprop='articleBody'><div><p>";
-    foreach (_; 0 .. 30) html ~= "A detailed council planning report. ";
-    html ~= "</p></div><div><p>SECOND SECTION contains additional evidence about the project and publication of the new schedules.</p></div></section>" ~
+    foreach (_; 0 .. 12) html ~= "A detailed council planning report. ";
+    html ~= "</p></div><div><p>SECOND SECTION contains additional evidence about the project and publication of the new schedules.</p></div><div><p>THIRD SECTION provides the details of the planned repairs and the proposed public meeting schedule.</p></div></section>" ~
         "<aside>OUTSIDE RECOMMENDATIONS</aside></article>";
     auto parsed = parseHtml(cast(const(ubyte)[])html);
     assert(parsed.isParsed);
@@ -2592,4 +2611,21 @@ unittest {
     assert(result.status == MainContentStatus.selected);
     assert(result.text.canFind("SECOND SECTION"));
     assert(!result.text.canFind("OUTSIDE RECOMMENDATIONS"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    auto html = "<article><div itemprop='articleBody'><div class='advertisement'><p>";
+    foreach (_; 0 .. 25) html ~= "Ad promotional copy. ";
+    html ~= "</p></div><div class='comments'><p>";
+    foreach (_; 0 .. 10) html ~= "User comments here. ";
+    html ~= "</p></div></div></article>";
+    auto parsed = parseHtml(cast(const(ubyte)[])html);
+    assert(parsed.isParsed);
+    foreach (mode; [ExtractionMode.standard, ExtractionMode.precision, ExtractionMode.recall]) {
+        auto result = extractMainContent(parsed.tree, true, mode);
+        assert(result.status != MainContentStatus.selected);
+        assert(result.text.length == 0);
+        assert(result.commentsExtracted);
+    }
 }

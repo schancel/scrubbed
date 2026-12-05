@@ -210,6 +210,16 @@ idiom, are explicit rather than a best-effort guess:
 - `abstainedTie` — the top score is shared by more than one candidate (for
   example, two structurally and textually identical `<article>` blocks).
 
+Explicit ad/comment containers and descendants cannot win candidate selection.
+After a non-tied initial winner clears the text and score floors, standard
+and recall may expand to a unique enclosing `itemprop="articleBody"` when
+the filtered body clears the text floor, supplies substantially more retained
+text, and has low raw link density. Precision mode does not expand. The
+selected node and score identify the actual expanded root, which may have
+a lower raw score than the original winning paragraph. An empty filtered
+body does not qualify as selected, and metadata/JSON-LD are still read
+from the original tree.
+
 A fourth status, `selectedStructuredData` (issue #411), is a second success
 path, not a fourth abstention: once the DOM candidate pass above has
 abstained for any of the three reasons, a bounded JSON-LD structured-data

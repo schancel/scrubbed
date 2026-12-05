@@ -44,12 +44,13 @@ counted as independent from the full dataset.
 | Tool | Precision | Recall | Macro F1 |
 |---|---:|---:|---:|
 | Scrubbed base | 92.10% | 91.73% | 89.65% |
-| Scrubbed candidate | 92.00% | 95.02% | 92.46% |
+| Scrubbed repaired candidate | 94.25% | 96.82% | 94.70% |
 | Trafilatura | 97.23% | 99.47% | 98.27% |
 | Mozilla Readability | 92.69% | 99.54% | 95.77% |
 
-The current candidate improves independent news recall without a large
-precision penalty; no quality superiority claim. Native extraction remains
+Independent review reproduced empty success for an article body containing only chrome. The repair excludes explicit chrome descendants from candidate selection, qualifies expansion on filtered content, and abstains rather than publishing empty content. The final candidate selected all 35 news holdout pages. On the 20-page existing corpus all 20 select; one output changed (scienceblogs-de, previously selected a comment subtree). The final full WebMainBench holdout candidate F1 is 59.68%, precision 74.52%, recall 57.68%; 1,253/1,492 nonempty.
+
+The candidate improves independent news recall and precision; no quality superiority claim. Native extraction remains
 fast. Further evaluation of structural/metadata fidelity, per-document
 latency and peak RSS, representative multilingual publisher snapshots, and
 private FairGazette snapshot retention remain follow-ups.

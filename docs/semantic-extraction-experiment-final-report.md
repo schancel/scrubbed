@@ -283,3 +283,15 @@ The [v1.1.0 release](https://github.com/schancel/scrubbed/releases/tag/v1.1.0)
 remains the supported FairGazette dependency. Do not promote this prototype
 or publish a new release. A separate reviewed opt-in adoption decision
 would need new independent contextual labels and resource evidence.
+
+### Post-freeze compatibility-only check
+
+Draft PR CI initially passed production package/tests, all advertised
+examples, and the existing legacy corpus per-page outcome pin. Native
+arm64/x86 SHA proof caught a test-only direct hash call in the semantic
+chunk regression outside the frozen production caller inventory. No
+production hash call was added. Test-only `b07fa59` reuses the existing
+`ShardDocument.contentDigest()` API over the identical event bytes;
+independent review and native harness self-test pass with the original
+inventory unchanged. The 42 linked tests pass. No runtime code,
+benchmark, model or final-data result was changed or rerun.

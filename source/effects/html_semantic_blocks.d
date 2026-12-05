@@ -288,6 +288,39 @@ private bool substantiveOutsideBody(const ref HtmlTree tree, const ref SemanticA
     return false;
 }
 
+/// Narrow replay only after final ownership and accepted metadata are known.
+/// No tentative reply marker or text-length threshold may discard a short
+/// substantive statement still owned by this reply.
+private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t textIndex, const ref SemanticReply reply) pure {
+    bool substantiveBlock;
+    for (size_t p = tree.nodes[textIndex].parentIndex; p != size_t.max && p != reply.sourceRoot;
+            p = tree.nodes[p].parentIndex) {
+        const ref n = tree.nodes[p];
+        const ref f = analysis.nodes[p];
+        if (p == reply.authorSource || p == reply.timestampSource) return true;
+        if (itemScope(n)) return false; // independently typed non-author evidence
+        if (explicitChromeMarker(n) || n.name == "button" || n.name == "form") return true;
+        foreach (marker; ["comment-actions", "reply-actions", "comment-reply-link", "reply-link"])
+            if (classSuffix(n, marker)) return true;
+        if (explicitForumPost(tree.nodes[reply.sourceRoot]))
+            foreach (marker; ["messageMeta", "privateControls", "underPost"])
+                if (classOrId(n, marker)) return true;
+        bool explicitMetadata = replyAuthorPriority(tree, analysis, p, reply.sourceRoot) != 0;
+        foreach (marker; ["comment-header", "comment-meta", "comment-metadata", "reply-header", "reply-meta",
+                "forum-post-header", "forum-post-meta", "comment-date"])
+            explicitMetadata |= classSuffix(n, marker);
+        bool containsAcceptedField = (reply.authorSource != size_t.max && reply.authorSource >= p &&
+            reply.authorSource < f.subtreeEnd) || (reply.timestampSource != size_t.max && reply.timestampSource >= p &&
+            reply.timestampSource < f.subtreeEnd);
+        if (explicitMetadata && containsAcceptedField && !substantiveBlock) return true;
+        if (f.has(SemanticNodeFlag.paragraph) || f.has(SemanticNodeFlag.quote) ||
+                f.has(SemanticNodeFlag.code) || f.has(SemanticNodeFlag.list) || f.has(SemanticNodeFlag.table))
+            substantiveBlock = true;
+    }
+    return false;
+}
+
 private struct ExplicitReplyEvidence {
     uint body = semanticNoNode;
     bool hasExplicitBody;
@@ -1263,6 +1296,20 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         }
     }
 
+    // Revalidate candidate body roots against final—not tentative—reply
+    // ownership. Any meaningful retained text outside the candidate
+    // must remain replayable unless accepted attribution/UI explains it.
+    foreach (i, ref const node; tree.nodes) {
+        auto r = owner[i];
+        auto ordinal = replyAt[i];
+        if (r == noOwner || ordinal == noOwner || node.kind != HtmlNodeKind.text ||
+                !analysis.nodes[i].visibleTextBytes) continue;
+        auto entry = &regions[r].replies[ordinal];
+        if (entry.bodySource == size_t.max || (i >= entry.bodySource &&
+                i < analysis.nodes[entry.bodySource].subtreeEnd)) continue;
+        if (!acceptedReplayMetadata(tree, analysis, i, *entry)) entry.bodySource = size_t.max;
+    }
+
     // Reply bodies are separately replayable from the output itself.
     // A text node contributes to exactly one reply writer, not ancestors.
     auto bodies = new ReplyBodyWriter[][](count);
@@ -2084,4 +2131,31 @@ unittest {
     auto second = extractSemanticBlocks(footer.tree).regions[1].replies[0];
     assert(second.author == "Reader Two" && second.timestamp == "2026-01-02");
     assert(second.body.canFind("BODY REPLAY") && !second.body.canFind("Reader Two"));
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string head = "<article><p>The council met to review the timetable for public repairs and discussed access to the library with residents.</p></article>" ~
+        "<section id='comments'><div class='comment' id='r'><div class='comment-author'>Reader One</div>" ~
+        "<div class='comment-content'><p>BODY REPLAY discusses the library repair proposal and asks about the meeting schedule.</p></div>";
+    string tail = "</div></section>";
+    auto shortText = parseHtml(cast(const(ubyte)[])(head ~ "<strong>Not true.</strong>" ~ tail));
+    assert(shortText.isParsed);
+    auto shortReply = extractSemanticBlocks(shortText.tree).regions[1].replies[0];
+    assert(shortReply.bodySource == size_t.max && shortReply.body.canFind("Not true."));
+    auto annotation = parseHtml(cast(const(ubyte)[])(head ~
+        "<div class='message' id='annotation'><p>Independent unqualified nested annotation remains substantive content owned by this reply.</p></div>" ~ tail));
+    assert(annotation.isParsed);
+    auto thread = extractSemanticBlocks(annotation.tree).regions[1];
+    assert(thread.replies.length == 1 && thread.replies[0].bodySource == size_t.max);
+    assert(thread.replies[0].body.canFind("Independent unqualified nested annotation"));
+    auto independentlyOwned = parseHtml(cast(const(ubyte)[])(head ~
+        "<div class='replies'><div class='reply' id='r2'><div class='comment-author'>Reader Two</div>" ~
+        "<div class='comment-content'><p>CHILD REPLY shares an independent observation about the repair proposal.</p></div></div></div>" ~ tail));
+    assert(independentlyOwned.isParsed);
+    auto separate = extractSemanticBlocks(independentlyOwned.tree).regions[1];
+    assert(separate.replies.length == 2 && separate.replies[0].bodySource != size_t.max);
+    assert(!separate.replies[0].body.canFind("CHILD REPLY"));
 }

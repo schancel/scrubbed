@@ -1714,7 +1714,12 @@ SemanticExtraction extractDiscussionBlocks(const ref HtmlTree tree,
 /// Alternate ownership architecture experiment; never changes the
 /// established discussion selector. An explicitly referenced detached
 /// Microdata comment collection is considered only in this route.
-SemanticExtraction extractDiscussionBlocksArchitecture(const ref HtmlTree tree,
+SemanticExtraction extractDiscussionBlocksArchitecture(const ref HtmlTree tree) pure {
+    auto facts=analyzeSemanticHtml(tree);
+    return extractDiscussionBlocksArchitectureFromFacts(tree,facts);
+}
+
+package SemanticExtraction extractDiscussionBlocksArchitectureFromFacts(const ref HtmlTree tree,
         const ref SemanticAnalysis analysis) pure {
     return extractOwnedBlocks(tree, analysis, true, true);
 }
@@ -3796,7 +3801,7 @@ unittest {
         auto parsed = parseHtml(cast(const(ubyte)[])html);
         assert(parsed.isParsed);
         auto facts = analyzeSemanticHtml(parsed.tree);
-        return candidate ? extractDiscussionBlocksArchitecture(parsed.tree,facts) :
+        return candidate ? extractDiscussionBlocksArchitectureFromFacts(parsed.tree,facts) :
             extractDiscussionBlocks(parsed.tree,facts);
     }
     auto old=extract(editorial~detached,false);

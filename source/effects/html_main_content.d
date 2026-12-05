@@ -2579,6 +2579,67 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         // the only basis for resolving the original score tie.
         uniqueTiedBodyMember = bodyMembers == 1;
     }
+    // A headline (or an inline span within that headline) sometimes wins
+    // on raw text length, leaving the independently marked article body
+    // untouched. A unique, retained, coherent body is stronger evidence
+    // than a title-only score. Never infer body ownership from a generic
+    // layout class or a second plausible explicit wrapper.
+    if (!equivalentTie && mode != ExtractionMode.precision) {
+        size_t headingRoot = size_t.max;
+        for (size_t i = best.node; i != size_t.max; i = tree.nodes[i].parentIndex) {
+            const name = tree.nodes[i].name;
+            if (name.length == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6') {
+                headingRoot = i;
+                break;
+            }
+            if (name == "article" || name == "main") break;
+        }
+        if (headingRoot != size_t.max) {
+            size_t chosen = size_t.max;
+            string chosenText;
+            foreach (i, ref const node; tree.nodes) {
+                if (node.kind != HtmlNodeKind.element || inExplicitChrome[i] ||
+                        !explicitProseWrapper(node) || hasNegativeTagAncestor(tree, i) ||
+                        hasNegativeKeywordContext(tree, i) ||
+                        cumulativeLinkText[i] >= 0.15 * cumulativeText[i] ||
+                        (i <= headingRoot && headingRoot < endOf(tree, i)))
+                    continue;
+                bool safeAncestry = true;
+                for (size_t j = i; j != size_t.max; j = tree.nodes[j].parentIndex)
+                    if (wrapperExpansionBoundary(tree.nodes[j], false) ||
+                            legacyHiddenMarker(tree.nodes[j]) ||
+                            legacyForeignScope(tree.nodes[j])) {
+                        safeAncestry = false;
+                        break;
+                    }
+                if (!safeAncestry) continue;
+                try {
+                    auto body = selectedContentTreeWithSiblings(tree, i, mode, prevSibling, nextSibling, consent);
+                    CollapsingWriter bodyText;
+                    collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
+                    if (bodyText.writer.bytes.length < thresholds.minTextBytes ||
+                            !legacyScopeSafe(body) ||
+                            !legacyProseCoherent(body, bodyText.writer.bytes.length))
+                        continue;
+                    if (chosen != size_t.max) {
+                        chosen = size_t.max;
+                        break;
+                    }
+                    chosen = i;
+                    chosenText = bodyText.writer.bytes.idup;
+                } catch (HtmlMainContentOutputLimit) {
+                    continue;
+                }
+            }
+            if (chosen != size_t.max) {
+                result.status = MainContentStatus.selected;
+                result.node = chosen;
+                result.score = candidateFor(chosen).score;
+                result.text = chosenText;
+                return result;
+            }
+        }
+    }
     const bodyRoot = explicitBody.node;
     if ((!equivalentTie || uniqueTiedBodyMember) &&
             mode != ExtractionMode.precision && explicitBodyCount == 1 &&
@@ -4876,4 +4937,26 @@ unittest {
     auto result = extractMainContent(parsed.tree, false);
     assert(result.status == MainContentStatus.selected);
     assert(result.text.canFind("EditorialMarker") && !result.text.canFind("MetadataMarker"));
+}
+
+// An unusually long page heading can outrank paragraphs nested in a
+// distinctly marked article body. Recover it only when exactly one visible
+// independent body has coherent non-link prose; don't choose between articles.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string headline;
+    foreach (_; 0 .. 12) headline ~= "Regional authorities discuss progress with local residents. ";
+    enum string first = "After months of planning, work began on the east bank Monday. Crews inspected culverts and removed fallen branches.";
+    enum string middle = "Residents agreed to monitor changing water levels and report blocked drains promptly. Volunteers will meet engineers on Tuesday.";
+    enum string last = "The council will publish a detailed timetable and revise it after each public consultation.";
+    enum string body = "<div class='article-main-text'><div><p>" ~ first ~ "</p></div><div><p>" ~ middle ~ "</p></div><div><p>" ~ last ~ "</p></div></div>";
+    auto recover = parseHtml(cast(const(ubyte)[])("<div><h1>" ~ headline ~ "</h1>" ~ body ~ "</div>"));
+    assert(recover.isParsed);
+    auto chosen = extractMainContent(recover.tree);
+    assert(chosen.text.canFind(first) && chosen.text.canFind(middle) && chosen.text.canFind(last));
+    assert(!chosen.text.canFind(headline));
+    auto ambiguous = parseHtml(cast(const(ubyte)[])("<div><h1>" ~ headline ~ "</h1>" ~ body ~ body ~ "</div>"));
+    assert(ambiguous.isParsed);
+    assert(!extractMainContent(ambiguous.tree).text.canFind(first));
 }

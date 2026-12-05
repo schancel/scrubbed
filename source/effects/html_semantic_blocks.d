@@ -829,6 +829,20 @@ private string[] fieldWords(string value) pure {
     return words;
 }
 
+private uint fieldNumber(string value) pure nothrow @nogc {
+    uint result;
+    foreach (c; value) result = result * 10 + cast(uint)(c - '0');
+    return result;
+}
+
+private bool validCalendarDay(uint year, uint month, uint day) pure nothrow @nogc {
+    if (!year || month < 1 || month > 12 || !day) return false;
+    immutable uint[12] days = [31,28,31,30,31,30,31,31,30,31,30,31];
+    uint limit = days[month - 1];
+    if (month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ++limit;
+    return day <= limit;
+}
+
 private bool dateToken(string value) pure {
     foreach (separator; ['-', '/', '.']) {
         size_t first = size_t.max, second = size_t.max;
@@ -839,21 +853,27 @@ private bool dateToken(string value) pure {
         }
         if (first == size_t.max || second == size_t.max) continue;
         auto a = value[0 .. first], b = value[first+1 .. second], c = value[second+1 .. $];
-        if (fieldDigits(b, 1, 2) &&
-                ((fieldDigits(a, 4, 4) && fieldDigits(c, 1, 2)) ||
-                 (fieldDigits(a, 1, 2) && fieldDigits(c, 4, 4)))) return true;
+        if (!fieldDigits(b, 1, 2)) continue;
+        if (fieldDigits(a, 4, 4) && fieldDigits(c, 1, 2) &&
+                validCalendarDay(fieldNumber(a), fieldNumber(b), fieldNumber(c))) return true;
+        if (fieldDigits(a, 1, 2) && fieldDigits(c, 4, 4) &&
+                (validCalendarDay(fieldNumber(c), fieldNumber(a), fieldNumber(b)) ||
+                 validCalendarDay(fieldNumber(c), fieldNumber(b), fieldNumber(a)))) return true;
     }
     return false;
 }
 
-private bool clockToken(string value) pure {
+private bool clockToken(string value, bool meridian) pure {
     size_t colon = size_t.max;
     foreach (i, c; value) if (c == ':') {
         if (colon != size_t.max) return false;
         colon = i;
     }
-    return colon != size_t.max && fieldDigits(value[0 .. colon], 1, 2) &&
-        fieldDigits(value[colon+1 .. $], 2, 2);
+    if (colon == size_t.max || !fieldDigits(value[0 .. colon], 1, 2) ||
+            !fieldDigits(value[colon+1 .. $], 2, 2)) return false;
+    auto hour = fieldNumber(value[0 .. colon]);
+    auto minute = fieldNumber(value[colon+1 .. $]);
+    return minute < 60 && (meridian ? hour >= 1 && hour <= 12 : hour < 24);
 }
 
 /// Only known compact display grammars can exclude literal date labels
@@ -866,15 +886,16 @@ private bool explicitDateLabel(string value) pure {
     size_t at;
     if (dateToken(words[0])) at = 1;
     else {
-        bool month;
-        foreach (name; ["January", "February", "March", "April", "May", "June", "July", "August",
-                "September", "October", "November", "December", "Jan", "Feb", "Mar", "Apr",
-                "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
-            month |= tokenEqual(words[0], name);
+        uint month;
+        foreach (i, name; ["January", "February", "March", "April", "May", "June", "July", "August",
+                "September", "October", "November", "December"])
+            if (tokenEqual(words[0], name) || tokenEqual(words[0], name[0 .. 3]))
+                month = cast(uint)(i + 1);
         if (month && words.length >= 3) {
             auto day = words[1];
             if (day.length && day[$-1] == ',') day = day[0 .. $-1];
-            if (!fieldDigits(day, 1, 2) || !fieldDigits(words[2], 4, 4)) return false;
+            if (!fieldDigits(day, 1, 2) || !fieldDigits(words[2], 4, 4) ||
+                    !validCalendarDay(fieldNumber(words[2]), month, fieldNumber(day))) return false;
             at = 3;
         } else if (words.length >= 3 && fieldDigits(words[0], 1, 4) &&
                 tokenEqual(words[2], "ago")) {
@@ -888,8 +909,11 @@ private bool explicitDateLabel(string value) pure {
     }
     if (at == words.length) return true;
     if (tokenEqual(words[at], "at") || words[at] == "в") ++at;
-    if (at == words.length || !clockToken(words[at++])) return false;
-    if (at < words.length && (tokenEqual(words[at], "am") || tokenEqual(words[at], "pm"))) ++at;
+    if (at == words.length) return false;
+    bool meridian = at+1 < words.length &&
+        (tokenEqual(words[at+1], "am") || tokenEqual(words[at+1], "pm"));
+    if (!clockToken(words[at++], meridian)) return false;
+    if (meridian) ++at;
     return at == words.length;
 }
 
@@ -905,13 +929,13 @@ private string explicitCountLabel(string value) pure {
 /// unambiguous canonical link says so. Do not compare fragments alone.
 private bool sameDocumentHref(const ref HtmlTree tree,
         const ref SemanticAnalysis analysis, string base) pure {
-    if (!base.length) return true;
     string canonical;
     foreach (i, ref const node; tree.nodes) {
         if (node.name != "head" || node.kind != HtmlNodeKind.element) continue;
         if (analysis.nodes[i].subtreeEnd - i > 512) return false;
         foreach (j; i+1 .. cast(size_t)analysis.nodes[i].subtreeEnd) {
             const ref n = tree.nodes[j];
+            if (n.name == "base" && attribute(n, "href").length) return false;
             if (n.name != "link" || !hasToken(attribute(n, "rel"), "canonical")) continue;
             auto value = attribute(n, "href");
             if (!value.length || (canonical.length && canonical != value)) return false;
@@ -919,7 +943,10 @@ private bool sameDocumentHref(const ref HtmlTree tree,
         }
         break;
     }
-    return canonical.length && base == canonical;
+    if (!base.length) return true;
+    bool webUrl = (base.length > 7 && base[0 .. 7] == "http://") ||
+        (base.length > 8 && base[0 .. 8] == "https://");
+    return webUrl && canonical.length && base == canonical;
 }
 
 /// A conventional comment-attribution link can carry a literal posting
@@ -943,6 +970,12 @@ private bool sameReplyAttributionPermalink(const ref HtmlTree tree,
             !sameDocumentHref(tree, analysis, href[0 .. hash]) ||
             !explicitDateLabel(directFieldText(tree, analysis, anchor))) return false;
     auto fragment = href[hash + 1 .. $];
+    size_t occurrences;
+    foreach (ref const n; tree.nodes) {
+        if (n.name == "base" && attribute(n, "href").length) return false;
+        if (attribute(n, "id") == fragment && ++occurrences > 1) return false;
+    }
+    if (occurrences != 1) return false;
     for (size_t p = container; p != size_t.max; p = tree.nodes[p].parentIndex) {
         if (attribute(tree.nodes[p], "id") == fragment) return true;
         if (p == replyRoot) break;
@@ -1070,8 +1103,8 @@ private bool typedPostingAuxiliary(const ref HtmlTree tree,
         return numeric;
     }
     if (branch != index) return false;
-    string count, displayCount;
-    bool interaction;
+    string count, displayCount, action;
+    string displayRole;
     for (size_t i = index + 1; i < fact.subtreeEnd;
             i = analysis.nodes[i].subtreeEnd) {
         const ref child = tree.nodes[i];
@@ -1081,11 +1114,15 @@ private bool typedPostingAuxiliary(const ref HtmlTree tree,
                 if (!fieldDigits(value, 1, 12) || count.length) return false;
                 count = value;
             }
-            if (hasToken(attribute(child, "itemprop"), "interactionType"))
-                foreach (prefix; ["http://schema.org/", "https://schema.org/"]) {
-                    auto value = attribute(child, "content");
-                    interaction |= value.length > prefix.length && value[0 .. prefix.length] == prefix;
-                }
+            if (hasToken(attribute(child, "itemprop"), "interactionType")) {
+                if (action.length) return false;
+                auto value = attribute(child, "content");
+                if (value == "http://schema.org/LikeAction" || value == "https://schema.org/LikeAction")
+                    action = "like";
+                else if (value == "http://schema.org/VoteAction" || value == "https://schema.org/VoteAction")
+                    action = "vote";
+                else return false;
+            }
             continue;
         }
         string label;
@@ -1100,8 +1137,13 @@ private bool typedPostingAuxiliary(const ref HtmlTree tree,
         if (displayCount.length) return false;
         displayCount = explicitCountLabel(label);
         if (!displayCount.length) return false;
+        auto words = fieldWords(label);
+        if (words.length == 2) displayRole = words[1];
     }
-    return count.length && displayCount == count && interaction;
+    bool roleMatches = !displayRole.length ||
+        (action == "like" && (tokenEqual(displayRole, "like") || tokenEqual(displayRole, "likes"))) ||
+        (action == "vote" && (tokenEqual(displayRole, "vote") || tokenEqual(displayRole, "votes")));
+    return count.length && displayCount == count && action.length && roleMatches;
 }
 
 private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
@@ -3791,6 +3833,16 @@ unittest {
     auto cf = analyzeSemanticHtml(correction.tree);
     auto cr = extractDiscussionBlocks(correction.tree, cf);
     assert(cr.regions[0].replies[0].body.canFind("Correction: 3 events were omitted."));
+    foreach (bad; [root.replace("LikeAction", "NewsArticle"),
+            root.replace("LikeAction", "VoteAction"),
+            root.replace("LikeAction", "LikeAction https://schema.org/VoteAction"),
+            root.replace(`<meta itemprop="userInteractionCount"`,
+                `<meta itemprop="interactionType" content="https://schema.org/LikeAction"><meta itemprop="userInteractionCount"`)]) {
+        auto wrong = parseHtml(cast(const(ubyte)[])bad);
+        auto wf = analyzeSemanticHtml(wrong.tree);
+        auto wr = extractDiscussionBlocks(wrong.tree, wf);
+        assert(wr.regions[0].replies[0].body.canFind("3 Likes"));
+    }
 }
 
 unittest {
@@ -3838,4 +3890,29 @@ unittest {
         auto nf = analyzeSemanticHtml(source.tree);
         assert(extractDiscussionBlocks(source.tree, nf).regions.length == 0);
     }
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum content = `<section id="comments"><div class="comment" id="r">
+        <div class="comment-author">Fixture A</div>
+        <div class="comment-meta"><a href="#r">January 3, 2026</a></div>
+        <div class="comment-content">The resident describes a measured field observation.</div></div></section>`;
+    import std.string : replace;
+    foreach (negative; [
+            `<head><base href="https://foreign.invalid/"></head>` ~ content,
+            `<div id="r">Another node owning the same ID.</div>` ~ content,
+            content.replace("January 3, 2026", "2026-99-99"),
+            content.replace("January 3, 2026", "January 3, 2026 at 99:99")]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])negative);
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+        const ref reply = result.regions[0].replies[0];
+        assert(reply.body.canFind("January 3, 2026") || reply.body.canFind("2026-99-99"));
+    }
+    assert(explicitDateLabel("February 29, 2024 at 11:59 pm"));
+    assert(!explicitDateLabel("February 29, 2025") && !explicitDateLabel("2026-01-01 at 13:00 pm"));
 }

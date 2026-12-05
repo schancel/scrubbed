@@ -69,12 +69,16 @@ private auto planFor(string stage) {
         case "metadata-article-gfm":
         case "metadata-article-spans":
         case "metadata-article-all":
+        case "metadata-article-source":
+        case "metadata-article-source-all":
             stage = "html-main-content-markdown";
             break;
         case "metadata-discussion":
         case "metadata-discussion-gfm":
         case "metadata-discussion-spans":
         case "metadata-discussion-all":
+        case "metadata-discussion-source":
+        case "metadata-discussion-source-all":
             stage = "html-discussion-split";
             break;
         case "html-markdown-gfm":
@@ -86,8 +90,13 @@ private auto planFor(string stage) {
             break;
     }
     import std.algorithm : startsWith, endsWith;
-    if (original.startsWith("metadata-"))
-        prefix = `{"id":"source-metadata","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"},"filters":[]},`;
+    if (original.startsWith("metadata-")) {
+        string metadataOptions;
+        if (original == "metadata-article-source" || original == "metadata-discussion-source" ||
+            original == "metadata-article-source-all" || original == "metadata-discussion-source-all")
+            metadataOptions = `,"source-url-from-record-key":true,"include-source-identity":true`;
+        prefix = `{"id":"source-metadata","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ metadataOptions ~ `},"filters":[]},`;
+    }
     if (original.endsWith("-gfm") || original.endsWith("-spans") || original.endsWith("-all"))
         extraOptions = `,"gfm-headerless-tables":true`;
     if (original.endsWith("-spans") || original.endsWith("-all"))
@@ -203,7 +212,10 @@ void main(string[] args) {
     auto buffer = new ubyte[defaultExtractHtmlBytes+1];
     foreach (i,path;args[4 .. $]) {
         auto file=File(path,"rb");
-        inputs ~= Input(file.rawRead(buffer).idup,i.to!string);
+        // Every mode uses the same deterministic synthetic capture URL. This
+        // permits explicit source-url-from-record-key resolution without
+        // putting real private capture URLs into process arguments or logs.
+        inputs ~= Input(file.rawRead(buffer).idup,"https://resource.invalid/capture/" ~ i.to!string ~ ".html");
     }
     auto plan = planFor(stage);
     auto expected = new Sample[inputs.length];

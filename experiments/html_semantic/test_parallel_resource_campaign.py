@@ -108,6 +108,25 @@ class PipelineResourceTests(unittest.TestCase):
                                 single_extract["cohort_output_sha256"])
 
 
+    @unittest.skipUnless(os.getenv("SCRUBD_PARALLEL_SOURCE_PROBE"), "source-option runtime not supplied")
+    def test_source_metadata_aliases_preserve_extraction_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "source.html"
+            path.write_text('<html lang="en-US"><head><meta name="publisher" content="Synthetic Gazette">'
+                            '<link rel="canonical" href="/articles/sample"></head><body><article>'
+                            '<p>The local council approved a new street repair schedule after a public meeting. '
+                            'Officials will publish updated construction dates after consultation with residents.</p>'
+                            '<p>Public libraries will remain available and staff are preparing new programs.</p>'
+                            '</article></body></html>')
+            runtime = Path(os.environ["SCRUBD_PARALLEL_SOURCE_PROBE"])
+            for stage in ("article", "discussion"):
+                default = run(Mode("default", runtime, f"metadata-{stage}"), 1, 2, [path])
+                explicit = run(Mode("source", runtime, f"metadata-{stage}-source"), 1, 2, [path])
+                multi = run(Mode("source", runtime, f"metadata-{stage}-source"), 4, 2, [path])
+                self.assertEqual(default["output_bytes"], explicit["output_bytes"], stage)
+                self.assertNotEqual(default["cohort_output_sha256"], explicit["cohort_output_sha256"], stage)
+                self.assertEqual(explicit["cohort_output_sha256"], multi["cohort_output_sha256"], stage)
+
     def test_gfm_aliases_follow_actual_option_authority(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "table.html"

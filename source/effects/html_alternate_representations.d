@@ -1,0 +1,777 @@
+/// Experimental, additive alternate source evidence. Never replaces or
+/// removes content from the existing editorial selector. Original payload
+/// remains an inert string; matches are observations, not ownership.
+module effects.html_alternate_representations;
+
+import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, maxNodes, maxDepth;
+import effects.html_tree_walk : attribute, asciiEqualIgnoreCase, hiddenTag;
+import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml;
+import std.array : appender;
+import std.conv : to;
+import std.json : JSONType, JSONValue, JSONOptions, parseJSON;
+import std.uni : isWhite;
+import std.utf : validate, UTFException;
+
+enum string alternateRepresentationSectionV1 = "alternate-representations:v1";
+enum size_t maxAlternateRepresentations = 16;
+enum size_t maxAlternatePayloadBytes = 128 * 1024;
+enum size_t maxAlternateAggregateBytes = 192 * 1024;
+enum size_t maxAlternateParagraphs = 128;
+enum size_t maxAlternateWitnesses = 256;
+enum size_t maxAlternateEditorialRoots = 16;
+
+enum AlternateRepresentationKind : ubyte { republishControl, structuredNewsBody }
+/// Exact *text coverage* is not equivalence of document structure or ownership.
+enum AlternateRelation : ubyte { unresolved, partialParagraphText, exactParagraphText }
+
+struct AlternateTextSpan {
+    size_t begin; // UTF-8 byte offset in retained payload, inclusive
+    size_t end;   // exclusive
+    size_t witnessNode = size_t.max; // independently visible source paragraph, when matched
+}
+
+struct AlternateEvidence {
+    size_t sourceNode;
+    size_t evidenceRoot; // explicit republish role node or JSON-LD script
+    size_t objectOrdinal; // preorder accepted articleBody ordinal per script
+    AlternateRepresentationKind kind;
+    AlternateRelation relation;
+    size_t comparedRoot = size_t.max; // sole comparison witness root, not an owner claim
+    string payload; // verbatim parser-observed control value / articleBody string; inert
+    AlternateTextSpan[] paragraphSpans; // unmatched and matched spans, never deletion directives
+    bool projectionIncomplete; // opaque/unparsed markup or uncovered text
+}
+
+struct AlternateEvidenceResult {
+    bool valid;
+    bool limitExceeded;
+    AlternateEvidence[] records;
+}
+
+private bool asciiWhite(char c) pure nothrow @nogc {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f';
+}
+
+private bool token(string value, string wanted) pure nothrow @nogc {
+    size_t i;
+    while (i < value.length) {
+        while (i < value.length && asciiWhite(value[i])) ++i;
+        size_t end = i;
+        while (end < value.length && !asciiWhite(value[end])) ++end;
+        if (asciiEqualIgnoreCase(value[i .. end], wanted)) return true;
+        i = end;
+    }
+    return false;
+}
+private bool marker(const ref HtmlNode n, string wanted) pure {
+    return token(attribute(n, "class"), wanted) || token(attribute(n, "id"), wanted);
+}
+
+private bool hasAttribute(const ref HtmlNode n, string name) pure {
+    foreach (ref const a; n.attributes) if (a.name == name) return true;
+    return false;
+}
+
+private bool republishRole(const ref HtmlNode n) pure {
+    foreach (name; ["republish", "republish-popup", "republish-article", "republish-content",
+            "republish-dialog", "republish-code", "republish-text", "article-republish"])
+        if (marker(n, name) || asciiEqualIgnoreCase(attribute(n, "name"), name)) return true;
+    return false;
+}
+
+private bool allowedArticleType(string t) pure {
+    foreach (prefix; ["https://schema.org/", "http://schema.org/"])
+        if (t.length > prefix.length && t[0 .. prefix.length] == prefix) {
+            t = t[prefix.length .. $]; break;
+        }
+    foreach (name; ["NewsArticle", "AnalysisNewsArticle", "AskPublicNewsArticle",
+            "BackgroundNewsArticle", "OpinionNewsArticle", "ReportageNewsArticle",
+            "ReviewNewsArticle"])
+        if (t == name) return true;
+    return false;
+}
+
+private bool allowedContainerType(string t) pure {
+    foreach (prefix; ["https://schema.org/", "http://schema.org/"])
+        if (t.length > prefix.length && t[0 .. prefix.length] == prefix) {
+            t = t[prefix.length .. $]; break;
+        }
+    return t == "WebPage" || t == "Article" || t == "CreativeWork" || t == "Thing";
+}
+
+private bool foreignScope(const ref HtmlNode n) pure {
+    if (!hasAttribute(n, "itemscope")) return false;
+    auto t = attribute(n, "itemtype");
+    size_t i;
+    bool seen;
+    while (i < t.length) {
+        while (i < t.length && asciiWhite(t[i])) ++i;
+        size_t e = i;
+        while (e < t.length && !asciiWhite(t[e])) ++e;
+        if (e == i) break;
+        auto value = t[i .. e];
+        if (!(allowedArticleType(value) || allowedContainerType(value))) return true;
+        seen = true;
+        i = e;
+    }
+    return !seen;
+}
+
+private bool foreignNode(const ref HtmlNode n) pure {
+    if (n.kind != HtmlNodeKind.element || n.name == "html" || n.name == "body") return false;
+    if (foreignScope(n)) return true;
+    foreach (name; ["nav","aside","footer","header","button","pre","code","select","template","style"])
+        if (n.name == name) return true;
+    foreach (role; ["navigation","complementary","contentinfo","banner","dialog"])
+        if (asciiEqualIgnoreCase(attribute(n, "role"), role)) return true;
+    foreach (name; ["comment","comments","commentlist","wp-block-comments","discussion",
+            "comment-thread","discussion-thread","forum-thread","forum","replies","reply",
+            "messageList","message-list","recommendations","related","sidebar","ads","ad",
+            "advertisement","cookie-banner","cookie-consent-dialog"])
+        if (marker(n, name)) return true;
+    return false;
+}
+
+private bool styleHidden(string style) pure {
+    // Only independent "display:none" / "visibility:hidden" declarations;
+    // broad substring matching could suppress meaningful styled content.
+    size_t i;
+    while (i < style.length) {
+        size_t e = i;
+        while (e < style.length && style[e] != ';') ++e;
+        const part = style[i .. e];
+        size_t colon;
+        while (colon < part.length && part[colon] != ':') ++colon;
+        if (colon < part.length) {
+            auto k = part[0 .. colon], v = part[colon + 1 .. $];
+            while (k.length && asciiWhite(k[0])) k = k[1 .. $];
+            while (k.length && asciiWhite(k[$-1])) k = k[0 .. $-1];
+            while (v.length && asciiWhite(v[0])) v = v[1 .. $];
+            while (v.length && asciiWhite(v[$-1])) v = v[0 .. $-1];
+            if (v.length >= 10 && asciiEqualIgnoreCase(v[$-10 .. $], "!important")) {
+                v = v[0 .. $-10];
+                while (v.length && asciiWhite(v[$-1])) v = v[0 .. $-1];
+            }
+            if ((asciiEqualIgnoreCase(k,"display") && asciiEqualIgnoreCase(v,"none")) ||
+                    (asciiEqualIgnoreCase(k,"visibility") && asciiEqualIgnoreCase(v,"hidden"))) return true;
+        }
+        i = e == style.length ? e : e + 1;
+    }
+    return false;
+}
+
+private bool explicitHidden(const ref HtmlNode n) pure {
+    return hasAttribute(n,"hidden") || hasAttribute(n,"inert") || asciiEqualIgnoreCase(attribute(n,"aria-hidden"),"true") ||
+        styleHidden(attribute(n,"style"));
+}
+
+/// Source and all ancestors must be visible and independently scoped.
+/// JSON script/head are normally invisible; explicit hidden attributes and
+/// foreign scopes still veto an independently claimed structured body.
+private bool ownedPath(const ref HtmlTree tree, const ref SemanticAnalysis a, size_t at,
+        bool jsonSource = false) pure {
+    size_t depth;
+    for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        if (p >= tree.nodes.length || ++depth > maxDepth+1) return false;
+        const ref n = tree.nodes[p];
+        if (explicitHidden(n) || foreignNode(n)) return false;
+        if (a.nodes[p].has(SemanticNodeFlag.discussion) ||
+                a.nodes[p].has(SemanticNodeFlag.reply) ||
+                a.nodes[p].has(SemanticNodeFlag.nav)) return false;
+        if (!jsonSource && (a.nodes[p].has(SemanticNodeFlag.hidden) || hiddenTag(n.name))) return false;
+        if (jsonSource && p != at && (n.name == "script" || n.name == "textarea")) return false;
+        if (n.name != "html" && n.name != "body" && a.nodes[p].has(SemanticNodeFlag.chrome)) return false;
+        if (n.parentIndex != size_t.max && n.parentIndex >= p) return false;
+    }
+    return true;
+}
+
+private size_t roleRoot(const ref HtmlTree tree, size_t at) pure {
+    size_t role = size_t.max;
+    for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref n = tree.nodes[p];
+        if (n.name == "html" || n.name == "body") break;
+        if (republishRole(n)) { role = p; break; }
+    }
+    return role;
+}
+
+/// Normalize whitespace only, without case folding, Unicode format control
+/// stripping, punctuation removal, or transliteration.
+private string normalize(string value) pure {
+    auto outp = appender!string;
+    bool pending;
+    try {
+        foreach (dchar c; value) {
+            if (isWhite(c)) { pending = outp.data.length != 0; continue; }
+            if (pending) outp.put(' ');
+            pending = false;
+            outp.put(c);
+        }
+    } catch (UTFException) return null;
+    return outp.data;
+}
+
+private struct Paragraph {
+    string text;
+    size_t begin, end;
+}
+
+private struct Projection {
+    Paragraph[] paragraphs;
+    bool incomplete;
+}
+
+/// Recognise a narrow serialized p/inline-tag grammar. Opaque markup,
+/// attributes carrying hidden/foreign context, malformed tags, or text
+/// outside recognized paragraphs are not counted as matching evidence.
+/// The verbatim source payload remains intact regardless.
+private Projection paragraphProjection(string payload) pure {
+    Projection outp;
+    auto text = appender!string;
+    string[] stack;
+    struct Outer { string name; bool opaque; }
+    Outer[] outer;
+    size_t opaqueOuter;
+    size_t begin;
+    bool inParagraph, paragraphOpaque;
+    size_t p;
+    static bool knownInline(string name) pure {
+        foreach (n; ["a","span","em","strong","b","i","u","s","small","sub","sup","mark","abbr","cite","q"])
+            if (asciiEqualIgnoreCase(name,n)) return true;
+        return false;
+    }
+    while (p < payload.length) {
+        if (payload[p] != '<') {
+            size_t e = p;
+            while (e < payload.length && payload[e] != '<') ++e;
+            if (inParagraph) text.put(payload[p .. e]);
+            else if (normalize(payload[p .. e]).length) outp.incomplete = true;
+            p = e;
+            continue;
+        }
+        const tagStart = p++;
+        bool closing;
+        if (p < payload.length && payload[p] == '/') { closing = true; ++p; }
+        const nameStart = p;
+        while (p < payload.length && ((payload[p] >= 'a' && payload[p] <= 'z') ||
+                (payload[p] >= 'A' && payload[p] <= 'Z') ||
+                (payload[p] >= '0' && payload[p] <= '9') || payload[p] == '-')) ++p;
+        auto name = payload[nameStart .. p];
+        // A quoted > belongs to an attribute, not the tag boundary.
+        size_t attrStart = p;
+        char quote = 0;
+        while (p < payload.length) {
+            auto c = payload[p];
+            if (quote) {
+                if (c == quote) quote = 0;
+            } else if (c == '"' || c == '\'') quote = c;
+            else if (c == '>') break;
+            ++p;
+        }
+        if (p == payload.length || quote || !name.length) {
+            outp.incomplete = true;
+            break;
+        }
+        auto attrs = payload[attrStart .. p++];
+        bool suspiciousAttributes;
+        // Allow known ordinary inline attributes without reading them as
+        // editorial evidence. Hidden/style/foreign attributes cannot prove
+        // a matching visible paragraph. Do not decode unknown attributes.
+        import std.ascii : toLower;
+        auto folded = attrs.dup;
+        foreach (ref c; folded) c = toLower(c);
+        import std.algorithm.searching : canFind;
+        foreach (bad; ["hidden","style","itemscope","itemtype","class","id","role"])
+            if (folded.canFind(bad)) suspiciousAttributes = true;
+        if (asciiEqualIgnoreCase(name,"p")) {
+            if (!closing) {
+                if (inParagraph) { outp.incomplete = true; paragraphOpaque = true; }
+                else {
+                    inParagraph = true; begin = tagStart; text = appender!string;
+                    paragraphOpaque = suspiciousAttributes || opaqueOuter; stack.length = 0;
+                }
+            } else {
+                if (!inParagraph) { outp.incomplete = true; continue; }
+                auto normalized = normalize(text.data);
+                if (paragraphOpaque || stack.length) outp.incomplete = true;
+                if (normalized.length && !paragraphOpaque && !stack.length) {
+                    if (outp.paragraphs.length >= maxAlternateParagraphs) { outp.incomplete = true; break; }
+                    outp.paragraphs ~= Paragraph(normalized, begin, p);
+                }
+                inParagraph = false;
+            }
+        } else if (inParagraph && asciiEqualIgnoreCase(name,"br") && !closing && !suspiciousAttributes) {
+            text.put(' ');
+        } else if (inParagraph && knownInline(name) && !suspiciousAttributes) {
+            if (!closing) {
+                if (stack.length >= maxDepth) paragraphOpaque = true;
+                else stack ~= name;
+            } else if (!stack.length || !asciiEqualIgnoreCase(stack[$-1],name)) paragraphOpaque = true;
+            else stack.length--;
+        } else {
+            bool rawText = !closing && (asciiEqualIgnoreCase(name,"script") || asciiEqualIgnoreCase(name,"style") ||
+                asciiEqualIgnoreCase(name,"template"));
+            if (inParagraph) { outp.incomplete = true; paragraphOpaque = true; }
+            else if (!rawText) {
+                // Exact paragraph matching is only available through known
+                // transparent wrappers. Unknown/hidden outer scopes are
+                // recorded as opaque and cannot lend paragraph witnesses.
+                bool transparent;
+                foreach (wrapper; ["html","body","article","main","section","div"])
+                    if (asciiEqualIgnoreCase(name,wrapper)) transparent = true;
+                bool voidTag;
+                foreach (tag; ["br","hr","img","input","meta","link","source","wbr"])
+                    if (asciiEqualIgnoreCase(name,tag)) voidTag = true;
+                if (!closing && !voidTag) {
+                    if (outer.length >= maxDepth) { outp.incomplete = true; break; }
+                    bool opaque = !transparent || suspiciousAttributes;
+                    outer ~= Outer(name,opaque);
+                    if (opaque) { ++opaqueOuter; outp.incomplete = true; }
+                } else if (closing) {
+                    if (!outer.length || !asciiEqualIgnoreCase(outer[$-1].name,name)) {
+                        outp.incomplete = true; break;
+                    }
+                    if (outer[$-1].opaque) --opaqueOuter;
+                    outer.length--;
+                } else outp.incomplete = true;
+            } else outp.incomplete = true;
+            // Do not parse fake paragraph markup inside opaque raw-text
+            // script/style/template content as candidate prose.
+            if (!closing && (asciiEqualIgnoreCase(name,"script") || asciiEqualIgnoreCase(name,"style") ||
+                    asciiEqualIgnoreCase(name,"template"))) {
+                size_t e = p;
+                while (e < payload.length) {
+                    if (payload[e] == '<' && e + name.length + 2 < payload.length &&
+                            payload[e+1] == '/' &&
+                            asciiEqualIgnoreCase(payload[e+2 .. e+2+name.length],name) &&
+                            (asciiWhite(payload[e+2+name.length]) || payload[e+2+name.length] == '>')) {
+                        while (e < payload.length && payload[e] != '>') ++e;
+                        if (e < payload.length) ++e;
+                        break;
+                    }
+                    ++e;
+                }
+                p = e;
+            }
+        }
+    }
+    if (inParagraph || outer.length) outp.incomplete = true;
+    return outp;
+}
+
+/// For plain articleBody values only, preserve original payload ranges.
+/// Newlines mark paragraph evidence; unknown HTML uses serialized path.
+private Projection bodyProjection(string payload) pure {
+    import std.algorithm.searching : canFind;
+    if (payload.canFind('<')) return paragraphProjection(payload);
+    Projection outp;
+    size_t i;
+    while (i < payload.length) {
+        size_t e = i;
+        while (e < payload.length && payload[e] != '\n') ++e;
+        auto value = normalize(payload[i .. e]);
+        if (value.length) {
+            if (outp.paragraphs.length >= maxAlternateParagraphs) { outp.incomplete = true; break; }
+            outp.paragraphs ~= Paragraph(value,i,e);
+        }
+        i = e == payload.length ? e : e+1;
+    }
+    return outp;
+}
+
+private struct Witness {
+    size_t ordinal;
+    string text;
+}
+
+private bool witnessPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
+        size_t at, size_t root) pure {
+    if (!ownedPath(tree,a,at)) return false;
+    for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        if (republishRole(tree.nodes[p]) || tree.nodes[p].name == "textarea" || tree.nodes[p].name == "form")
+            return false;
+        if (p == root) return true;
+        // Distinct nested article roots cannot be borrowed from an enclosing
+        // root to corroborate a representation. An articleBody within the
+        // same explicitly selected article remains a dependent region.
+        if (a.nodes[p].has(SemanticNodeFlag.article)) return false;
+    }
+    return false;
+}
+
+private Witness[] witnesses(const ref HtmlTree tree, const ref SemanticAnalysis a, size_t root,
+        out bool incomplete) pure {
+    Witness[] outp;
+    if (root >= tree.nodes.length || tree.nodes[root].kind != HtmlNodeKind.element ||
+            !ownedPath(tree,a,root)) { incomplete = true; return outp; }
+    const end = a.nodes[root].subtreeEnd;
+    if (end <= root || end > tree.nodes.length) { incomplete = true; return outp; }
+    for (size_t i = root; i < end; ++i) {
+        const ref n = tree.nodes[i];
+        if (n.name != "p" || n.kind != HtmlNodeKind.element || !witnessPath(tree,a,i,root)) continue;
+        const paragraphRoot = i;
+        auto pEnd = a.nodes[i].subtreeEnd;
+        if (pEnd <= i || pEnd > end) { incomplete = true; return outp; }
+        bool unsafe;
+        auto b = appender!string;
+        for (size_t j = i+1; j < pEnd; ++j) {
+            const ref child = tree.nodes[j];
+            if (!witnessPath(tree,a,j,root)) { unsafe = true; break; }
+            if (child.kind == HtmlNodeKind.text) b.put(child.text);
+            else if (child.name == "br") b.put(' ');
+        }
+        i = pEnd-1;
+        if (unsafe) continue;
+        auto value = normalize(b.data);
+        if (!value.length) continue;
+        if (outp.length >= maxAlternateWitnesses) { incomplete = true; return outp; }
+        outp ~= Witness(paragraphRoot,value);
+    }
+    return outp;
+}
+
+private void comparePayload(ref AlternateEvidence rec, const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, scope const size_t[] roots) pure {
+    auto projection = rec.kind == AlternateRepresentationKind.structuredNewsBody ?
+        bodyProjection(rec.payload) : paragraphProjection(rec.payload);
+    rec.projectionIncomplete = projection.incomplete;
+    foreach (ref const p; projection.paragraphs) rec.paragraphSpans ~= AlternateTextSpan(p.begin,p.end);
+    if (!projection.paragraphs.length || roots.length > maxAlternateEditorialRoots) return;
+    // Evaluate independent roots separately. Do not stitch two unrelated
+    // editorial owners together to manufacture a match.
+    size_t bestCount;
+    bool ambiguous;
+    size_t[] best;
+    size_t bestWitnessCount;
+    bool bestIncomplete;
+    foreach (root; roots) {
+        bool incomplete;
+        auto seen = witnesses(tree,analysis,root,incomplete);
+        if (!seen.length) continue;
+        size_t cursor, matched;
+        size_t[] positions = new size_t[projection.paragraphs.length];
+        positions[] = size_t.max;
+        foreach (j, ref const p; projection.paragraphs) {
+            size_t k = cursor;
+            while (k < seen.length && seen[k].text != p.text) ++k;
+            if (k == seen.length) continue;
+            positions[j] = seen[k].ordinal;
+            cursor = k+1;
+            ++matched;
+        }
+        if (matched && matched == bestCount) ambiguous = true;
+        if (matched <= bestCount) continue;
+        bestCount = matched; best = positions;
+        bestWitnessCount = seen.length;
+        bestIncomplete = incomplete;
+        rec.comparedRoot = root;
+        ambiguous = false;
+    }
+    // No exact ownership claim from a match, including one generic paragraph.
+    if (ambiguous || !bestCount || (bestCount < 2 && bestCount != projection.paragraphs.length)) {
+        rec.comparedRoot = size_t.max;
+        return;
+    }
+    foreach (i, value; best) rec.paragraphSpans[i].witnessNode = value;
+    if (!projection.incomplete && !bestIncomplete && bestCount == projection.paragraphs.length &&
+            bestCount == bestWitnessCount)
+        rec.relation = AlternateRelation.exactParagraphText;
+    else rec.relation = AlternateRelation.partialParagraphText;
+}
+
+private bool exactNewsObject(const ref JSONValue node) pure {
+    auto type = "@type" in node.object;
+    if (type is null) return false;
+    bool article;
+    if (type.type == JSONType.string) return allowedArticleType(type.str);
+    if (type.type != JSONType.array) return false;
+    foreach (ref const value; type.array) {
+        if (value.type != JSONType.string) return false;
+        if (allowedArticleType(value.str)) article = true;
+        else if (!allowedContainerType(value.str) || value.str == "WebPage" ||
+                value.str == "https://schema.org/WebPage" || value.str == "http://schema.org/WebPage") return false;
+    }
+    return article;
+}
+
+private bool graphContainer(const ref JSONValue node) pure {
+    auto type = "@type" in node.object;
+    if (type is null) return true;
+    return type.type == JSONType.string && (type.str == "WebPage" ||
+        type.str == "https://schema.org/WebPage" || type.str == "http://schema.org/WebPage");
+}
+
+private void collectBodies(ref const JSONValue node, ref string[] bodies) pure {
+    if (bodies.length > maxAlternateRepresentations) return;
+    if (node.type == JSONType.array) {
+        foreach (ref const child; node.array) collectBodies(child,bodies);
+    } else if (node.type == JSONType.object) {
+        if (exactNewsObject(node)) {
+            auto value = "articleBody" in node.object;
+            if (value !is null && value.type == JSONType.string && value.str.length)
+                bodies ~= value.str;
+        }
+        if (graphContainer(node)) {
+            foreach (key; ["@graph","mainEntity"]) {
+                auto child = key in node.object;
+                if (child !is null) collectBodies(*child,bodies);
+            }
+        }
+    }
+}
+
+/// JSON was already admitted by the strict parser. Reject duplicate member
+/// names (including escaped spellings) before interpreting its object array.
+private bool duplicateKeys(string raw) pure {
+    bool[string][] scopes;
+    size_t i;
+    while (i < raw.length) {
+        const c = raw[i++];
+        if (c == '{') scopes ~= cast(bool[string])null;
+        else if (c == '}') { if (!scopes.length) return true; scopes.length--; }
+        else if (c == '"') {
+            const start = i-1;
+            while (i < raw.length) {
+                const cc = raw[i++];
+                if (cc == '\\') { if (i == raw.length) return true; ++i; }
+                else if (cc == '"') break;
+            }
+            size_t next = i;
+            while (next < raw.length && asciiWhite(raw[next])) ++next;
+            if (next < raw.length && raw[next] == ':') {
+                if (!scopes.length) return true;
+                string key;
+                try key = parseJSON(raw[start .. i], 2, JSONOptions.strictParsing).str;
+                catch (Exception) return true;
+                if ((key in scopes[$-1]) !is null) return true;
+                scopes[$-1][key] = true;
+            }
+        }
+    }
+    return scopes.length != 0;
+}
+
+AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree source,
+        const ref SemanticAnalysis analysis, scope const size_t[] editorialRoots) pure {
+    AlternateEvidenceResult result;
+    if (!analysis.valid || analysis.nodes.length != source.nodes.length || source.nodes.length > maxNodes)
+        return result;
+    if (editorialRoots.length > maxAlternateEditorialRoots) { result.limitExceeded = true; return result; }
+    result.valid = true;
+    size_t total, jsonScanned;
+    bool add(AlternateRepresentationKind kind, size_t node, size_t role, size_t ordinal, string raw) pure {
+        if (!raw.length) return true;
+        if (raw.length > maxAlternatePayloadBytes || raw.length > maxAlternateAggregateBytes-total ||
+                result.records.length >= maxAlternateRepresentations) return false;
+        try validate(raw); catch (UTFException) { return true; }
+        total += raw.length;
+        AlternateEvidence rec;
+        rec.kind = kind; rec.sourceNode = node; rec.evidenceRoot = role;
+        rec.objectOrdinal = ordinal; rec.payload = raw.idup;
+        comparePayload(rec,source,analysis,editorialRoots);
+        result.records ~= rec;
+        return true;
+    }
+    foreach (at, ref const n; source.nodes) {
+        if (n.kind != HtmlNodeKind.element || (n.name != "textarea" && n.name != "script")) continue;
+        const end = analysis.nodes[at].subtreeEnd;
+        if (end <= at || end > source.nodes.length) { result = AlternateEvidenceResult.init; return result; }
+        if (n.name == "textarea") {
+            if (!ownedPath(source,analysis,at)) continue;
+            auto role = roleRoot(source,at);
+            if (role == size_t.max) continue;
+            auto raw = appender!string;
+            bool plain = true;
+            for (size_t j = at+1; j < end; ++j) {
+                const ref text = source.nodes[j];
+                if (text.kind != HtmlNodeKind.text || text.parentIndex != at) { plain = false; break; }
+                if (text.text.length > maxAlternatePayloadBytes - raw.data.length) {
+                    result.limitExceeded = true; result.records = null; return result;
+                }
+                raw.put(text.text);
+            }
+            if (!plain) continue;
+            import std.algorithm.searching : canFind;
+            if (!raw.data.canFind('<') || !raw.data.canFind('>')) continue; // no serialized representation claim
+            if (!add(AlternateRepresentationKind.republishControl,at,role,0,raw.data)) {
+                result.limitExceeded = true; result.records = null; return result;
+            }
+        } else {
+            if (attribute(n,"type") != "application/ld+json" || !ownedPath(source,analysis,at,true)) continue;
+            auto raw = appender!string;
+            bool plain = true;
+            for (size_t j = at+1; j < end; ++j) {
+                const ref text = source.nodes[j];
+                if (text.kind != HtmlNodeKind.text || text.parentIndex != at) { plain = false; break; }
+                if (text.text.length > maxAlternatePayloadBytes - raw.data.length) {
+                    result.limitExceeded = true; result.records = null; return result;
+                }
+                raw.put(text.text);
+            }
+            if (!plain || !raw.data.length) continue;
+            if (raw.data.length > maxAlternateAggregateBytes-jsonScanned) {
+                result.limitExceeded = true; result.records = null; return result;
+            }
+            jsonScanned += raw.data.length;
+            JSONValue root;
+            try root = parseJSON(raw.data,32,JSONOptions.strictParsing);
+            catch (Exception) continue;
+            if (duplicateKeys(raw.data)) continue;
+            string[] bodies;
+            collectBodies(root,bodies);
+            foreach (ordinal,body; bodies)
+                if (!add(AlternateRepresentationKind.structuredNewsBody,at,at,ordinal,body)) {
+                    result.limitExceeded = true; result.records = null; return result;
+                }
+        }
+    }
+    return result;
+}
+
+private string quoted(string value) pure {
+    auto outp = appender!string;
+    outp.put('"');
+    immutable hex = "0123456789abcdef";
+    foreach (ubyte b; cast(const(ubyte)[])value) {
+        if (b == '"' || b == '\\') {
+            outp.put('\\'); outp.put(cast(char)b);
+        } else if (b < 0x20) {
+            outp.put("\\u00"); outp.put(hex[b >> 4]); outp.put(hex[b & 15]);
+        } else outp.put(cast(char)b);
+    }
+    outp.put('"');
+    return outp.data;
+}
+
+/// Additive deterministic evidence payload. Contains inert raw strings only;
+/// readers must not render or execute payload markup. No output on a limit
+/// failure; callers may explicitly quarantine rather than silently truncate.
+string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult result) pure {
+    if (!result.valid || result.limitExceeded) return null;
+    auto b = appender!string;
+    b.put("{\"version\":1,\"representations\":[");
+    foreach (i, ref const r; result.records) {
+        if (i) b.put(',');
+        b.put("{\"sourceNode\":"); b.put(to!string(r.sourceNode));
+        b.put(",\"evidenceRoot\":"); b.put(to!string(r.evidenceRoot));
+        b.put(",\"objectOrdinal\":"); b.put(to!string(r.objectOrdinal));
+        b.put(",\"kind\":"); b.put(quoted(to!string(r.kind)));
+        b.put(",\"relation\":"); b.put(quoted(to!string(r.relation)));
+        b.put(",\"comparedRoot\":"); b.put(r.comparedRoot == size_t.max ? "null" : to!string(r.comparedRoot));
+        b.put(",\"projectionIncomplete\":"); b.put(r.projectionIncomplete ? "true" : "false");
+        b.put(",\"payload\":"); b.put(quoted(r.payload));
+        b.put(",\"paragraphSpans\":[");
+        foreach (j, ref const p; r.paragraphSpans) {
+            if (j) b.put(',');
+            b.put("{\"begin\":"); b.put(to!string(p.begin));
+            b.put(",\"end\":"); b.put(to!string(p.end));
+            b.put(",\"witnessNode\":"); b.put(p.witnessNode == size_t.max ? "null" : to!string(p.witnessNode));
+            b.put('}');
+        }
+        b.put("]}");
+    }
+    b.put("]}");
+    import domain.document_metadata : maxStructuredSectionPayloadBytes;
+    return b.data.length <= maxStructuredSectionPayloadBytes ? b.data : null;
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<article><p>Published source paragraph one.</p><p>Published source paragraph two.</p></article>" ~
+        "<div class='republish-popup'><textarea>&lt;p&gt;Published source paragraph one.&lt;/p&gt;" ~
+        "&lt;p&gt;Published source paragraph two.&lt;/p&gt;&lt;p&gt;Unique correction retained.&lt;/p&gt;" ~
+        "&lt;script&gt;opaque string&lt;/script&gt;</textarea></div>"));
+    assert(parsed.isParsed);
+    auto a = analyzeSemanticHtml(parsed.tree);
+    size_t owner;
+    foreach (i, ref const n; parsed.tree.nodes) if (n.name == "article") owner = i;
+    auto result = collectAlternateRepresentations(parsed.tree,a,[owner]);
+    assert(result.valid && !result.limitExceeded && result.records.length == 1);
+    assert(normalize("Published source paragraph one.") == "Published source paragraph one.", normalize("Published source paragraph one."));
+    auto proj = paragraphProjection(result.records[0].payload);
+    assert(proj.paragraphs.length == 3, to!string(proj));
+    const ref r = result.records[0];
+    assert(r.kind == AlternateRepresentationKind.republishControl);
+    assert(r.relation == AlternateRelation.partialParagraphText && r.comparedRoot == owner);
+    assert(r.paragraphSpans.length == 3 && r.paragraphSpans[0].witnessNode != size_t.max &&
+        r.paragraphSpans[1].witnessNode != size_t.max && r.paragraphSpans[2].witnessNode == size_t.max);
+    assert(r.payload[r.paragraphSpans[2].begin .. r.paragraphSpans[2].end].canFind("Unique correction"));
+    assert(r.payload.canFind("<script>opaque string</script>") && r.projectionIncomplete);
+    assert(parsed.tree.nodes[r.paragraphSpans[0].witnessNode].name == "p");
+    auto wire = encodeAlternateRepresentationEvidence(result);
+    auto decoded = parseJSON(wire);
+    assert(decoded["representations"].array[0]["payload"].str == r.payload);
+    assert(wire == encodeAlternateRepresentationEvidence(result));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    auto check(string article, string payload, AlternateRelation want) {
+        auto p = parseHtml(cast(const(ubyte)[])("<article>" ~ article ~ "</article><div class='republish'>" ~
+            "<textarea>" ~ payload ~ "</textarea></div>"));
+        assert(p.isParsed);
+        auto a = analyzeSemanticHtml(p.tree);
+        size_t[] roots;
+        foreach (i, ref const n; p.tree.nodes)
+            if (n.name == "article") roots ~= i;
+        auto r = collectAlternateRepresentations(p.tree,a,roots);
+        assert(r.records.length == 1 && r.records[0].relation == want);
+        return r;
+    }
+    enum sample = "&lt;p&gt;Matching source one.&lt;/p&gt;&lt;p&gt;Matching source two.&lt;/p&gt;";
+    enum two = "<p>Matching source one.</p><p>Matching source two.</p>";
+    auto equal = check(two,sample,AlternateRelation.exactParagraphText);
+    assert(equal.records[0].paragraphSpans.length == 2);
+    check("<aside>" ~ two ~ "</aside>",sample,AlternateRelation.unresolved);
+    check("<p><span hidden>Matching source one.</span></p><p><span aria-hidden=true>Matching source two.</span></p>",
+        sample,AlternateRelation.unresolved);
+    check("<form>" ~ two ~ "</form>",sample,AlternateRelation.unresolved);
+    check("<div class='commentlist'>" ~ two ~ "</div>",sample,AlternateRelation.unresolved);
+    check(two ~ "<article>" ~ two ~ "</article>",sample,AlternateRelation.unresolved);
+    check(two,"&lt;div hidden&gt;" ~ sample ~ "&lt;/div&gt;",AlternateRelation.unresolved);
+    check(two,"&lt;script&gt;" ~ sample ~ "&lt;/script&gt;",AlternateRelation.unresolved);
+    check(two,sample ~ "Unparsed residual text",AlternateRelation.partialParagraphText);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum body = "{\"@type\":\"NewsArticle\",\"articleBody\":\"Visible paragraph.\"}";
+    string article = "<article><p>Visible paragraph.</p></article>";
+    auto check(string structured, string suffix = "", bool hidden = false) {
+        auto p = parseHtml(cast(const(ubyte)[])("<html><head><script type='application/ld+json'" ~
+            (hidden ? " hidden" : "") ~ ">" ~ structured ~ "</script></head><body>" ~ article ~ suffix ~ "</body></html>"));
+        assert(p.isParsed);
+        auto a = analyzeSemanticHtml(p.tree);
+        size_t root;
+        foreach (i, ref const n; p.tree.nodes) if (n.name == "article") root = i;
+        return collectAlternateRepresentations(p.tree,a,[root]);
+    }
+    auto r = check(body);
+    assert(r.records.length == 1 && r.records[0].kind == AlternateRepresentationKind.structuredNewsBody);
+    assert(r.records[0].relation == AlternateRelation.exactParagraphText);
+    assert(check("{\"@graph\":[" ~ body ~ "]}").records.length == 1);
+    assert(check("{\"@type\":\"Comment\",\"@graph\":[" ~ body ~ "]}").records.length == 0);
+    assert(check("{\"@type\":[\"NewsArticle\",\"Product\"],\"articleBody\":\"Foreign\"}").records.length == 0);
+    assert(check("{\"@type\":\"NewsArticle\",\"@type\":\"Comment\",\"articleBody\":\"Conflict\"}").records.length == 0);
+    assert(check("{\"@type\":\"Comment\",\"\\u0040type\":\"NewsArticle\",\"articleBody\":\"Conflict\"}").records.length == 0);
+    assert(check(body,"",true).records.length == 0);
+    assert(check("{}","<div itemscope itemtype='https://schema.org/Product'><script type='application/ld+json'>" ~
+        body ~ "</script></div>").records.length == 0);
+    assert(check("{}","<div class='comments'><textarea class='republish'>&lt;p&gt;reader&lt;/p&gt;</textarea></div>").records.length == 0);
+    assert(check("{}","<textarea class='not-republish'>&lt;p&gt;ordinary editor&lt;/p&gt;</textarea>").records.length == 0);
+    assert(check("{}","<pre><textarea class='republish'>&lt;p&gt;example code&lt;/p&gt;</textarea></pre>").records.length == 0);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.array : replicate;
+    string value = "x".replicate(maxAlternatePayloadBytes+1);
+    auto p = parseHtml(cast(const(ubyte)[])("<textarea class='republish'>&lt;p&gt;" ~ value ~ "&lt;/p&gt;</textarea>"),"UTF-8", "", 1024*1024);
+    assert(p.isParsed);
+    auto a = analyzeSemanticHtml(p.tree);
+    auto result = collectAlternateRepresentations(p.tree,a,cast(size_t[])[]);
+    assert(result.valid && result.limitExceeded && !result.records.length && !encodeAlternateRepresentationEvidence(result).length);
+}

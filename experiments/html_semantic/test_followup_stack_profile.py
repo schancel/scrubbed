@@ -27,6 +27,21 @@ Total number in stack (recursive counted multiple, when >=5):
             "markdown_render": 10, "discussion_select": 15, "executor_other": 5})
         self.assertEqual(result["allocator_stack_observations"], {"parse_tree": 5})
 
+    def test_source_metadata_stage_owning_frame_attribution(self):
+        report = """Call graph:
+    9 Thread_worker
+      9 workerThread
+        9 runCompiledJob
+          5 effects.html_metadata_annotate_stage.apply
+            4 _D7effects9html_tree parseImpl
+          4 extractSemanticBlocks
+            3 _D7effects9html_tree parseImpl
+Total number in stack
+"""
+        result = summarize(report)
+        self.assertEqual(result["phase_observations"]["parse_tree"], 7)
+        self.assertEqual(result["source_metadata_stage_observations"]["parse_tree"], 4)
+
     def test_ignores_nested_recursion_as_allocation_invocations(self):
         report = """Call graph:
     3 Thread_worker

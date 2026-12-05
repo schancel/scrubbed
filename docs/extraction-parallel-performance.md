@@ -309,3 +309,8 @@ digests while preserving extraction byte counts and exact deterministic
 repeatability. The independent ownership probe additionally asserts exact
 canonical/publisher/language values. All 21 resource/profile/harness tests
 passed with real ordinary/counted/structure/source-capable binaries.
+
+Explicit gate-to-revision/flag/binary mapping in `parallel-final-compatibility.json`
+SHA-256 `2b2845f2c2d5254e145c97ab271734fbe7a04021a4c0ae75900996f5527f108b`; authored CLI
+aggregate output `parallel-final-cli-checks.txt` SHA-256
+`56d7084b2a5477cf849000400ed50653a0f06b9ff9e5a5e9018840509f1c49b9`.

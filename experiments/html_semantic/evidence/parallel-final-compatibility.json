@@ -1,0 +1,144 @@
+{
+  "cli": {
+    "authored_check_log_sha256": "56d7084b2a5477cf849000400ed50653a0f06b9ff9e5a5e9018840509f1c49b9",
+    "checks": [
+      "html-discussion-split manifest crash after first child publication, explicit retry: PASS",
+      "html-discussion-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+      "html-discussion-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS",
+      "html-semantic-split manifest crash after first child publication, explicit retry: PASS",
+      "html-semantic-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+      "html-semantic-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS",
+      "html-discussion-split manifest crash after first child publication, explicit retry: PASS",
+      "html-discussion-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+      "html-discussion-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS",
+      "html-markdown: explicit span opt-in, unchanged default, boolean validation, visible data and caption: PASS",
+      "html-main-content-markdown: explicit span opt-in, unchanged default, boolean validation, visible data and caption: PASS"
+    ],
+    "manifest_hook_sha256": "cfe4b8681c6bce960b472e1df3bd9ee502a606447a81ce389600bcd65ead8040",
+    "release_sha256": "5f372fc25888eeb408c4921e63b9d3fd90e021cf460dbea2ac32f2d726a63240",
+    "runtime": "da238f449150a4e51cddb8a9651db7e4b961f421"
+  },
+  "ownership": [
+    {
+      "binary_sha256": "32b19a34ea9d3958ba3d464d6fcb5b434b7fe80873a98a770bf27385f902ebd0",
+      "checks": {
+        "article_exact_comment_free": true,
+        "article_exact_mutation": true,
+        "article_only": true,
+        "fixture_count": 3,
+        "real_minhash": true,
+        "root_identity": true,
+        "source_identity_optin": false,
+        "structure_optin": false
+      },
+      "flags": [],
+      "runtime": "988a9edf0b90b2bacdc8d2d65d30732b52d3fb52",
+      "stage": "html-main-content-markdown"
+    },
+    {
+      "binary_sha256": "d336a27e0961d0092af01eaaad142989a7a52fa6e4b9284e782a95250786d4f8",
+      "checks": {
+        "article_exact_legacy": true,
+        "article_exact_mutation": true,
+        "atomic_cancellation": true,
+        "discussion_changes": true,
+        "editorial_metadata": true,
+        "fixture_count": 3,
+        "lineage": true,
+        "malformed_next_source": true,
+        "real_minhash": true,
+        "released_source_ownership": true,
+        "replay": true,
+        "reply_author_timestamp_body_provenance": true,
+        "source_identity_optin": false,
+        "structure_optin": false
+      },
+      "flags": [],
+      "runtime": "8e29fbcfbbbe7e0c4c96acf36a7d189ff7409dd4",
+      "stage": "html-discussion-split"
+    },
+    {
+      "binary_sha256": "43e3ebd1f94231ce7659b78b9fd54de69ccb266fc9883e93ecf06eb631a35c0e",
+      "checks": {
+        "article_exact_comment_free": true,
+        "article_exact_mutation": true,
+        "article_only": true,
+        "fixture_count": 3,
+        "real_minhash": true,
+        "root_identity": true,
+        "source_identity_optin": false,
+        "structure_optin": false
+      },
+      "flags": [],
+      "runtime": "da238f449150a4e51cddb8a9651db7e4b961f421",
+      "stage": "html-main-content-markdown"
+    },
+    {
+      "binary_sha256": "43e3ebd1f94231ce7659b78b9fd54de69ccb266fc9883e93ecf06eb631a35c0e",
+      "checks": {
+        "article_exact_legacy": true,
+        "article_exact_mutation": true,
+        "atomic_cancellation": true,
+        "discussion_changes": true,
+        "editorial_metadata": true,
+        "fixture_count": 3,
+        "lineage": true,
+        "malformed_next_source": true,
+        "real_minhash": true,
+        "released_source_ownership": true,
+        "replay": true,
+        "reply_author_timestamp_body_provenance": true,
+        "source_identity_optin": false,
+        "structure_optin": false
+      },
+      "flags": [],
+      "runtime": "da238f449150a4e51cddb8a9651db7e4b961f421",
+      "stage": "html-discussion-split"
+    },
+    {
+      "binary_sha256": "43e3ebd1f94231ce7659b78b9fd54de69ccb266fc9883e93ecf06eb631a35c0e",
+      "checks": {
+        "article_exact_comment_free": true,
+        "article_exact_mutation": true,
+        "article_only": true,
+        "fixture_count": 3,
+        "real_minhash": true,
+        "root_identity": true,
+        "source_identity_optin": true,
+        "structure_optin": true
+      },
+      "flags": [
+        "--source-identity",
+        "--structure-all"
+      ],
+      "runtime": "da238f449150a4e51cddb8a9651db7e4b961f421",
+      "stage": "html-main-content-markdown"
+    },
+    {
+      "binary_sha256": "43e3ebd1f94231ce7659b78b9fd54de69ccb266fc9883e93ecf06eb631a35c0e",
+      "checks": {
+        "article_exact_legacy": true,
+        "article_exact_mutation": true,
+        "atomic_cancellation": true,
+        "discussion_changes": true,
+        "editorial_metadata": true,
+        "fixture_count": 3,
+        "lineage": true,
+        "malformed_next_source": true,
+        "real_minhash": true,
+        "released_source_ownership": true,
+        "replay": true,
+        "reply_author_timestamp_body_provenance": true,
+        "source_identity_optin": true,
+        "structure_optin": true
+      },
+      "flags": [
+        "--source-identity",
+        "--structure-all"
+      ],
+      "runtime": "da238f449150a4e51cddb8a9651db7e4b961f421",
+      "stage": "html-discussion-split"
+    }
+  ],
+  "ownership_probe_source_sha256": "d2314bfa7e347aff3f4ba0cdb3cf69d04d5f3ccb650ad5187e73da081fce4ee0"
+}

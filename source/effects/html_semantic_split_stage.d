@@ -1456,3 +1456,39 @@ unittest {
     assert(signature(first[0].payload) == signature(second[0].payload) && signature(first[0].payload) == signature(clean[0].payload));
     assert(signature(first[1].payload) != signature(second[1].payload));
 }
+
+// Fused source annotation and mature split use the same parse and retain
+// identical article and reader bytes; stage/child lineage remains new and
+// explicit, rather than pretending to be the legacy compiled stage.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import domain.document_metadata : StandardMetadataKey;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.exception : assertThrown;
+    auto priorSpec = parseJobJson(`{"version":3,"stages":[{"id":"metadata","implementation":"html-metadata-annotate","options":{"source-url-from-record-key":true,"include-source-identity":true},"filters":[]},{"id":"reader","implementation":"html-discussion-split","options":{},"filters":[]}]}`);
+    auto fusedSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"annotate-source-metadata":true,"source-url-from-record-key":true,"include-source-identity":true},"filters":[]}]}`);
+    auto illegal = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-source-identity":true},"filters":[]}]}`);
+    assertThrown(compileJob(illegal));
+    auto prior = compileJob(priorSpec), fused = compileJob(fusedSpec);
+    auto root = Document(SourceLocator("synthetic", "fixture", "https://example.invalid/local"), OutputName("page.html"));
+    string article = `<html lang="en"><head><title>Library report</title><link rel="canonical" href="/local"><meta name="author" content="Editorial Writer"></head><body><article><h1>Library report</h1><p>The library announced a revised timetable for its repairs and explained the schedule. The council invited residents to inspect the documents and attend the consultation.</p><p>Officials will publish the decision during the next public meeting and answer questions.</p></article>`;
+    string comments(string body) { return `<section class="comments"><div itemscope itemtype="https://schema.org/Comment"><span itemprop="author">Reader</span><p>` ~ body ~ `</p></div></section>`; }
+    foreach (reader; ["", comments("One reader asked for more information on the timetable."), comments("Another reader raised a different concern about access.")]) {
+        auto html = article ~ reader ~ "</body></html>";
+        auto input = StageDocument(root, new Content([ContentPiece.own(cast(const(ubyte)[]) html)]));
+        auto a = runCompiledJob(input, prior), b = runCompiledJob(input, fused);
+        assert(a.length == b.length && a.length == (reader.length ? 2 : 1));
+        foreach (i; 0 .. a.length) {
+            assert(a[i].kind == EventKind.emitted && b[i].kind == EventKind.emitted);
+            assert(a[i].payload.content.copy == b[i].payload.content.copy);
+            foreach (key; [StandardMetadataKey.title, StandardMetadataKey.author, StandardMetadataKey.url, StandardMetadataKey.date]) {
+                assert(a[i].payload.metadata.standardText(key) == b[i].payload.metadata.standardText(key));
+                assert(a[i].payload.metadata.standardSourceStage(key) == b[i].payload.metadata.standardSourceStage(key));
+            }
+            assert(b[i].parentId == root.id && b[i].isChild);
+        }
+    }
+}

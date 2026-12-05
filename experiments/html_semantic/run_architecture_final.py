@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One-shot ownership campaign. Final admission requires exact reviewed plan."""
 from __future__ import annotations
-import argparse, collections, hashlib, json, os, subprocess, tarfile
+import argparse, collections, hashlib, json, os, subprocess, tarfile, types
 from pathlib import Path
 from run_parallel_final import canonical, verified_cohorts, summarize_cohorts, admit, structures, sum_metrics
 from run_followup_final import article_metrics, aggregate_article, paired_article, article_primary, buckets, git, pin, sha, verify_case_bytes
@@ -23,6 +23,7 @@ BLIND={
  'editorial-validation-supplement':('editorial','c23c13b0a4ac78590c9af4afb7f9988d98ca0088bbdb41a9958bd274bd1eba9e'),
  'editorial-validation-localnews':('editorial','f93cfdc719e9f74779d011004e11cfafa2f88ff491ae8fac07cba3476ce354d3'),
  'forum-validation':('mixed','67a60ac7a9a3fd5259c20d5510a71bef2c5f83d339601fee60c8f1b0d3d8bac5')}
+PROJECTION_EVALUATOR='762c6f92cb2ffe30fe0f8e86cf56943c9d381d60'
 FLAGS={'annotate-source-metadata','owned-editorial','include-alternates','include-region-evidence','include-discussion-graph'}
 LANES={'metadata-only':'annotate-source-metadata','regions-only':'owned-editorial','alternates-only':'include-alternates','projection-only':'include-region-evidence','discussion-only':'include-discussion-graph'}
 
@@ -71,7 +72,18 @@ def native(binary,mode,batch,root,mixed):
     return rows
 
 
+def projection_evaluator():
+    # Reuse the reviewed lane evaluator, pinned independently of runtime.
+    name='experiments/html_semantic/evaluate_ownership_projection.py'
+    raw=subprocess.check_output(['git','-C',str(REPO),'show',PROJECTION_EVALUATOR+':'+name])
+    module=types.ModuleType('frozen_projection_evaluator')
+    module.__file__=str(REPO/name)
+    exec(compile(raw,module.__file__,'exec'),module.__dict__)
+    return module.evidence_metrics
+
+
 def evaluate(cohorts,modes,binaries):
+    projection=projection_evaluator()
     data=collections.defaultdict(lambda:collections.defaultdict(lambda:collections.defaultdict(list)))
     families=sorted({c.get('publisher_family') or c['registrable_domain'] for v in cohorts.values() for c in v['cases']})
     codes={f:'family:'+str(i+1).zfill(2) for i,f in enumerate(families)}
@@ -99,6 +111,11 @@ def evaluate(cohorts,modes,binaries):
                         if s:
                             st=structure_metrics(s,doc.get('text',''));st['pages']=1
                             put('structure',label,name,c,root,st)
+                        # Complete independent table grid annotation required.
+                        # Source evidence is scored independently of GFM text.
+                        if target.get('structure') is not None:
+                            put('projection-evidence',label,name,c,root,
+                                projection(target['structure'],doc.get('ownership-region:v1')))
     for channel,labels in sorted(data.items()):
         aggregate=aggregate_article if channel=='editorial' else thread_aggregate if channel=='discussion' else sum_metrics
         for label,groups in labels.items():
@@ -164,7 +181,7 @@ def main():
     current=verified_cohorts(a.cohorts,FROZEN) if a.partition=='final' else validation_cohorts(a.cohorts)
     if summary!=summarize_cohorts(current):raise ValueError('cohorts changed after build')
     frozen=dict(input_seals=sorted(v['digest'] for v in current.values()),cohorts=summary,plan_sha=a.plan_sha,modes=modes,
-        lexbor_sha=sha(lex),binaries={k:sha(v) for k,v in binaries.items()},evaluation_commit=pin('HEAD'),smoke_rows=smoke)
+        lexbor_sha=sha(lex),binaries={k:sha(v) for k,v in binaries.items()},evaluation_commit=pin('HEAD'),projection_evaluator_commit=PROJECTION_EVALUATOR,smoke_rows=smoke)
     (out/'freeze.json').write_text(json.dumps(frozen,indent=2))
     if a.partition=='final':admit(frozen,Path.home()/'Library/Caches/scrubd-arch-private/final-run-admissions')
     with (out/'aggregate.jsonl').open('x') as f:

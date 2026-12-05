@@ -116,8 +116,9 @@ def metrics(y, scores, threshold):
     p,r,f,n = precision_recall_fscore_support(y,prediction,labels=range(len(PRIMARY)),zero_division=0)
     selected = prediction != len(PRIMARY)
     bins=[]
-    for lo in np.arange(0,1,.1):
-        mask=(confidence>=lo)&(confidence<(lo+.1) if lo<.9 else confidence<=1.000001)
+    for i in range(10):
+        lo, hi = i / 10, (i + 1) / 10
+        mask = (confidence >= lo) & (confidence < hi if i < 9 else confidence <= 1.000001)
         if mask.any():
             bins.append({"lower":round(float(lo),1),"count":int(mask.sum()),"accuracy":float((scores.argmax(axis=1)[mask]==y[mask]).mean()),"mean_score":float(confidence[mask].mean())})
     return {"pages":len(y),"macro_f1":float(f.mean()),"accuracy":float(accuracy_score(y,prediction)),

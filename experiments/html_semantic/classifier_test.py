@@ -28,6 +28,13 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(heads["article"],{"status":"unsupported","positive":25,"negative":0})
         self.assertEqual(heads["discussion"],{"status":"unsupported","positive":0,"negative":0})
 
+    def test_reliability_bins_include_all_decimal_boundaries(self):
+        score=np.zeros((11,7))
+        score[:,0]=[i / 10 for i in range(11)]
+        bins=metrics(np.zeros(11,dtype=int),score,0)["reliability_bins"]
+        self.assertEqual([b["count"] for b in bins],[1]*9+[2])
+        self.assertEqual(sum(b["count"] for b in bins),11)
+
     def test_rule_abstention(self):
         x=np.zeros((2,48));x[1,42]=1
         y=np.array([0,0])

@@ -22,7 +22,9 @@ Probe and evaluator SHA-256 and the Lexbor archive hash are in the frozen
 campaign record below. Each ablation was compiled against an immutable source
 archive. The actual V3 source-metadata and extraction stages supplied article
 Markdown and independently owned discussion output; the old comments channel
-is the bounded plain-text extension, not structured reply output. Runtime
+is the auxiliary plain-text `extractMainContent(parsed.tree, true).comments`
+library return, not an emitted stage child, not the <=512-byte metadata
+extension, and not structured reply output. Runtime
 resource accounting is a separate native workstream, not inferred here.
 
 New article reserve: 607 independently labeled articles, 31 registrable
@@ -163,10 +165,10 @@ publisher families; final generalization power is substantially limited.
 
 | Metric, 8 captures / 7 positives / 15 visible replies | Legacy | Article only | Discussion only | Combined |
 |---|---:|---:|---:|---:|
-| Emitted discussion regions | 4 | 4 | 4 | 4 |
+| Discussion outputs counted (legacy auxiliary, candidate child) | 4 | 4 | 4 | 4 |
 | Type-count overlap / 7 | 3 | 3 | 4 | 4 |
 | Body-evidenced region correspondence / 7 | 2 | 2 | 3 | 3 |
-| False form-only discussion / 1 | 1 | 1 | 0 | 0 |
+| False form-only auxiliary/child output / 1 | 1 | 1 | 0 | 0 |
 | Identified structured replies / 15 | 0 | 0 | 5 | 5 |
 | Emitted structured reply records | 0 | 0 | 7 | 7 |
 | Strict exact reply bodies / 15 | 0 | 0 | 0 | 0 |
@@ -229,3 +231,9 @@ reader-summary ingestion. Strict exact reply fidelity, wide family coverage,
 standalone forum discovery, and reliable metadata/shape remain open. Leave
 existing public APIs/defaults stable until explicit acceptance. No release or
 FairGazette deployment was authorized or performed by this evaluation.
+
+The historical validation replay against these exact frozen discussion/combined
+revisions completed separately and both aggregate outputs were byte-identical
+to prior validation reports (952 known articles, 15 visible mixed captures).
+See `followup-prospective-validation.md`; no final re-evaluation or runtime
+changes resulted.

@@ -52,7 +52,7 @@ on this small cohort.
 | Complete visible mixed validation | Legacy | Article only | Discussion only | Combined |
 |---|---:|---:|---:|---:|
 | Body-evidenced region correspondence / 5 | 5 | 5 | 3 | 3 |
-| False form-only regions / 10 | 10 | 10 | 0 | 0 |
+| False form-only auxiliary/child output / 10 | 10 | 10 | 0 | 0 |
 | Identified structured replies / 38 | 0 | 0 | 33 | 33 |
 | Emitted structured replies | 0 | 0 | 35 | 35 |
 | Strict exact reply bodies / 38 | 0 | 0 | 0 | 0 |
@@ -64,8 +64,9 @@ on this small cohort.
 | Structured raw body macro F1 | 0% | 0% | 46.10% | 46.10% |
 | Rendered visible body macro F1 | 75.46% | 75.46% | 43.06% | 43.06% |
 
-Legacy bounded comments can retain visible text but do not have structured
-reply records and emit form controls as a discussion on every explicit negative.
+The legacy `extractMainContent(parsed.tree, true).comments` auxiliary library
+return can retain visible text but has no structured reply records or emitted
+child; it returns form controls as comments on every explicit negative.
 The independent path emits structured records and avoids those false regions,
 but misses two positive source regions. The rendered body score includes
 legitimate metadata and any leaked controls. It is not structured body score.
@@ -94,3 +95,15 @@ above and same private derived input manifest hash. The new binary hashes
 record the corrected exact native builds; no final rows were extracted. The
 later graph ownership correction also passed a standalone blind mixed replay
 with all aggregate group metrics unchanged.
+
+## Frozen exact validation replay
+
+The same historical validation campaign was rerun against the final frozen
+runtime revisions discussion-only `55941e137ea32cd8eff1e4b57eafa3628effc9bd`
+and combined `ddee73b14a59c09fbdea030ca51ee798b559fdb0`, using the same
+verified source manifest hashes and identical baseline/article-only revisions.
+Both aggregate report files again match the original campaign **byte for byte**
+(108 article rows and 143 mixed rows), with the same report and private input
+manifest SHA-256 identities above. This is an exact-revision check on historical
+validation only, not a rerun of the sealed final reserve. The fresh final
+result is separately preserved in `followup-frozen-final.md`.

@@ -166,8 +166,9 @@ Git archives of the exact baseline, accepted article-only commit, frozen
 independent-discussion commit, and combined commit. The probe invokes the
 actual V3 source metadata and article Markdown or independent-discussion
 stages, preserving child roles and structured reply records. For legacy
-mixed comparisons it additionally invokes the old bounded plain-comments
-extension, which earns only region text coverage, not structured reply credit.
+mixed comparisons it additionally invokes the legacy `extractMainContent(parsed.tree, true).comments` auxiliary library
+return, which earns only rendered text coverage, not structured reply credit,
+and is neither an emitted stage child nor a bounded metadata extension.
 It verifies both sealed reserve hashes and every source/reference byte before
 compile, after compile, and against the pinned row before each native batch.
 The canonical private user-owned admission ledger is keyed by the two seal
@@ -197,8 +198,8 @@ contamination marker. Most recent validation v8b: 3/5 body-evidenced regions,
 33/38 replies identified (35 emitted), 24/37 authors, 1/3 dates, 32/37 parent,
 0/38 strict exact bodies, 46.10% structured raw body macro F1, zero/10 false
 form-only regions. The separately rendered **visible** body macro F1 is 43.06%
-(v1/v2 14.57%, v3–v5 32.84%, v6c–v8b 43.06%). Old bounded legacy comments
-produce 75.46% plain rendered body macro F1 but falsely emit discussion on all
+(v1/v2 14.57%, v3–v5 32.84%, v6c–v8b 43.06%). The old auxiliary legacy library comments return
+produces 75.46% plain rendered body macro F1 but falsely emit discussion on all
 10 form-only pages and have no structured reply records. Earlier supplemental
 region-body scores had been on raw text and must not be called visible scores.
 Neither metric replays nor tests invoked the sealed final cohort.

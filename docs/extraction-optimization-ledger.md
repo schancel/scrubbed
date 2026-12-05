@@ -24,3 +24,14 @@ Candidate 6357168. Explicit fractional seconds / numeric offsets without colon, 
 
 ### Fresh final test reserve
 [Article extraction dataset](https://github.com/AndyTheFactory/article-extraction-dataset), checkout cf3e2959ffc4fde13e0714d2b6d50c2bd220ed3b (Apache-2.0 repo, private HTML/reference storage). 424 source records; after excluding domains, exact HTML and normalized references overlapping existing partitions, 272 records /135 domains reserved. No extraction evaluation performed. Final holdout directory optimization-final-news-v3. Do not tune against this set.
+
+Iteration 2 accepted: PR #619 merged a7d8e72178d67e36b66ab658dde65613f01036ef; independent correctness/test reviews and full forced 103-module gate passed.
+
+### Iteration 3 — explicit editorial subtypes
+Candidate 4f1b806. Global validation authors 57/121 -> 60/121, dates 57/137 -> 59/137, title unchanged 99/265. Development authors 207/498 -> 231/498, dates 239/513 -> 249/513. No snippet changes; both reviews clean, full gate running.
+
+### Content iteration 1 — coherent enclosing article expansion
+Candidate 2898550. Global WCXB article validation F1 76.98% -> 81.69%, recall 78.01% -> 83.90%; Zyte validation unchanged (18 records). Development Zyte F1 90.03% -> 92.02%. Independent verifier reproduced unrelated nested article included by promotion: confirmed blocker, repair pending. Independent performance repeat p95 15.77 -> 26.29 ms; worker's interleaved test 14.10 -> 15.62 ms, so tail cost needs remeasurement/optimization. Do not land uncorrected candidate.
+
+### Structural measurement
+Markdown AST count comparison (markdown-it-py 3.0.0) plus approximate reference-block retention. Development 945 WCXB records with gold Markdown: 36,828/69,550 reference inline blocks matched; heading count overlap 6,078/11,426, tables 90/204, quotes 50/348. Counts are not semantic one-to-one fidelity; no gold image annotations. Candidate measurement in progress.

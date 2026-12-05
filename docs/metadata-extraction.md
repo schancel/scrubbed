@@ -87,6 +87,17 @@ trigger this rule. This conservative evidence-based selection is inspired by
 and [Trafilatura’s use of headings and metadata](https://trafilatura.readthedocs.io/en/latest/extraction-overview.html),
 without implementing their broader speculative title shortening.
 
+If no valid author candidate exists, explicitly scoped HTML microdata
+can provide a display name: an exact `itemprop=name` in the nearest
+`Person` or `Organization` item, with that item declared as
+`itemprop=author` in the nearest editorial article item. A `meta` name
+uses its `content`; another name element uses its displayed text. The
+candidate uses priority 5 and rule `microdata:author-name`. Nested comment,
+employer and unrelated item scopes cannot supply a name; differing candidate
+names remain ambiguous. This is a bounded subset of [HTML microdata](https://html.spec.whatwg.org/dev/microdata.html)
+and [Schema.org author semantics](https://schema.org/author), not an inference
+from an arbitrary byline or profile URL.
+
 Within one priority, identical values deduplicate for selection, but every
 observation stays a candidate. Distinct values at the winning priority make
 the field `ambiguous` (abstains). A lower-priority disagreement sets

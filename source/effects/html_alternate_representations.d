@@ -42,12 +42,15 @@ struct AlternateEvidence {
     AlternateRepresentationKind kind;
     AlternateRelation relation;
     size_t comparedRoot = size_t.max; // sole comparison witness root, not an owner claim
-    size_t sourceArticleRoot = size_t.max; // separate explicit source containment, never similarity derived
+    size_t sourceArticleRoot = size_t.max; // separate independently declared source owner, never similarity derived
     string payload; // verbatim parser-observed control value / articleBody string; inert
     AlternateTextSpan[] paragraphSpans; // unmatched and matched spans, never deletion directives
     AlternatePayloadRange[] uncorroboratedRanges; // complete complement of matched byte ranges
     bool projectionIncomplete; // opaque/unparsed markup or uncovered text
     bool presentationHidden; // explicitly identified alternate UI, never visible witness
+    bool protectedRoutingEligible; // internal: only previously reviewed enclosing widget may affect primary routing
+    bool declaredPostIdentifier; // independently bound by exact source declaration, not proximity/similarity
+    bool plainTextPayload; // declared plain text control; never interpret literal markup
 }
 
 struct AlternateEvidenceResult {
@@ -149,11 +152,11 @@ private bool foreignScope(const ref HtmlNode n) pure {
     return !seen;
 }
 
-private bool foreignNode(const ref HtmlNode n, bool permittedDialog = false) pure {
+private bool foreignNode(const ref HtmlNode n, bool permittedDialog = false, bool permittedHeader = false) pure {
     if (n.kind != HtmlNodeKind.element) return false;
     if (foreignScope(n)) return true;
     foreach (name; ["nav","aside","footer","header","button","pre","code","select","template","style"])
-        if (n.name == name) return true;
+        if (n.name == name && !(permittedHeader && name == "header")) return true;
     foreach (role; ["navigation","complementary","contentinfo","banner","dialog"])
         if (asciiEqualIgnoreCase(attribute(n, "role"), role) && !(permittedDialog && role == "dialog")) return true;
     foreach (name; ["comment","comments","commentlist","wp-block-comments","discussion",
@@ -277,6 +280,118 @@ private size_t enclosingSourceArticle(const ref HtmlTree tree, const ref Semanti
         }
     }
     return size_t.max;
+}
+
+/// Source-declared Republication Tracker Tool widget protocol. Unlike
+/// a publisher selector, the portable widget supplies identifiers tying
+/// readonly payload fields and its modal to the exact post. Unknown
+/// versions/shape, duplicate identities and foreign paths abstain.
+private enum trackerPrefix = "republication-tracker-tool-";
+private enum trackerHtmlId = trackerPrefix ~ "shareable-content";
+private enum trackerPlainId = trackerPrefix ~ "plain-text-content";
+private enum trackerModalId = trackerPrefix ~ "modal";
+private enum trackerContentId = trackerPrefix ~ "modal-content";
+private enum trackerLabelId = "republish-modal-label";
+
+private struct TrackerScope {
+    size_t modal = size_t.max, content = size_t.max, label = size_t.max;
+    size_t html = size_t.max, plainText = size_t.max, owner = size_t.max;
+    bool valid;
+}
+
+private bool inside(const ref SemanticAnalysis a, size_t node, size_t root) pure {
+    return root != size_t.max && node > root && node < a.nodes[root].subtreeEnd;
+}
+
+private bool independentArticle(const ref HtmlTree tree, const ref SemanticAnalysis a, size_t at) pure {
+    return tree.nodes[at].name == "article" ||
+        asciiEqualIgnoreCase(attribute(tree.nodes[at],"role"),"article") ||
+        a.nodes[at].has(SemanticNodeFlag.article);
+}
+
+private size_t nearestMain(const ref HtmlTree tree, const ref SemanticAnalysis a, size_t at) pure {
+    for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex)
+        if (a.nodes[p].has(SemanticNodeFlag.main)) return p;
+    return size_t.max;
+}
+
+private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAnalysis a) pure {
+    TrackerScope r;
+    // One scan of the bounded tree; malformed duplicate identities cannot
+    // make per-control quadratic scans or borrow a different source.
+    foreach (i, ref const n; tree.nodes) {
+        if (n.kind != HtmlNodeKind.element) continue;
+        size_t* field;
+        switch (attribute(n,"id")) {
+            case trackerModalId: field = &r.modal; break;
+            case trackerContentId: field = &r.content; break;
+            case trackerLabelId: field = &r.label; break;
+            case trackerHtmlId: field = &r.html; break;
+            case trackerPlainId: field = &r.plainText; break;
+            default: break;
+        }
+        if (field !is null) { if (*field != size_t.max) return r; *field = i; }
+    }
+    if (r.modal == size_t.max || r.content == size_t.max || r.label == size_t.max ||
+            !inside(a,r.content,r.modal) || !inside(a,r.label,r.content)) return r;
+    const ref modal = tree.nodes[r.modal];
+    if (!asciiEqualIgnoreCase(attribute(modal,"role"),"dialog") ||
+            !asciiEqualIgnoreCase(attribute(modal,"aria-modal"),"true") ||
+            attribute(modal,"aria-labelledby") != trackerLabelId) return r;
+    const post = attribute(modal,"data-postid");
+    if (!post.length || post.length > 20 || post[0] == '0') return r;
+    foreach (c; post) if (c < '0' || c > '9') return r;
+    const ownerId = "post-" ~ post;
+    foreach (i, ref const n; tree.nodes) {
+        if (n.kind != HtmlNodeKind.element || attribute(n,"id") != ownerId) continue;
+        if (r.owner != size_t.max) return r;
+        r.owner = i;
+    }
+    if (r.owner == size_t.max || !independentArticle(tree,a,r.owner) ||
+            !ownedPath(tree,a,r.owner) || inside(a,r.owner,r.modal)) return r;
+    for (size_t p = tree.nodes[r.owner].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex)
+        if (independentArticle(tree,a,p)) return r;
+    // If the modal is attached outside its owner (a common editorial
+    // masthead placement), require the same independently declared main
+    // region rather than borrowing the first article from a page.
+    if (!inside(a,r.modal,r.owner)) {
+        const main = nearestMain(tree,a,r.owner);
+        if (main == size_t.max || nearestMain(tree,a,r.modal) != main) return r;
+    }
+    r.valid = true;
+    return r;
+}
+
+private bool trackerPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
+        size_t at, const ref TrackerScope scope_, out bool hidden) pure {
+    if (!scope_.valid || (at != scope_.html && at != scope_.plainText) ||
+            !inside(a,at,scope_.content) || !hasAttribute(tree.nodes[at],"readonly") ||
+            asciiEqualIgnoreCase(attribute(tree.nodes[at],"aria-readonly"),"false")) return false;
+    bool passedModal, seenHeader;
+    for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref n = tree.nodes[p];
+        bool modal = p == scope_.modal;
+        bool content = p == scope_.content;
+        // A single editorial header is presentation, not a foreign site
+        // banner, when the same explicit main owns both source and modal.
+        bool header = passedModal && !seenHeader && n.name == "header" &&
+            nearestMain(tree,a,p) != size_t.max &&
+            nearestMain(tree,a,p) == nearestMain(tree,a,scope_.owner);
+        if (header) seenHeader = true;
+        if (foreignNode(n,modal,header) || a.nodes[p].has(SemanticNodeFlag.discussion) ||
+                a.nodes[p].has(SemanticNodeFlag.reply) || a.nodes[p].has(SemanticNodeFlag.nav) ||
+                (n.name != "html" && n.name != "body" && a.nodes[p].has(SemanticNodeFlag.chrome)) ||
+                (p != at && n.name == "textarea") || n.name == "form") return false;
+        if (p != scope_.owner && independentArticle(tree,a,p)) return false;
+        if (explicitHidden(n)) {
+            // Only the exact widget modal/content shell may be hidden.
+            // Ancestor consent/hidden/foreign source scopes are never waived.
+            if ((!modal && !content) || hasAttribute(n,"inert")) return false;
+            hidden = true;
+        }
+        if (modal) passedModal = true;
+    }
+    return passedModal;
 }
 
 /// Normalize whitespace only, without case folding, Unicode format control
@@ -445,9 +560,7 @@ private Projection paragraphProjection(string payload) pure {
 
 /// For plain articleBody values only, preserve original payload ranges.
 /// Newlines mark paragraph evidence; unknown HTML uses serialized path.
-private Projection bodyProjection(string payload) pure {
-    import std.algorithm.searching : canFind;
-    if (payload.canFind('<')) return paragraphProjection(payload);
+private Projection plainProjection(string payload) pure {
     Projection outp;
     size_t i;
     while (i < payload.length) {
@@ -461,6 +574,11 @@ private Projection bodyProjection(string payload) pure {
         i = e == payload.length ? e : e+1;
     }
     return outp;
+}
+
+private Projection bodyProjection(string payload) pure {
+    import std.algorithm.searching : canFind;
+    return payload.canFind('<') ? paragraphProjection(payload) : plainProjection(payload);
 }
 
 private struct Witness {
@@ -522,8 +640,9 @@ private struct WitnessGroup {
 }
 
 private void comparePayload(ref AlternateEvidence rec, scope const WitnessGroup[] groups) pure {
-    auto projection = rec.kind == AlternateRepresentationKind.structuredNewsBody ?
-        bodyProjection(rec.payload) : paragraphProjection(rec.payload);
+    auto projection = rec.plainTextPayload ? plainProjection(rec.payload) :
+        (rec.kind == AlternateRepresentationKind.structuredNewsBody ?
+            bodyProjection(rec.payload) : paragraphProjection(rec.payload));
     rec.projectionIncomplete = projection.incomplete;
     foreach (ref const p; projection.paragraphs) rec.paragraphSpans ~= AlternateTextSpan(p.begin,p.end);
     if (!projection.paragraphs.length) return;
@@ -706,15 +825,19 @@ private bool compatibleFacts(const ref HtmlTree source, const ref SemanticAnalys
 }
 
 package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref HtmlTree source,
-        const ref SemanticAnalysis analysis, scope const size_t[] editorialRoots) pure {
+        const ref SemanticAnalysis analysis, scope const size_t[] editorialRoots,
+        bool generalizeDeclaredControls = false) pure {
     AlternateEvidenceResult result;
     if (!compatibleFacts(source,analysis)) return result;
     if (editorialRoots.length > maxAlternateEditorialRoots) { result.limitExceeded = true; return result; }
     result.valid = true;
     size_t total, jsonScanned;
     WitnessGroup[] groups;
-    bool compared;
-    bool add(AlternateRepresentationKind kind, size_t node, size_t role, size_t ordinal, string raw, bool presentationHidden = false) pure {
+    bool compared, trackerScanned;
+    TrackerScope tracker;
+    bool add(AlternateRepresentationKind kind, size_t node, size_t role, size_t ordinal, string raw,
+            bool presentationHidden = false, bool protectedRoute = false,
+            size_t declaredOwner = size_t.max, bool plainText = false) pure {
         if (!raw.length) return true;
         if (raw.length > maxAlternatePayloadBytes || raw.length > maxAlternateAggregateBytes-total ||
                 result.records.length >= maxAlternateRepresentations) return false;
@@ -723,16 +846,27 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
         AlternateEvidence rec;
         rec.kind = kind; rec.sourceNode = node; rec.evidenceRoot = role;
         rec.objectOrdinal = ordinal; rec.payload = raw.idup; rec.presentationHidden = presentationHidden;
-        rec.sourceArticleRoot = enclosingSourceArticle(source,analysis,role);
-        if (!compared) {
-            foreach (root; editorialRoots) {
-                bool incomplete;
-                auto visible = witnesses(source,analysis,root,incomplete);
-                groups ~= WitnessGroup(root,visible,incomplete);
+        rec.protectedRoutingEligible = protectedRoute;
+        rec.declaredPostIdentifier = declaredOwner != size_t.max;
+        rec.plainTextPayload = plainText;
+        rec.sourceArticleRoot = rec.declaredPostIdentifier ? declaredOwner : enclosingSourceArticle(source,analysis,role);
+        if (rec.declaredPostIdentifier) {
+            // Exact owner is already known by a source declaration. Do not
+            // lend a different selected editorial root even as comparison.
+            bool incomplete;
+            auto visible = witnesses(source,analysis,declaredOwner,incomplete);
+            comparePayload(rec,[WitnessGroup(declaredOwner,visible,incomplete)]);
+        } else {
+            if (!compared) {
+                foreach (root; editorialRoots) {
+                    bool incomplete;
+                    auto visible = witnesses(source,analysis,root,incomplete);
+                    groups ~= WitnessGroup(root,visible,incomplete);
+                }
+                compared = true;
             }
-            compared = true;
+            comparePayload(rec,groups);
         }
-        comparePayload(rec,groups);
         locateUncorroborated(rec);
         result.records ~= rec;
         return true;
@@ -742,10 +876,20 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
         const end = analysis.nodes[at].subtreeEnd;
         if (end <= at || end > source.nodes.length) { result = AlternateEvidenceResult.init; return result; }
         if (n.name == "textarea") {
-            auto role = roleRoot(source,at);
-            if (role == size_t.max) continue;
-            bool presentationHidden;
-            if (!republishSourcePath(source,analysis,at,role,presentationHidden)) continue;
+            auto id = attribute(n,"id");
+            bool trackerClaim = generalizeDeclaredControls && (id == trackerHtmlId || id == trackerPlainId);
+            auto role = size_t.max;
+            bool presentationHidden, protectedRoute, plainText;
+            size_t declaredOwner = size_t.max;
+            if (trackerClaim) {
+                if (!trackerScanned) { tracker = trackerScope(source,analysis); trackerScanned = true; }
+                if (!trackerPath(source,analysis,at,tracker,presentationHidden)) continue;
+                role = tracker.modal; declaredOwner = tracker.owner; plainText = at == tracker.plainText;
+            } else {
+                role = roleRoot(source,at);
+                if (role == size_t.max || !republishSourcePath(source,analysis,at,role,presentationHidden)) continue;
+                protectedRoute = presentationHidden; // old reviewed path exclusively
+            }
             auto raw = appender!string;
             bool plain = true;
             for (size_t j = at+1; j < end; ++j) {
@@ -758,8 +902,9 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
             }
             if (!plain) continue;
             import std.algorithm.searching : canFind;
-            if (!raw.data.canFind('<') || !raw.data.canFind('>')) continue; // no serialized representation claim
-            if (!add(AlternateRepresentationKind.republishControl,at,role,0,raw.data,presentationHidden)) {
+            if (!plainText && (!raw.data.canFind('<') || !raw.data.canFind('>'))) continue; // no serialized representation claim
+            if (!add(AlternateRepresentationKind.republishControl,at,role,0,raw.data,presentationHidden,
+                    protectedRoute,declaredOwner,plainText)) {
                 result.limitExceeded = true; result.records = null; return result;
             }
         } else {
@@ -797,9 +942,9 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
 /// Public library boundary obtains facts from the actual supplied tree.
 /// Internal effects stage may share its verified same-parse facts.
 AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree source,
-        scope const size_t[] editorialRoots) pure {
+        scope const size_t[] editorialRoots, bool generalizeDeclaredControls = false) pure {
     auto analysis = analyzeSemanticHtml(source);
-    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots);
+    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots,generalizeDeclaredControls);
 }
 
 private string quoted(string value) pure {
@@ -833,6 +978,8 @@ string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult r
         b.put(",\"relation\":"); b.put(quoted(to!string(r.relation)));
         b.put(",\"comparedRoot\":"); b.put(r.comparedRoot == size_t.max ? "null" : to!string(r.comparedRoot));
         b.put(",\"sourceArticleRoot\":"); b.put(r.sourceArticleRoot == size_t.max ? "null" : to!string(r.sourceArticleRoot));
+        if (r.declaredPostIdentifier) b.put(",\"sourceOwnerEvidence\":\"declaredPostIdentifier\"");
+        if (r.plainTextPayload) b.put(",\"payloadFormat\":\"plainText\"");
         b.put(",\"projectionIncomplete\":"); b.put(r.projectionIncomplete ? "true" : "false");
         b.put(",\"presentationHidden\":"); b.put(r.presentationHidden ? "true" : "false");
         b.put(",\"payload\":"); b.put(quoted(r.payload));
@@ -990,7 +1137,7 @@ unittest {
         return collectAlternateRepresentationsTrusted(p.tree,a,roots);
     }
     auto r = run("<article>" ~ para,"</article>");
-    assert(r.records.length == 1 && r.records[0].presentationHidden &&
+    assert(r.records.length == 1 && r.records[0].presentationHidden && r.records[0].protectedRoutingEligible &&
         r.records[0].relation == AlternateRelation.partialParagraphText && r.records[0].sourceArticleRoot != size_t.max);
     assert(r.records[0].paragraphSpans[$-1].witnessNode == size_t.max);
     assert(run(para,"").records.length == 0);
@@ -1008,4 +1155,60 @@ unittest {
     assert(compatibleFacts(p.tree,a));
     a.nodes[0].subtreeEnd = 0;
     assert(!collectAlternateRepresentationsTrusted(p.tree,a,cast(size_t[])[]).valid);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // Republish widget contract: explicit same-post association survives
+    // presentation outside the article and a separate plain-text tab.
+    enum article = "<article id='post-42'><p>Source paragraph one.</p><p>Source paragraph two.</p></article>";
+    enum controls =
+        "<div id='republication-tracker-tool-modal' style='display:none' role='dialog' aria-modal='true' aria-labelledby='republish-modal-label' data-postid='42'>" ~
+        "<div id='republication-tracker-tool-modal-content' style='display:none'>" ~
+        "<h2 id='republish-modal-label'>Republish this article</h2>" ~
+        "<textarea id='republication-tracker-tool-shareable-content' readonly>&lt;p&gt;Source paragraph one.&lt;/p&gt;&lt;p&gt;Source paragraph two.&lt;/p&gt;&lt;p&gt;Editorial correction.&lt;/p&gt;</textarea>" ~
+        "<textarea id='republication-tracker-tool-plain-text-content' readonly>Source paragraph one.\nSource paragraph two.\nEditorial correction.</textarea>" ~
+        "<textarea id='republication-tracker-tool-tracking-snippet' readonly>&lt;script&gt;tracking data&lt;/script&gt;</textarea>" ~
+        "</div></div>";
+    auto run(string html, bool generalize = true) {
+        auto p = parseHtml(cast(const(ubyte)[])html);
+        assert(p.isParsed);
+        size_t[] roots;
+        foreach (i, ref const n; p.tree.nodes)
+            if (n.name == "article") roots ~= i;
+        return collectAlternateRepresentations(p.tree,roots,generalize);
+    }
+    assert(run("<main><header>" ~ controls ~ "</header>" ~ article ~ "</main>",false).records.length == 0);
+    auto r = run("<main><header>" ~ controls ~ "</header>" ~ article ~ "</main>");
+    assert(r.valid && !r.limitExceeded && r.records.length == 2);
+    assert(r.records[0].sourceArticleRoot != size_t.max && r.records[1].sourceArticleRoot == r.records[0].sourceArticleRoot);
+    assert(r.records[0].declaredPostIdentifier && r.records[1].declaredPostIdentifier && r.records[1].plainTextPayload);
+    assert(!r.records[0].protectedRoutingEligible && !r.records[1].protectedRoutingEligible);
+    assert(r.records[0].payload == "<p>Source paragraph one.</p><p>Source paragraph two.</p><p>Editorial correction.</p>");
+    assert(r.records[1].payload == "Source paragraph one.\nSource paragraph two.\nEditorial correction.");
+    assert(r.records[0].relation == AlternateRelation.partialParagraphText && r.records[1].relation == AlternateRelation.partialParagraphText);
+    assert(r.records[0].payload[r.records[0].uncorroboratedRanges[$-1].begin .. $] == "<p>Editorial correction.</p>");
+    assert(r.records[1].payload[r.records[1].uncorroboratedRanges[$-1].begin .. $] == "\nEditorial correction.");
+    assert(run("<main><header>" ~ controls ~ "</header></main>").records.length == 0);
+    assert(run("<main>" ~ article ~ article ~ controls ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<aside>" ~ controls ~ "</aside></main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<div class='comments'>" ~ controls ~ "</div></main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<div hidden>" ~ controls ~ "</div></main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "</main><header>" ~ controls ~ "</header>").records.length == 0);
+    import std.array : replace;
+    assert(run("<main>" ~ article ~ controls.replace("data-postid='42'","data-postid='43'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace(" readonly>",">") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls ~ "<i id='republish-modal-label'></i></main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls ~ "<i id='republication-tracker-tool-shareable-content'></i></main>").records.length == 0);
+    assert(run("<main>" ~ article.replace("<article ","<article hidden ") ~ controls ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<article id='post-7'>" ~ controls ~ "</article></main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<div itemscope itemtype='https://schema.org/Product'>" ~ controls ~ "</div></main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("aria-modal='true'","aria-modal='false'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("aria-labelledby='republish-modal-label'","aria-labelledby='another-label'") ~ "</main>").records.length == 0);
+    auto onlyLiteral = run("<main>" ~ article ~ controls.replace("Editorial correction.</textarea>","Literal &lt;p&gt;not HTML&lt;/p&gt;.</textarea>") ~ "</main>");
+    assert(onlyLiteral.records.length == 2 && onlyLiteral.records[1].payload[$-"Literal <p>not HTML</p>.".length .. $] == "Literal <p>not HTML</p>.");
+    assert(onlyLiteral.records[1].paragraphSpans.length == 3 && onlyLiteral.records[1].paragraphSpans[$-1].witnessNode == size_t.max);
+    const encoded = parseJSON(encodeAlternateRepresentationEvidence(onlyLiteral));
+    assert(encoded["representations"].array[1]["payloadFormat"].str == "plainText" &&
+        encoded["representations"].array[1]["sourceOwnerEvidence"].str == "declaredPostIdentifier");
 }

@@ -23,4 +23,14 @@ class PartialReplyTests(unittest.TestCase):
         self.assertEqual(m["nested_parent_exact"],1)
         self.assertNotIn("timestamp_known",m)
 
+    def test_weak_overlap_does_not_identify_author(self):
+        expected=[{"id":"a","text":"One two three four five six","author":"A","author_known":True}]
+        actual=[{"id":1,"text":"One unrelated body with different words","author":"A"}]
+        m=metrics({"documents":[{"type":"discussion","replies":expected}]},
+                  {"documents":[{"type":"discussion","text":"Thread","replies":actual}]},Path("."))
+        self.assertEqual(m["audited_body_matched"],1)
+        self.assertEqual(m["audited_body_identified"],0)
+        self.assertEqual(m["author_exact"],0)
+        self.assertEqual(m["author_known"],1)
+
 if __name__=="__main__":unittest.main()

@@ -3,7 +3,7 @@ module effects.html_metadata;
 
 import domain.document : DocumentId;
 import effects.html_tree : HtmlNode, HtmlNodeKind, HtmlTree;
-import effects.html_tree_walk : endOf;
+import effects.html_tree_walk : endOf, hiddenTag;
 import std.array : join;
 import std.conv : to;
 import std.json : JSONOptions, JSONType, JSONValue, parseJSON;
@@ -717,6 +717,69 @@ private void reconcileSiteTitle(ref HtmlMetadata result, const ref HtmlTree tree
     }
 }
 
+// The document title and a unique visible editorial H1 are separately
+// supplied document-level text. When both say exactly the same thing, a
+// decorated OpenGraph headline may not replace them just because its
+// transport priority is higher. Preserve the competing candidate and its
+// conflict flag; do not create a heading-derived title without corroboration.
+private bool headingContext(const ref HtmlTree tree, size_t index) pure {
+    import std.string : split;
+    for (auto p = index; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref node = tree.nodes[p];
+        if (foreignMetadataNode(node, false) || hiddenTag(node.name) ||
+                node.name == "nav" || node.name == "footer" || node.name == "aside" ||
+                node.name == "form") return false;
+        foreach (ref const a; node.attributes)
+            if (a.name == "hidden" || (a.name == "aria-hidden" && asciiMetadataKey(normalized(a.value)) == "true"))
+                return false;
+        foreach (declaration; attribute(node, "style").split(";")) {
+            auto colon = declaration.indexOf(":");
+            if (colon > 0 &&
+                asciiMetadataKey(normalized(declaration[0 .. colon])) == "display" &&
+                asciiMetadataKey(normalized(declaration[colon + 1 .. $])) == "none")
+                return false;
+        }
+    }
+    return true;
+}
+
+private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree tree) pure {
+    if (result.title.status != "selected" || result.title.rule != "og:title" ||
+            result.title.candidates.length == maxMetadataCandidates)
+        return;
+    size_t headingNode = size_t.max;
+    foreach (i, ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element || node.name != "h1" || !headingContext(tree, i))
+            continue;
+        if (headingNode != size_t.max) return;
+        headingNode = i;
+    }
+    if (headingNode == size_t.max) return;
+    // A hidden or foreign descendant does not provide editorial headline
+    // authority through the parent heading.
+    foreach (i; headingNode + 1 .. endOf(tree, headingNode))
+        if (tree.nodes[i].kind == HtmlNodeKind.element && !headingContext(tree, i)) return;
+    auto heading = normalized(ownedAuthorText(tree, headingNode));
+    if (!heading.length || heading == result.title.value) return;
+    string headTitle;
+    foreach (ref const candidate; result.title.candidates) {
+        if (candidate.rule != "title") continue;
+        if (headTitle.length && candidate.value != headTitle) return;
+        headTitle = candidate.value;
+    }
+    if (headTitle != heading) return;
+    auto at = result.title.value.indexOf(heading);
+    if (at < 0) return;
+    // Require complete whitespace-delimited heading text, not a word
+    // substring or unrelated social title. Never strip arbitrary suffixes.
+    auto end = cast(size_t) at + heading.length;
+    if ((at > 0 && result.title.value[at - 1] != ' ') ||
+            (end < result.title.value.length && result.title.value[end] != ' '))
+        return;
+    offer(result.title, heading, "h1:document-title-confirmed", headingNode, -1);
+    decide(result.title);
+}
+
 private bool hasItemScope(const ref HtmlNode node) pure {
     foreach (a; node.attributes)
         if (a.name == "itemscope") return true;
@@ -996,7 +1059,8 @@ private void offerHeadDateAliases(ref HtmlMetadata result, const ref HtmlTree tr
 /// rather than being restricted to one or the other. The same typed JSON-LD
 /// entries provide lower-priority headline and datePublished evidence. Node ordinals refer to
 /// HtmlTree pre-order.
-HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUrl = null) pure {
+HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUrl = null,
+        bool reconcileSourceEvidence = false) pure {
     HtmlMetadata result;
     size_t head = size_t.max;
     foreach (i, node; tree.nodes) if (node.kind == HtmlNodeKind.element && node.name == "head") {
@@ -1266,6 +1330,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     decide(result.modifiedDate);
     decide(result.publisherName); decide(result.declaredLanguage);
     reconcileSiteTitle(result, tree);
+    if (reconcileSourceEvidence) reconcileDocumentTitle(result, tree);
     return result;
 }
 
@@ -1278,12 +1343,12 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
 // ticket's PR description for the actual pinned-comparison run.
 // ---------------------------------------------------------------------------
 
-version (unittest) private HtmlMetadata extractFromHtml(string html) {
+version (unittest) private HtmlMetadata extractFromHtml(string html, bool reconcileSourceEvidence = false) {
     import effects.html_tree : parseHtml;
 
     auto outcome = parseHtml(cast(const(ubyte)[]) html);
     assert(outcome.isParsed, "fixture HTML must parse");
-    return extractHtmlMetadata(outcome.tree);
+    return extractHtmlMetadata(outcome.tree, null, reconcileSourceEvidence);
 }
 
 // Fixture: og:site_name wins over a present application-name fallback (real
@@ -2182,4 +2247,32 @@ unittest {
     m = extractFromHtml(`<script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","author":{"@id":"#a"}},` ~
         `{"@id":"#a","@type":"Person","name":"Same Name"},{"@id":"#a","@type":"Organization","name":"Same Name"}]}</script>`);
     assert(!m.author.value.length);
+}
+
+// The prior priority treats OpenGraph as the winner even when two independent
+// literal source declarations agree. This opt-in changes only corroborated,
+// bounded decoration cases and preserves the conflicting evidence.
+unittest {
+    enum head = `<head><title>Water services schedule</title><meta property="og:title" content="Utilities Water services schedule - Civic Information Portal"></head>`;
+    enum body = `<main><h1>Water services schedule</h1><p>A source notice gives maintenance and affected communities.</p></main>`;
+    auto prior = extractFromHtml(head ~ body);
+    assert(prior.title.value == "Utilities Water services schedule - Civic Information Portal");
+    auto revised = extractFromHtml(head ~ body, true);
+    assert(revised.title.value == "Water services schedule");
+    assert(revised.title.rule == "h1:document-title-confirmed" && revised.title.conflict);
+    assert(revised.title.candidates.length == 3);
+    foreach (negative; [
+        `<h1>Different heading</h1>`,
+        `<h1>Water services schedule</h1><h1>Another heading</h1>`,
+        `<nav><h1>Water services schedule</h1></nav>`,
+        `<div hidden><h1>Water services schedule</h1></div>`,
+        `<div aria-hidden="true"><h1>Water services schedule</h1></div>`,
+        `<div style="margin:0; display: none"><h1>Water services schedule</h1></div>`,
+        `<div class="comments"><h1>Water services schedule</h1></div>`,
+        `<h1>Water <span hidden>services</span> schedule</h1>`]) {
+        auto m = extractFromHtml(head ~ negative, true);
+        assert(m.title.value == prior.title.value);
+    }
+    auto unrelated = extractFromHtml(`<title>Water services schedule</title><meta property="og:title" content="Unrelated news"><h1>Water services schedule</h1>`, true);
+    assert(unrelated.title.value == "Unrelated news");
 }

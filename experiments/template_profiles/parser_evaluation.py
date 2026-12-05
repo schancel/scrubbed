@@ -96,8 +96,8 @@ def validate_profile_bytes(data):
     if set(profile["scope"])!={"originSha256","familySha256","layoutSha256"} or not all(digest(v) for v in profile["scope"].values()):raise ValueError("scope identity")
     if any(set(r)!={"id","digest","pathSha256","sourceLicense"} or not all(digest(r[key]) for key in ("id","digest","pathSha256")) or r["sourceLicense"] not in ("authored-redistributable","private-development-cache:no-redistribution") for r in training):raise ValueError("training provenance")
     if training!=sorted(training,key=lambda r:r["id"]) or not all(digest(key) for key in profile["evidence"]):raise ValueError("canonical evidence")
-    if k not in SIZES or len(training)!=k or len({r["id"] for r in training})!=k or len({r["digest"] for r in training})!=k or len({r["pathSha256"] for r in training})!=k:raise ValueError("training identity")
-    if len(profile["evidence"])>MAX_SIGNATURES or any(not (1<=count<=k and 1<=variation<=count) for count,variation in profile["evidence"].values()):raise ValueError("bounded evidence")
+    if type(k) is not int or k not in SIZES or len(training)!=k or len({r["id"] for r in training})!=k or len({r["digest"] for r in training})!=k or len({r["pathSha256"] for r in training})!=k:raise ValueError("training identity")
+    if len(profile["evidence"])>MAX_SIGNATURES or any(type(count) is not int or type(variation) is not int or not (1<=count<=k and 1<=variation<=count) for count,variation in profile["evidence"].values()):raise ValueError("bounded evidence")
     return profile
 
 
@@ -271,7 +271,9 @@ def authored(binary):
         rows=probe(binary,pages);report=run(rows)
         assert report['counts']['profiles20']>=1, report['counts']
         for k in SIZES:
-            assert report['metrics'][f'structuralContext{k}'].get('removed:content',0)==0, report['metrics']
+            metrics=report['metrics'][f'structuralContext{k}']
+            assert metrics.get('removed:content',0)==0, report['metrics']
+            assert metrics.get('removed:chrome',0)==15 and metrics.get('blocks:content',0)==30 and metrics.get('blocks:chrome',0)==15, metrics
         assert report['metrics']['unknownDomainFallback'].get('removed:chrome',0)==0
         selected=sorted([p for p in rows if not p['unknownDomain']],key=lambda p:p['id'])
         fixed=freeze(selected[:20],20); held=selected[-1]; block=next(b for b in held['blocks'] if b['chrome'])
@@ -289,7 +291,15 @@ def authored(binary):
         corrupt={**fixed[0],'identity':'0'*64}
         try:validate_profile_bytes(canonical(corrupt));raise AssertionError('accepted corrupt profile')
         except ValueError:pass
-        report['authoredBoundaryChecks']=['frozen-bytes-replay','canonical-corruption','label-poison','layout-drift','duplicate-id','duplicate-digest','training-page','unknown-domain','reversed-profile-identity']
+        for wrong_count in (True, 1.5):
+            wrong={**fixed[0], 'evidence':dict(fixed[0]['evidence'])}
+            key=next(iter(wrong['evidence']))
+            wrong['evidence'][key]=[wrong_count,1]
+            wrong['evidenceSha256']=sha(canonical(wrong['evidence']))
+            wrong['identity']=sha(canonical({k:v for k,v in wrong.items() if k!='identity'}))
+            try:validate_profile_bytes(canonical(wrong));raise AssertionError('accepted noninteger evidence count')
+            except ValueError:pass
+        report['authoredBoundaryChecks']=['integer-evidence','frozen-bytes-replay','canonical-corruption','label-poison','layout-drift','duplicate-id','duplicate-digest','training-page','unknown-domain','reversed-profile-identity']
         return report
 
 

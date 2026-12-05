@@ -347,7 +347,8 @@ private bool acceptedReplayMetadata(const ref HtmlTree tree,
         interactive |= (n.name == "a" && attribute(n, "href").length != 0) ||
             hasToken(attribute(n, "role"), "button");
         if (!interactive) continue;
-        foreach (marker; ["comment-actions", "reply-actions", "comment-reply-link", "reply-link"])
+        foreach (marker; ["comment-actions", "reply-actions", "comment-reply-link", "reply-link",
+                "comment-like-link", "comment-permalink", "reply-permalink"])
             if (classSuffix(n, marker)) return true;
         if (explicitForumPost(tree.nodes[reply.sourceRoot]) && classOrId(n, "privateControls")) return true;
     }
@@ -1485,6 +1486,22 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
             }
             if (!foundBlock && plainBlockTag(tree.nodes[p].name)) { block = p; foundBlock = true; }
         }
+        if (!metadata && entry.bodySource == size_t.max) {
+            // An unresolved body source does not make proven controls into
+            // authored text. Keep all substantive/ambiguous surrounding
+            // material, but omit independently evidenced interactive
+            // controls outside explicit body and prose containers.
+            bool authoredContext;
+            for (size_t p = node.parentIndex; p != size_t.max && p != entry.sourceRoot;
+                    p = tree.nodes[p].parentIndex) {
+                const ref fact = analysis.nodes[p];
+                authoredContext |= fact.has(SemanticNodeFlag.paragraph) || fact.has(SemanticNodeFlag.quote) ||
+                    fact.has(SemanticNodeFlag.code) || fact.has(SemanticNodeFlag.table) ||
+                    explicitReplyBodyMarker(tree.nodes[p], typedReply(tree.nodes[entry.sourceRoot])) ||
+                    pairedReplyField(tree, analysis, p, entry.sourceRoot, "content", "username");
+            }
+            if (!authoredContext) metadata = acceptedReplayMetadata(tree, i, entry);
+        }
         if (!metadata && !bodies[r][reply].append(node.text, block, aggregateReplyBytes))
             return failed(true, discussionEvidence);
     }
@@ -2460,4 +2477,30 @@ unittest {
     assert(b.body == "The second resident describes the bus service improvements.");
     import std.algorithm.searching : canFind;
     assert(a.body.canFind("A quoted username inside prose"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+
+    // The explicit body is incomplete because a short substantive
+    // correction remains outside it. This conservative fallback must not
+    // include independently identifiable interactive reply/permalink UI.
+    // Preserve a similarly marked link inside substantive authored prose.
+    enum page = `<section class="comments"><div class="comment" id="reply-a">
+      <div class="comment-author">Fixture A</div>
+      <div class="comment-content"><p>The resident discusses the meeting and asks
+      about public access; <a class="comment-reply-link" href="/reference">an in-body reference</a>.</p></div>
+      <div class="comment-actions"><strong>Correction: not true.</strong>
+      <a class="comment-reply-link" href="#reply-a">INTERACTIVE REPLY CONTROL</a>
+      <a class="comment-permalink" href="#reply-a">INTERACTIVE PERMALINK</a></div>
+      </div></section>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])page);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1);
+    auto reply = result.regions[0].replies[0];
+    assert(reply.bodySource == size_t.max);
+    assert(reply.body.canFind("Correction: not true.") && reply.body.canFind("in-body reference"));
+    assert(!reply.body.canFind("INTERACTIVE"));
 }

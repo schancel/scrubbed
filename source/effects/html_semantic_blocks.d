@@ -2348,12 +2348,9 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                 ++totalReplies;
                 replyAt[i] = cast(uint)regions[r].replies.length;
                 size_t parentReply = inheritedReply == noOwner ? size_t.max : cast(size_t)inheritedReply;
-                bool siblingParent;
-                if (discussionOnly && parentReply == size_t.max) {
+                if (discussionOnly && parentReply == size_t.max)
                     parentReply = nestedSiblingReplyParent(tree, analysis, markers,
                         owner, replyAt, replyThread, r, plans[r].root, i);
-                    siblingParent = parentReply != size_t.max;
-                }
                 auto explicitParent = attribute(node, "data-parent-id");
                 bool parentSupplied;
                 foreach (ref const a; node.attributes)
@@ -2369,9 +2366,9 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                     }
                     if (!ambiguous && matched != size_t.max &&
                             (parentReply == size_t.max || parentReply == matched)) parentReply = matched;
-                    else if (siblingParent)
+                    else if (discussionOnly && parentSupplied)
                         parentReply = size_t.max; // unresolved or conflicting explicit topology
-                } else if (siblingParent && parentSupplied)
+                } else if (discussionOnly && parentSupplied)
                     parentReply = size_t.max; // malformed or self-referential explicit topology
                 auto newReply = SemanticReply(i, parentReply);
                 if (replyBodyRoots[i] != semanticNoNode) newReply.bodySource = replyBodyRoots[i];
@@ -3988,5 +3985,25 @@ unittest {
         auto source = parseHtml(cast(const(ubyte)[])negative);
         auto nf = analyzeSemanticHtml(source.tree);
         assert(extractDiscussionBlocks(source.tree, nf).regions.length == 0);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum open = `<section id="comments"><div class="comment" id="a">
+        <div class="comment-author">Fixture A</div><div class="comment-content">The first resident reports a measured field observation.</div>
+        <div class="replies"><div class="comment" id="b"`;
+    enum close = `><div class="comment-author">Fixture B</div><div class="comment-content">The second resident describes independent verification.</div></div></div></div>
+        <div class="comment" id="c"><div class="comment-author">Fixture C</div><div class="comment-content">Another resident reports a later result.</div></div></section>`;
+    // Even DOM-contained replies must abstain on explicitly contradictory
+    // parent evidence; known valid backward references and absence retain
+    // the structurally established parent.
+    foreach (i, attr; ["", ` data-parent-id="a"`, ` data-parent-id="missing"`,
+            ` data-parent-id="b"`, ` data-parent-id="c"`, ` data-parent-id=""`]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])(open ~ attr ~ close));
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1 && result.regions[0].replies.length == 3);
+        assert(result.regions[0].replies[1].parentReply == (i < 2 ? 0 : size_t.max));
     }
 }

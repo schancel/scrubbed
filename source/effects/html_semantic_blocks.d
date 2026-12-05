@@ -621,6 +621,125 @@ private bool conventionalForumCollection(const ref HtmlTree tree,
     return heading == 1 && ids.length >= 2;
 }
 
+/// A moderation-thread renderer may place independent poster and post
+/// area under an untyped post wrapper, with the stable source ID on the
+/// explicit inner body. Never infer author from the body or an unrelated
+/// control. A literal untyped date is not a machine posting timestamp.
+private ConventionalPostingOwner moderationPostingOwner(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t index) pure {
+    const ref root = tree.nodes[index];
+    if (root.name != "div" || itemScope(root) || !classOrId(root, "post_wrapper"))
+        return ConventionalPostingOwner.init;
+    size_t poster = size_t.max, area = size_t.max;
+    for (size_t i = index+1; i < analysis.nodes[index].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref n = tree.nodes[i];
+        const ref f = analysis.nodes[i];
+        if (f.has(SemanticNodeFlag.hidden) || !f.visibleTextBytes || itemScope(n)) continue;
+        if (postingRole(n, "poster", "poster")) {
+            if (poster != size_t.max) return ConventionalPostingOwner.init;
+            poster = i;
+        } else if (postingRole(n, "postarea", "post-area")) {
+            if (area != size_t.max) return ConventionalPostingOwner.init;
+            area = i;
+        }
+    }
+    if (poster == size_t.max || area == size_t.max) return ConventionalPostingOwner.init;
+    ConventionalPostingOwner result;
+    for (size_t i = poster+1; i < analysis.nodes[poster].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref n = tree.nodes[i];
+        if (n.name != "h4" || itemScope(n) || analysis.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        uint author = semanticNoNode;
+        for (size_t j = i+1; j < analysis.nodes[i].subtreeEnd;
+                j = analysis.nodes[j].subtreeEnd) {
+            const ref a = tree.nodes[j];
+            if (a.name != "a" || itemScope(a) || !attribute(a, "href").length ||
+                    !analysis.nodes[j].visibleTextBytes || analysis.nodes[j].has(SemanticNodeFlag.hidden))
+                continue;
+            if (author != semanticNoNode) return ConventionalPostingOwner.init;
+            author = cast(uint)j;
+        }
+        if (author == semanticNoNode || result.author != semanticNoNode) return ConventionalPostingOwner.init;
+        result.author = author;
+    }
+    if (result.author == semanticNoNode) return ConventionalPostingOwner.init;
+    for (size_t i = area+1; i < analysis.nodes[area].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref n = tree.nodes[i];
+        if (n.name != "div" || itemScope(n) || analysis.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if (classOrId(n, "post")) {
+            for (size_t j = i+1; j < analysis.nodes[i].subtreeEnd;
+                    j = analysis.nodes[j].subtreeEnd) {
+                const ref b = tree.nodes[j];
+                auto id = attribute(b, "id");
+                if (b.name != "div" || itemScope(b) || !classOrId(b, "inner") ||
+                        !id.length || id.length > maxSemanticReplyFieldBytes ||
+                        !analysis.nodes[j].visibleTextBytes || analysis.nodes[j].has(SemanticNodeFlag.hidden))
+                    continue;
+                if (result.body != semanticNoNode) return ConventionalPostingOwner.init;
+                result.body = cast(uint)j;
+            }
+        } else if (!classOrId(n, "post_wrapper")) {
+            // Machine time is optional but only a separate keyinfo
+            // header can supply it. Body/modified/profile times cannot.
+            for (size_t j = i+1; j < analysis.nodes[i].subtreeEnd; ++j) {
+                const ref h = tree.nodes[j];
+                if (!classOrId(h, "keyinfo") || itemScope(h)) continue;
+                for (size_t k = j+1; k < analysis.nodes[j].subtreeEnd; ++k) {
+                    const ref t = tree.nodes[k];
+                    if (t.name != "time" || !attribute(t, "datetime").length ||
+                            !analysis.nodes[k].visibleTextBytes || analysis.nodes[k].has(SemanticNodeFlag.hidden) ||
+                            modificationTimeContext(tree, k, index)) continue;
+                    if (result.time != semanticNoNode) return ConventionalPostingOwner.init;
+                    result.time = cast(uint)k;
+                }
+                j = analysis.nodes[j].subtreeEnd - 1;
+            }
+        }
+    }
+    if (result.body == semanticNoNode) return ConventionalPostingOwner.init;
+    return result;
+}
+
+/// An existing moderation form is not a comment entry form. Only an
+/// explicit moderation role containing repeated, distinct, independently
+/// attributed visible posts (and no unrelated substantive siblings) is
+/// eligible for standalone discussion ownership.
+private bool moderationForumCollection(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t index) pure {
+    const ref root = tree.nodes[index];
+    if (root.name != "form" || itemScope(root) ||
+            !(classOrId(root, "quickModForm") || classOrId(root, "quick-mod-form")) ||
+            !tokenEqual(attribute(root, "method"), "post")) return false;
+    for (size_t p = root.parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex)
+        if (analysis.nodes[p].has(SemanticNodeFlag.article) ||
+                analysis.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                (itemScope(tree.nodes[p]) && !schemaOnlyType(tree.nodes[p], "WebPage"))) return false;
+    string[] ids;
+    for (size_t i = index+1; i < analysis.nodes[index].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref n = tree.nodes[i];
+        const ref f = analysis.nodes[i];
+        if (f.has(SemanticNodeFlag.hidden) || !f.visibleTextBytes) continue;
+        if (n.kind != HtmlNodeKind.element || n.name != "div" || itemScope(n)) return false;
+        size_t posting = size_t.max;
+        for (size_t j = i+1; j < f.subtreeEnd; j = analysis.nodes[j].subtreeEnd) {
+            const ref c = tree.nodes[j];
+            if (analysis.nodes[j].has(SemanticNodeFlag.hidden) || !analysis.nodes[j].visibleTextBytes) continue;
+            if (!classOrId(c, "post_wrapper") || posting != size_t.max) return false;
+            posting = j;
+        }
+        if (posting == size_t.max) return false;
+        auto owner = moderationPostingOwner(tree, analysis, posting);
+        if (owner.body == semanticNoNode || ids.length >= maxSemanticReplies) return false;
+        auto id = attribute(tree.nodes[owner.body], "id");
+        foreach (prior; ids) if (prior == id) return false;
+        ids ~= id;
+    }
+    return ids.length >= 2;
+}
+
 private bool explicitForumPost(const ref HtmlNode node) pure {
     return classOrId(node, "forum-post") ||
         (classOrId(node, "message") && !classOrId(node, "userContent")) ||
@@ -1446,12 +1565,12 @@ private bool labelledReplyCollection(const ref HtmlTree tree, const ref Semantic
 /// nearest explicitly typed thread. Foreign microdata cannot lend replies.
 private uint threadForReply(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         const bool[] markers, const bool[] replyCandidates, const bool[] questionForums,
-        const bool[] conventionalForums, size_t index) pure {
+        const bool[] conventionalForums, const bool[] moderationForums, size_t index) pure {
     if (markers[index] && typedReply(tree.nodes[index])) return cast(uint)index;
     uint thread = noOwner;
     for (size_t p = tree.nodes[index].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
         const ref fact = analysis.nodes[p];
-        if (typedDiscussion(tree.nodes[p]) || questionForums[p] || conventionalForums[p]) return cast(uint)p;
+        if (typedDiscussion(tree.nodes[p]) || questionForums[p] || conventionalForums[p] || moderationForums[p]) return cast(uint)p;
         if (markers[p]) {
             if (itemScope(tree.nodes[p]) && !typedReply(tree.nodes[p])) return noOwner;
             thread = cast(uint)p;
@@ -2033,6 +2152,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
     auto forumRoots = new bool[n];
     auto questionForums = new bool[n];
     auto conventionalForums = new bool[n];
+    auto moderationForums = new bool[n];
     // Context boundaries precede reply metadata inference. Source order
     // makes enclosing marker lookups deterministic and bounded by DOM depth.
     foreach (i, ref const node; tree.nodes) {
@@ -2041,10 +2161,11 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         visibleArticleWrappers += node.name == "article" && fact.visibleTextBytes != 0;
         questionForums[i] = discussionOnly && sourceQuestionForum(tree, analysis, i);
         conventionalForums[i] = discussionOnly && conventionalForumCollection(tree, analysis, i);
-        forumRoots[i] = questionForums[i] || conventionalForums[i];
+        moderationForums[i] = discussionOnly && moderationForumCollection(tree, analysis, i);
+        forumRoots[i] = questionForums[i] || conventionalForums[i] || moderationForums[i];
         markers[i] = discussionMarker(node, analysis, i) ||
             (fact.has(SemanticNodeFlag.reply) && inlineTypedCommentRoot(tree, analysis, markers, i)) ||
-            labelledReplyCollection(tree, analysis, i) || questionForums[i] || conventionalForums[i];
+            labelledReplyCollection(tree, analysis, i) || questionForums[i] || conventionalForums[i] || moderationForums[i];
         if (fact.visibleTextBytes) {
             discussionEvidence |= markers[i] || fact.has(SemanticNodeFlag.reply) ||
                 (discussionOnly && explicitForumPost(node) && attribute(node, "id").length != 0);
@@ -2092,6 +2213,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
     replyLeads[] = semanticNoNode;
     auto conventionalTimes = new uint[n];
     conventionalTimes[] = semanticNoNode;
+    auto explicitConventionalOwners = new bool[n];
     foreach (i, ref const node; tree.nodes) {
         ref const fact = analysis.nodes[i];
         blocked[i] = (node.parentIndex != size_t.max && blocked[node.parentIndex]) ||
@@ -2105,6 +2227,20 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                 replyBodyRoots[i] = posting.body;
                 replyLeads[i] = posting.author;
                 conventionalTimes[i] = posting.time;
+                explicitConventionalOwners[i] = true;
+                continue;
+            }
+        }
+        if (discussionOnly && node.parentIndex != size_t.max &&
+                tree.nodes[node.parentIndex].parentIndex != size_t.max &&
+                moderationForums[tree.nodes[node.parentIndex].parentIndex]) {
+            auto posting = moderationPostingOwner(tree, analysis, i);
+            if (posting.body != semanticNoNode) {
+                replyCandidates[i] = true;
+                replyBodyRoots[i] = posting.body;
+                replyLeads[i] = posting.author;
+                conventionalTimes[i] = posting.time;
+                explicitConventionalOwners[i] = true;
                 continue;
             }
         }
@@ -2217,7 +2353,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
     }
     foreach (i, ref const node; tree.nodes) {
         if (!replyCandidates[i]) continue;
-        auto thread = threadForReply(tree, analysis, markers, replyCandidates, questionForums, conventionalForums, i);
+        auto thread = threadForReply(tree, analysis, markers, replyCandidates, questionForums, conventionalForums, moderationForums, i);
         if (thread == noOwner) continue;
         replyThread[i] = thread;
         ++replyCounts[thread];
@@ -2396,9 +2532,10 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.element) continue;
         const ref activeReply = regions[r].replies[reply];
         auto conventionalTime = conventionalTimes[activeReply.sourceRoot];
+        bool explicitConventionalOwner = explicitConventionalOwners[activeReply.sourceRoot];
         bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp) &&
             !modificationTimeContext(tree, i, activeReply.sourceRoot) &&
-            (conventionalTime == semanticNoNode || i == conventionalTime);
+            (!explicitConventionalOwner || i == conventionalTime);
         auto postingHeader = discussionOnly && timestamp
             ? postingTimeContainer(tree, analysis, i, activeReply.sourceRoot) : size_t.max;
         if (activeReply.bodySource != size_t.max && i >= activeReply.bodySource &&
@@ -2413,7 +2550,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                     !classRoleSuffix(tentative, "message-content") || classSuffix(tentative, "message-content"))
                 continue;
         }
-        auto authorPriority = conventionalTime == semanticNoNode
+        auto authorPriority = !explicitConventionalOwner
             ? replyAuthorPriority(tree, analysis, i, activeReply.sourceRoot)
             : cast(ubyte)(i == replyLeads[activeReply.sourceRoot] ? 4 : 0);
         bool author = authorPriority != 0;
@@ -4005,5 +4142,37 @@ unittest {
         auto result = extractDiscussionBlocks(parsed.tree, facts);
         assert(result.regions.length == 1 && result.regions[0].replies.length == 3);
         assert(result.regions[0].replies[1].parentReply == (i < 2 ? 0 : size_t.max));
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string post(string id, string author, string text) {
+        return `<div class="windowbg"><div class="post_wrapper"><div class="poster"><h4><a href="/profile">` ~ author ~ `</a></h4></div>
+            <div class="postarea"><div class="flow_hidden"><div class="keyinfo"><h5>Topic reply</h5>
+            <div class="smalltext">Visible literal posting date</div></div></div>
+            <div class="post"><div class="inner" id="` ~ id ~ `"><p>` ~ text ~
+            `</p><time datetime="2026-02-03">An inline event date</time></div></div></div></div></div>`;
+    }
+    auto a = post("m1", "Fixture A", "The first resident reports a measured field observation.");
+    auto b = post("m2", "Fixture B", "The second resident discusses independent verification.");
+    enum start = `<form id="quickModForm" method="post">`;
+    auto parsed = parseHtml(cast(const(ubyte)[])(start ~ a ~ b ~ "</form>"));
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].kind == SemanticRegionKind.forum);
+    auto replies = result.regions[0].replies;
+    assert(replies.length == 2 && replies[0].author == "Fixture A" && replies[1].author == "Fixture B");
+    assert(replies[0].timestamp.length == 0 && replies[1].timestamp.length == 0);
+    assert(replies[0].body.canFind("first resident") && replies[1].body.canFind("second resident"));
+    // No forum from a comment entry form, one post, duplicate IDs, or
+    // unrelated editorial sibling inside the moderation form.
+    foreach (negative; [`<form id="comments"><textarea></textarea></form>`, start ~ a ~ "</form>",
+            start ~ a ~ a ~ "</form>",
+            start ~ a ~ b ~ "<article>Unrelated editorial text.</article></form>"]) {
+        auto source = parseHtml(cast(const(ubyte)[])negative);
+        auto nf = analyzeSemanticHtml(source.tree);
+        assert(extractDiscussionBlocks(source.tree, nf).regions.length == 0);
     }
 }

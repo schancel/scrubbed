@@ -544,6 +544,73 @@ private bool provenAuthorLabel(const ref HtmlTree tree, const ref SemanticAnalys
         (reply.authorSource < index || reply.authorSource >= analysis.nodes[index].subtreeEnd);
 }
 
+/// A local paired username/content component may expose explicit date
+/// and rating fields as siblings. Only a unique body and author field
+/// matching the final accepted author authorize removing these auxiliary
+/// values. Unmarked prose, labels in body containers, and unrelated
+/// date/rating references stay in the replay body.
+private bool pairedAuxiliaryField(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index, const ref SemanticReply reply) pure {
+    const ref node = tree.nodes[index];
+    if (node.name != "div" && node.name != "span") return false;
+    bool dateField = hasToken(attribute(node, "class"), "date");
+    bool ratingField = hasToken(attribute(node, "class"), "rating");
+    if (dateField == ratingField) return false;
+    const ref f = analysis.nodes[index];
+    if (!f.visibleTextBytes || f.visibleTextBytes > 128 || f.paragraphCount ||
+            itemScope(node) || reply.authorSource == size_t.max) return false;
+    // Require a compact numeric field, not a separately authored review.
+    // A rating label must be distinct from its numeric count. Long prose,
+    // quotations, arbitrary formatted text, and ambiguous fields survive.
+    bool digit, ratingLabel, countText;
+    foreach (i; index + 1 .. cast(size_t)f.subtreeEnd) {
+        const ref child = tree.nodes[i];
+        if (child.kind == HtmlNodeKind.element) {
+            if (dateField || child.name != "strong" || child.parentIndex != index || ratingLabel)
+                return false;
+            ratingLabel = true;
+        } else if (child.kind == HtmlNodeKind.text && child.parentIndex == index) {
+            bool fieldDigit, started, separated;
+            size_t tailBytes;
+            foreach (c; child.text) {
+                if (!started && tokenSpace(c)) continue;
+                started = true;
+                if (c >= '0' && c <= '9') { fieldDigit = digit = true; if (separated) ++tailBytes; }
+                else if (ratingField && fieldDigit && tokenSpace(c)) separated = true;
+                else if (ratingField && fieldDigit) { separated = true; ++tailBytes; }
+                else if (ratingField && !fieldDigit) return false;
+            }
+            if (ratingField && started) {
+                if (countText || !fieldDigit || tailBytes > 24) return false;
+                countText = true;
+            }
+        }
+    }
+    if (!digit || (ratingField && (!ratingLabel || !countText))) return false;
+    auto parent = node.parentIndex;
+    if (parent == size_t.max || (parent != reply.sourceRoot &&
+            (!replyBodyWrapper(tree.nodes[parent]) || tree.nodes[parent].parentIndex != reply.sourceRoot))) return false;
+    size_t username = size_t.max, body = size_t.max;
+    for (size_t i = parent + 1; i < analysis.nodes[parent].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref child = tree.nodes[i];
+        if (child.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden) ||
+                !analysis.nodes[i].visibleTextBytes) continue;
+        if (pairedReplyField(tree, analysis, i, reply.sourceRoot, "username", "content")) {
+            if (username != size_t.max) return false;
+            username = i;
+        }
+        if (pairedReplyField(tree, analysis, i, reply.sourceRoot, "content", "username")) {
+            if (body != size_t.max) return false;
+            body = i;
+        }
+    }
+    return username != size_t.max && body != size_t.max &&
+        reply.authorSource >= username && reply.authorSource < analysis.nodes[username].subtreeEnd &&
+        (reply.bodySource == size_t.max || (reply.bodySource >= body &&
+            reply.bodySource < analysis.nodes[body].subtreeEnd));
+}
+
 private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t textIndex, const ref SemanticReply reply, bool discussionOnly) pure {
     // Modification dates are not the posting timestamp. Preserve their
@@ -555,7 +622,8 @@ private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticA
         const ref n = tree.nodes[p];
         if (p == reply.authorSource || p == reply.timestampSource) return true;
         if (discussionOnly && (sameReplyAttributionPermalink(tree, p, reply.sourceRoot) ||
-                provenAuthorLabel(tree, analysis, p, reply))) return true;
+                provenAuthorLabel(tree, analysis, p, reply) ||
+                pairedAuxiliaryField(tree, analysis, p, reply))) return true;
         if (itemScope(n)) return false; // independently typed non-author evidence
         // A native button is explicit UI. Other elements need actual
         // interactive semantics and an explicit action role/marker; a
@@ -3066,5 +3134,28 @@ unittest {
         assert(!reply.body.canFind("January 3") && !reply.body.canFind("says:"));
         assert(reply.body.canFind("field observation"));
         if (i) assert(reply.body.canFind("A different source's correction."));
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum body = "The reader verifies the local observation and reports a measured result.";
+    enum head = `<section id="comments"><div class="comment" id="r"><div class="comment_content">
+        <div class="username"><a href="/profile">Fixture A</a></div>
+        <div class="date">January 3, 2026</div>
+        <div class="content">` ~ body ~ `<span class="rating">An in-body rating discussion.</span></div>
+        <div class="rating"><strong>Rating:</strong> 4 Votes</div>`;
+    foreach (i, suffix; ["", `<div class="rating"><p>The accompanying rating has a substantive written explanation.</p></div>`]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])(head ~ suffix ~ "</div></div></section>"));
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+        const ref reply = result.regions[0].replies[0];
+        assert(reply.author == "Fixture A");
+        assert(reply.timestamp.length == 0);
+        assert(reply.body.canFind(body) && reply.body.canFind("An in-body rating discussion."));
+        assert(!reply.body.canFind("January 3") && !reply.body.canFind("4 Votes"));
+        if (i) assert(reply.body.canFind("substantive written explanation"));
     }
 }

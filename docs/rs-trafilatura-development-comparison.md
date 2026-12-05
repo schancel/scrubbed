@@ -24,47 +24,24 @@ type, no network feature, plain content, default comments false). The forum
 profile can override comment handling internally. It catches extraction
 panics without printing source text; none occurred on the measured pages.
 
-To reproduce, clone the pinned source into a private directory and set up an
-adjacent, standalone Rust package (not a Scrubbed dependency):
+The standalone evaluation adapter and dependency lock are in
+[`experiments/html_main_content/rs_trafilatura_probe`](../experiments/html_main_content/rs_trafilatura_probe).
+The Git dependency is pinned to the exact source revision above; the
+committed lock uses the measured dependency resolution with the equivalent
+Git source identity, SHA-256
+`8745bdf70dd6107b5cffdbeb6cd05acbd0f381beea12eb473aacffbd81635c04`.
+The locked Git-source build was verified to emit identical JSON objects on
+all 514 development inputs against the measured local-source build. It is
+not part of the D application or release build. Build in a private
+cache using the locked manifest:
 
-```toml
-[package]
-name = "rs_trafilatura_offline_probe"
-version = "0.1.0"
-edition = "2021"
-[dependencies]
-rs-trafilatura = { path = "../source", default-features = false }
-serde_json = "1.0"
+```sh
+umask 077
+cache=$(mktemp -d "$HOME/Library/Caches/scrubd-rs-trafilatura.XXXXXX")
+RUSTC_WRAPPER="" CARGO_TARGET_DIR="$cache/target" cargo +1.93.0 build --locked --release \
+  --manifest-path experiments/html_main_content/rs_trafilatura_probe/Cargo.toml
 ```
 
-```rust
-use rs_trafilatura::{extract_with_options, Options};
-use serde_json::json;
-use std::{env, fs, panic};
-
-fn main() {
-    panic::set_hook(Box::new(|_| eprintln!("rs-trafilatura extraction panic")));
-    for path in env::args_os().skip(1) {
-        let row = match fs::read_to_string(&path) {
-            Ok(html) => match panic::catch_unwind(|| extract_with_options(&html, &Options::default())) {
-                Ok(Ok(r)) => json!({
-                    "status": if r.content_text.is_empty() {"abstained"} else {"selected"},
-                    "text": r.content_text,
-                    "page_type": r.metadata.page_type,
-                    "classification_confidence": r.classification_confidence,
-                    "confidence": r.extraction_quality,
-                }),
-                Ok(Err(_)) => json!({"status":"abstained","text":""}),
-                Err(_) => json!({"status":"panic","text":""}),
-            },
-            Err(_) => json!({"status":"parse_failed","text":""}),
-        };
-        println!("{row}");
-    }
-}
-```
-
-Build the adapter with `RUSTC_WRAPPER="" cargo +stable build --release`.
 Use the existing private `compare_corpus.py MANIFEST --split dev --probe`
 interface for each of the three binaries, against identical HTML inputs.
 Do not save the adapter's content-bearing stdout outside the private bench

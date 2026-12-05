@@ -49,20 +49,24 @@ that job's `document-metadata:v1` terminal side output. This stage's own
 
 ## Fields and priority
 
-Only `<head>` evidence is considered, in this fixed wire order. Lower
-priority number wins:
+Primary evidence is from `<head>`; the explicitly typed structured-data
+fallbacks below can also appear in the body. Lower priority number wins:
 
 | Field | Priority 0 | Priority 1 | Priority 2 |
 | --- | --- | --- | --- |
-| `title` | `meta property=og:title` | `<title>` text | |
+| `title` | `meta property=og:title` | `<title>` text | JSON-LD `headline` |
 | `author` | `meta name=author` | `meta property=article:author` | |
-| `date` | `meta property=article:published_time` | `meta name=date` | |
+| `date` | `meta property=article:published_time` | `meta name=date` | JSON-LD `datePublished` |
 | `url` | `link rel=canonical` | `meta property=og:url` | |
 | `rights` | `link rel=license` | `meta name=dc.rights` | `meta name=copyright` |
 
 Matching is exact — attribute name and kind both matter (`property=og:title`
-never matches `name=og:title`), with no permissive token, case, or
-schema.org interpretation.
+never matches `name=og:title`), with no permissive token or case matching.
+JSON-LD string values for `headline` and `datePublished` are considered only
+on explicit `Article`/ `NewsArticle` entries in the existing bounded author
+traversal (including arrays and `@graph`). `dateModified` never supplies the
+publication date. The same candidate cap, normalization, validity and conflict
+semantics apply; no output schema changes.
 
 Within one priority, identical values deduplicate for selection, but every
 observation stays a candidate. Distinct values at the winning priority make

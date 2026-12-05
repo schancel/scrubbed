@@ -20,7 +20,7 @@ enum size_t maxSemanticReplyBodyBytes = 64 * 1024;
 enum size_t maxSemanticReplyAggregateBytes = 4 * 1024 * 1024;
 private enum uint noOwner = uint.max;
 
-enum SemanticRegionKind : ubyte { article, discussion, forum, other }
+enum SemanticRegionKind : ubyte { article, discussion, forum, other, documentation, listing }
 enum SemanticBlockKind : ubyte {
     interstitial, prose, heading, list, quote, code, table, figure, definition, metadata
 }
@@ -421,6 +421,118 @@ private string independentArticleHeadline(const ref HtmlTree source, const ref S
     return paragraphs >= 2 ? headline : null;
 }
 
+/// Explicit non-article landmarks can be classified conservatively when
+/// there is no editorial/discussion owner and the complete retained region
+/// corroborates a documentation or a repeated navigable listing structure.
+private SemanticRegionKind explicitLandmarkKind(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t root) pure {
+    if (!analysis.valid || root >= tree.nodes.length) return SemanticRegionKind.other;
+    size_t headlines, subheads, paragraphs, codeBlocks;
+    uint listingGroup = semanticNoNode;
+    size_t listingGroups;
+    for (size_t i = root + 1; i < analysis.nodes[root].subtreeEnd; ++i) {
+        const ref node = tree.nodes[i];
+        const ref f = analysis.nodes[i];
+        if (f.has(SemanticNodeFlag.hidden) || f.has(SemanticNodeFlag.chrome)) {
+            i = f.subtreeEnd - 1;
+            continue;
+        }
+        if (f.has(SemanticNodeFlag.article) || f.has(SemanticNodeFlag.articleBody) ||
+                f.has(SemanticNodeFlag.discussion) || f.has(SemanticNodeFlag.reply))
+            return SemanticRegionKind.other;
+        if (node.name == "h1" && f.visibleTextBytes >= 8 && f.linkTextBytes == 0) ++headlines;
+        if ((node.name == "h2" || node.name == "h3") && f.visibleTextBytes >= 8 && f.linkTextBytes == 0) ++subheads;
+        if (node.name == "p" && f.visibleTextBytes >= 40 && f.linkTextBytes <= 0.25 * f.visibleTextBytes) ++paragraphs;
+        if (node.name == "pre" && f.visibleTextBytes >= 8 && f.linkTextBytes == 0) {
+            for (size_t child = i + 1; child < f.subtreeEnd; child = analysis.nodes[child].subtreeEnd)
+                if (tree.nodes[child].name == "code" && analysis.nodes[child].visibleTextBytes >= 8) {
+                    ++codeBlocks; break;
+                }
+        }
+        if (node.name != "div" && node.name != "ul" && node.name != "ol" && node.name != "section") continue;
+        // Each direct element child must be one navigable card, not a
+        // paragraph embedded in an ordinary editorial article.
+        string[] destinations;
+        bool cards = true;
+        for (size_t child = i + 1; child < analysis.nodes[i].subtreeEnd;
+                child = analysis.nodes[child].subtreeEnd) {
+            const ref c = tree.nodes[child];
+            const ref cf = analysis.nodes[child];
+            if (c.kind != HtmlNodeKind.element || cf.has(SemanticNodeFlag.hidden)) continue;
+            if (c.name != "a" || cf.visibleTextBytes < 16 || cf.visibleTextBytes > 512 ||
+                    destinations.length == maxSemanticRegions) { cards = false; break; }
+            auto href = attribute(c, "href");
+            bool forbiddenScheme;
+            foreach (ch; href) {
+                if (ch == '/' || ch == '?' || ch == '#') break;
+                if (ch == ':') {
+                    forbiddenScheme = !(href.length >= 7 &&
+                        (asciiEqualIgnoreCase(href[0 .. 7], "http://") ||
+                            (href.length >= 8 && asciiEqualIgnoreCase(href[0 .. 8], "https://"))));
+                    break;
+                }
+            }
+            if (!href.length || href.length > 512 || href[0] == '#' || forbiddenScheme) { cards = false; break; }
+            bool title, description;
+            for (size_t part = child + 1; part < cf.subtreeEnd; part = analysis.nodes[part].subtreeEnd) {
+                const ref partNode = tree.nodes[part];
+                auto visible = analysis.nodes[part].visibleTextBytes;
+                if ((partNode.name == "h2" || partNode.name == "h3") && visible >= 4) title = true;
+                if (partNode.name == "p" && visible >= 8) description = true;
+            }
+            if (!title || !description) { cards = false; break; }
+            foreach (prior; destinations) if (prior == href) cards = false;
+            if (!cards) break;
+            destinations ~= href;
+        }
+        if (cards && destinations.length >= 3) { listingGroup = cast(uint)i; ++listingGroups; }
+    }
+    if (headlines != 1) return SemanticRegionKind.other;
+    if (subheads >= 2 && paragraphs >= 2 && codeBlocks != 0 && !listingGroups)
+        return SemanticRegionKind.documentation;
+    if (listingGroups == 1 && listingGroup != semanticNoNode && paragraphs == 0 && codeBlocks == 0)
+        return SemanticRegionKind.listing;
+    return SemanticRegionKind.other;
+}
+
+private bool explicitLandmarkRegion(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        ref SemanticRegion region) pure {
+    size_t root = size_t.max;
+    foreach (i, ref const node; tree.nodes) {
+        const ref f = analysis.nodes[i];
+        if (f.has(SemanticNodeFlag.hidden) || f.has(SemanticNodeFlag.chrome)) continue;
+        if (!(node.name == "main" || hasToken(attribute(node, "role"), "main"))) continue;
+        if (root != size_t.max) return false;
+        root = i;
+    }
+    if (root == size_t.max) return false;
+    auto kind = explicitLandmarkKind(tree, analysis, root);
+    if (kind == SemanticRegionKind.other) return false;
+    auto retained = selectedContentTreeWithSourceNodes(tree, root);
+    if (!retained.tree.nodes.length) return false;
+    auto remap = new size_t[retained.tree.nodes.length];
+    remap[] = size_t.max;
+    region.kind = kind;
+    region.sourceRoot = root;
+    foreach (i, origin; retained.sourceNodes) {
+        const ref facts = analysis.nodes[origin];
+        if (facts.has(SemanticNodeFlag.hidden)) continue;
+        if (facts.nearestArticle != semanticNoNode || facts.nearestDiscussion != semanticNoNode ||
+                facts.nearestReply != semanticNoNode) return false;
+        auto node = retained.tree.nodes[i];
+        if (node.parentIndex != size_t.max) {
+            if (remap[node.parentIndex] == size_t.max) continue;
+            node.parentIndex = remap[node.parentIndex];
+        }
+        remap[i] = region.tree.nodes.length;
+        region.tree.nodes ~= node;
+        region.sourceNodes ~= origin;
+        region.tree.observedBytes += nodeObservation(node);
+    }
+    auto retainedFacts = analyzeSemanticHtml(region.tree);
+    return retainedFacts.valid && explicitLandmarkKind(region.tree, retainedFacts, 0) == kind;
+}
+
 private size_t nodeObservation(const ref HtmlNode node) pure {
     size_t bytes = HtmlNode.sizeof + node.name.length + node.text.length;
     foreach (ref const a; node.attributes) bytes += HtmlAttribute.sizeof + a.name.length + a.value.length;
@@ -669,7 +781,15 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         ++plans[selected].count;
         plans[selected].observed += nodeObservation(node);
     }
-    if (!count && !discussionEvidence) return failed(false, false);
+    if (!count && !discussionEvidence) {
+        SemanticRegion landmark;
+        if (!explicitLandmarkRegion(tree, analysis, landmark)) return failed(false, false);
+        size_t blocks;
+        if (!deriveBlocks(tree, analysis, landmark, blocks)) return failed(true, false);
+        SemanticExtraction result;
+        result.regions ~= landmark;
+        return result;
+    }
 
     SemanticRegion[] regions = new SemanticRegion[count];
     size_t[maxSemanticRegions] offsets;
@@ -1338,4 +1458,35 @@ unittest {
         a1 ~ "</p><p>" ~ a2 ~ "</p></article>"));
     assert(standalone.isParsed);
     assert(extractSemanticBlocks(standalone.tree).regions.length == 1); // no global removal
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_markdown : renderMarkdown;
+    import std.algorithm.searching : canFind;
+    auto docs = parseHtml(cast(const(ubyte)[])("<nav>ACCOUNT LINKS</nav><main><h1>Installation instructions</h1>" ~
+        "<section><h2>Connect the sensor</h2><p>Attach the sensor to the available input socket and check that the indicator flashes before proceeding.</p>" ~
+        "<pre><code>meter status --local</code></pre></section><section><h2>Record the result</h2>" ~
+        "<p>Use the displayed measurement to enter the date and calibration values into the report after recording the sample.</p><ul><li>Check battery</li></ul></section></main>"));
+    assert(docs.isParsed);
+    auto document = extractSemanticBlocks(docs.tree);
+    assert(document.regions.length == 1 && document.regions[0].kind == SemanticRegionKind.documentation);
+    assert(renderMarkdown(document.regions[0].tree).canFind("meter status --local"));
+    assert(!renderSemanticPlainText(document.regions[0].tree).canFind("ACCOUNT LINKS"));
+    auto listing = parseHtml(cast(const(ubyte)[])("<main><h1>Workshop schedule</h1><div>" ~
+        "<a href='/one'><h2>Repair bicycles</h2><p>Saturday morning at the market</p></a>" ~
+        "<a href='/two'><h2>Plant exchange</h2><p>Sunday afternoon at the gardens</p></a>" ~
+        "<a href='/three'><h2>Book group</h2><p>Monday evening at the library</p></a></div></main>"));
+    assert(listing.isParsed);
+    auto cards = extractSemanticBlocks(listing.tree);
+    assert(cards.regions.length == 1 && cards.regions[0].kind == SemanticRegionKind.listing);
+    auto text = renderSemanticPlainText(cards.regions[0].tree);
+    assert(text.canFind("Repair bicycles") && text.canFind("Plant exchange") && text.canFind("Book group"));
+    auto navigation = parseHtml(cast(const(ubyte)[])("<main><h1>Account menu</h1><div><a href='/one'>Home</a>" ~
+        "<a href='/two'>Settings</a><a href='/three'>Contact</a></div></main>"));
+    assert(navigation.isParsed && extractSemanticBlocks(navigation.tree).abstained);
+    auto emptyCode = parseHtml(cast(const(ubyte)[])("<main><h1>Community report</h1><section><h2>Meeting begins</h2>" ~
+        "<p>The council announced details about proposed repairs following the public meeting with residents.</p><pre></pre></section>" ~
+        "<section><h2>Discussion afterwards</h2><p>Officials promised to release the full timetable after preparing documents and collecting testimony.</p></section></main>"));
+    assert(emptyCode.isParsed && extractSemanticBlocks(emptyCode.tree).abstained);
 }

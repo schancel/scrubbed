@@ -656,7 +656,7 @@ private bool safeCompatibilityRegion(const ref HtmlTree source, const ref Semant
         if (facts.nearestDiscussion != semanticNoNode || facts.nearestReply != semanticNoNode)
             return false;
         for (size_t p = origin; p != size_t.max; p = source.nodes[p].parentIndex)
-            if (markers[p] || (replyThread.length && replyThread[p] != noOwner)) return false;
+            if (markers[p] || replyThread[p] != noOwner) return false;
         // Require complete ownership disjointness, even for empty elements.
         foreach (index, ref const previous; regions)
             if (index != ignoredRegion && !(ignoreArticles && previous.kind == SemanticRegionKind.article) &&
@@ -951,7 +951,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
                     analysis.nodes[i].subtreeEnd > analysis.nodes[node.parentIndex].subtreeEnd))
             return failed(false, true);
     }
-    bool discussionEvidence, visibleCollection, potentialArticle;
+    bool discussionEvidence;
     bool[] blocked;
     uint[] replyThread, replyCounts, strongReplyCounts, replyBodyRoots;
     auto markers = new bool[n];
@@ -961,13 +961,10 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     foreach (i, ref const node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden)) continue;
         const ref fact = analysis.nodes[i];
-        potentialArticle |= (fact.has(SemanticNodeFlag.article) || fact.has(SemanticNodeFlag.articleBody)) &&
-            fact.visibleTextBytes >= 80 && fact.linkTextBytes <= 0.5 * fact.visibleTextBytes;
         markers[i] = discussionMarker(node, analysis, i) ||
             (fact.has(SemanticNodeFlag.reply) && inlineTypedCommentRoot(tree, analysis, markers, i)) ||
             labelledReplyCollection(tree, analysis, i);
         if (fact.visibleTextBytes) {
-            visibleCollection |= markers[i];
             discussionEvidence |= markers[i] || fact.has(SemanticNodeFlag.reply);
         }
         if (!linkedForumFeed(tree, analysis, i)) continue;
@@ -986,11 +983,8 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         }
         markers[root] = true;
         forumRoots[root] = true;
-        if (analysis.nodes[root].visibleTextBytes) { visibleCollection = true; discussionEvidence = true; }
+        if (analysis.nodes[root].visibleTextBytes) discussionEvidence = true;
     }
-    // With no potential article or discussion owner, no owner arrays or
-    // source-copy passes could produce a region. Classify only the explicit
-    // landmark fallback, or preserve the original compatibility outcome.
     SemanticExtraction landmarkOrUnknown() pure {
         SemanticRegion landmark;
         if (!explicitLandmarkRegion(tree, analysis, landmark)) return failed(false, false);
@@ -1000,67 +994,62 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         result.regions ~= landmark;
         return result;
     }
-    if (!discussionEvidence && !potentialArticle) return landmarkOrUnknown();
     blocked = new bool[n];
-    // No visible collection can own a reply. Ordinary and standalone
-    // unqualified-marker pages need neither candidate arrays nor scans.
-    if (visibleCollection) {
-        replyThread = new uint[n];
-        replyThread[] = noOwner;
-        replyBodyRoots = new uint[n];
-        replyBodyRoots[] = semanticNoNode;
-        replyCounts = new uint[n];
-        strongReplyCounts = new uint[n];
-        auto replyCandidates = new bool[n];
-        auto replyLeads = new uint[n];
-        replyLeads[] = semanticNoNode;
-        foreach (i, ref const node; tree.nodes) {
-            ref const fact = analysis.nodes[i];
-            blocked[i] = (node.parentIndex != size_t.max && blocked[node.parentIndex]) ||
-                fact.has(SemanticNodeFlag.hidden) || fact.has(SemanticNodeFlag.chrome);
-            if (blocked[i] || node.kind != HtmlNodeKind.element || fact.visibleTextBytes < 24 ||
-                    fact.linkTextBytes > 0.5 * fact.visibleTextBytes) continue;
-            bool explicitRoot = explicitReplyRoot(node, analysis, i);
-            if (typedReply(node)) {
-                auto evidence = explicitReplyEvidence(tree, analysis, i);
-                replyBodyRoots[i] = evidence.body;
-                replyCandidates[i] = true;
-                continue;
-            }
-            if (itemScope(node) || (node.name != "article" && node.name != "div" && node.name != "li")) continue;
-            if (!fact.has(SemanticNodeFlag.reply) && !attribute(node, "id").length) continue;
-            if (explicitRoot) {
-                auto evidence = explicitReplyEvidence(tree, analysis, i);
-                if (evidence.hasExplicitBody && evidence.author != semanticNoNode) {
-                    replyBodyRoots[i] = evidence.body;
-                    replyLeads[i] = evidence.author;
-                }
-            }
-            if (replyLeads[i] == semanticNoNode) replyLeads[i] = directReplyLead(tree, analysis, i);
-            if (replyLeads[i] == semanticNoNode && !fact.has(SemanticNodeFlag.reply)) continue;
-            // A conventional wrapper nested inside an already marked reply
-            // is presentation unless it has distinct visible author/prose or
-            // an explicit intervening collection.
-            bool nested, collection;
-            for (size_t p = node.parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
-                if (markers[p] || ((tree.nodes[p].name == "ul" || tree.nodes[p].name == "ol") &&
-                        node.name == "li" && replyLeads[i] != semanticNoNode &&
-                        explicitReplyAuthor(tree, analysis, replyLeads[i], i))) collection = true;
-                if (replyCandidates[p]) { nested = !collection; break; }
-                if ((analysis.nodes[p].has(SemanticNodeFlag.article) ||
-                        analysis.nodes[p].has(SemanticNodeFlag.articleBody)) && !collection) break;
-            }
-            if (nested && (replyLeads[i] == semanticNoNode || !explicitRoot)) continue;
+    replyThread = new uint[n];
+    replyThread[] = noOwner;
+    replyBodyRoots = new uint[n];
+    replyBodyRoots[] = semanticNoNode;
+    replyCounts = new uint[n];
+    strongReplyCounts = new uint[n];
+    auto replyCandidates = new bool[n];
+    auto replyLeads = new uint[n];
+    replyLeads[] = semanticNoNode;
+    foreach (i, ref const node; tree.nodes) {
+        ref const fact = analysis.nodes[i];
+        blocked[i] = (node.parentIndex != size_t.max && blocked[node.parentIndex]) ||
+            fact.has(SemanticNodeFlag.hidden) || fact.has(SemanticNodeFlag.chrome);
+        if (blocked[i] || node.kind != HtmlNodeKind.element || fact.visibleTextBytes < 24 ||
+                fact.linkTextBytes > 0.5 * fact.visibleTextBytes) continue;
+        bool explicitRoot = explicitReplyRoot(node, analysis, i);
+        if (typedReply(node)) {
+            auto evidence = explicitReplyEvidence(tree, analysis, i);
+            replyBodyRoots[i] = evidence.body;
             replyCandidates[i] = true;
+            continue;
         }
-        foreach (i, ref const node; tree.nodes) {
-            if (!replyCandidates[i]) continue;
-            auto thread = threadForReply(tree, analysis, markers, replyCandidates, i);
-            if (thread == noOwner) continue;
-            replyThread[i] = thread;
-            ++replyCounts[thread];
-            if (typedReply(node) || replyLeads[i] != semanticNoNode) ++strongReplyCounts[thread];
+        if (itemScope(node) || (node.name != "article" && node.name != "div" && node.name != "li")) continue;
+        if (!fact.has(SemanticNodeFlag.reply) && !attribute(node, "id").length) continue;
+        if (explicitRoot) {
+            auto evidence = explicitReplyEvidence(tree, analysis, i);
+            if (evidence.hasExplicitBody && evidence.author != semanticNoNode) {
+                replyBodyRoots[i] = evidence.body;
+                replyLeads[i] = evidence.author;
+            }
         }
+        if (replyLeads[i] == semanticNoNode) replyLeads[i] = directReplyLead(tree, analysis, i);
+        if (replyLeads[i] == semanticNoNode && !fact.has(SemanticNodeFlag.reply)) continue;
+        // A conventional wrapper nested inside an already marked reply
+        // is presentation unless it has distinct visible author/prose or
+        // an explicit intervening collection.
+        bool nested, collection;
+        for (size_t p = node.parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
+            if (markers[p] || ((tree.nodes[p].name == "ul" || tree.nodes[p].name == "ol") &&
+                    node.name == "li" && replyLeads[i] != semanticNoNode &&
+                    explicitReplyAuthor(tree, analysis, replyLeads[i], i))) collection = true;
+            if (replyCandidates[p]) { nested = !collection; break; }
+            if ((analysis.nodes[p].has(SemanticNodeFlag.article) ||
+                    analysis.nodes[p].has(SemanticNodeFlag.articleBody)) && !collection) break;
+        }
+        if (nested && (replyLeads[i] == semanticNoNode || !explicitRoot)) continue;
+        replyCandidates[i] = true;
+    }
+    foreach (i, ref const node; tree.nodes) {
+        if (!replyCandidates[i]) continue;
+        auto thread = threadForReply(tree, analysis, markers, replyCandidates, i);
+        if (thread == noOwner) continue;
+        replyThread[i] = thread;
+        ++replyCounts[thread];
+        if (typedReply(node) || replyLeads[i] != semanticNoNode) ++strongReplyCounts[thread];
     }
 
     auto owner = new uint[n];
@@ -1092,10 +1081,10 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         auto selected = inherited;
         if (node.kind == HtmlNodeKind.element) {
             bool isDiscussion = markers[i];
-            bool isReply = f.has(SemanticNodeFlag.reply) || (replyThread.length && replyThread[i] != noOwner);
+            bool isReply = f.has(SemanticNodeFlag.reply) || replyThread[i] != noOwner;
             if (isDiscussion && !discOwner) {
                 bool standalone = typedDiscussion(node) || classOrId(node, "forum-thread") || forumRoots[i];
-                bool qualified = (replyCounts.length && (strongReplyCounts[i] != 0 || replyCounts[i] >= 2)) ||
+                bool qualified = (strongReplyCounts[i] != 0 || replyCounts[i] >= 2) ||
                     (typedDiscussion(node) && f.visibleTextBytes >= 80);
                 if (!qualified) { blocked[i] = true; continue; }
                 if (count == maxSemanticRegions) return failed(true, discussionEvidence);
@@ -1148,12 +1137,9 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     SemanticRegion[] regions = new SemanticRegion[count];
     size_t[maxSemanticRegions] offsets;
     auto remap = new uint[n];
-    uint[] replyAt;
+    auto replyAt = new uint[n];
+    replyAt[] = noOwner;
     foreach (r; 0 .. count) {
-        if (!replyAt.length && discussionKind(plans[r].kind)) {
-            replyAt = new uint[n];
-            replyAt[] = noOwner;
-        }
         regions[r].kind = plans[r].kind;
         regions[r].sourceRoot = plans[r].root;
         regions[r].tree.nodes = new HtmlNode[plans[r].count];
@@ -1202,112 +1188,110 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
 
     // Visible supplied byline/time evidence belongs to one reply. Conflicts
     // abstain independently, never borrow a nested reply's metadata.
-    if (totalReplies) {
-        auto authorConflict = new bool[][](count);
-        auto authorPrioritySeen = new ubyte[][](count);
-        auto timeConflict = new bool[][](count);
-        foreach (r; 0 .. count) {
-            authorConflict[r] = new bool[regions[r].replies.length];
-            authorPrioritySeen[r] = new ubyte[regions[r].replies.length];
-            foreach (i, ref reply; regions[r].replies)
-                if (reply.bodySource != size_t.max &&
-                        (owner[reply.bodySource] != r || replyAt[reply.bodySource] != i)) reply.bodySource = size_t.max;
-            timeConflict[r] = new bool[regions[r].replies.length];
-        }
-        foreach (i, ref const node; tree.nodes) {
-            auto r = owner[i];
-            auto reply = replyAt[i];
-            if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.element) continue;
-            const ref activeReply = regions[r].replies[reply];
-            if (activeReply.bodySource != size_t.max && i >= activeReply.bodySource &&
-                    i < analysis.nodes[activeReply.bodySource].subtreeEnd) continue;
-            auto authorPriority = replyAuthorPriority(tree, analysis, i, activeReply.sourceRoot);
-            bool author = authorPriority != 0;
-            bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp);
-            if (!author && !timestamp) continue;
-            // Inline dates and attributions inside substantive prose are
-            // evidence about the reply's subject, not the reply's identity.
-            bool insideProse, foreignScope, insideUnresolvedBody;
-            size_t metadataReplyRoot = regions[r].replies[reply].sourceRoot;
-            for (size_t p = node.parentIndex; p != size_t.max && replyAt[p] == reply;
-                    p = tree.nodes[p].parentIndex) {
-                if (p != metadataReplyRoot && itemScope(tree.nodes[p])) foreignScope = true;
-                if (p != metadataReplyRoot && activeReply.bodySource == size_t.max &&
-                        explicitReplyBodyMarker(tree.nodes[p], typedReply(tree.nodes[metadataReplyRoot])))
-                    insideUnresolvedBody = true;
-                const ref a = analysis.nodes[p];
-                if (a.has(SemanticNodeFlag.paragraph) || a.has(SemanticNodeFlag.quote) ||
-                        a.has(SemanticNodeFlag.code) || a.has(SemanticNodeFlag.list) ||
-                        a.has(SemanticNodeFlag.table)) {
-                    bool explicitAttribution = replyAuthorPriority(tree, analysis, p, metadataReplyRoot) ||
-                        classSuffix(tree.nodes[p], "comment-meta") || classSuffix(tree.nodes[p], "comment-metadata") ||
-                        classSuffix(tree.nodes[p], "reply-meta");
-                    if (!explicitAttribution) { insideProse = true; break; }
-                }
-            }
-            if (insideProse || foreignScope || insideUnresolvedBody) continue;
-            foreach (isTime; [false, true]) {
-                if (isTime ? !timestamp : !author) continue;
-                auto fieldRoot = isTime ? i : scopedAuthorNameRoot(tree, analysis, i);
-                if (fieldRoot == size_t.max) continue;
-                auto value = replyField(tree, analysis, owner, replyAt, r, reply, fieldRoot, isTime);
-                if (!value.length) continue;
-                auto entry = &regions[r].replies[reply];
-                if (isTime) {
-                    if (timeConflict[r][reply]) continue;
-                    if (!entry.timestamp.length) { entry.timestamp = value; entry.timestampSource = i; }
-                    else if (entry.timestamp != value) {
-                        entry.timestamp = null; entry.timestampSource = size_t.max;
-                        timeConflict[r][reply] = true;
-                    }
-                } else {
-                    if (authorPriority < authorPrioritySeen[r][reply]) continue;
-                    if (authorPriority > authorPrioritySeen[r][reply]) {
-                        authorPrioritySeen[r][reply] = authorPriority;
-                        authorConflict[r][reply] = false;
-                        entry.author = null;
-                        entry.authorSource = size_t.max;
-                    }
-                    if (authorConflict[r][reply]) continue;
-                    if (!entry.author.length) { entry.author = value; entry.authorSource = fieldRoot; }
-                    else if (entry.author != value) {
-                        entry.author = null; entry.authorSource = size_t.max;
-                        authorConflict[r][reply] = true;
-                    }
-                }
-            }
-        }
-
-        // Reply bodies are separately replayable from the output itself.
-        // A text node contributes to exactly one reply writer, not ancestors.
-        auto bodies = new ReplyBodyWriter[][](count);
-        foreach (r; 0 .. count) bodies[r] = new ReplyBodyWriter[regions[r].replies.length];
-        size_t aggregateReplyBytes;
-        foreach (i, ref const node; tree.nodes) {
-            auto r = owner[i];
-            auto reply = replyAt[i];
-            if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.text) continue;
-            const ref entry = regions[r].replies[reply];
-            if (entry.bodySource != size_t.max && (i < entry.bodySource ||
-                    i >= analysis.nodes[entry.bodySource].subtreeEnd)) continue;
-            bool metadata;
-            size_t block = entry.sourceRoot;
-            bool foundBlock;
-            for (size_t p = node.parentIndex; p != size_t.max && p != entry.sourceRoot;
-                    p = tree.nodes[p].parentIndex) {
-                if (p == entry.authorSource || p == entry.timestampSource) {
-                    metadata = true;
-                    break;
-                }
-                if (!foundBlock && plainBlockTag(tree.nodes[p].name)) { block = p; foundBlock = true; }
-            }
-            if (!metadata && !bodies[r][reply].append(node.text, block, aggregateReplyBytes))
-                return failed(true, discussionEvidence);
-        }
-        foreach (r; 0 .. count)
-            foreach (i, ref reply; regions[r].replies)
-                reply.body = bodies[r][i].bytes.idup;
+    auto authorConflict = new bool[][](count);
+    auto authorPrioritySeen = new ubyte[][](count);
+    auto timeConflict = new bool[][](count);
+    foreach (r; 0 .. count) {
+        authorConflict[r] = new bool[regions[r].replies.length];
+        authorPrioritySeen[r] = new ubyte[regions[r].replies.length];
+        foreach (i, ref reply; regions[r].replies)
+            if (reply.bodySource != size_t.max &&
+                    (owner[reply.bodySource] != r || replyAt[reply.bodySource] != i)) reply.bodySource = size_t.max;
+        timeConflict[r] = new bool[regions[r].replies.length];
     }
+    foreach (i, ref const node; tree.nodes) {
+        auto r = owner[i];
+        auto reply = replyAt[i];
+        if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.element) continue;
+        const ref activeReply = regions[r].replies[reply];
+        if (activeReply.bodySource != size_t.max && i >= activeReply.bodySource &&
+                i < analysis.nodes[activeReply.bodySource].subtreeEnd) continue;
+        auto authorPriority = replyAuthorPriority(tree, analysis, i, activeReply.sourceRoot);
+        bool author = authorPriority != 0;
+        bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp);
+        if (!author && !timestamp) continue;
+        // Inline dates and attributions inside substantive prose are
+        // evidence about the reply's subject, not the reply's identity.
+        bool insideProse, foreignScope, insideUnresolvedBody;
+        size_t metadataReplyRoot = regions[r].replies[reply].sourceRoot;
+        for (size_t p = node.parentIndex; p != size_t.max && replyAt[p] == reply;
+                p = tree.nodes[p].parentIndex) {
+            if (p != metadataReplyRoot && itemScope(tree.nodes[p])) foreignScope = true;
+            if (p != metadataReplyRoot && activeReply.bodySource == size_t.max &&
+                    explicitReplyBodyMarker(tree.nodes[p], typedReply(tree.nodes[metadataReplyRoot])))
+                insideUnresolvedBody = true;
+            const ref a = analysis.nodes[p];
+            if (a.has(SemanticNodeFlag.paragraph) || a.has(SemanticNodeFlag.quote) ||
+                    a.has(SemanticNodeFlag.code) || a.has(SemanticNodeFlag.list) ||
+                    a.has(SemanticNodeFlag.table)) {
+                bool explicitAttribution = replyAuthorPriority(tree, analysis, p, metadataReplyRoot) ||
+                    classSuffix(tree.nodes[p], "comment-meta") || classSuffix(tree.nodes[p], "comment-metadata") ||
+                    classSuffix(tree.nodes[p], "reply-meta");
+                if (!explicitAttribution) { insideProse = true; break; }
+            }
+        }
+        if (insideProse || foreignScope || insideUnresolvedBody) continue;
+        foreach (isTime; [false, true]) {
+            if (isTime ? !timestamp : !author) continue;
+            auto fieldRoot = isTime ? i : scopedAuthorNameRoot(tree, analysis, i);
+            if (fieldRoot == size_t.max) continue;
+            auto value = replyField(tree, analysis, owner, replyAt, r, reply, fieldRoot, isTime);
+            if (!value.length) continue;
+            auto entry = &regions[r].replies[reply];
+            if (isTime) {
+                if (timeConflict[r][reply]) continue;
+                if (!entry.timestamp.length) { entry.timestamp = value; entry.timestampSource = i; }
+                else if (entry.timestamp != value) {
+                    entry.timestamp = null; entry.timestampSource = size_t.max;
+                    timeConflict[r][reply] = true;
+                }
+            } else {
+                if (authorPriority < authorPrioritySeen[r][reply]) continue;
+                if (authorPriority > authorPrioritySeen[r][reply]) {
+                    authorPrioritySeen[r][reply] = authorPriority;
+                    authorConflict[r][reply] = false;
+                    entry.author = null;
+                    entry.authorSource = size_t.max;
+                }
+                if (authorConflict[r][reply]) continue;
+                if (!entry.author.length) { entry.author = value; entry.authorSource = fieldRoot; }
+                else if (entry.author != value) {
+                    entry.author = null; entry.authorSource = size_t.max;
+                    authorConflict[r][reply] = true;
+                }
+            }
+        }
+    }
+
+    // Reply bodies are separately replayable from the output itself.
+    // A text node contributes to exactly one reply writer, not ancestors.
+    auto bodies = new ReplyBodyWriter[][](count);
+    foreach (r; 0 .. count) bodies[r] = new ReplyBodyWriter[regions[r].replies.length];
+    size_t aggregateReplyBytes;
+    foreach (i, ref const node; tree.nodes) {
+        auto r = owner[i];
+        auto reply = replyAt[i];
+        if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.text) continue;
+        const ref entry = regions[r].replies[reply];
+        if (entry.bodySource != size_t.max && (i < entry.bodySource ||
+                i >= analysis.nodes[entry.bodySource].subtreeEnd)) continue;
+        bool metadata;
+        size_t block = entry.sourceRoot;
+        bool foundBlock;
+        for (size_t p = node.parentIndex; p != size_t.max && p != entry.sourceRoot;
+                p = tree.nodes[p].parentIndex) {
+            if (p == entry.authorSource || p == entry.timestampSource) {
+                metadata = true;
+                break;
+            }
+            if (!foundBlock && plainBlockTag(tree.nodes[p].name)) { block = p; foundBlock = true; }
+        }
+        if (!metadata && !bodies[r][reply].append(node.text, block, aggregateReplyBytes))
+            return failed(true, discussionEvidence);
+    }
+    foreach (r; 0 .. count)
+        foreach (i, ref reply; regions[r].replies)
+            reply.body = bodies[r][i].bytes.idup;
 
     // All canonical and compatibility paths share one legacy ranking and
     // one mapped retained tree, computed lazily only when needed.

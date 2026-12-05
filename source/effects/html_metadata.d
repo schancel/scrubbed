@@ -743,8 +743,10 @@ private bool headingContext(const ref HtmlTree tree, size_t index) pure {
     return true;
 }
 
-private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree tree) pure {
-    if (result.title.status != "selected" || result.title.rule != "og:title" ||
+private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree tree,
+        string trustedSource, string origin, bool baseTrusted) pure {
+    if (result.title.status != "selected" ||
+            (result.title.rule != "og:title" && result.title.rule != "title") ||
             result.title.candidates.length == maxMetadataCandidates)
         return;
     size_t headingNode = size_t.max;
@@ -767,7 +769,27 @@ private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree 
         if (headTitle.length && candidate.value != headTitle) return;
         headTitle = candidate.value;
     }
-    if (headTitle != heading) return;
+    bool corroborated = result.title.rule == "og:title" && headTitle == heading;
+    string rule = "h1:document-title-confirmed";
+    if (!corroborated && origin.length && baseTrusted) {
+        // A literal same-document link explicitly names the captured
+        // document, even when the browser title has breadcrumbs/branding.
+        // Do not treat a link to a related story as title authority.
+        foreach (i, ref const node; tree.nodes) {
+            if (node.kind != HtmlNodeKind.element || node.name != "a" ||
+                    !headingContext(tree, i)) continue;
+            auto href = attribute(node, "href");
+            auto url = resolveRootCanonical(href, origin, baseTrusted);
+            if (!url.length) url = href;
+            if (!sourceDocumentUrl(url, trustedSource, origin)) continue;
+            if (normalized(ownedAuthorText(tree, i)) == heading) {
+                corroborated = true;
+                rule = "h1:self-link-title-confirmed";
+                break;
+            }
+        }
+    }
+    if (!corroborated) return;
     auto at = result.title.value.indexOf(heading);
     if (at < 0) return;
     // Require complete whitespace-delimited heading text, not a word
@@ -776,7 +798,7 @@ private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree 
     if ((at > 0 && result.title.value[at - 1] != ' ') ||
             (end < result.title.value.length && result.title.value[end] != ' '))
         return;
-    offer(result.title, heading, "h1:document-title-confirmed", headingNode, -1);
+    offer(result.title, heading, rule, headingNode, -1);
     decide(result.title);
 }
 
@@ -1330,7 +1352,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     decide(result.modifiedDate);
     decide(result.publisherName); decide(result.declaredLanguage);
     reconcileSiteTitle(result, tree);
-    if (reconcileSourceEvidence) reconcileDocumentTitle(result, tree);
+    if (reconcileSourceEvidence) reconcileDocumentTitle(result, tree, trustedSourceUrl, origin, baseTrusted);
     return result;
 }
 
@@ -2275,4 +2297,32 @@ unittest {
     }
     auto unrelated = extractFromHtml(`<title>Water services schedule</title><meta property="og:title" content="Unrelated news"><h1>Water services schedule</h1>`, true);
     assert(unrelated.title.value == "Unrelated news");
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum head = `<title>Civic schedule - Council services portal</title>`;
+    foreach (href; ["/notice", "https://example.invalid/notice"]) {
+        auto fixture = head ~ `<div><a href="` ~ href ~ `">Civic schedule</a></div><main><h1>Civic schedule</h1></main>`;
+        auto parsed = parseHtml(cast(const(ubyte)[]) fixture);
+        assert(parsed.isParsed);
+        auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/notice", true);
+        assert(m.title.value == "Civic schedule" && m.title.rule == "h1:self-link-title-confirmed");
+        auto off = extractHtmlMetadata(parsed.tree, "https://example.invalid/notice");
+        assert(off.title.value == "Civic schedule - Council services portal");
+        auto noContext = extractHtmlMetadata(parsed.tree, null, true);
+        assert(noContext.title.value == off.title.value);
+    }
+    foreach (negative; [
+        `<a href="/related">Civic schedule</a>`,
+        `<a href="https://elsewhere.invalid/notice">Civic schedule</a>`,
+        `<div class="comments"><a href="/notice">Civic schedule</a></div>`,
+        `<span hidden><a href="/notice">Civic schedule</a></span>`,
+        `<a href="/notice">Unrelated label</a>`]) {
+        auto fixture = head ~ negative ~ `<main><h1>Civic schedule</h1></main>`;
+        auto parsed = parseHtml(cast(const(ubyte)[]) fixture);
+        assert(parsed.isParsed);
+        auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/notice", true);
+        assert(m.title.value == "Civic schedule - Council services portal");
+    }
 }

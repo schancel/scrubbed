@@ -59,13 +59,17 @@ private FairGazette snapshot retention remain follow-ups.
 WCXB (https://webcontentextraction.org/, CC-BY-4.0 dataset, Hugging Face
 commit be72432cfa012ac918af47010bf106a2801afeef) adds 2,008 annotated
 pages and provided split (1,497 dev, 511 test). Together the four local
-imports hold 10,543 records before any cross-dataset deduplication.
+imports hold 10,543 records, 9,882 unique raw-content digests and 7,576
+nonempty normalized host identifiers. Cross-dataset records are not pooled
+into a single score. WCXB supplied splits share 155 hosts; six test gold
+files are empty and score zero by the current metric.
 On WCXB's 511-page holdout, base/candidate macro F1 = 64.02%/64.73%,
 recall = 61.64%/62.44%, precision = 84.01%/84.05%, with 462 nonempty
 results each. The metadata/snippet audit on this same candidate reports
 title 240/509 exact, author 78/188 exact, publication date 103/265 exact,
 required snippets 1,168/2,052 retained and forbidden snippets 1,621/1,710
-excluded. Missing fields count against the accuracy denominators. Exact
+excluded (including abstentions). Publication date comparison uses the first
+ten characters of the normalized date. Missing fields count against the accuracy denominators. Exact
 title comparison is strict (e.g. suffixes may differ). Metadata accuracy
 remains a major improvement opportunity independent of article selection.
 

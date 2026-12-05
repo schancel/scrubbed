@@ -142,3 +142,33 @@ misattributed as posting time; unresolved explicit parent ignored by inferred
 sibling topology. Correct these on the discussion branch before re-review,
 resource remeasurement or final admission. Downstream four tests passed on
 prospective combined (`e73e007` FairGazette evidence-only commit); rerun final.
+
+### Final freeze and gates
+
+Post-review corrections `e67dd2c` and `55941e1` independently verified on
+combined exact `ddee73b14a59c09fbdea030ca51ee798b559fdb0` (structured NewsArticle
+plus forum, strict posting/modified date authority, ambiguous explicit parent,
+foreign/conflicting JSON-LD graph ownership). Full native test 106 modules
+passed on that runtime. Actual normal and ManifestCliHarness release builds,
+CLI in both opt-in modes including manifest crash/recovery, journal replay,
+terminal, JSONL and V4 checks passed. Exact native MinHash, source-root
+ordinal, mutable/released backing ownership and cancellation checks passed.
+
+Frozen validation aggregate reports byte-identical to prospective and repaired
+runs. New article and discussion reserves consumed once; both verify report
+and probe hashes in `experiments/html_semantic/followup-frozen-final.md`.
+Final article gain +1.0930pp (95% CI [-0.0287,+3.2869]), discussion structured
+body F1 41.24%, identified 5/15 (7 emitted), no measured false form-only
+region or visible marker contamination. No runtime edits after freeze.
+
+Performance prototype `53aa82e` rejected: 8,918 exact complete event parity
+but inconsistent gains and coupled predicate cost. Exact corrected four-way
+normal/count probes 79,200 attempts deterministic, single/four p95 combined
+5.951/12.649ms vs 4.184/10.392 legacy; paired ratios 1.40/1.20. Actual D GC
+allocation requests +~6%, Lexbor counts and bytes equal. Full report and
+aggregate-only resource rows/profiles retained. Discussion remains opt-in.
+
+Final FairGazette contract exact runtime rerun 4/4 PASS, separate non-main
+branch `experiment/reader-reactions-followup` tip `1877ab780641364a8900ebd68a5fc0fef658e2e8`.
+No final cases accessed by downstream. Draft PR #669 remains open; no merge,
+release, or FairGazette deployment. Final summary: `extraction-discussion-followup-final-report.md`.

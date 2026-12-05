@@ -474,7 +474,7 @@ private double tagWeightFor(string name) pure nothrow @nogc {
     return 0.0;
 }
 
-private double keywordScoreFor(const ref HtmlNode node) pure {
+private double keywordScoreFor(const ref HtmlNode node, bool discussionScope = false) pure {
     auto classValue = attributeValue(node, "class");
     auto idValue = attributeValue(node, "id");
     // Most elements carry neither attribute. Avoid walking both fixed keyword
@@ -501,7 +501,9 @@ private double keywordScoreFor(const ref HtmlNode node) pure {
         if (positiveMatched[keywordIndex]) total += keywordWeightUnit;
     }
     foreach (keywordIndex; 0 .. negativeKeywordCount)
-        if (negativeMatched[keywordIndex]) total -= keywordWeightUnit;
+        if (negativeMatched[keywordIndex] &&
+                !(discussionScope && negativeKeywords[keywordIndex] == "comment"))
+            total -= keywordWeightUnit;
     return total;
 }
 
@@ -1073,7 +1075,7 @@ unittest {
 // keywords: "article comments" and "article advertisement" cancel to zero.
 // Match whole whitespace-separated class tokens or the full id, never text,
 // substrings ("heading", "commentary"), or individual editorial paragraphs.
-private bool explicitChromeContainer(const ref HtmlNode node) pure {
+private bool explicitChromeContainer(const ref HtmlNode node, bool discussionScope = false) pure {
     if (node.name != "div" && node.name != "section" && node.name != "aside" &&
             node.name != "ol" && node.name != "ul") return false;
     foreach (attribute; ["class", "id"]) {
@@ -1085,6 +1087,8 @@ private bool explicitChromeContainer(const ref HtmlNode node) pure {
             while (end < value.length && !isHtmlTokenSpace(value[end])) ++end;
             auto token = value[start .. end];
             foreach (label; ["advertisement", "comments", "comment-section", "disqus_thread"]) {
+                if (discussionScope && (label == "comments" || label == "comment-section"))
+                    continue;
                 if (token.length != label.length) continue;
                 bool equal = true;
                 foreach (j, c; label) {
@@ -1184,11 +1188,96 @@ private bool hasUnrelatedChromeAncestor(const ref HtmlTree tree, size_t index) p
     return false;
 }
 
+// DiscussionForumPosting is an explicit microdata semantic scope, not
+// merely a "comment" class or inferred publisher type. Require typed
+// replies inside the same bounded container before treating them as body.
+private bool schemaItem(const ref HtmlNode node, string name) pure {
+    bool scoped;
+    string type;
+    foreach (ref attr; node.attributes) {
+        if (attr.name == "itemscope") scoped = true;
+        if (attr.name == "itemtype") type = attr.value;
+    }
+    if (!scoped) return false;
+    foreach (prefix; ["https://schema.org/", "http://schema.org/"])
+        if (type.length == prefix.length + name.length &&
+                type[0 .. prefix.length] == prefix && type[prefix.length .. $] == name)
+            return true;
+    return false;
+}
+
+private bool explicitDiscussionScope(const ref HtmlNode node) pure {
+    return (node.name == "div" || node.name == "section" ||
+            node.name == "main" || node.name == "article") &&
+        schemaItem(node, "DiscussionForumPosting");
+}
+
+// Only the typed replies and their connecting containers earn a comment
+// exception. An unrelated, untyped comments widget inside the forum root
+// still follows the ordinary chrome rule. Hidden/ad/navigation ancestors
+// cannot provide reply evidence. Two linear passes preserve boundedness.
+private enum ubyte replyBlocked = 1, replyContent = 2, replyPath = 4,
+    replyRestricted = 8, replyForeignScope = 16;
+
+private bool startsMicrodataScope(const ref HtmlNode node) pure {
+    foreach (ref attr; node.attributes)
+        if (attr.name == "itemscope") return true;
+    return false;
+}
+
+private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t end) pure {
+    auto mask = new ubyte[end - root];
+    bool found;
+    foreach (i; root + 1 .. end) {
+        ref const node = tree.nodes[i];
+        const inherited = mask[node.parentIndex - root];
+        const element = node.kind == HtmlNodeKind.element;
+        const comment = element && schemaItem(node, "Comment");
+        // A different itemscope owns its own nested Comment properties.
+        // Keep ordinary byline/Person text, but never borrow reply evidence
+        // through that boundary or expose its typed comments.
+        const foreign = (inherited & replyForeignScope) != 0 ||
+            (element && !comment && startsMicrodataScope(node));
+        if ((inherited & replyBlocked) ||
+                (element && (node.name == "nav" || explicitlyHidden(node) ||
+                    (node.name == "article" && !comment) || (foreign && comment) ||
+                    explicitChromeContainer(node, true) || keywordScoreFor(node, true) < 0.0))) {
+            mask[i - root] = replyBlocked;
+        } else if (comment) {
+            mask[i - root] = replyContent;
+            found = true;
+        } else if ((inherited & replyRestricted) ||
+                (element && explicitChromeContainer(node))) {
+            // A plural comments container earns access only on a path
+            // to an actual typed reply; never inherit reply status here.
+            mask[i - root] = replyRestricted;
+        } else if (inherited & replyContent) {
+            mask[i - root] = replyContent;
+        }
+        if (foreign) mask[i - root] |= replyForeignScope;
+    }
+    if (!found) return null;
+    for (size_t i = end; i-- > root + 1;)
+        if (mask[i - root] & (replyContent | replyPath))
+            mask[tree.nodes[i].parentIndex - root] |= replyPath;
+    return mask;
+}
+
+private bool isDiscussionReplyPath(const ubyte[] mask, size_t offset) pure nothrow @nogc {
+    return mask.length && (mask[offset] & (replyContent | replyPath)) != 0;
+}
+
+private bool discussionExcluded(const ubyte[] mask, size_t offset) pure nothrow @nogc {
+    return mask.length && ((mask[offset] & replyBlocked) != 0 ||
+        ((mask[offset] & replyRestricted) != 0 && !isDiscussionReplyPath(mask, offset)));
+}
+
 private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSibling,
-        const size_t[] nextSibling, size_t index, ExtractionMode mode) pure {
+        const size_t[] nextSibling, size_t index, ExtractionMode mode,
+        bool discussionScope = false) pure {
     if (tree.nodes[index].name == "nav" || explicitlyHidden(tree.nodes[index]) ||
-            explicitChromeContainer(tree.nodes[index])) return true;
-    double keyword = keywordScoreFor(tree.nodes[index]);
+            explicitChromeContainer(tree.nodes[index], discussionScope)) return true;
+    double keyword = keywordScoreFor(tree.nodes[index], discussionScope);
     if (keyword < 0.0) return true;
     if (keyword > 0.0) return false;
     if (mode == ExtractionMode.recall) return false;
@@ -1197,8 +1286,8 @@ private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSiblin
     if (prev == size_t.max || next == size_t.max) return false;
     if (tree.nodes[prev].kind != HtmlNodeKind.element ||
         tree.nodes[next].kind != HtmlNodeKind.element) return false;
-    bool prevNegative = keywordScoreFor(tree.nodes[prev]) < 0.0;
-    bool nextNegative = keywordScoreFor(tree.nodes[next]) < 0.0;
+    bool prevNegative = keywordScoreFor(tree.nodes[prev], discussionScope) < 0.0;
+    bool nextNegative = keywordScoreFor(tree.nodes[next], discussionScope) < 0.0;
     return mode == ExtractionMode.precision ? (prevNegative || nextNegative) :
         (prevNegative && nextNegative);
 }
@@ -1260,16 +1349,22 @@ HtmlTree selectedContentTree(const ref HtmlTree tree, size_t root,
 }
 
 private HtmlTree selectedContentTreeWithSiblings(const ref HtmlTree tree, size_t root,
-        ExtractionMode mode, const size_t[] prevSibling, const size_t[] nextSibling) pure {
+        ExtractionMode mode, const size_t[] prevSibling, const size_t[] nextSibling,
+        const ubyte[] suppliedDiscussionMask = null) pure {
     HtmlTree result;
     result.observedBytes = tree.observedBytes;
     const end = endOf(tree, root);
+    const discussionMask = suppliedDiscussionMask.length ? suppliedDiscussionMask :
+        (mode != ExtractionMode.precision && explicitDiscussionScope(tree.nodes[root]) ?
+            discussionReplyMask(tree, root, end) : null);
     // Original index -> index in `result`, for the kept nodes only.
     auto remap = new size_t[end - root];
     for (size_t i = root; i < end;) {
         ref const node = tree.nodes[i];
-        if (i != root && node.kind == HtmlNodeKind.element &&
-                excludedFromText(tree, prevSibling, nextSibling, i, mode)) {
+        if (i != root && (discussionExcluded(discussionMask, i - root) ||
+                (node.kind == HtmlNodeKind.element &&
+                excludedFromText(tree, prevSibling, nextSibling, i, mode,
+                    isDiscussionReplyPath(discussionMask, i - root))))) {
             i = endOf(tree, i);
             continue;
         }
@@ -1545,6 +1640,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     size_t elementCandidates;
     MainContentCandidate explicitBody;
     size_t explicitBodyCount;
+    MainContentCandidate explicitDiscussion;
+    size_t explicitDiscussionCount;
 
     MainContentCandidate candidateFor(size_t i) pure {
         ref const node = tree.nodes[i];
@@ -1596,8 +1693,13 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 ++explicitBodyCount;
                 explicitBody = candidate;
             }
-            if (!inExplicitChrome[i])
+            if (!inExplicitChrome[i]) {
+                if (mode != ExtractionMode.precision && explicitDiscussionScope(node)) {
+                    ++explicitDiscussionCount;
+                    explicitDiscussion = candidate;
+                }
                 insertCandidate(top, topCount, result.candidatesOverflow, candidate);
+            }
         }
 
         if (descendantProse.length && node.kind == HtmlNodeKind.element && node.name == "p" &&
@@ -1664,10 +1766,42 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         }
     }
 
+    // An ordinary paragraph score can isolate the first post of a
+    // semantically identified forum discussion. Promote only within the
+    // unique explicit scope containing that winner and actual typed replies.
+    const discussionRoot = explicitDiscussion.node;
+    if (mode != ExtractionMode.precision && explicitDiscussionCount == 1 &&
+            discussionRoot < best.node && best.node < endOf(tree, discussionRoot) &&
+            cumulativeLinkText[discussionRoot] < 0.25 * cumulativeText[discussionRoot]) {
+        auto replyMask = discussionReplyMask(tree, discussionRoot, endOf(tree, discussionRoot));
+        bool retainsWinner = replyMask.length != 0;
+        for (size_t i = best.node; retainsWinner && i != discussionRoot;
+                i = tree.nodes[i].parentIndex)
+            if (discussionExcluded(replyMask, i - discussionRoot) ||
+                    excludedFromText(tree, prevSibling, nextSibling, i, mode,
+                    isDiscussionReplyPath(replyMask, i - discussionRoot)))
+                retainsWinner = false;
+        if (retainsWinner) {
+            try {
+                CollapsingWriter threadText;
+                auto thread = selectedContentTreeWithSiblings(tree, discussionRoot, mode,
+                    prevSibling, nextSibling, replyMask);
+                collectPlainSubtreeText(thread, 0, thread.nodes.length, threadText);
+                if (threadText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length) {
+                    best = explicitDiscussion;
+                    collapsing = threadText;
+                }
+            } catch (HtmlMainContentOutputLimit) {
+                // A speculative expansion must not erase the bounded winner.
+            }
+        }
+    }
+
     // A strong paragraph may win even when sibling wrappers contain the
     // rest of a semantic article. Promote only within the enclosing article,
     // when the extra visible bytes consist mostly of independent prose.
-    if (mode != ExtractionMode.precision && explicitBodyCount == 0) {
+    if (mode != ExtractionMode.precision && explicitBodyCount == 0 &&
+            !explicitDiscussionScope(tree.nodes[best.node])) {
         size_t articleRoot = size_t.max;
         for (size_t i = best.node; i != size_t.max; i = tree.nodes[i].parentIndex)
             if (tree.nodes[i].name == "article") { articleRoot = i; break; }
@@ -2974,4 +3108,66 @@ unittest {
         visibleText ~ "</p></article></main>"));
     assert(cssCustom.isParsed);
     assert(extractMainContent(cssCustom.tree, false).text.canFind("VISIBLE EDITORIAL"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import effects.html_markdown : MarkdownRenderOptions;
+    import std.algorithm.searching : canFind;
+
+    string first, reply;
+    foreach (_; 0 .. 16) first ~= "FIRST POST The main discussion question. ";
+    foreach (_; 0 .. 10) reply ~= "TYPED REPLY An answer to the question. ";
+    auto replies = "<section class='comments'><article itemscope itemtype='https://schema.org/Comment'>" ~
+        "<div class='comment'><p>" ~ reply ~ "</p></div>" ~
+        "<section class='comments'><p>UNTYPED NESTED WIDGET</p></section></article>" ~
+        "<div>UNTYPED SIBLING</div></section>";
+    auto unrelated = "<aside class='comments'><p>UNTYPED WIDGET</p></aside>" ~
+        "<div class='advertisement'><p>ADVERTISEMENT WIDGET</p></div><nav>OUTSIDE NAV</nav>" ~
+        "<article itemscope itemtype='https://schema.org/NewsArticle'><section class='comments'>" ~
+        "<div itemscope itemtype='https://schema.org/Comment'><p>INDEPENDENT COMMENT</p></div>" ~
+        "</section></article>" ~
+        "<div itemscope itemtype='https://schema.org/Product'><section class='comments'>" ~
+        "<div itemscope itemtype='https://schema.org/Comment'><p>FOREIGN PRODUCT COMMENT</p></div>" ~
+        "</section></div>";
+    auto forum = "<main><div itemscope itemtype='https://schema.org/DiscussionForumPosting'>" ~
+        "<div><p>" ~ first ~ "</p></div>" ~ replies ~ unrelated ~ "</div></main>";
+    auto parsed = parseHtml(cast(const(ubyte)[])forum);
+    assert(parsed.isParsed);
+    foreach (mode; [ExtractionMode.standard, ExtractionMode.recall]) {
+        auto result = extractMainContent(parsed.tree, false, mode);
+        auto md = extractMainContentMarkdown(parsed.tree, MarkdownRenderOptions.init, mode);
+        assert(result.status == MainContentStatus.selected);
+        foreach (marker; ["FIRST POST", "TYPED REPLY"]) {
+            assert(result.text.canFind(marker));
+            assert(md.markdown.canFind(marker));
+        }
+        foreach (marker; ["UNTYPED WIDGET", "ADVERTISEMENT WIDGET", "OUTSIDE NAV",
+                "UNTYPED NESTED WIDGET", "UNTYPED SIBLING", "INDEPENDENT COMMENT",
+                "FOREIGN PRODUCT COMMENT"]) {
+            assert(!result.text.canFind(marker));
+            assert(!md.markdown.canFind(marker));
+        }
+    }
+    auto precise = extractMainContent(parsed.tree, false, ExtractionMode.precision);
+    assert(precise.text.canFind("FIRST POST"));
+    assert(!precise.text.canFind("TYPED REPLY"));
+
+    auto article = parseHtml(cast(const(ubyte)[])(
+        "<article><div><p>" ~ first ~ "</p></div>" ~ replies ~ "</article>"));
+    assert(article.isParsed);
+    assert(!extractMainContent(article.tree, false).text.canFind("TYPED REPLY"));
+
+    // Inline-hidden replies cannot supply evidence to relax unrelated
+    // comments, even within an explicitly typed discussion.
+    auto hiddenForum = parseHtml(cast(const(ubyte)[])(
+        "<div itemscope itemtype='https://schema.org/DiscussionForumPosting'>" ~
+        "<div><p>" ~ first ~ "</p></div><div style='display:none'>" ~
+        replies ~ "</div>" ~ unrelated ~ "</div>"));
+    assert(hiddenForum.isParsed);
+    auto hiddenResult = extractMainContent(hiddenForum.tree, false);
+    assert(hiddenResult.text.canFind("FIRST POST"));
+    assert(!hiddenResult.text.canFind("TYPED REPLY"));
+    assert(!hiddenResult.text.canFind("UNTYPED WIDGET"));
 }

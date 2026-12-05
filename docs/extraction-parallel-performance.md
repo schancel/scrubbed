@@ -314,3 +314,133 @@ Explicit gate-to-revision/flag/binary mapping in `parallel-final-compatibility.j
 SHA-256 `2b2845f2c2d5254e145c97ab271734fbe7a04021a4c0ae75900996f5527f108b`; authored CLI
 aggregate output `parallel-final-cli-checks.txt` SHA-256
 `56d7084b2a5477cf849000400ed50653a0f06b9ff9e5a5e9018840509f1c49b9`.
+
+## Exact combined and independent lane resource ablations
+
+Ten modes on the same 126 development pages (72 small, 41 medium, 13 raw-limit guard inputs), selected historical size cap13, prior mixed and fresh forum, phpBB, SMF, structure and multilingual development captures. Ten complete balanced rotations; 63,000 ordinary and 63,000 counted attempts, 20 exact event-parity mode/worker comparisons.
+
+| Mode | Runtime commit (short) | Actual registration/alias |
+|---|---|---|
+| legacy-article | `9781f210c10a` | `metadata-article` |
+| prior-article | `40a4fa33b920` | `metadata-article` |
+| prior-discussion | `40a4fa33b920` | `metadata-discussion` |
+| article-only | `988a9edf0b90` | `metadata-article` |
+| discussion-only | `8e29fbcfbbbe` | `metadata-discussion` |
+| metadata-only | `3b8bef9f2f28` | `metadata-article` |
+| metadata-source | `3b8bef9f2f28` | `metadata-article-source` |
+| structure-default | `a6d860bc92ec` | `metadata-article` |
+| combined-article | `da238f449150` | `metadata-article` |
+| combined-discussion | `da238f449150` | `metadata-discussion` |
+
+| Mode | Workers | p50 ms | p95 ms | docs/s incl verifier | peak RSS MiB | GC req/attempt | Lexbor bytes/attempt | native parses/attempt |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| legacy-article | 1 | 1.293 | 6.642 | 421.6 | 84.1 | 7279.2 | 2,745,952 | 1.7937 |
+| prior-article | 1 | 1.290 | 6.684 | 424.5 | 85.1 | 7278.4 | 2,745,952 | 1.7937 |
+| prior-discussion | 1 | 1.479 | 7.822 | 352.6 | 83.9 | 7438.8 | 2,745,952 | 1.7937 |
+| article-only | 1 | 1.290 | 7.519 | 373.7 | 84.3 | 7278.4 | 2,745,952 | 1.7937 |
+| discussion-only | 1 | 1.597 | 10.429 | 319.8 | 84.9 | 7481.3 | 2,745,952 | 1.7937 |
+| metadata-only | 1 | 1.339 | 7.672 | 345.1 | 84.7 | 7595.6 | 2,745,952 | 1.7937 |
+| metadata-source | 1 | 1.354 | 8.765 | 351.7 | 83.4 | 7604.1 | 2,745,952 | 1.7937 |
+| structure-default | 1 | 1.320 | 7.436 | 376.0 | 82.8 | 7278.4 | 2,745,952 | 1.7937 |
+| combined-article | 1 | 1.361 | 8.003 | 355.9 | 84.5 | 7595.5 | 2,745,952 | 1.7937 |
+| combined-discussion | 1 | 1.625 | 8.275 | 334.2 | 83.9 | 7798.5 | 2,745,952 | 1.7937 |
+| legacy-article | 4 | 2.855 | 16.251 | 710.1 | 128.1 | 7282.4 | 2,745,952 | 1.7937 |
+| prior-article | 4 | 2.847 | 16.834 | 705.3 | 126.6 | 7282.0 | 2,745,952 | 1.7937 |
+| prior-discussion | 4 | 3.108 | 20.137 | 594.6 | 127.2 | 7442.0 | 2,745,952 | 1.7937 |
+| article-only | 4 | 2.765 | 17.220 | 661.5 | 130.4 | 7282.0 | 2,745,952 | 1.7937 |
+| discussion-only | 4 | 3.210 | 20.956 | 577.4 | 127.7 | 7485.2 | 2,745,952 | 1.7937 |
+| metadata-only | 4 | 2.788 | 23.912 | 558.8 | 126.9 | 7599.0 | 2,745,952 | 1.7937 |
+| metadata-source | 4 | 2.897 | 30.409 | 494.9 | 132.1 | 7607.7 | 2,745,952 | 1.7937 |
+| structure-default | 4 | 2.674 | 22.239 | 607.2 | 126.8 | 7281.4 | 2,745,952 | 1.7937 |
+| combined-article | 4 | 2.677 | 21.988 | 615.0 | 128.4 | 7598.9 | 2,745,952 | 1.7937 |
+| combined-discussion | 4 | 3.397 | 23.678 | 567.6 | 126.5 | 7801.7 | 2,745,952 | 1.7937 |
+
+| Candidate/reference | Workers | matched p95 median (range) | matched throughput median | stage GC byte ratio | RSS ratio |
+|---|---:|---:|---:|---:|---:|
+| prior-article / legacy-article | 1 | 0.946 (0.613–1.990) | 1.004 | 1.001 | 1.018 |
+| prior-article / legacy-article | 4 | 1.045 (0.520–1.398) | 0.964 | 0.999 | 0.989 |
+| article-only / prior-article | 1 | 1.178 (0.467–1.510) | 0.963 | 1.002 | 0.988 |
+| article-only / prior-article | 4 | 0.993 (0.690–1.947) | 1.020 | 0.996 | 1.044 |
+| discussion-only / prior-discussion | 1 | 1.055 (0.578–1.976) | 1.027 | 0.999 | 1.013 |
+| discussion-only / prior-discussion | 4 | 0.820 (0.588–7.629) | 1.126 | 1.009 | 1.006 |
+| metadata-only / prior-article | 1 | 1.085 (0.937–1.551) | 0.866 | 1.005 | 0.992 |
+| metadata-only / prior-article | 4 | 1.068 (0.710–6.175) | 0.968 | 0.998 | 1.008 |
+| metadata-source / metadata-only | 1 | 0.968 (0.690–1.896) | 0.930 | 1.006 | 0.996 |
+| metadata-source / metadata-only | 4 | 1.080 (0.755–2.198) | 0.924 | 0.997 | 1.032 |
+| structure-default / prior-article | 1 | 1.036 (0.774–1.659) | 0.984 | 1.001 | 0.971 |
+| structure-default / prior-article | 4 | 1.080 (0.690–7.497) | 0.928 | 0.984 | 1.004 |
+| combined-article / prior-article | 1 | 1.126 (0.550–2.410) | 0.926 | 1.007 | 0.984 |
+| combined-article / prior-article | 4 | 0.952 (0.672–3.258) | 0.956 | 1.002 | 1.018 |
+| combined-discussion / prior-discussion | 1 | 1.018 (0.455–1.772) | 0.990 | 1.004 | 1.020 |
+| combined-discussion / prior-discussion | 4 | 1.096 (0.535–2.138) | 0.938 | 1.004 | 0.994 |
+| combined-discussion / combined-article | 1 | 1.034 (0.588–1.475) | 0.952 | 1.053 | 1.002 |
+| combined-discussion / combined-article | 4 | 1.220 (0.507–1.731) | 0.893 | 1.056 | 0.983 |
+
+The full combined source metadata→article pipeline p95 is 8.003 ms /
+21.988 ms (single/four) vs prior 6.684 / 16.834 ms. Matched ratio medians
+1.126× / .952×, because trial-to-trial host load varies. Combined metadata→
+discussion 8.275 / 23.678 ms vs prior 7.822 / 20.137 ms, matched 1.018× /
+1.096×. Actual article-only and structure-default event digests exactly
+match prior on this development sample; combined article byte totals are
+identical while source metadata changes. Discussion-only/combined emit 125
+children/roots and quarantine 22 per 126 attempts, unchanged totals versus
+prior, higher emitted bytes (706,609 versus 694,520). Do not infer quality
+from counts alone.
+
+All ten modes have identical Lexbor allocations/requested bytes and exactly
+226 native parse entries per 126 attempts (113 admitted × 2, 13 raw-limit
+guards), with exact worker scaling. Default combined D GC allocation
+requests rise ~4.4% (7,595.55 vs 7,278.43 article; 7,798.50 vs 7,438.79
+discussion), attributable to metadata/selection work rather than more
+native parse entries. Stage allocated-byte ratios and RSS near parity.
+
+Aggregate-only artifacts independently checked against every trial row:
+- `parallel-core-final-counted.jsonl` SHA-256 `bb2492471f257d384ce219082cdfca3ee7dc1406ba0fb02d93c3d5d4c10fc4e6`
+- `parallel-core-final-normal.jsonl` SHA-256 `387fdeccb8cc6bbc45b5235745c3a2ed4597799993c679bb35c9dec680e76fae`
+- `parallel-core-final-parity.json` SHA-256 `4c1c6eb8767b57fe1afd3ef4084203ce0a2031a112ae347acc15901c9f405376`
+
+## Fixed full source-identity and structure options
+
+Four modes on the same 126 development pages and same exact combined runtime, four complete balanced rotations. 10,080 ordinary and 10,080 counted attempts, eight exact full event-parity mode/worker comparisons. This separate run had substantial four-worker host contention; do not compare absolute latency to the core run.
+
+| Mode | Runtime commit (short) | Actual registration/alias |
+|---|---|---|
+| combined-article | `da238f449150` | `metadata-article` |
+| combined-article-all | `da238f449150` | `metadata-article-source-all` |
+| combined-discussion | `da238f449150` | `metadata-discussion` |
+| combined-discussion-all | `da238f449150` | `metadata-discussion-source-all` |
+
+| Mode | Workers | p50 ms | p95 ms | docs/s incl verifier | peak RSS MiB | GC req/attempt | Lexbor bytes/attempt | native parses/attempt |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| combined-article | 1 | 1.264 | 5.618 | 441.3 | 83.8 | 7595.5 | 2,745,952 | 1.7937 |
+| combined-article-all | 1 | 1.260 | 5.593 | 431.5 | 84.5 | 7605.5 | 2,745,952 | 1.7937 |
+| combined-discussion | 1 | 1.507 | 6.247 | 405.4 | 84.2 | 7798.5 | 2,745,952 | 1.7937 |
+| combined-discussion-all | 1 | 1.510 | 6.894 | 377.9 | 85.6 | 7808.7 | 2,745,952 | 1.7937 |
+| combined-article | 4 | 2.767 | 48.871 | 359.9 | 124.9 | 7599.1 | 2,745,952 | 1.7937 |
+| combined-article-all | 4 | 2.939 | 55.541 | 303.7 | 123.0 | 7608.7 | 2,745,952 | 1.7937 |
+| combined-discussion | 4 | 3.979 | 75.727 | 222.5 | 124.6 | 7801.5 | 2,745,952 | 1.7937 |
+| combined-discussion-all | 4 | 3.038 | 85.220 | 211.8 | 125.9 | 7812.3 | 2,745,952 | 1.7937 |
+
+| Candidate/reference | Workers | matched p95 median (range) | matched throughput median | stage GC byte ratio | RSS ratio |
+|---|---:|---:|---:|---:|---:|
+| combined-article-all / combined-article | 1 | 1.063 (0.927–1.229) | 0.973 | 0.994 | 1.008 |
+| combined-article-all / combined-article | 4 | 1.325 (0.834–1.624) | 0.869 | 1.004 | 0.984 |
+| combined-discussion-all / combined-discussion | 1 | 1.078 (1.067–1.145) | 0.943 | 1.013 | 1.015 |
+| combined-discussion-all / combined-discussion | 4 | 1.314 (0.461–2.010) | 0.911 | 0.994 | 1.026 |
+
+All options remain opt-in. Their cost is measured separately from default
+lanes. Matched p95 ratios ~1.06–1.08 single and ~1.31–1.33 four; the loaded
+four-worker runs are variable. No extra native parse entries; stage GC
+allocated-byte and RSS near parity. The explicit capability gain earns
+review, not an automatic latency rejection threshold.
+
+Aggregate-only artifacts independently checked against every trial row:
+- `parallel-opt-final-counted.jsonl` SHA-256 `465f2f410157774833c48286b28cdbf6e363568c73651852f16e86432587b66d`
+- `parallel-opt-final-normal.jsonl` SHA-256 `81446560b4fd135761d597ee293479110b7f9216f9627e43809ebc109673319e`
+- `parallel-opt-final-parity.json` SHA-256 `4aee6a74245fa50420b077c185fffa6fee65a12e77691f3ac7df261658b41556`
+
+The actual timed combined release source was `da238f449150a4e51cddb8a9651db7e4b961f421`.
+Coordinator's final frozen `aa4d4b7` differs under `source/` only by ten
+changed lines inside a `unittest` block in `html_semantic_split_stage.d`
+(assertions/import); release behavior is identical. This was checked
+independently with exact `git diff`, not assumed from commit labels.

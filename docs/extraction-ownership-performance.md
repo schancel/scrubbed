@@ -159,3 +159,153 @@ and failed status/reason. New campaigns additionally verify the complete
 failed payload bytes and metadata, separately from successful payload value
 parity, so an intentional atomic failure scope change remains independently
 visible rather than hidden by a normalization.
+
+## Reviewed exact integrated candidate
+
+The independently reviewed final experimental runtime b5747bf8f298ab5b91b76bc6f9cd450e0de2ebb6
+was built from exact archives. Only development inputs were opened:
+78 previous and 27 freshly approved independent development records,
+105 distinct parser-visible documents (62 small, 30 medium, 13 over-limit).
+Their ordered parser-visible digest is
+`805e587a23ffb6e665202789aa55c9fee46fe0b2d15b886bd6c1d4a654e31be6`.
+The core nine-mode campaign uses nine complete rotations; the matched
+source/render-option campaign uses six, with one cycle per trial and
+one/four workers. Each ordinary and instrumented campaign individually
+verified 42,525 core and 9,450 option attempts. The integrated experiment
+therefore contributes 103,950 actual timed attempts, in addition to the
+84,240 preliminary reference/fusion attempts. Independent re-verification
+checks complete balanced trial order, worker parity, deterministic
+emitted and failed payload identities, recomputed summaries/pair ratios,
+and separately instrumented native parse counts.
+
+`ownership-default` turns on no new feature options.
+`ownership-fused` adds in-tree source metadata annotation.
+`ownership-editorial`, `ownership-alternates`, `ownership-region` and
+`ownership-graph` each enable just that feature individually on the
+ownership default. `ownership-all` adds source metadata and all four
+architecture flags. The second campaign matches explicit source identity
+and all rendering options on prior pipeline, fused and full architecture.
+All modes are actual registered native stages through the V3 executor;
+there are no emulated renderers or inferred parse timings.
+
+Values below report median trial ordinary measurements (latency including
+stage and verification, stage resource counters and process peak RSS),
+and median of matched same-cycle candidate/reference ratios, not ratios
+of median trial values. The two experiments are separate sessions and
+should not be compared as if simultaneous. Multiple other agent
+experiments and local release compilation were active during these
+measurements; one-worker and four-worker absolute p95 variance reflects
+host contention. Ratios and count-instrumented work are more informative
+than a single wall-clock estimate; exact trial ranges and per-size
+quantiles are preserved with the artifacts.
+### Core architectural ablation
+| Mode | p50 ms 1/4 | p95 ms 1/4 | docs/s 1/4 | RSS MiB 1/4 | native parses / attempts (1 worker) |
+|---|---:|---:|---:|---:|---:|
+| ownership-all | 1.114/1.653 | 12.839/15.670 | 354/983 | 79.8/114.0 | 92/105 |
+| ownership-alternates | 0.789/1.261 | 10.020/13.616 | 442/1204 | 78.8/115.6 | 92/105 |
+| ownership-default | 0.743/1.263 | 7.188/9.949 | 532/1358 | 95.9/108.7 | 92/105 |
+| ownership-editorial | 0.853/1.305 | 9.000/12.330 | 417/1145 | 74.4/111.8 | 92/105 |
+| ownership-fused | 0.824/1.449 | 7.042/11.069 | 521/1290 | 77.3/114.6 | 92/105 |
+| ownership-graph | 0.858/1.278 | 7.400/10.695 | 502/1318 | 76.5/112.2 | 92/105 |
+| ownership-region | 0.840/1.226 | 7.334/11.219 | 473/1225 | 76.5/116.6 | 92/105 |
+| prior-pipeline | 1.289/2.398 | 10.907/16.724 | 373/847 | 84.2/122.7 | 184/105 |
+| prior-raw | 0.814/1.190 | 7.012/10.075 | 540/1397 | 94.9/111.3 | 92/105 |
+
+| Candidate / reference | matched p50 ratio 1/4 | matched p95 ratio 1/4 | matched throughput ratio 1/4 | matched RSS ratio 1/4 | content / emitted metadata / failed payload parity |
+|---|---:|---:|---:|---:|---:|
+| ownership-all / ownership-fused | 1.242/1.168 | 1.720/1.504 | 0.697/0.751 | 1.021/0.998 | no / no / yes |
+| ownership-all / prior-pipeline | 0.844/0.693 | 1.184/0.973 | 0.933/1.139 | 0.957/0.918 | no / no / no |
+| ownership-alternates / ownership-default | 1.027/0.980 | 1.352/1.275 | 0.886/0.899 | 0.818/1.063 | yes / no / yes |
+| ownership-default / prior-raw | 0.972/1.079 | 0.953/1.035 | 1.039/1.009 | 1.005/0.978 | yes / yes / yes |
+| ownership-editorial / ownership-default | 1.127/1.102 | 1.262/1.123 | 0.809/0.860 | 0.783/1.033 | no / no / yes |
+| ownership-fused / ownership-default | 1.077/1.199 | 1.036/1.086 | 0.941/0.917 | 0.815/1.049 | yes / no / yes |
+| ownership-fused / prior-pipeline | 0.689/0.604 | 0.662/0.662 | 1.420/1.492 | 0.937/0.926 | yes / yes / no |
+| ownership-graph / ownership-default | 1.156/1.042 | 1.057/0.971 | 0.891/0.986 | 0.800/1.038 | yes / no / yes |
+| ownership-region / ownership-default | 1.108/1.042 | 1.051/1.080 | 0.889/0.917 | 0.802/1.074 | yes / no / yes |
+
+| Mode | Lexbor allocation requests | Lexbor requested bytes | D GC alloc requests | Stage GC alloc bytes | GC cycles |
+|---|---:|---:|---:|---:|---:|
+| ownership-all | 140.91 | 1,299,368 | 4,612.80 | 3,482,696 | 13 |
+| ownership-alternates | 140.91 | 1,299,368 | 3,629.97 | 3,018,857 | 11 |
+| ownership-default | 140.91 | 1,299,368 | 3,409.17 | 2,979,692 | 13 |
+| ownership-editorial | 140.91 | 1,299,368 | 3,665.26 | 3,189,436 | 13 |
+| ownership-fused | 140.91 | 1,299,368 | 3,860.94 | 3,012,406 | 11 |
+| ownership-graph | 140.91 | 1,299,368 | 3,517.43 | 3,102,724 | 12 |
+| ownership-region | 140.91 | 1,299,368 | 3,502.08 | 3,052,724 | 11 |
+| prior-pipeline | 281.83 | 2,598,735 | 6,646.72 | 3,443,275 | 12 |
+| prior-raw | 140.91 | 1,299,368 | 3,408.85 | 2,979,174 | 13 |
+
+### Matched source identity and rendering options
+| Mode | p50 ms 1/4 | p95 ms 1/4 | docs/s 1/4 | RSS MiB 1/4 | native parses / attempts (1 worker) |
+|---|---:|---:|---:|---:|---:|
+| fused-source-render | 0.773/1.334 | 6.610/10.241 | 564/1355 | 77.8/114.6 | 92/105 |
+| ownership-all-source | 0.988/1.606 | 10.744/15.454 | 399/1009 | 77.7/114.5 | 92/105 |
+| prior-source-render | 1.095/2.339 | 9.152/16.259 | 420/904 | 81.0/124.5 | 184/105 |
+
+| Candidate / reference | matched p50 ratio 1/4 | matched p95 ratio 1/4 | matched throughput ratio 1/4 | matched RSS ratio 1/4 | content / emitted metadata / failed payload parity |
+|---|---:|---:|---:|---:|---:|
+| fused-source-render / prior-source-render | 0.696/0.572 | 0.723/0.631 | 1.363/1.527 | 0.963/0.924 | yes / yes / no |
+| ownership-all-source / fused-source-render | 1.261/1.215 | 1.621/1.497 | 0.718/0.744 | 1.000/0.986 | no / no / yes |
+| ownership-all-source / prior-source-render | 0.860/0.694 | 1.165/0.969 | 0.978/1.153 | 0.953/0.913 | no / no / no |
+
+| Mode | Lexbor allocation requests | Lexbor requested bytes | D GC alloc requests | Stage GC alloc bytes | GC cycles |
+|---|---:|---:|---:|---:|---:|
+| fused-source-render | 140.91 | 1,299,368 | 3,869.43 | 3,020,903 | 11 |
+| ownership-all-source | 140.91 | 1,299,368 | 4,623.61 | 3,475,657 | 13 |
+| prior-source-render | 281.83 | 2,598,735 | 6,655.10 | 3,451,437 | 12 |
+
+### Interpretation and compatibility
+
+The fused path preserves emitted content bytes and metadata value evidence
+exactly relative to prior equivalent sequential pipelines; it deliberately
+changes failed payload metadata on a semantic abstention when its own
+annotation would otherwise have committed in an earlier stage. The
+old prior raw route and ownership default also have exact failed-payload
+parity; the new event source stage and child output names are distinct.
+Each architecture feature has the intended evidence differences; all modes
+emit 107 children and quarantine 19 of 105 attempts, on each single-worker
+trial; that count alone is not a claim of per-source correctness.
+
+Every architecture mode makes exactly one native parser entry per eligible
+source, including combined and source/render-option modes, vs two in
+the former equivalent sequential metadata pipeline. Every native parser
+allocation count and requested byte total halves; full architecture still
+reduces D GC requests by 30.6% while increasing stage GC allocated bytes
+by only about 1.1% relative to the previous pipeline. All architecture
+flags cost extra vs fused-only; full core has 1.72/1.50 matched p95 ratio
+(one/four workers), a clear tradeoff rather than a free improvement.
+Against the prior metadata pipeline the same full core route gives
+0.84/0.69 median matched p50, 1.18/0.97 p95, 0.93/1.14 throughput and
+0.96/0.92 RSS. The source/render-option ablation independently repeats
+the pattern: fused-only p95 0.72/0.63 relative to prior options; full
+p95 1.17/0.97, throughput 0.98/1.15 and RSS 0.95/0.91. Even accounting
+for the host variance, the added evidence retention visibly costs
+work, and is not justified by performance alone. It stays opt-in;
+the independent quality and validity evaluation determines adoption.
+
+Actual exact reviewed b574 native verification passed five configurations:
+old discussion with source/all renderer options; ownership default,
+fused, fused with source/structure opt-ins, and full all-source/structure.
+Native MinHash/metadata mutation invariance, lineage, ownership backing
+lifetime, malformed-next-source isolation, cancellation and replay pass.
+The full authored integrated fixture additionally verifies source table grid
+with rowspan anchor, exact alternate raw-string identity and residual
+survival outside editorial Markdown, and typed nested discussion graph
+including authored/modified date evidence. All checked through real
+native emitted metadata and actual native MinHash, including the
+four-section capacity limit. The exact released-shape local CLI and
+separate ManifestCliHarness build pass six configurations: ownership
+default, fused, fused/structure, all/structure, prior discussion/structure
+and prior semantic split. Each passes actual crash-after-first-child
+publication and explicit retry, journal replay, output collision refusal,
+terminal and JSONL gate and V4 behavior. No release was performed.
+The exact ordinary/count-instrumented resource and stack-profile testing
+suite passes 24/24 with no skips.
+
+Aggregate artifacts:
+- `arch-final-core-{normal,counted}.jsonl`, `arch-final-core-parity.json`
+- `arch-final-opt-{normal,counted}.jsonl`, `arch-final-opt-parity.json`
+- `arch-final-native.jsonl`, `arch-final-cli.jsonl`,
+  `arch-final-resource-tests.json`
+- `arch-prospective-ownership.jsonl` (pre-review integrated native proof,
+  superseded by the exact b574 native result)

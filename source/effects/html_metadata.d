@@ -402,6 +402,47 @@ private void reconcileSiteTitle(ref HtmlMetadata result, const ref HtmlTree tree
     }
 }
 
+private size_t nearestItemScope(const ref HtmlTree tree, size_t nodeIndex) pure {
+    size_t parent = tree.nodes[nodeIndex].parentIndex;
+    while (parent != size_t.max && parent < nodeIndex) {
+        foreach (a; tree.nodes[parent].attributes)
+            if (a.name == "itemscope") return parent;
+        parent = tree.nodes[parent].parentIndex;
+    }
+    return size_t.max;
+}
+
+private string schemaItemType(const ref HtmlNode node) pure {
+    auto type = attribute(node, "itemtype");
+    foreach (prefix; ["https://schema.org/", "http://schema.org/"])
+        if (type.length > prefix.length && type[0 .. prefix.length] == prefix)
+            return type[prefix.length .. $];
+    return null;
+}
+
+// Missing-byline fallback from explicit local microdata. The name belongs
+// to the nearest Person/Organization item, which is itself an author of the
+// nearest editorial Article item. Nested comments and employer items cannot
+// supply a name for the enclosing article author.
+private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tree) pure {
+    if (field.candidates.length) return;
+    foreach (i, node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element || attribute(node, "itemprop") != "name")
+            continue;
+        auto author = nearestItemScope(tree, i);
+        if (author == size_t.max || attribute(tree.nodes[author], "itemprop") != "author")
+            continue;
+        auto authorType = schemaItemType(tree.nodes[author]);
+        if (authorType != "Person" && authorType != "Organization") continue;
+        auto article = nearestItemScope(tree, author);
+        if (article == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[article])))
+            continue;
+        auto name = node.name == "meta" ? attribute(node, "content") : descendantText(tree, i);
+        offer(field, name, "microdata:author-name", i, 5);
+        if (field.overflow) return;
+    }
+}
+
 /// Head evidence is eligible for every field except a few narrow,
 /// specifically-scoped exceptions (see the second pass below): a body
 /// `<a rel="license" href>` license link, and three author signals --
@@ -588,6 +629,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             descendantText(tree, fnNode) : descendantText(tree, i);
         offer(result.author, name, fnNode != size_t.max ? "hcard:fn" : "hcard:author", i, 3);
     }
+    offerMicrodataAuthor(result.author, tree);
     decide(result.title); decide(result.author); decide(result.date); decide(result.url);
     decide(result.rights); decide(result.siteName); decide(result.description);
     reconcileSiteTitle(result, tree);
@@ -1172,4 +1214,18 @@ unittest {
     assert(ambiguous.title.value == "Council report | Local Gazette");
     auto conflicting = extractFromHtml(`<meta property="og:title" content="Council report | Local Gazette"><meta property="og:title" content="Other report"><meta property="og:site_name" content="Local Gazette"><h1>Council report</h1>`);
     assert(conflicting.title.status == "ambiguous");
+}
+
+// Scoped microdata is explicit evidence, but a commenter or nested
+// unrelated Person must not become the article writer.
+unittest {
+    auto article = extractFromHtml(`<article itemscope itemtype="https://schema.org/NewsArticle"><span itemprop="author" itemscope itemtype="https://schema.org/Person"><meta itemprop="name" content="Local Writer"></span><div itemscope itemtype="https://schema.org/Comment"><span itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">Reader</span></span></div></article>`);
+    assert(article.author.value == "Local Writer");
+    assert(article.author.rule == "microdata:author-name");
+    auto noArticle = extractFromHtml(`<div itemscope itemtype="http://schema.org/Comment"><span itemprop="author" itemscope itemtype="http://schema.org/Person"><span itemprop="name">Reader</span></span></div>`);
+    assert(noArticle.author.status == "absent");
+    auto nested = extractFromHtml(`<article itemscope itemtype="https://schema.org/Article"><span itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">Writer</span><span itemprop="worksFor" itemscope itemtype="https://schema.org/Organization"><span itemprop="name">Employer</span></span></span></article>`);
+    assert(nested.author.value == "Writer");
+    auto primary = extractFromHtml(`<meta name="author" content="Primary"><article itemscope itemtype="https://schema.org/Article"><span itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">Different</span></span></article>`);
+    assert(primary.author.value == "Primary");
 }

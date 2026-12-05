@@ -24,6 +24,7 @@ Tracker [#670](https://github.com/schancel/scrubbed/issues/670), draft stacked
 Full goal file, [experiment ledger](parallel-quality-ledger.md), independent
 [corpus protocol](../experiments/html_semantic/parallel-corpus.md),
 [blinded validation](../experiments/html_semantic/parallel-blind-validation.md),
+[sealed final evidence](../experiments/html_semantic/parallel-frozen-final.md),
 [performance evidence](extraction-parallel-performance.md). All private source
 and reply contents remain private. New final reserves are distinct from prior
 consumed cohorts; no final-driven candidate changes.
@@ -59,14 +60,17 @@ attribution or invalid topology observed, not a proof of all correctness.
 
 Final rich structure: exact paragraphs 224→241/319; exact table anchors
 280→292/7,979, F1 6.756→7.043%; corresponding tables only 2/35, not evidence of
-complete table recovery. New draft emitted an additional unmatched table in
-this aggregate, so report precision tradeoff rather than claiming all gain.
+complete table recovery. Combined opt-in emitted three additional unaligned tables in a zero-gold-table
+multilingual cohort: correspondence precision 100→40%, table F1 10.811→10.000%
+(paired family interval [-1.508,0]pp). This is a real measured precision tradeoff;
+do not claim unqualified structural improvement or enable options by default.
 Upstream editorial source selection, not just the renderer, remains a large gap.
 
 Fresh blinded metadata: canonical 26→30/30; explicit publisher 0→18/22;
 declared language 0→22/22, no newly wrong-known present field. Fresh final
 canonical29/32 unchanged and declared language0→5/5, no publisher labels;
-strict source title quality weak and unchanged (0/36). Historical independent
+strict source title quality weak and unchanged (0/36, baseline already wrong-present);
+publication day 7/8 comparable among 27 known labels. Historical independent
 Chinese date semantic-day exact 0→108/203 (two domains, wide interval),
 WCXB val title/date +1 each and author -1. Metadata role and authority guards
 rather than guesses. See source-scope reports for normalized versus literal

@@ -18,6 +18,12 @@ class GoldDateTests(unittest.TestCase):
             ("31/12/2024", "sw"),
             ("12/31/2024", "ur"),
             ("2024-12-31", "fa"),
+            ("٣١ ديسمبر ٢٠٢٤", "ar"),
+            ("الثلاثاء 31 كانون الأول 2024 - 12:34", "ar"),
+            ("2024/12/31 12:34", "ar"),
+            ("2024-12-31 12:34 م", "ar"),
+            ("تاريخ النشر: 31 ديسمبر 2024", "ar"),
+            ("نشر بتاريخ: 31/12/2024 ( آخر تحديث: 01/01/2025 الساعة: 12:34 )", "ar"),
         ]:
             with self.subTest(value=value, lang=lang):
                 self.assertEqual(gold_date(value, lang), ("2024-12-31", "comparable"))
@@ -33,6 +39,10 @@ class GoldDateTests(unittest.TestCase):
             ("令和6年12月31日", "ja"),
             ("2024年12月31日 25時34分", "ja"),
             ("unknown", "so"),
+            ("31 ديسمبر", "ar"),
+            ("12/03/2024", "ar"),
+            ("آخر تحديث: 31 ديسمبر 2024", "ar"),
+            ("١٤٤٦-٠١-٠١", "ar"),
         ]:
             with self.subTest(value=value, lang=lang):
                 self.assertIsNone(gold_date(value, lang)[0])

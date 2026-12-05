@@ -445,7 +445,8 @@ private void renderTable(const ref HtmlTree tree, size_t tableIndex,
 // produced exactly this -- a stray `|---|` delimiter-row fragment bleeding
 // into the outer table's data cell). Ordinary text content is unaffected:
 // `clean()` already backslash-escapes a literal `|`/`-` in real text, so
-// only the renderer's OWN literal structural characters are the hazard.
+// code and URI targets need a separate table-layer escape when cellMode
+// is pipe, because GFM splits cells before its inline parser runs.
 // While `cellMode` is non-none, `table` and `tr` nodes take a degraded, inert path
 // (see their branches below) instead of emitting that literal syntax, and
 // every recursive call propagates `cellMode` unchanged so a table nested
@@ -756,17 +757,13 @@ private void renderChildren(const ref HtmlTree tree, size_t parent,
 // (present only when a header row was found, dash count matching the
 // widest row's column count, no per-column width/alignment), and every row
 // -- header and data alike -- right-padded with empty cells to that same
-// widest-row column count. `colspan`/`rowspan` are deliberately not
-// interpreted (matching this renderer's own pre-existing, already-
-// documented policy in docs/html-markdown.md's "Tables" section, and
-// matching trafilatura's own observed behavior: a `colspan="2")` header
-// cell still occupies exactly one column slot, confirmed against pinned
-// trafilatura==2.2.0). Only rows and cells belonging to THIS table (not a
-// nested `<table>` inside one of its cells) are gathered into the grid --
-// a nested table's own rows/cells are rendered separately, recursively, by
-// the ordinary per-cell `renderChildren` call below (which is a normal
-// `renderNode` recursion and so re-enters this same function for a nested
-// `<table>` reached that way).
+// widest-row column count. By default `colspan`/`rowspan` are not
+// interpreted, matching the documented legacy projection and observed
+// behavior of pinned trafilatura==2.2.0. Opt-in gfmTableSpans instead
+// projects the explicit source-cell anchors with blank covered slots.
+// Only rows and cells belonging to THIS table (not a nested `<table>`
+// inside one of its cells) are gathered into the grid. A nested table's
+// text is flattened into its enclosing cell: GFM has no nested-table syntax.
 //
 // Header-row detection: the table's structurally-first `<tr>` (whether
 // inside a `<thead>` or not) is treated as a header, and gets the

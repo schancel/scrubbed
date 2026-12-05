@@ -30,7 +30,7 @@ its prior output and exit status is 1; path or write failures are fatal exit
 ## Element mapping (v1)
 
 Maps `h1`–`h6`, `p`, `br`, `em`/`i`, `strong`/`b`, `ul`, `ol`, `li`,
-`blockquote`, `code`, `pre`, `a`, `img`, and tables.
+`blockquote`, `code`, `pre`, `a`, `img`, `figure`, `figcaption`, and tables.
 
 - **Lists** — list continuations are indented by the full marker width,
   preserving blank lines between paragraphs inside an item. An ordered list
@@ -42,6 +42,11 @@ Maps `h1`–`h6`, `p`, `br`, `em`/`i`, `strong`/`b`, `ul`, `ol`, `li`,
 - **Fenced code** — chooses at least three backticks, likewise longer than
   any run. Whitespace inside fenced code is retained, apart from CR
   normalization and omitted controls.
+
+- **Figures and captions** — establish block boundaries around each figure
+  and its caption. Inline image syntax (or escaped alt text when images are
+  disabled) remains unchanged; captions are separated from neighboring text
+  without synthetic labels or raw HTML.
 
 ## Tables
 

@@ -622,7 +622,8 @@ private void renderNode(const ref HtmlTree tree, size_t index,
     // plain-paragraph degrade `MarkdownRenderOptions`'s doc comment
     // describes: same blank-line block separation, no fence/`> ` marker.
     bool block = heading || name == "p" || name == "div" || name == "li" ||
-        name == "table" || name == "pre" || name == "blockquote";
+        name == "table" || name == "pre" || name == "blockquote" ||
+        name == "figure" || name == "figcaption";
     if (block) writer.block();
     if (heading) {
         foreach (_; 0 .. headingDepth) writer.put("#");
@@ -1825,4 +1826,18 @@ unittest {
         "must not leave a stray space on the continuation line, and a " ~
         "formatting-only text node between two <br>s must not leave a " ~
         "spaces-only line: " ~ afterBrMd);
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // The HTML figure and its caption are block-level content, even when
+    // their text/image children are inline and source markup has no spaces.
+    auto outcome = parseHtml(cast(const(ubyte)[])
+        "<div>Lead<figure><img src='/chart.png' alt='Chart'><figcaption>Figure caption</figcaption></figure>After</div>");
+    assert(outcome.isParsed);
+    assert(renderMarkdown(outcome.tree) ==
+        "Lead\n\n![Chart](</chart.png>)\n\nFigure caption\n\nAfter\n");
+    assert(renderMarkdown(outcome.tree, MarkdownRenderOptions(images: false)) ==
+        "Lead\n\nChart\n\nFigure caption\n\nAfter\n");
 }

@@ -412,6 +412,48 @@ private SourcePostingOwner sourcePostingOwner(const ref HtmlTree tree,
     return result;
 }
 
+/// Explicit QAPage ownership is distinct from FAQPage and editorial
+/// answers. Confirm a direct mainEntity Question with one independently
+/// owned starter and at least one direct Answer whose source fields
+/// supply a body, author and machine posting time. The Question/Answer
+/// markup alone cannot distinguish a publisher FAQ from real posts.
+private bool sourceQuestionForum(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t index) pure {
+    const ref question = tree.nodes[index];
+    if (!schemaOnlyType(question, "Question") ||
+            !hasToken(attribute(question, "itemprop"), "mainEntity") ||
+            question.parentIndex == size_t.max ||
+            !schemaOnlyType(tree.nodes[question.parentIndex], "QAPage")) return false;
+    for (size_t p = tree.nodes[question.parentIndex].parentIndex; p != size_t.max;
+            p = tree.nodes[p].parentIndex) {
+        if (analysis.nodes[p].has(SemanticNodeFlag.article) ||
+                analysis.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                schemaType(tree.nodes[p], "FAQPage")) return false;
+    }
+    size_t starters, answers;
+    string[] ids;
+    for (size_t i = index+1; i < analysis.nodes[index].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref node = tree.nodes[i];
+        if (node.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden))
+            continue;
+        bool starter = !itemScope(node);
+        bool answer = schemaOnlyType(node, "Answer") &&
+            (hasToken(attribute(node, "itemprop"), "suggestedAnswer") ||
+                hasToken(attribute(node, "itemprop"), "acceptedAnswer"));
+        if (!starter && !answer) continue;
+        auto posting = sourcePostingOwner(tree, analysis, i);
+        if (posting.body == semanticNoNode) continue;
+        auto id = attribute(node, "id");
+        foreach (prior; ids) if (id == prior) return false;
+        if (ids.length >= maxSemanticReplies) return false;
+        ids ~= id;
+        if (starter && ++starters > 1) return false;
+        if (answer) ++answers;
+    }
+    return starters == 1 && answers != 0;
+}
+
 private bool explicitForumPost(const ref HtmlNode node) pure {
     return classOrId(node, "forum-post") ||
         (classOrId(node, "message") && !classOrId(node, "userContent")) ||
@@ -934,12 +976,13 @@ private bool labelledReplyCollection(const ref HtmlTree tree, const ref Semantic
 /// Assign each corroborated reply to the outer conventional collection or
 /// nearest explicitly typed thread. Foreign microdata cannot lend replies.
 private uint threadForReply(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
-        const bool[] markers, const bool[] replyCandidates, size_t index) pure {
+        const bool[] markers, const bool[] replyCandidates, const bool[] questionForums,
+        size_t index) pure {
     if (markers[index] && typedReply(tree.nodes[index])) return cast(uint)index;
     uint thread = noOwner;
     for (size_t p = tree.nodes[index].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
         const ref fact = analysis.nodes[p];
-        if (typedDiscussion(tree.nodes[p])) return cast(uint)p;
+        if (typedDiscussion(tree.nodes[p]) || questionForums[p]) return cast(uint)p;
         if (markers[p]) {
             if (itemScope(tree.nodes[p]) && !typedReply(tree.nodes[p])) return noOwner;
             thread = cast(uint)p;
@@ -1519,15 +1562,18 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
     uint[] replyThread, replyCounts, strongReplyCounts, replyBodyRoots;
     auto markers = new bool[n];
     auto forumRoots = new bool[n];
+    auto questionForums = new bool[n];
     // Context boundaries precede reply metadata inference. Source order
     // makes enclosing marker lookups deterministic and bounded by DOM depth.
     foreach (i, ref const node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden)) continue;
         const ref fact = analysis.nodes[i];
         visibleArticleWrappers += node.name == "article" && fact.visibleTextBytes != 0;
+        questionForums[i] = discussionOnly && sourceQuestionForum(tree, analysis, i);
+        forumRoots[i] = questionForums[i];
         markers[i] = discussionMarker(node, analysis, i) ||
             (fact.has(SemanticNodeFlag.reply) && inlineTypedCommentRoot(tree, analysis, markers, i)) ||
-            labelledReplyCollection(tree, analysis, i);
+            labelledReplyCollection(tree, analysis, i) || questionForums[i];
         if (fact.visibleTextBytes) {
             discussionEvidence |= markers[i] || fact.has(SemanticNodeFlag.reply) ||
                 (discussionOnly && explicitForumPost(node) && attribute(node, "id").length != 0);
@@ -1582,8 +1628,12 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         // A visible directly owned starter inside a standalone typed
         // forum has an independent text and author/time boundary even
         // when it lacks Comment markup; never infer from the thread alone.
-        if (discussionOnly && !itemScope(node) && node.parentIndex != size_t.max &&
-                schemaOnlyType(tree.nodes[node.parentIndex], "DiscussionForumPosting")) {
+        if (discussionOnly && node.parentIndex != size_t.max &&
+                ((!itemScope(node) && schemaOnlyType(tree.nodes[node.parentIndex], "DiscussionForumPosting")) ||
+                 (questionForums[node.parentIndex] && (!itemScope(node) ||
+                    (schemaOnlyType(node, "Answer") &&
+                     (hasToken(attribute(node, "itemprop"), "suggestedAnswer") ||
+                      hasToken(attribute(node, "itemprop"), "acceptedAnswer"))))))) {
             auto posting = sourcePostingOwner(tree, analysis, i);
             if (posting.body != semanticNoNode) {
                 replyCandidates[i] = true;
@@ -1684,7 +1734,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
     }
     foreach (i, ref const node; tree.nodes) {
         if (!replyCandidates[i]) continue;
-        auto thread = threadForReply(tree, analysis, markers, replyCandidates, i);
+        auto thread = threadForReply(tree, analysis, markers, replyCandidates, questionForums, i);
         if (thread == noOwner) continue;
         replyThread[i] = thread;
         ++replyCounts[thread];
@@ -3276,4 +3326,37 @@ unittest {
     auto excluded = extractDiscussionBlocks(foreign.tree, ff);
     if (excluded.regions.length)
         foreach (ref reply; excluded.regions[0].replies) assert(reply.author != "Fixture A");
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum start = `<div id="starter"><header><span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Fixture A</span></span><time datetime="2026-01-02">January 2</time></header>
+        <div itemprop="text"><p>The initiating resident asks how to verify a local field measurement.</p></div></div>`;
+    enum answer = `<div id="answer" itemscope itemtype="https://schema.org/Answer" itemprop="suggestedAnswer">
+        <header><span itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">Fixture B</span></span>
+        <time itemprop="datePublished" datetime="2026-01-03">January 3</time></header>
+        <div itemprop="text"><p>The second resident describes an independent way to verify the measurement.</p></div></div>`;
+    enum root = `<div itemscope itemtype="https://schema.org/QAPage"><div itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+        <h1>Field observation question</h1>` ~ start ~ answer ~ "</div></div>";
+    auto parsed = parseHtml(cast(const(ubyte)[])root);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].kind == SemanticRegionKind.forum);
+    auto replies = result.regions[0].replies;
+    assert(replies.length == 2 && replies[0].author == "Fixture A" && replies[1].author == "Fixture B");
+    assert(replies[0].timestamp == "2026-01-02" && replies[1].timestamp == "2026-01-03");
+    assert(replies[0].body.canFind("initiating resident") && replies[1].body.canFind("second resident"));
+    // Schema Question/Answer without real post ownership is not a forum:
+    // FAQPage, mixed Question scope, editorial nesting, and missing attribution.
+    import std.string : replace;
+    foreach (negative; [root.replace("QAPage", "FAQPage"),
+            root.replace("Question", "Question https://schema.org/NewsArticle"),
+            `<article itemscope itemtype="https://schema.org/NewsArticle">` ~ root ~ "</article>",
+            root.replace("datetime=", "data-date=")]) {
+        auto source = parseHtml(cast(const(ubyte)[])negative);
+        auto nf = analyzeSemanticHtml(source.tree);
+        assert(extractDiscussionBlocks(source.tree, nf).regions.length == 0);
+    }
 }

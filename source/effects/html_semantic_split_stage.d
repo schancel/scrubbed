@@ -494,6 +494,23 @@ unittest {
         replies[1]["body"].str.canFind("NESTED REPLY"));
     enforce(replies[0]["author"].str == "Root Author" &&
         replies[1]["author"].str == "Nested Author");
+    // A bold lead is boundary corroboration, not explicit author evidence.
+    // Preserve the lead and reply content; record unknown author rather
+    // than turn an editorial correction into an invented author.
+    auto ambiguous = "<article><p>The council convened to announce the library reopening schedule and details of public maintenance works.</p>" ~
+        "<section id='comments'><div id='r1' class='comment'><strong>Correction:</strong>" ~
+        "<p>The public meeting happened on Friday rather than Thursday, according to the council's announcement.</p>" ~
+        "</div></section></article>";
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) ambiguous)]);
+    auto ambiguity = runCompiledJob(input, plan);
+    enforce(ambiguity.length == 2 && ambiguity[1].kind == EventKind.emitted);
+    auto ambiguousSection = parseJSON(cast(string)ambiguity[1].payload.metadata.structuredSections[0].payload);
+    auto ambiguousReply = ambiguousSection["replies"].array[0];
+    import std.json : JSONType;
+    enforce(ambiguousReply["author"].type == JSONType.null_ &&
+        ambiguousReply["authorSource"].type == JSONType.null_ &&
+        ambiguousReply["body"].str.canFind("Correction:") &&
+        ambiguousReply["body"].str.canFind("public meeting"));
     // Unknown ordinary pages may use a visibly marked conservative fallback;
     // a known discussion cannot bypass omission through that fallback.
     string paragraph = "A substantive plain page reports a public meeting and independently established details. ";

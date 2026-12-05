@@ -65,3 +65,24 @@ Iteration 4 accepted: PR #623 merged 2382714145888a2c597c7d91317db34ac9e12060; c
 
 ### Additional multilingual evidence
 [ISPRAS Russian annotated news](https://github.com/ispras/news-page-dataset), public research download of 722 pages, private local storage. After excluding missing body labels/overlap: 510 dev, 132 validation, 72 final; domain separation enforced, final untested. Original baseline dev macro F1 81.40%, micro F1 89.36%, 500/510 nonempty. Title exact 256/503, author 34/186; raw Russian date labels are not comparable to ISO outputs (0/499 exact is not a useful date quality estimate); use separate normalized-reference metric in future. Public dataset also lists Arabic, Persian, Somali, Swahili, Urdu, Japanese, Chinese; acquiring these seven annotated files, no live scraping or redistribution.
+
+### Iteration 6 — separate modified date
+83a2e9d adds distinct bounded internal modification-date evidence and an optional selected modified-date annotation extension; frozen standalone v2 format unchanged, no publication date substitution. 24 targeted modules and release-active document metadata integration passed, independent tier3 reviews clean. PR #626 merged 2699dda13890e0de7fe1d3487415f1b9940a35ca; full gate 103 modules passed.
+
+### Iteration 7 — scoped multilingual publication-date recovery
+01cb049 with independent locale metric baab65f, explicit editorial microdata only when no valid prior evidence. Comparable Russian dates: dev 87/406 -> 176/406, validation 12/111 -> 23/111 (+9.91 points). 21 unsupported validation labels excluded independently of output. Somali dev 3/83 -> 83/83; no comparable Somali validation; WCXB unchanged validation. Independent reviewers and full 103-module gate passed; PR #627 merged 151ae5a2e8cc7207bb4c9ca905bd8aaecc7fe11d.
+
+### Expanded multilingual data
+Private ISPRAS multilingual public share: Persian 146 dev; Japanese 47 dev/49 validation; Somali 85 dev/4 final; Swahili 71 dev/42 validation; Urdu 50 dev; Chinese 333 dev/250 validation; Arabic 1714 dev/286 validation/154 final. Excluded cross-corpus domain/HTML/reference matches. Some languages have too few domains for independent within-language validation; no artificial page-level splits. Russian 72 and multilingual 4 and Arabic 154 reserved final records untouched, alongside 272 fresh news records.
+Chinese development F1 60.27 -> 94.50% (114 -> 0 ties) from landed visibility changes; Russian 81.40 -> 81.78%; Arabic 76.54 -> 76.63%; Russian exact author 34/186 -> 88/186, title 256/503 -> 278/503. Explicit metadata probe measures capture URL agreement and declared lang, not canonical identity/language inference ground truth.
+
+### Controlled native timing and structure
+Five interleaved 118-page Zyte dev repetitions (590 observations each, disk read excluded): initial/current parser+selector p50 1281/1338 us; p95 3938/3965 us; 628.7/613.9 docs/s. Distinct from process-startup-inclusive tail. Ordered Markdown text-block matching on 945 WCXB dev pages improved 30,840 -> 32,758 of 69,550; beginning 10,965 -> 11,639; middle 10,047 -> 10,685; ending 9,828 -> 10,434. Approximate intersection threshold 90%, one output block used at most once.
+
+### Content iteration 3 — typed forum scopes, repaired
+88b9dac initially improved forums but leaked unrelated nested Article/Product comments and untyped widgets; repairs 69e3133 and b658237 fence arbitrary intervening item scopes, allow only typed reply paths. Independent verification of all leak regressions passes. WCXB validation forum F1 27.94 -> 32.29%, recall 18.34 -> 24.65%; global 57.12 -> 57.18%; article quality and coverage unchanged. Full combined gate running.
+
+### Content iteration 4 — qualified candidate below short winner (pending)
+87a1ab9: only when winning candidate clears score but fails minimum length, consider qualifying visible semantic candidate from existing top16, actual retained floor, uniqueness and low link density; precision mode unchanged. Chinese dev 94.50 -> 94.80%; WebMainBench validation 57.03 -> 57.85%; Russian validation 78.57 -> 79.27%; Arabic validation unchanged. Independent review pending.
+
+Research: [Dragnet](https://github.com/dragnet-org/dragnet) combines block classifiers and density/structural features; [dom-smoothie](https://github.com/niklak/dom_smoothie) provides processed DOM and metadata independently of rendered strings; [Dripper](https://arxiv.org/abs/2511.23119) constrains semantic-block labels against original tree. These support independent block evidence and retained-tree fidelity, not an LLM runtime dependency.

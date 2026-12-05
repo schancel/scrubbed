@@ -39,3 +39,54 @@ Artifacts in `experiments/html_semantic/evidence/`:
 - `arch-baseline-normal.jsonl`
 - `arch-baseline-counted.jsonl`
 - `arch-baseline-parity.json`
+
+## Fused-only actual registered stage experiment
+
+Exact experimental fused-only revision 3e62950fdabc0387f3ac49dbe7faeb4a5d7d0da8,
+before dependent region/alternate/graph lanes. Six same-input modes on the
+same 78 development pages, one cycle, six complete balanced rotations,
+ordinary and count-instrumented runs separate: 14,040 verified attempts
+each, twelve mode/worker digest parity comparisons.
+
+| Mode | p95 1 ms | p95 4 ms | native parse calls per attempt |
+|---|---:|---:|---:|
+| prior raw discussion | 6.751 | 54.233 | 65/78 |
+| ownership raw compatibility | 6.017 | 44.644 | 65/78 |
+| prior metadata→discussion | 9.199 | 94.698 | 130/78 |
+| fused source metadata + discussion | 5.839 | 52.581 | 65/78 |
+| prior identity-aware metadata→discussion | 8.881 | 82.415 | 130/78 |
+| fused identity-aware metadata + discussion | 5.712 | 37.473 | 65/78 |
+
+The matched per-repetition p95 median ratios fused/prior pipeline
+were 0.64/0.61 (1/4 worker); source-options paired 0.68/0.63. Substantial
+host contention in four-worker trials means absolute medians cannot be
+compared to unrelated campaigns. Actual native parse entry count halves
+for both fused routes; raw route unchanged.
+
+Cross-stage comparisons verify ordered statuses, child ordinals, emitted
+bytes or failure reason, and every **emitted** standard metadata field
+presence/value, extension key/value and structured payload identity.
+The digests intentionally exclude different document IDs/output names
+and stage provenance labels; they are not a claim that event identity
+or quarantine metadata necessarily stays identical across different
+atomic stage boundaries. All three raw/fused/source comparison pairs
+had equal ordered content and emitted metadata-value digests on this
+cohort. Deterministic emitted-event and failure-reason hashes still
+cover stage-specific output names and provenance within each mode.
+
+Actual independently authored native ownership runs in default,
+fused and fused+source identity+all structure configurations verify
+article/comment-free equality on unchanged options, reader mutation
+independence (native MinHash and editorial metadata), exact reply
+source evidence, child order/lineage, replay, cancellation, malformed
+next-source isolation and released input backing-store lifetime.
+A separate synthetic fixture authorizes a deliberate atomic difference:
+the previous sequential metadata stage completes before the extraction
+quarantines a title-only document; the fused stage quarantines with the
+same reason but retains the incoming metadata, without partially
+committing its own annotation. Upstream preexisting metadata survives
+exactly. Both fused modes passed this explicit native test.
+
+Artifacts `arch-fused-normal.jsonl`, `arch-fused-counted.jsonl`,
+`arch-fused-parity.json`, `arch-fused-ownership.jsonl` preserve aggregate
+trial and authored proof reports, exact runtime/probe/binary identities.

@@ -157,7 +157,12 @@ It validates native canonical MinHash keys (not a simulated digest),
 source order, different article/discussion IDs, stable parent/ordinal/child
 identity across comment changes, deterministic replay, exact article bytes
 and exact native MinHash versus legacy and across edits, changed discussion
-bytes and native MinHash, retained source editorial metadata. Initial
+bytes and native MinHash, retained source editorial metadata. The actual
+configured extraction transform is also tested through cancellation before
+and after an entire split, an invalid UTF-8 second source (only that input
+quarantines), and a borrowed input backing overwritten on owner close.
+Child content and encoded metadata must remain identical afterwards, even
+after an explicit GC collection. Initial
 discussion-only `025fa619592ecd35ac54201c0901028de1bcd45b` passed all checks.
 Repeat this from frozen discussion/combined candidates.
 

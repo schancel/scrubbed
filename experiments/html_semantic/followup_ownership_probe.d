@@ -4,8 +4,9 @@ module experiments.html_semantic.followup_ownership_probe;
 import composition.compiler : compileJob;
 import composition.job_executor : runCompiledJob;
 import content.pieces : Content, ContentPiece;
-import domain.document : Document, SourceLocator, OutputName;
-import domain.document_metadata : DocumentMetadata, StandardMetadataKey;
+import domain.document : Document, SourceLocator, OutputName, DocumentViewOwner;
+import domain.document_metadata : StandardMetadataKey, encodeDocumentMetadataV2;
+import core.memory : GC;
 import effects.html_main_content_markdown_stage;
 version (FollowupDiscussionStage) import effects.html_semantic_split_stage : semanticSplitKindV1;
 else version (PriorSemanticStage) import effects.html_semantic_split_stage : semanticSplitKindV1;
@@ -14,7 +15,8 @@ import effects.html_metadata_annotate_stage;
 import effects.similarity_signature_annotate_stage : similaritySignatureSectionIdV1,
     decodeSimilaritySignaturePayload;
 import job.json : parseJobJson;
-import stages.contract : StageDocument, StageEvent, EventKind;
+import stages.contract : StageDocument, StageEvent, EventKind,
+    StageDeclaration, StageTransform, ResourceDeclaration, runStage;
 import std.exception : enforce;
 import std.json : JSONValue;
 import std.stdio : writeln;
@@ -154,8 +156,61 @@ void main(string[] args) {
             article.payload.metadata.standardValue(StandardMetadataKey.date) == "2025-02-01",
             "editorial metadata not retained");
     }
+
+    // Actual configured extraction transform at the StageDecision boundary:
+    // cancellation must expose neither a half split nor the next input.
+    auto configured = stage.stages[1].transform;
+    auto registration = stage.stages[1].declaration;
+    auto declaration = StageDeclaration(stage.stages[1].id, registration.passMode,
+        ResourceDeclaration(registration.resources.cpuSlots, registration.resources.memoryBytes,
+            registration.resources.exclusiveNames.dup));
+    StageTransform transform = (StageDocument input) => configured(input);
+    auto raw = StageDocument(root, new Content([ContentPiece.own(cast(const(ubyte)[]) a)]));
+    auto badRoot = Document(SourceLocator("synthetic", "proof", "invalid-source.html"),
+        OutputName("invalid-source.html"));
+    auto malformed = StageDocument(badRoot, new Content([ContentPiece.own([cast(ubyte)0xff])]));
+    auto cancelled = runStage([raw, malformed], declaration, transform, () => true);
+    enforce(cancelled.cancelled && cancelled.processed == 0 && cancelled.events.length == 0,
+        "cancel before source emitted a partial decision");
+    int polls;
+    auto completed = runStage([raw, malformed], declaration, transform, () => ++polls > 1);
+    enforce(completed.cancelled && completed.processed == 1 && completed.events.length == 2,
+        "cancel after source exposed incomplete split or visited next source");
+    auto batch = runStage([raw, malformed], declaration, transform);
+    enforce(!batch.cancelled && batch.processed == 2 && batch.events.length == 3 &&
+        batch.events[2].kind == EventKind.quarantined && !batch.events[2].isChild,
+        "malformed second source emitted a partial child");
+    foreach(i; 0 .. 2) {
+        enforce(batch.events[i].kind == EventKind.emitted &&
+            batch.events[i].payload.document.id == completed.events[i].payload.document.id &&
+            batch.events[i].payload.content.copy == completed.events[i].payload.content.copy,
+            "prior committed source changed after malformed source");
+    }
+    // Close a borrowed input owner and collect scratch storage. The child
+    // output and metadata must remain independently readable afterwards.
+    auto backing = cast(ubyte[]) a.dup;
+    bool released;
+    auto owner = new DocumentViewOwner(backing,
+        () { backing[] = 0xAA; released = true; });
+    auto borrowed = StageDocument(root,
+        new Content([ContentPiece.borrow(owner.view(0, backing.length))]));
+    auto retained = runStage([borrowed], declaration, transform);
+    owner.close();
+    enforce(released, "source release callback not invoked");
+    GC.collect();
+    enforce(retained.events.length == 2, "borrowed input did not split");
+    foreach(i; 0 .. 2) {
+        enforce(retained.events[i].payload.content.copy == batch.events[i].payload.content.copy &&
+            encodeDocumentMetadataV2(retained.events[i].payload.document.id,
+                retained.events[i].payload.metadata) ==
+            encodeDocumentMetadataV2(batch.events[i].payload.document.id,
+                batch.events[i].payload.metadata),
+            "child retained invalid borrowed/scratch backing");
+    }
     writeln(JSONValue(["fixture_count":JSONValue(3),"replay":JSONValue(true),
         "lineage":JSONValue(true),"article_exact_legacy":JSONValue(true),
         "article_exact_mutation":JSONValue(true), "real_minhash":JSONValue(true),
-        "discussion_changes":JSONValue(true), "editorial_metadata":JSONValue(true)]).toString);
+        "discussion_changes":JSONValue(true), "editorial_metadata":JSONValue(true),
+        "atomic_cancellation":JSONValue(true), "malformed_next_source":JSONValue(true),
+        "released_source_ownership":JSONValue(true)]).toString);
 }

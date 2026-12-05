@@ -129,3 +129,27 @@ Same independent validation partitions and pinned offline adapters; initial 0627
 | Other multilingual | 91 | 85.27 | 85.27 | 78.34 | 82.91 |
 
 Chinese development contains only five registrable domains, with strong dev quality but much weaker validation. Seek an independently sourced additional development corpus, not validation-specific tuning. Arabic current precision 96.29%, recall 94.16%; Chinese precision 71.73%, recall 74.13%; Russian precision 77.35%, recall 83.26%; other multilingual precision 86.54%, recall 89.84%. These are not final holdout outcomes.
+
+### Structure iteration 2 — compatible opt-in headerless tables
+13939d0, independent Tier 3 reviews: default and explicit false preserve legacy bytes; opt-in syntactic empty header, actual source data rows never promoted to headings, bounded writer and typed stage options. All 1,407 validation pages: default unchanged; opt-in changes 67, no token multiset/status differences. WCXB 261 comparable Markdown labels: table overlap 14 -> 34/44, rows 85 -> 289/377, ordered blocks 6,248 -> 7,149, approximate unordered matches 8,214 -> 8,212. Independent 1,223 WCXB page replay default bytes identical, no opt-in token/status differences, additional parsed tables dev +113/validation +39 (counts include nested tables). Full 103-module gate passed. PR #640 e5cae66a372361a7962b8726ec603dc57b33bff3. Rich authored checker repaired separately PR #639 28b5bf0dd46584c5002868fee35e4014b28eb156; exact old failure/new pass, no source changes, four fixtures retain identical visible words/references.
+
+### Metadata iteration 9 — named publication head metadata
+b679894 only considers an explicit unscoped head meta itemprop=datePublished when higher authority absent. Arabic dev 378 -> 404/1132, validation unchanged 107/158; WCXB dev 254 -> 261/513, validation 61 -> 62/137; Russian unchanged. Independent tests verify conflict abstention, typed editorial scope, invalid/modified exclusion. Full 103-module gate; merged #641 8390e89f4a125dec12a2e2d9b3189e0c2aa3c44e. Small validation improvement, interpreted cautiously.
+
+### Metadata iteration 10 — rejected global datetime grammar expansion
+Explicit publication-only minute-resolution timezone and space delimiter (WHATWG datetime grammar) prototype: Arabic dev 404 -> 427/1132, WCXB 261 -> 266/513, but no independent validation date gains (WCXB 62/137, Arabic 107/158, Russian 31/111 unchanged). Seven targeted modules passed but rejected and reverted. Author aliases, identity graph reference and nested JSON-LD survey found too few independently corroborated missing labels to justify broader identity inference; canonical/publisher/language gold unavailable beyond previously documented proxies. Explicit metadata opportunities now show diminishing returns; no final reserve accessed.
+
+### Chinese corpus breadth
+Located original [DAnIEL v2.1 source](https://github.com/rundimeco/waddle/tree/master/corpora/Corpus_daniel_v2.1) (WADDLE commit be875ce12ad9e23ef68ef7f3b0605db6d06bcdb1), manually annotated news from 2011–2012. Private import 401 paired of 446 listed; after excluding 136 existing-domain pages and one duplicate, dev 204/55 domains, validation 37/12, final 23/4. Full original URL not available in upstream filenames; host derived from filename, explicit null URL, capture year temporal shift. No article text redistributed. Importer provenance/test review pending, final reserve not evaluated.
+
+### Resource scaling and repeatability (8390e89 vs initial 06271ab)
+Three interleaved global validation repetitions, 1,407 documents/4,221 observations each. All 2,814 independent repeat comparisons per version byte-identical canonical output; all timed/status and UTF-8 length checks agree. Parser + selector timing excluding input read/process launch:
+| HTML size | Documents | Initial p50/p95 (us) | Current p50/p95 (us) |
+|---|---:|---:|---:|
+| <64 KiB | 424 | 515/867 | 520/884 |
+| 64 KiB–<1 MiB | 954 | 1642/4885 | 1667/4913 |
+| >=1 MiB | 29 | default limit rejected | default limit rejected |
+| All | 1,407 | 1197/4199 | 1230/4259 |
+Throughput 609.8 -> 601.1 attempts/s, all include existing 35 parse failures per repetition. No throughput estimate for zero-duration limit rejection. Four independently authored synthetic evaluator tests pass.
+
+Large-document opt-in diagnostic: 48 development HTML files >=1 MiB and <=8 MiB; same current code, changed probe parameter only to existing 8 MiB maximum configured cap (no product cap changed). Default all rejected; 8 MiB admits 29 selected, 19 still reject/abstain, macro F1 26.64% (micro F1 11.08%), process p50 22.70 ms/p95 42.15 ms, peak RSS 46.875 MiB. Useful bounded opt-in but >4x memory vs normal benchmark, not a blanket default change. Existing FairGazette draft extractor explicitly sets 1 MiB; no automatic increase recommended.

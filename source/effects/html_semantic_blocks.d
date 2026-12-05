@@ -387,15 +387,33 @@ private SourcePostingOwner sourcePostingOwner(const ref HtmlTree tree,
             const ref descendant = tree.nodes[i];
             const ref df = analysis.nodes[i];
             if (df.has(SemanticNodeFlag.hidden) ||
-                    (explicitReplyRoot(descendant, analysis, i) &&
-                     attribute(descendant, "id").length)) { i = df.subtreeEnd - 1; continue; }
+                    explicitReplyRoot(descendant, analysis, i) ||
+                    discussionMarker(descendant, analysis, i)) {
+                i = df.subtreeEnd - 1; continue;
+            }
             if (itemScope(descendant)) {
                 bool personAuthor = schemaOnlyType(descendant, "Person") &&
                     hasToken(attribute(descendant, "itemprop"), "author");
                 if (!personAuthor) { i = df.subtreeEnd - 1; continue; }
             }
-            if (descendant.name == "time" && attribute(descendant, "datetime").length &&
-                    !modificationTimeContext(tree, i, index)) time = true;
+            if (descendant.name == "time" && !itemScope(descendant) &&
+                    attribute(descendant, "datetime").length &&
+                    !modificationTimeContext(tree, i, index)) {
+                auto property = attribute(descendant, "itemprop");
+                bool localPosting = !property.length || tokenEqual(property, "datePublished") ||
+                    tokenEqual(property, "dateCreated");
+                for (size_t p = descendant.parentIndex; p != size_t.max && p != index;
+                        p = tree.nodes[p].parentIndex) {
+                    const ref pf = analysis.nodes[p];
+                    if (itemScope(tree.nodes[p]) || pf.has(SemanticNodeFlag.paragraph) ||
+                            pf.has(SemanticNodeFlag.quote) || pf.has(SemanticNodeFlag.list) ||
+                            pf.has(SemanticNodeFlag.code) || pf.has(SemanticNodeFlag.table)) {
+                        localPosting = false;
+                        break;
+                    }
+                }
+                time |= localPosting;
+            }
             if (hasToken(attribute(descendant, "itemprop"), "author") &&
                     permittedAuthorScope(descendant) && df.visibleTextBytes) {
                 if (author != semanticNoNode) return SourcePostingOwner.init;
@@ -426,6 +444,16 @@ private bool sourceQuestionForum(const ref HtmlTree tree,
             !hasToken(attribute(question, "itemprop"), "mainEntity") ||
             question.parentIndex == size_t.max ||
             !schemaOnlyType(tree.nodes[question.parentIndex], "QAPage")) return false;
+    size_t mainEntities;
+    for (size_t i = question.parentIndex+1; i < analysis.nodes[question.parentIndex].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref child = tree.nodes[i];
+        if (child.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden) ||
+                !analysis.nodes[i].visibleTextBytes ||
+                !hasToken(attribute(child, "itemprop"), "mainEntity")) continue;
+        if (++mainEntities > 1 || i != index) return false;
+    }
+    if (mainEntities != 1) return false;
     for (size_t p = tree.nodes[question.parentIndex].parentIndex; p != size_t.max;
             p = tree.nodes[p].parentIndex) {
         if (analysis.nodes[p].has(SemanticNodeFlag.article) ||
@@ -760,30 +788,6 @@ private string explicitCountLabel(string value) pure {
     return words[0];
 }
 
-/// Absolute attribution permalinks are only local when the source's
-/// unambiguous canonical link says so. Do not compare fragments alone.
-private bool sameDocumentHref(const ref HtmlTree tree,
-        const ref SemanticAnalysis analysis, string base) pure {
-    string canonical;
-    foreach (i, ref const node; tree.nodes) {
-        if (node.name != "head" || node.kind != HtmlNodeKind.element) continue;
-        if (analysis.nodes[i].subtreeEnd - i > 512) return false;
-        foreach (j; i+1 .. cast(size_t)analysis.nodes[i].subtreeEnd) {
-            const ref n = tree.nodes[j];
-            if (n.name == "base" && attribute(n, "href").length) return false;
-            if (n.name != "link" || !hasToken(attribute(n, "rel"), "canonical")) continue;
-            auto value = attribute(n, "href");
-            if (!value.length || (canonical.length && canonical != value)) return false;
-            canonical = value;
-        }
-        break;
-    }
-    if (!base.length) return true;
-    bool webUrl = (base.length > 7 && base[0 .. 7] == "http://") ||
-        (base.length > 8 && base[0 .. 8] == "https://");
-    return webUrl && canonical.length && base == canonical;
-}
-
 /// A conventional comment-attribution link can carry a literal posting
 /// date without a machine timestamp. Require a source-local permalink
 /// targeting an ancestor of the same independently owned reply. A link
@@ -799,12 +803,12 @@ private bool sameReplyAttributionPermalink(const ref HtmlTree tree,
     if (itemScope(field) || (!classOrId(field, "comment-meta") && !classOrId(field, "comment-metadata") &&
             !classOrId(field, "commentmetadata") && !classOrId(field, "reply-meta"))) return false;
     auto href = attribute(node, "href");
-    size_t hash = size_t.max;
-    foreach (i, c; href) if (c == '#') hash = i;
-    if (hash == size_t.max || hash + 1 == href.length ||
-            !sameDocumentHref(tree, analysis, href[0 .. hash]) ||
+    // The raw HTML tree does not carry a trusted response URL. Canonical
+    // declarations alone cannot establish the locality of absolute or
+    // cross-document links, even if their fragments match.
+    if (href.length < 2 || href[0] != '#' ||
             !explicitDateLabel(directFieldText(tree, analysis, anchor))) return false;
-    auto fragment = href[hash + 1 .. $];
+    auto fragment = href[1 .. $];
     size_t occurrences;
     foreach (ref const n; tree.nodes) {
         if (n.name == "base" && attribute(n, "href").length) return false;
@@ -3544,7 +3548,18 @@ unittest {
             root.replace("Question", "Question https://schema.org/NewsArticle"),
             `<article itemscope itemtype="https://schema.org/NewsArticle">` ~ root ~ "</article>",
             `<div itemscope itemtype="https://schema.org/Product">` ~ root ~ "</div>",
-            root.replace("datetime=", "data-date=")]) {
+            root.replace("datetime=", "data-date="),
+            root.replace(`</span></span><time datetime="2026-01-02">January 2</time>`,
+                `</span><time itemprop="birthDate" datetime="1990-01-02">January 2</time></span>`),
+            root.replace(`<time datetime="2026-01-02">January 2</time>`,
+                `<p>The meeting happened <time datetime="2026-01-02">January 2</time></p>`),
+            root.replace(`<div id="starter"><header><span itemprop="author"`,
+                    `<div id="starter"><header><div class="comment"><span itemprop="author"`)
+                .replace(`January 2</time></header>`, `January 2</time></div></header>`),
+            `<div itemscope itemtype="https://schema.org/QAPage">` ~
+                root[`<div itemscope itemtype="https://schema.org/QAPage">`.length .. $-6] ~
+                root[`<div itemscope itemtype="https://schema.org/QAPage">`.length .. $-6]
+                    .replace(`id="starter"`, `id="starter2"`).replace(`id="answer"`, `id="answer2"`) ~ "</div>"]) {
         auto source = parseHtml(cast(const(ubyte)[])negative);
         auto nf = analyzeSemanticHtml(source.tree);
         assert(extractDiscussionBlocks(source.tree, nf).regions.length == 0);
@@ -3613,6 +3628,10 @@ unittest {
     import std.string : replace;
     foreach (negative; [
             `<head><base href="https://foreign.invalid/"></head>` ~ content,
+            `<head><link rel="canonical" href="https:///path"></head>` ~
+                content.replace(`href="#r"`, `href="https:///path#r"`),
+            `<head><link rel="canonical" href="https://valid.invalid/path"></head>` ~
+                content.replace(`href="#r"`, `href="https://valid.invalid/path#r"`),
             `<div id="r">Another node owning the same ID.</div>` ~ content,
             content.replace("January 3, 2026", "2026-99-99"),
             content.replace("January 3, 2026", "January 3, 2026 at 99:99")]) {

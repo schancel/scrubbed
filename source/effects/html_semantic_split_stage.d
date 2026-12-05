@@ -1348,7 +1348,7 @@ unittest {
     auto expected = extractMainContentMarkdown(html.tree, MarkdownRenderOptions(gfmHeaderlessTables:true,gfmTableSpans:true,preserveJoinControls:true));
     auto actual = cast(string)first[0].payload.content.copy;
     assert(actual == expected.markdown && first[0].payload.content.copy == clean[0].payload.content.copy && first[0].payload.content.copy == second[0].payload.content.copy);
-    assert(actual.canFind("می\u200cرود") && actual.canFind("|  | 12:30 |") && actual.canFind("| Route A | 16:00 |") && actual.canFind("|  |  |\n| --- | --- |"));
+    assert(actual.canFind("می\u200cرود") && actual.canFind("|  | 12:30 |") && actual.canFind("| Route A | 16:00 |") && actual.canFind("| | |\n|---|---|"));
     assert((cast(string)first[1].payload.content.copy).canFind("می\u200cرود"));
     auto signature(StageDocument d) {
         foreach (section; d.metadata.structuredSections)

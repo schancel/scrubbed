@@ -16,7 +16,8 @@ VALIDATION={
  # Identity supplements repeat no bytes within this plan: the source-only
  # publisher/language fields extend exactly the same independent captures.
  'structure-validation-identity':('editorial','ca675bfef68b8f4d4c4727cc5472a60672c682a93c3e5d200e7926a6b65ed4fe'),
- 'multilingual-validation-identity':('editorial','696784efb69bf8b3384ee093997e94504cbe9febfda9f3b7855d6099ff93fd0b')
+ 'multilingual-validation-identity':('editorial','696784efb69bf8b3384ee093997e94504cbe9febfda9f3b7855d6099ff93fd0b'),
+ 'persian-validation':('editorial','e1eaab0d60f9fc89591060fcc27b3f506eafd6be07db0bff9b46f9b57b03f1c3')
 }
 
 def cohorts(root):

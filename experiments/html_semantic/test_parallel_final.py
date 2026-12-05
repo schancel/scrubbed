@@ -52,6 +52,22 @@ class FinalGate(unittest.TestCase):
             with self.assertRaises(ValueError):validate_plan(plan)
             modes['combined']['metadata_options']={'context':True}
             self.assertEqual(validate_plan(plan),modes)
+    def test_combined_split_propagates_approved_renderer_options_only(self):
+        modes={k:{'commit':PRIOR,'split':True} for k in REQUIRED_MODES}
+        modes['legacy']=dict(commit=BASE,split=False)
+        plan={'modes':modes,'structure_evaluator_commit':PRIOR}
+        structural={'gfm-headerless-tables':True,'gfm-table-spans':True,'preserve-join-controls':True}
+        modes['structure-only']['editorial_options']=structural.copy()
+        modes['combined']['editorial_options']=structural.copy()
+        with patch('run_parallel_final.pin',side_effect=lambda x:x), patch('run_parallel_final.git',return_value=''):
+            with self.assertRaises(ValueError):validate_plan(plan)
+            modes['combined']['discussion_options']=structural.copy()
+            self.assertEqual(validate_plan(plan),modes)
+            modes['combined']['discussion_options']['extra']=True
+            with self.assertRaises(ValueError):validate_plan(plan)
+            del modes['combined']['discussion_options']['extra']
+            modes['structure-only']['discussion_options']=structural.copy()
+            with self.assertRaises(ValueError):validate_plan(plan)
     @unittest.skipUnless(os.environ.get('SCRUBD_PARALLEL_AUTHORED_PROBE') and os.environ.get('SCRUBD_PARALLEL_STRUCTURE_EVALUATOR'),'native authored smoke requires reviewed binary/evaluator')
     def test_authored_native_complete_campaign(self):
         evaluator=Path(os.environ['SCRUBD_PARALLEL_STRUCTURE_EVALUATOR'])

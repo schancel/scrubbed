@@ -78,8 +78,19 @@ def metrics(case,row,root,visible=None):
         expected=target["replies"]
         actual=[]
         for thread_index,d in enumerate(picks):
-            for reply in d.get("replies",[]):
-                actual.append({**reply,"id":(thread_index,reply["id"]),
+            replies=d.get("replies",[])
+            seen=set()
+            valid=True
+            for reply in replies:
+                rid=reply.get("id")
+                parent=reply.get("parent_id")
+                if rid is None or rid in seen or (parent is not None and parent not in seen):
+                    valid=False
+                seen.add(rid)
+            out["invalid_actual_thread_topology"]+=not valid
+            for reply in replies:
+                actual.append({**reply,"id":(thread_index,reply.get("id")),
+                    "_valid_topology":valid,
                     "parent_id":None if reply.get("parent_id") is None else (thread_index,reply["parent_id"])})
         out["audited_expected_replies"]+=len(expected)
         out["actual_reply_records"]+=len(actual)
@@ -87,7 +98,8 @@ def metrics(case,row,root,visible=None):
         # Weak shared vocabulary can support an overlap diagnostic but not
         # independently identify a reply for author/date/topology scoring.
         strong={i:entry for i,entry in assigned.items() if entry[2] or entry[1]>=.5}
-        id_map={expected[i]["id"]:actual[j]["id"] for i,(j,_,_) in strong.items()}
+        id_map={expected[i]["id"]:actual[j]["id"] for i,(j,_,_) in strong.items()
+                if actual[j]["_valid_topology"]}
         for i,e in enumerate(expected):
             entry=assigned.get(i)
             identified=strong.get(i)
@@ -105,7 +117,7 @@ def metrics(case,row,root,visible=None):
                 parent=e.get("parent_id")
                 if parent is not None:
                     out["nested_parent_known"]+=1
-                good=bool(identified) and ((parent is None and a.get("parent_id") is None) or
+                good=bool(identified) and a.get("_valid_topology",False) and ((parent is None and a.get("parent_id") is None) or
                     (parent is not None and parent in id_map and a.get("parent_id")==id_map[parent]))
                 out["parent_exact"]+=good
                 if parent is not None:out["nested_parent_exact"]+=good

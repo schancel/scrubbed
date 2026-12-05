@@ -33,4 +33,17 @@ class PartialReplyTests(unittest.TestCase):
         self.assertEqual(m["author_exact"],0)
         self.assertEqual(m["author_known"],1)
 
+    def test_duplicate_or_forward_reply_ids_invalidate_parent_score(self):
+        expected=[{"id":"a","text":"First body","parent_known":True,"parent_id":None},
+                  {"id":"b","text":"Second body","parent_known":True,"parent_id":"a"}]
+        for replies in (
+            [{"id":"dup","text":"First body"},{"id":"dup","text":"Second body","parent_id":"dup"}],
+            [{"id":"one","text":"First body","parent_id":"two"},{"id":"two","text":"Second body"}]):
+            m=metrics({"documents":[{"type":"discussion","replies":expected}]},
+                      {"documents":[{"type":"discussion","replies":replies,"text":"Thread"}]},Path("."))
+            self.assertEqual(m["audited_body_exact"],2)
+            self.assertEqual(m["invalid_actual_thread_topology"],1)
+            self.assertEqual(m["parent_exact"],0)
+            self.assertEqual(m["nested_parent_exact"],0)
+
 if __name__=="__main__":unittest.main()

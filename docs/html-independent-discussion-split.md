@@ -57,3 +57,23 @@ This stage is experimental. Strict reply fidelity, recognition of unseen
 thread layouts, and data-ownership policy must be considered before adoption.
 See `independent-discussion-experiment-report.md` for measured development
 and validation outcomes and the follow-up ledger for final evidence.
+
+## Explicit structural rendering options (parallel quality experiment)
+
+`html-discussion-split` additionally accepts the same opt-in boolean options
+as `html-main-content-markdown`: `gfm-headerless-tables`, `gfm-table-spans`,
+and `preserve-join-controls`. All default to false; the historical
+`html-semantic-split` experimental mode is unchanged. Span rendering projects
+occupied continuation slots to blank GFM cells (not merged HTML structure),
+and join-control preservation retains only U+200C/U+200D visible text/code,
+not URI targets or bidi overrides. The selected editorial or structured-data
+primary and separately rendered discussion children use the same option
+configuration. Structured reply replay fields remain independently sourced.
+
+Consumers must bind processing/version identity to the configured options.
+Changing options may change article Markdown and its native fingerprint.
+Within a fixed option configuration, changing a proven reader region must
+not alter article output or fingerprint; authored actual V3 and downstream
+compatibility tests exercise this invariant. Source identity options belong
+to the separate `html-metadata-annotate` stage; root source metadata is not
+reader authorship or posting evidence.

@@ -732,12 +732,68 @@ private string plainTextFromStructuredData(string raw) pure {
 // how deep a nested JSON-LD value can be before parsing ever reaches here,
 // and total work is bounded by `maxStructuredDataAggregateBytes` (the raw
 // JSON text this was parsed from).
-private void collectStructuredDataBodies(ref JSONValue node, ref string[] bodies) pure {
+// A coexisting standalone forum may carry its own structured bodies;
+// only explicit independent NewsArticle ownership authorizes a second
+// primary document. Do not treat a conflicting forum/comment type as
+// an editorial article, even if the object also names NewsArticle.
+private bool newsArticleBodyType(const ref JSONValue node) pure {
+    if (node.type != JSONType.object) return false;
+    auto field = "@type" in node.object;
+    if (field is null) return false;
+    bool news;
+    string shortType(string name) pure {
+        foreach (prefix; ["https://schema.org/", "http://schema.org/"])
+            if (name.length > prefix.length && name[0 .. prefix.length] == prefix)
+                return name[prefix.length .. $];
+        return name;
+    }
+    bool compatibleType(string name) pure {
+        switch (shortType(name)) {
+            case "NewsArticle": case "ReportageNewsArticle": case "AnalysisNewsArticle":
+            case "OpinionNewsArticle": case "ReviewNewsArticle":
+            case "BackgroundNewsArticle": case "AskPublicNewsArticle":
+                news = true;
+                return true;
+            case "Article": case "CreativeWork": case "Thing":
+                return true;
+            default: return false;
+        }
+    }
+    if (field.type == JSONType.string) return compatibleType(field.str) && news;
+    if (field.type != JSONType.array) return false;
+    foreach (ref const value; field.array)
+        if (value.type != JSONType.string || !compatibleType(value.str)) return false;
+    return news;
+}
+
+private bool independentMainEntityContainer(const ref JSONValue node) pure {
+    auto field = "@type" in node.object;
+    if (field is null) return true;
+    // Do not traverse a Comment/ForumPosting's own embedded entity as
+    // an independent editorial document. A WebPage may identify its
+    // primary NewsArticle through mainEntity.
+    if (field.type != JSONType.string) return false;
+    foreach (type; ["WebPage", "https://schema.org/WebPage", "http://schema.org/WebPage"])
+        if (field.str == type) return true;
+    return false;
+}
+
+private void collectStructuredDataBodies(ref JSONValue node, ref string[] bodies,
+        bool newsOnly = false) pure {
     if (node.type == JSONType.array) {
-        foreach (ref item; node.array) collectStructuredDataBodies(item, bodies);
+        foreach (ref item; node.array) collectStructuredDataBodies(item, bodies, newsOnly);
         return;
     }
     if (node.type != JSONType.object) return;
+    if (newsOnly) {
+        if (newsArticleBodyType(node))
+            if (auto body = "articleBody" in node.object)
+                if (body.type == JSONType.string && body.str.length) bodies ~= body.str;
+        if (auto graph = "@graph" in node.object) collectStructuredDataBodies(*graph, bodies, true);
+        if (independentMainEntityContainer(node))
+            if (auto entity = "mainEntity" in node.object) collectStructuredDataBodies(*entity, bodies, true);
+        return;
+    }
     foreach (key; structuredDataTextKeys) {
         if (auto v = key in node.object)
             if (v.type == JSONType.string && v.str.length) bodies ~= v.str;
@@ -802,7 +858,7 @@ private string scriptOwnText(const ref HtmlTree tree, size_t scriptIndex) pure {
 // ordinary selected-subtree path already uses below. Returns `null` when no
 // script carried a recognized content property at all.
 private string structuredDataFallbackText(const ref HtmlTree tree,
-        const ubyte[] consent) pure {
+        const ubyte[] consent, bool newsOnly = false) pure {
     size_t aggregateBytesScanned;
     string[] bodies;
     foreach (i, ref node; tree.nodes) {
@@ -825,7 +881,7 @@ private string structuredDataFallbackText(const ref HtmlTree tree,
         JSONValue root;
         try root = parseJSON(scriptText, maxStructuredDataParseDepth, JSONOptions.strictParsing);
         catch (Exception) continue; // invalid JSON syntax: skip this block only
-        collectStructuredDataBodies(root, bodies);
+        collectStructuredDataBodies(root, bodies, newsOnly);
     }
     if (bodies.length == 0) return null;
     CollapsingWriter collapsing;
@@ -834,6 +890,14 @@ private string structuredDataFallbackText(const ref HtmlTree tree,
         collapsing.feed(plainTextFromStructuredData(bodyText));
     }
     return collapsing.writer.bytes.idup;
+}
+
+/// Explicit NewsArticle-only fallback for an independently owned
+/// editorial companion on a forum page. Reuse the same source filtering,
+/// byte/depth limits, normalization, and minimum text floor as legacy.
+package string independentNewsArticleFallbackText(const ref HtmlTree tree) pure {
+    auto rescued = structuredDataFallbackText(tree, consentOverlayIndex(tree), true);
+    return rescued.length >= minSelectableTextBytes ? rescued : null;
 }
 
 // Tries the structured-data fallback before committing to an abstention;

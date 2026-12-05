@@ -497,8 +497,17 @@ private bool substantiveOutsideBody(const ref HtmlTree tree, const ref SemanticA
 /// Narrow replay only after final ownership and accepted metadata are known.
 /// No tentative reply marker or text-length threshold may discard a short
 /// substantive statement still owned by this reply.
+private bool modificationTimeContext(const ref HtmlTree tree, size_t node, size_t replyRoot) pure {
+    for (size_t p = node; p != size_t.max && p != replyRoot; p = tree.nodes[p].parentIndex)
+        if (hasToken(attribute(tree.nodes[p], "itemprop"), "dateModified")) return true;
+    return false;
+}
+
 private bool acceptedReplayMetadata(const ref HtmlTree tree,
         size_t textIndex, const ref SemanticReply reply) pure {
+    // Modification dates are not the posting timestamp. Preserve their
+    // visible source text rather than treating them as selected metadata.
+    if (modificationTimeContext(tree, textIndex, reply.sourceRoot)) return false;
     bool interactive;
     for (size_t p = tree.nodes[textIndex].parentIndex; p != size_t.max && p != reply.sourceRoot;
             p = tree.nodes[p].parentIndex) {
@@ -1614,7 +1623,11 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                     siblingParent = parentReply != size_t.max;
                 }
                 auto explicitParent = attribute(node, "data-parent-id");
-                if (explicitParent.length && explicitParent.length <= 512) {
+                bool parentSupplied;
+                foreach (ref const a; node.attributes)
+                    if (a.name == "data-parent-id") parentSupplied = true;
+                bool selfParent = explicitParent.length && explicitParent == attribute(node, "id");
+                if (explicitParent.length && explicitParent.length <= 512 && !selfParent) {
                     size_t matched = size_t.max;
                     bool ambiguous;
                     foreach (ordinal, ref const prior; regions[r].replies) {
@@ -1624,9 +1637,10 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                     }
                     if (!ambiguous && matched != size_t.max &&
                             (parentReply == size_t.max || parentReply == matched)) parentReply = matched;
-                    else if (siblingParent && (ambiguous || (matched != size_t.max && matched != parentReply)))
-                        parentReply = size_t.max; // conflicting independent topology
-                }
+                    else if (siblingParent)
+                        parentReply = size_t.max; // unresolved or conflicting explicit topology
+                } else if (siblingParent && parentSupplied)
+                    parentReply = size_t.max; // malformed or self-referential explicit topology
                 auto newReply = SemanticReply(i, parentReply);
                 if (replyBodyRoots[i] != semanticNoNode) newReply.bodySource = replyBodyRoots[i];
                 regions[r].replies ~= newReply;
@@ -1652,7 +1666,8 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         auto reply = replyAt[i];
         if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.element) continue;
         const ref activeReply = regions[r].replies[reply];
-        bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp);
+        bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp) &&
+            !modificationTimeContext(tree, i, activeReply.sourceRoot);
         auto postingHeader = discussionOnly && timestamp
             ? postingTimeContainer(tree, analysis, i, activeReply.sourceRoot) : size_t.max;
         if (activeReply.bodySource != size_t.max && i >= activeReply.bodySource &&
@@ -2924,4 +2939,65 @@ unittest {
     assert(result.regions[0].replies[0].timestamp == "2026-01-01");
     import std.algorithm.searching : canFind;
     assert(result.regions[0].replies[0].body.canFind("April 3"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    // A modified timestamp is not initial publication. It must not
+    // become the reply's timestamp or conflict with explicit publication.
+    // Literal modification details remain in the owned contribution.
+    enum published = `<time itemprop="datePublished" datetime="2026-01-01">Published Jan 1</time>`;
+    enum modified = `<time itemprop="dateModified" datetime="2026-01-03">Edited Jan 3</time>`;
+    foreach (attribution; [modified, published ~ modified, modified ~ published,
+            `<span itemprop="dateModified"><time datetime="2026-01-03">Edited Jan 3</time></span>` ~ published]) {
+        enum start = `<section class="comments"><article class="comment" id="a">
+            <div class="comment-author">Fixture Reader</div><div class="comment-meta">`;
+        enum finish = `</div><div class="comment-content">A resident describes the programme and local bus timetable.</div>
+            </article></section>`;
+        auto parsed = parseHtml(cast(const(ubyte)[])(start ~ attribution ~ finish));
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+        auto reply = result.regions[0].replies[0];
+        assert(reply.timestamp == (attribution.canFind("datePublished") ? "2026-01-01" : null));
+        assert(reply.body.canFind("Edited Jan 3"));
+    }
+    // The named-attribution-header exception must apply to initial
+    // publication only, not its adjacent dateModified field.
+    enum header = `<section class="forum-thread"><article class="forum-post" id="a">
+        <div class="message-user"><a class="username" href="/u">Fixture Reader</a></div>
+        <div class="ui_messageContent"><header class="message-attribution">
+        <ul class="message-attribution-main"><li>` ~ published ~ modified ~ `</li></ul>
+        </header><div class="message-content">The reader describes an independent local observation.</div></div>
+        </article></section>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])header);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    auto reply = result.regions[0].replies[0];
+    assert(reply.timestamp == "2026-01-01");
+    assert(reply.body.canFind("Edited Jan 3"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // For an inferred sibling-parent relationship, any supplied but
+    // unresolved/malformed/self/forward explicit ID makes the parent
+    // ambiguous. Absence of explicit evidence or agreement is allowed.
+    enum head = `<ul class="comments"><li><div class="comment" id="a">
+        <span class="comment-author">Fixture A</span><div class="comment-content">The first contributor reports the results of a field measurement.</div></div>
+        <ul class="comments"><li><div class="comment" id="b"`;
+    enum tail = `><span class="comment-author">Fixture B</span><div class="comment-content">The second contributor asks for the measurement timing details.</div></div></li></ul></li>
+        <li><div class="comment" id="c"><span class="comment-author">Fixture C</span><div class="comment-content">A later contributor reports independent results.</div></div></li></ul>`;
+    foreach (i, attr; ["", ` data-parent-id="a"`, ` data-parent-id="missing"`,
+            ` data-parent-id="b"`, ` data-parent-id="c"`, ` data-parent-id=""`]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])(head ~ attr ~ tail));
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1 && result.regions[0].replies.length == 3);
+        auto replies = result.regions[0].replies;
+        assert(replies[1].sourceRoot > replies[0].sourceRoot &&
+            replies[2].sourceRoot > replies[1].sourceRoot);
+        assert(replies[1].parentReply == (i < 2 ? 0 : size_t.max));
+    }
 }

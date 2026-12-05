@@ -50,7 +50,7 @@ module effects.html_main_content_markdown;
 
 import effects.html_main_content : ExtractionMode, extractMainContent,
     HtmlMainContentOutputLimit, MainContentCandidate, MainContentStatus,
-    sectioningBlockTag, selectedContentTree;
+    sectioningBlockTag, selectedContentTree, independentNewsArticleFallbackText;
 import effects.html_markdown : clean, HtmlMarkdownOutputLimit,
     MarkdownRenderOptions, renderMarkdownFrom;
 import effects.html_tree : HtmlTree;
@@ -92,6 +92,12 @@ private string structuredDataMarkdown(string text) pure {
     }
     result ~= "\n";
     return result;
+}
+
+/// Restricted companion path for an independently evidenced NewsArticle
+/// alongside a forum; not used by ordinary main-content extraction.
+package string independentNewsArticleMarkdown(const ref HtmlTree tree) pure {
+    return structuredDataMarkdown(independentNewsArticleFallbackText(tree));
 }
 
 /// Runs `extractMainContent` completely unchanged -- same scoring, same

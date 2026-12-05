@@ -1124,6 +1124,28 @@ private bool isHtmlTokenSpace(char c) pure nothrow @nogc {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
 }
 
+// An explicit UI/chrome role, form control or separate article role is
+// a boundary for speculative wrapper expansion. This is not a general removal rule:
+// ordinary selected articles keep their pre-existing behavior.
+private bool wrapperExpansionBoundary(const ref HtmlNode node, bool includeArticleRole = true) pure {
+    foreach (tag; ["select", "option", "optgroup", "textarea", "dialog", "menu"])
+        if (node.name == tag) return true;
+    auto value = attributeValue(node, "role");
+    size_t start;
+    while (start < value.length) {
+        while (start < value.length && isHtmlTokenSpace(value[start])) ++start;
+        size_t end = start;
+        while (end < value.length && !isHtmlTokenSpace(value[end])) ++end;
+        auto token = value[start .. end];
+        foreach (role; ["navigation", "menu", "menubar", "menuitem", "search", "banner",
+                "contentinfo", "complementary", "dialog", "alertdialog", "toolbar",
+                "listbox", "combobox", "button", "article"])
+            if ((includeArticleRole || role != "article") && sameAsciiToken(token, role)) return true;
+        start = end;
+    }
+    return false;
+}
+
 // Common CMS content-role compounds, matched as complete class/id
 // tokens (ASCII case-folded, hyphen/underscore separators ignored). These
 // designate article prose, unlike generic "main", "content" or "container".
@@ -2060,7 +2082,14 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 break;
             if (explicitProseWrapper(tree.nodes[i])) { wrapper = i; break; }
         }
-        if (wrapper != size_t.max && !hasNegativeKeywordContext(tree, wrapper) &&
+        bool wrapperRoleChrome;
+        if (wrapper != size_t.max)
+            for (size_t i = wrapper; i != size_t.max; i = tree.nodes[i].parentIndex)
+                if (wrapperExpansionBoundary(tree.nodes[i], false)) {
+                    wrapperRoleChrome = true;
+                    break;
+                }
+        if (wrapper != size_t.max && !wrapperRoleChrome && !hasNegativeKeywordContext(tree, wrapper) &&
                 cumulativeVisibleText[wrapper] >= cumulativeVisibleText[best.node] + minSelectableTextBytes &&
                 cumulativeLinkText[wrapper] < 0.15 * cumulativeText[wrapper]) {
             bool retainsWinner = true;
@@ -2103,7 +2132,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                         // Figure/caption is editorial structure, not chrome.
                         const structuralChrome = tagWeightFor(node.name) < 0.0 &&
                             node.name != "figure";
-                        if (structuralChrome || nodeHasNegativeKeyword(node) ||
+                        if (structuralChrome || wrapperExpansionBoundary(node) || nodeHasNegativeKeyword(node) ||
                                 (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
                                     !schemaItem(node, "ImageObject"))) {
                             unsafeExpansion = true;
@@ -3677,6 +3706,38 @@ unittest {
         assert(!selected.text.canFind("UNRELATED CHROME CONTENT"));
         assert(!extractMainContentMarkdown(structuralChrome.tree).markdown.canFind("UNRELATED CHROME CONTENT"));
     }
+
+    foreach (role; ["navigation", "menu", "search", "banner", "contentinfo",
+            "complementary", "dialog", "article", "  unknown navigation  ", "\tmenu\nsearch"]) {
+        auto ariaChrome = parseHtml(cast(const(ubyte)[])(
+            "<main><div class='articleMainText'>" ~ body ~
+            "<div role='" ~ role ~ "'><p>UNRELATED ROLE CONTENT</p></div></div></main>"));
+        assert(ariaChrome.isParsed);
+        assert(extractMainContent(ariaChrome.tree, false).text.canFind("FIRST EDITORIAL BLOCK"));
+        assert(!extractMainContent(ariaChrome.tree, false).text.canFind("UNRELATED ROLE CONTENT"));
+        assert(!extractMainContentMarkdown(ariaChrome.tree).markdown.canFind("UNRELATED ROLE CONTENT"));
+    }
+    auto chromeRoot = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText' role='navigation'>" ~ body ~ "</div></main>"));
+    assert(chromeRoot.isParsed);
+    assert(!extractMainContent(chromeRoot.tree, false).text.canFind("SECOND EDITORIAL BLOCK"));
+    auto articleRoleRoot = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText' role='article'>" ~ body ~ "</div></main>"));
+    assert(articleRoleRoot.isParsed);
+    assert(extractMainContent(articleRoleRoot.tree, false).text.canFind("SECOND EDITORIAL BLOCK"));
+
+    auto controls = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText'>" ~ body ~
+        "<select><option>UNRELATED OPTION CONTENT</option></select></div></main>"));
+    assert(controls.isParsed);
+    assert(extractMainContent(controls.tree, false).text.canFind("FIRST EDITORIAL BLOCK"));
+    assert(!extractMainContent(controls.tree, false).text.canFind("UNRELATED OPTION CONTENT"));
+    assert(!extractMainContentMarkdown(controls.tree).markdown.canFind("UNRELATED OPTION CONTENT"));
+    auto editorialRole = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText'>" ~ body ~
+        "<div role='paragraph'><p>Editorial topic includes navigation menus.</p></div></div></main>"));
+    assert(editorialRole.isParsed);
+    assert(extractMainContent(editorialRole.tree, false).text.canFind("Editorial topic includes navigation menus."));
 
     foreach (markup; [
             "<div class='content'>" ~ body ~ "</div>",

@@ -178,7 +178,7 @@ private bool isWhitespaceOnlyText(string text) pure {
 // keeps escaping identical between the two Markdown-producing paths; see
 // `html_main_content_markdown.d`'s own doc comment for that decision.
 // Behavior is completely unchanged -- only the access modifier moved.
-string clean(string input, bool code = false) pure {
+string clean(string input, bool code = false, bool preserveJoinControls = false) pure {
     Writer writer;
     bool pending;
     bool previousWasDigit;
@@ -189,7 +189,8 @@ string clean(string input, bool code = false) pure {
                 writer.put(c == '\t' ? "\t" : "\n");
                 continue;
             }
-            if (isControl(c) || isFormat(c)) continue;
+            if (isControl(c) || (isFormat(c) &&
+                    !(preserveJoinControls && (c == 0x200c || c == 0x200d)))) continue;
             char[4] encoded;
             writer.put(cast(string)encoded[0 .. encode(encoded, c)]);
             continue;
@@ -209,7 +210,8 @@ string clean(string input, bool code = false) pure {
             pending = true;
             continue;
         }
-        if (isControl(c) || isFormat(c)) continue;
+        if (isControl(c) || (isFormat(c) &&
+                    !(preserveJoinControls && (c == 0x200c || c == 0x200d)))) continue;
         if (pending) writer.put(" ");
         pending = false;
         const escapePeriod = c == '.' && previousWasDigit;
@@ -416,6 +418,10 @@ struct MarkdownRenderOptions {
     /// Opt in to rectangular anchor-position projection of HTML cell spans.
     /// GFM cannot represent merged cells; their continuation slots are blank.
     bool gfmTableSpans = false;
+    /// Preserve explicit zero-width joining controls in visible DOM text/code.
+    /// Bidi overrides and all other format/control characters stay stripped.
+    /// URI target validation remains unchanged.
+    bool preserveJoinControls = false;
 }
 
 private enum CellMode { none, inert, pipe }
@@ -469,7 +475,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
     const inPipeCell = cellMode == CellMode.pipe;
     ref const node = tree.nodes[index];
     if (node.kind == HtmlNodeKind.text) {
-        writer.putText(clean(node.text));
+        writer.putText(clean(node.text, false, options.preserveJoinControls));
         return;
     }
     string name = node.name;
@@ -490,7 +496,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
         return;
     }
     if (name == "img") {
-        auto alt = clean(attribute(node, "alt"));
+        auto alt = clean(attribute(node, "alt"), false, options.preserveJoinControls);
         if (options.images) {
             auto src = attribute(node, "src");
             if (safeTarget(src)) {
@@ -506,7 +512,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
         return;
     }
     if (name == "pre" && options.code) {
-        auto content = clean(nodeText(tree, index), true);
+        auto content = clean(nodeText(tree, index), true, options.preserveJoinControls);
         auto fenceLength = longestRun(content, '`') + 1;
         if (fenceLength < 3) fenceLength = 3;
         auto fence = new char[fenceLength];
@@ -521,7 +527,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
         return;
     }
     if (name == "code" && options.code) {
-        auto content = singleLine(clean(nodeText(tree, index), true));
+        auto content = singleLine(clean(nodeText(tree, index), true, options.preserveJoinControls));
         if (!content.length) return;
         auto ticks = new char[longestRun(content, '`') + 1];
         ticks[] = '`';
@@ -2151,4 +2157,23 @@ unittest {
         "- `a|b` | Union\n");
     assert(renderMarkdown(headerless.tree, MarkdownRenderOptions(gfmHeaderlessTables: true)) ==
         "| | |\n|---|---|\n| `a\\|b` | Union |\n");
+}
+
+// Persian words and emoji may carry explicit source joining controls. The
+// opt-in keeps only those controls, never bidi formatting or unsafe targets.
+unittest {
+    import effects.html_tree : parseHtml;
+    enum word = "می\u200cرود";
+    enum emoji = "\U0001f469\u200d\U0001f4bb";
+    auto options = MarkdownRenderOptions(preserveJoinControls: true);
+    auto html = "<p>" ~ word ~ " " ~ emoji ~ "\u202e Text\u2067\u200b</p>" ~
+        "<p><code>" ~ word ~ "\u202e</code> <img src='/ok.png' alt='" ~ word ~ "'></p>" ~
+        "<p><a href='/bad\u200cpath'>Unsafe</a><img src='/bad\u200dpath' alt='Alt'></p>";
+    auto parsed = parseHtml(cast(const(ubyte)[])html);
+    assert(parsed.isParsed);
+    assert(renderMarkdown(parsed.tree, options) ==
+        word ~ " " ~ emoji ~ " Text\n\n`" ~ word ~ "` ![" ~ word ~ "](</ok.png>)\n\nUnsafeAlt\n");
+    auto legacy = renderMarkdown(parsed.tree);
+    assert(legacy == "میرود \U0001f469\U0001f4bb Text\n\n`میرود` ![میرود](</ok.png>)\n\nUnsafeAlt\n");
+    assert(renderMarkdown(parsed.tree, MarkdownRenderOptions(preserveJoinControls: false)) == legacy);
 }

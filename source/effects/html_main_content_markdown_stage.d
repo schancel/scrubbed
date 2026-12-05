@@ -55,11 +55,14 @@ private class HtmlMainContentMarkdownConfiguration : StageConfiguration {
     size_t byteLimit;
     bool gfmHeaderlessTables;
     bool gfmTableSpans;
-    this(string charset, size_t byteLimit, bool gfmHeaderlessTables, bool gfmTableSpans) immutable {
+    bool preserveJoinControls;
+    this(string charset, size_t byteLimit, bool gfmHeaderlessTables, bool gfmTableSpans,
+            bool preserveJoinControls) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.gfmHeaderlessTables = gfmHeaderlessTables;
         this.gfmTableSpans = gfmTableSpans;
+        this.preserveJoinControls = preserveJoinControls;
     }
 }
 
@@ -86,7 +89,8 @@ private StageDecision applyHtmlMainContentMarkdown(StageDocument input,
     MainContentMarkdownResult result;
     try result = extractMainContentMarkdown(outcome.tree, MarkdownRenderOptions(
         gfmHeaderlessTables: configured.gfmHeaderlessTables,
-        gfmTableSpans: configured.gfmTableSpans));
+        gfmTableSpans: configured.gfmTableSpans,
+        preserveJoinControls: configured.preserveJoinControls));
     catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
     catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
     // Issue #438: accept both success statuses, matching
@@ -117,8 +121,11 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
     const gfmHeaderlessTables = headerless !is null && headerless.asBoolean;
     auto spans = "gfm-table-spans" in options;
     const gfmTableSpans = spans !is null && spans.asBoolean;
+    auto joinControls = "preserve-join-controls" in options;
+    const preserveJoinControls = joinControls !is null && joinControls.asBoolean;
     return ConfiguredStageTransform(&applyHtmlMainContentMarkdown,
-        new immutable HtmlMainContentMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables, gfmTableSpans));
+        new immutable HtmlMainContentMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables, gfmTableSpans,
+            preserveJoinControls));
 }
 
 static this() {
@@ -130,7 +137,8 @@ static this() {
         [OptionDeclaration("charset", OptionType.text),
          OptionDeclaration("max-html-bytes", OptionType.integer),
          OptionDeclaration("gfm-headerless-tables", OptionType.boolean),
-         OptionDeclaration("gfm-table-spans", OptionType.boolean)], null, null, &factory,
+         OptionDeclaration("gfm-table-spans", OptionType.boolean),
+         OptionDeclaration("preserve-join-controls", OptionType.boolean)], null, null, &factory,
         FilterPlacement.none, StageCardinality.oneToOne, SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;
@@ -257,6 +265,13 @@ unittest {
         const aligned = run(`{"gfm-table-spans":true}`);
         enforce(aligned.canFind("|  | C |"));
         enforce(!aligned.canFind("| C |  |"));
+        html = original;
+        enforce(run(`{"preserve-join-controls":false}`) == legacy);
+        enforce(collectException(run(`{"preserve-join-controls":"true"}`)) !is null);
+        html = "<article><p>" ~ prose ~ "می\u200cرود\u202e</p></article>";
+        const joined = run(`{"preserve-join-controls":true}`);
+        enforce(joined.canFind("می\u200cرود") && !joined.canFind("\u202e"));
+        enforce(!run("{}").canFind("\u200c"));
         html = original;
     }
 }

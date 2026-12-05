@@ -97,6 +97,16 @@ def source_roots(r,root):
         cards=[c for c in body if isinstance(c.tag,str) and 'CardMaterial-module-card' in c.get('class','').split() and 'Creative Commons CC' not in c.text_content() and c.xpath('.//p|.//ul|.//ol')]
         if not cards:raise ValueError('empty-meduza-cards')
         return cards,None
+    if host=='www.radiozamaneh.com':
+        # Private local research only; source policy permits original text
+        # non-commercial reuse. Body's explicit direct units exclude promoted
+        # slots, adjacent posts, series panels, share controls and embeds.
+        body=one(root,'//main/article//*['+cls('post__content')+']/*['+cls('blocks')+']')
+        if body is None:raise ValueError('unknown-zamaneh-owner')
+        roots=[n for n in body if isinstance(n.tag,str) and n.tag not in ('article','aside') and
+               'blocks__unit' in n.get('class','').split() and 'embed-handler__parent' not in n.get('class','').split()]
+        if not roots:raise ValueError('empty-zamaneh-owner')
+        return roots,None
     raise ValueError('unknown-family')
 
 BLOCKS={'p','h1','h2','h3','h4','h5','h6','li','dt','dd','blockquote','pre','figcaption','th','td'}
@@ -162,6 +172,9 @@ def annotate(r,raw):
         byline=node_text(one(root,'//*['+cls('heading-link')+']'))
         if byline and re.match(r'^(كتب|كتبت|بقلم)\s*:',byline):
             author=normalized(byline.split(':',1)[1])
+    if host=='www.radiozamaneh.com':
+        byline=node_text(one(root,'//main/article//*['+cls('post__author')+']'))
+        if byline:author=byline
     # Published and modified source metadata kept separate; no synthetic date
     # conversion or invented byline. Explicit visible literal dates retain their
     # calendar/timezone rather than forcing a guessed Gregorian interpretation.

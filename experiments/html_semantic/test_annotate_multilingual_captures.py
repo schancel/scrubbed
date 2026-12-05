@@ -50,6 +50,19 @@ class SourceAnnotationTests(unittest.TestCase):
         self.assertEqual(gold,PARA+'\n\n'+SECOND)
         self.assertEqual(row['metadata']['author'],'صاحب المقالة')
 
+    def test_persian_join_controls_and_owner_units(self):
+        first=PARA+' می‌رسد'
+        data=f'<html><body><main><article><h1>Title</h1><div class="post__author">نویسنده</div>' \
+            f'<div class="post__content"><div class="blocks"><div class="blocks__unit"><p>{first}</p></div>' \
+            '<aside class="promoted-slot"><p>Promoted</p></aside>' \
+            f'<div class="blocks__unit"><p>{SECOND}</p></div>' \
+            '<article class="blocks__unit post-series"><p>Related story</p></article>' \
+            '</div></div></article></main></body></html>'
+        row,gold=annotate(dict(host='www.radiozamaneh.com',language='fa',url='https://www.radiozamaneh.com/1/'),data.encode())
+        self.assertEqual(gold,first+'\n\n'+SECOND)
+        self.assertEqual(gold.count('\u200c'),1)
+        self.assertEqual(row['metadata']['author'],'نویسنده')
+
     def test_structure_preserves_explicit_table_cell_spans(self):
         root=html.fromstring('<div><table><thead><tr><th rowspan="2">A</th><th colspan="2">B</th></tr>'
                              '<tr><th>C</th><th>D</th></tr></thead><tbody><tr><td>X</td><td>Y</td><td>Z</td></tr></tbody></table></div>')

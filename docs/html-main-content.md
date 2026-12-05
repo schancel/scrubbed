@@ -192,7 +192,8 @@ specific scores that would change if a weight drifted.
 
 ## Selection and abstention
 
-Selection is one documented rule: the highest-scoring element node wins.
+Selection begins with the highest-scoring element node; bounded recovery
+then considers corroborated visible content, as detailed below.
 Three abstentions, mirroring `html_metadata.d`'s typed-decision/abstention
 idiom, are explicit rather than a best-effort guess:
 
@@ -208,7 +209,8 @@ idiom, are explicit rather than a best-effort guess:
   short, correctly `<article class="article-content">`-tagged update (a
   strong score signal) fails on length with its score already sufficient.
 - `abstainedTie` — the top score is shared by more than one candidate (for
-  example, two structurally and textually identical `<article>` blocks).
+  example, two independently scoped `<article>` blocks). Duplicate candidates
+  within one scope may be resolved only under structural equivalence.
 
 Explicit ad/comment containers and descendants cannot win candidate selection.
 After a non-tied initial winner clears the text and score floors, standard
@@ -219,6 +221,41 @@ selected node and score identify the actual expanded root, which may have
 a lower raw score than the original winning paragraph. An empty filtered
 body does not qualify as selected, and metadata/JSON-LD are still read
 from the original tree.
+
+Additional selection safeguards and recovery paths introduced in the news
+optimization pass (see [experiment ledger](extraction-optimization-ledger.md)):
+
+- Coherent enclosing editorial article expansion can recover substantive siblings
+  without merging separate nested article bodies. Candidate evidence, retained
+  text, link density and output bounds remain checked.
+- An unambiguous inline `display:none` subtree is excluded from selection and
+  retained output, including hidden structured-data scripts. Arbitrary CSS,
+  accessibility attributes, or hidden alternate contents are not a mechanism for
+  recovering text outside the visible article.
+- Explicitly typed forum replies may be retained within the same forum/reply
+  scope; unrelated nested structured items and untyped widgets are not borrowed.
+- Standard/recall can recover an independently qualifying visible semantic
+  candidate when the highest scorer clears the score floor but fails the
+  minimum retained-length requirement. Negative ancestor/root cues disqualify
+  speculative recovery; the bounded top-candidate list is retained.
+- A score tie can select one equivalent copy within a shared semantic scope
+  rather than abstain, subject to bounded candidate count and bytes. Equivalent
+  retained DOM shape, rendering attributes, links, images, list numbering and
+  preformatted whitespace are checked. Distinct or independently scoped
+  candidates remain ambiguous. Existing successful structured-data rescue
+  retains precedence.
+- Marked article-content wrappers may recover multiple substantiated nested
+  visible prose blocks (e.g. nested div/span paragraphs). This is a guarded
+  promotion, not global chrome deletion: separate editorial wrappers, foreign
+  item scopes, new form/aside/header/footer controls and explicit ARIA widget
+  roles veto speculative expansion. Figures and legitimate editorial text are
+  not stripped simply because they have a structural tag. The original winner
+  remains available when promotion is not justified.
+
+Precision mode retains its conservative selection behavior. Plain and Markdown
+extraction use the same retained tree and selection decisions. See the
+individual experiments for exact scope and measured limitations; the additional
+recovery paths do not abolish abstention or input/output bounds.
 
 A fourth status, `selectedStructuredData` (issue #411), is a second success
 path, not a fourth abstention: once the DOM candidate pass above has

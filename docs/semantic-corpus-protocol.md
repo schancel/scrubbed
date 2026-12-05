@@ -162,6 +162,71 @@ declares the candidate and evaluation protocol frozen. The same final
 manifest and source bytes must be supplied to the baseline and candidate,
 and conclusions must not lead to tuning against it.
 
+## Sealed reserve inventory (before any extraction)
+
+Manifest SHA-256:
+`05a600aceac2ebeb1aeee691334945fcfee515e697e6b07dd99d7f523ae25598`.
+The newly untouched real reserve has 2,044 pages across 770 registrable
+domains, including 1,526 annotated news articles across 337 domains.
+
+| Source | Admitted pages |
+|---|---:|
+| Fundus 2024 English articles | 20 |
+| DAnIEL new-language archive articles | 932 |
+| ISPRAS new-language articles | 574 |
+| ChatNoir CleanEval | 478 |
+| ChatNoir CleanPortalEval | 40 |
+| Total | 2,044 |
+
+Known language counts: English 286; Polish 226; Greek 187; Russian 253;
+Amharic 50; Bulgarian 196; Thai 131; Ukrainian 47; Vietnamese 100;
+Traditional Chinese (zh-tw) 50; unknown 518 (legacy generic datasets).
+The archive and language distribution are deliberately different from the
+old final set, not a natural-traffic sample. Only annotated article rows
+are eligible for the primary news retention metric. Generic legacy
+records support content quality only, not primary type confusion.
+The fresh real corpus does not independently label attached discussions;
+that task is covered by the small sealed authored reserve, not inferred
+from the real articles' primary labels.
+
+The historical exclusion inventory covers 40 source identities, 7,443
+registrable domains, 15,415 unique normalized reference hashes, and 15,359
+near-reference sketches. Of the 3,193 selected raw source records, 1,149
+were rejected or unavailable:
+
+| Reason | Records |
+|---|---:|
+| Historical domain | 401 |
+| Domain-label alias proxy | 126 |
+| Unknown domain | 160 |
+| Unpaired DAnIEL source | 355 |
+| Invalid reference | 1 |
+| Exact HTML duplicate | 3 |
+| Exact normalized reference duplicate | 26 |
+| Approximate near-reference duplicate | 17 |
+| Explicit restricted-access marker | 60 |
+| Total | 1,149 |
+
+The six newly downloaded ISPRAS source files came from the official
+[public multilingual share](https://nextcloud.ispras.ru/index.php/s/gkttoE637s9kxfJ);
+their pinned local source SHA-256 identities are:
+
+| Language | Original rows | SHA-256 |
+|---|---:|---|
+| Amharic | 50 | 95270e1e6fe080f4e619e06d88ff205aed78568998a3e69b514a4e78040e113b |
+| Bulgarian | 247 | 502ab1dba6e1e6065e0ea66db58f7f505d53450243cf3a2c19b7ce2b68da5189 |
+| Thai | 131 | 55a2ed55625434e2956057e12e4cef2897e8369556c36db4c97c53df3e7b003e |
+| Ukrainian | 47 | 1fbfb679dc4ccb95d4011e72d0cb7943bd2fccd4a5c4f20135cf891d901c53dd |
+| Vietnamese | 101 | ea28c870a9c86b5ef748aeac43d51f499eb17bc879ffcd7c03ec4175b636bf20 |
+| Traditional Chinese | 85 | 95c6ebfb685c8cbae66dd6ec6b9c170d133f4b807ba28e948926e7ff2449ca70 |
+
+Raw HTML and reference bytes were verified against every admitted row and
+the sealed manifest hash using the independent `corpus_verify.py` tool;
+the eight authored final records were also verified. Both checks emit
+only aggregates and no extraction. The fixed dev/validation views were
+independently replayed byte-identically. No implementation/model result
+was inspected to select final records.
+
 ## Reproduce and private storage
 
 The private cache is `~/Library/Caches/scrubd-semantic-corpus-v1/` with
@@ -176,7 +241,23 @@ python experiments/html_semantic/corpus_manifest.py \
 Reconstruct the reserve only from the pinned private checkouts/archive and
 the recorded original cache; use the new output directory and compare its
 manifest SHA and aggregate report. The importer never invokes an extractor
-and never logs private text. The combined tar is checked against its known
+and never logs private text. It was run with Python 3.12.14, lxml 6.2.1 and
+publicsuffix2 2.20191221 (the same registrable-domain library version as
+the historical partitioning). For example:
+
+```sh
+python experiments/html_semantic/corpus_reserve.py \
+  "$old_cache" "$old_daniel_split" "$fundus_checkout" "$daniel_checkout" \
+  "$chatnoir_tar" "$private/new-reserve" \
+  --ispras-source "$sources/am.json" --ispras-source "$sources/bg.json" \
+  --ispras-source "$sources/th.json" --ispras-source "$sources/uk.json" \
+  --ispras-source "$sources/vi.json" --ispras-source "$sources/zh-tw.json"
+
+python experiments/html_semantic/corpus_verify.py \
+  "$private/final-reserve-sealed/manifest.json" \
+  05a600aceac2ebeb1aeee691334945fcfee515e697e6b07dd99d7f523ae25598
+```
+ The combined tar is checked against its known
 LFS SHA-256 before extracting a private temporary source tree. No extraction
 outputs are stored here. Third-party HTML and reference files remain outside
 Git, and the final synthetic source material is never exposed to developers

@@ -1,0 +1,60 @@
+{
+  "modes": {
+    "article-only": {
+      "commit": "988a9edf0b90b2bacdc8d2d65d30732b52d3fb52",
+      "split": true
+    },
+    "combined": {
+      "commit": "aa4d4b72d60068e8ec5c735970c7ba5a191eb280",
+      "discussion_options": {
+        "gfm-headerless-tables": true,
+        "gfm-table-spans": true,
+        "preserve-join-controls": true
+      },
+      "editorial_options": {
+        "gfm-headerless-tables": true,
+        "gfm-table-spans": true,
+        "preserve-join-controls": true
+      },
+      "metadata_options": {
+        "include-source-identity": true,
+        "source-url-from-record-key": true
+      },
+      "split": true
+    },
+    "combined-default": {
+      "commit": "aa4d4b72d60068e8ec5c735970c7ba5a191eb280",
+      "split": true
+    },
+    "discussion-only": {
+      "commit": "8e29fbcfbbbe7e0c4c96acf36a7d189ff7409dd4",
+      "split": true
+    },
+    "legacy": {
+      "commit": "9781f210c10af8adc7ce6fde159676425d81dae3",
+      "split": false
+    },
+    "metadata-only": {
+      "commit": "3b8bef9f2f28135d36115ce28d65c4d3276d083f",
+      "metadata_options": {
+        "include-source-identity": true,
+        "source-url-from-record-key": true
+      },
+      "split": true
+    },
+    "prior": {
+      "commit": "40a4fa33b920300efce8989cda190a469bea79b6",
+      "split": true
+    },
+    "structure-only": {
+      "commit": "a6d860bc92ec8661b270b558e4000f954460cb94",
+      "editorial_options": {
+        "gfm-headerless-tables": true,
+        "gfm-table-spans": true,
+        "preserve-join-controls": true
+      },
+      "split": true
+    }
+  },
+  "structure_evaluator_commit": "3093009462c37c43453e6481a06c28cea4b813e7"
+}

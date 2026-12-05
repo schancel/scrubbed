@@ -163,3 +163,14 @@ accept/reject decisions using this scalar confidence alone.
 [extract]: https://github.com/Murrough-Foley/rs-trafilatura/blob/2a4f56eef84cca2d319d27c9108373d593110355/src/extract.rs
 [profiles]: https://github.com/Murrough-Foley/rs-trafilatura/blob/2a4f56eef84cca2d319d27c9108373d593110355/src/page_type/mod.rs
 [classifier]: https://crates.io/crates/web-page-classifier/0.1.0
+
+### Private derived manifest identities
+
+These checksums identify the exact private derived JSON manifests used above,
+including machine-local absolute paths (regenerating on another root may change
+the serialized hash without changing record membership):
+
+- Zyte dev: `467f959e33516a37302f3bdd5925c8c63939f0716789f0895395d80289565924`
+- WCXB stratified: `c2f7531a54940aae1455f0b0b59e4da7441a8e0a2716534228b4283da65b6211`
+- ISPRAS Chinese: `129eb7c235b10a549395a3abf997be38ce0b8a52a4e304a5e625bec1eb4ffd13`
+- DAnIEL Chinese: `103bc12ed0369c54b343d68ec11aeed2e1b6a211cb33828de0d21c14bb451489`

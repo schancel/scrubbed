@@ -1,0 +1,1067 @@
+/// Experimental, explicit-only HTML fanout. The compatibility selectors and
+/// default CLI extraction retain their existing one-to-one semantics.
+module effects.html_semantic_split_stage;
+
+import content.pieces : Content, ContentPiece;
+import domain.document : OutputName;
+import domain.document_metadata : maxStructuredSectionPayloadBytes;
+import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus;
+import effects.html_main_content_markdown : extractMainContentMarkdown;
+import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes;
+import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, maxSemanticReplyBodyBytes;
+import effects.html_metadata : extractHtmlMetadata, MetadataField, maxMetadataValueBytes,
+    explicitOwnedArticleModificationDate;
+import effects.html_tree_walk : endOf;
+import effects.html_tree : HtmlNode, HtmlNodeKind, HtmlTree, HtmlFailureReason, checkedHtmlByteLimit, defaultExtractHtmlBytes, parseHtml;
+import stages.contract : PassMode, ResourceDeclaration, StageDecision, StageDeclaration, StageDocument;
+import stages.registry : ConfiguredStageTransform, FilterPlacement, HtmlOutputShape,
+    OptionDeclaration, OptionType, SideOutputCapability, StageCardinality, StageConfiguration,
+    StageOptions, StageRegistration, registerStage;
+import std.conv : to;
+import std.exception : enforce;
+import std.array : appender;
+import std.utf : validate, UTFException;
+
+enum semanticSplitStageKeyV1 = "html-semantic-split";
+enum semanticSplitSectionV1 = "semantic-document:v1";
+enum semanticSplitKindV1 = "semantic-document-kind";
+enum size_t maxSemanticChildrenV1 = 16;
+enum size_t maxSemanticRepliesV1 = 512;
+enum size_t maxSemanticAggregateBytesV1 = maxMarkdownBytes;
+
+private class SemanticSplitConfiguration : StageConfiguration {
+    string charset;
+    size_t byteLimit;
+    bool retainDiscussion;
+    this(string charset, size_t byteLimit, bool retainDiscussion) immutable {
+        this.charset = charset;
+        this.byteLimit = byteLimit;
+        this.retainDiscussion = retainDiscussion;
+    }
+}
+
+// Canonical, fixed-field-order JSON. Preserve UTF-8 bytes and escape only
+// syntax/control characters; never interpolate unescaped source evidence.
+private string jsonString(string value) pure {
+    if (!value.length) return "null";
+    validate(value);
+    auto outBytes = appender!string;
+    outBytes.put('"');
+    immutable hex = "0123456789abcdef";
+    foreach (ubyte b; cast(const(ubyte)[]) value) {
+        if (b == '"' || b == '\\') {
+            outBytes.put('\\');
+            outBytes.put(cast(char)b);
+        } else if (b < 0x20) {
+            outBytes.put("\\u00");
+            outBytes.put(hex[b >> 4]);
+            outBytes.put(hex[b & 15]);
+        } else outBytes.put(cast(char)b);
+    }
+    outBytes.put('"');
+    return outBytes.data;
+}
+
+private string metadataAttribute(const ref HtmlNode node, string key) pure {
+    foreach (ref const attribute; node.attributes)
+        if (attribute.name == key) return attribute.value;
+    return null;
+}
+
+/// Inherited publisher metadata is not independently authored child
+/// metadata. The local evidence path only accepts explicit fields in an
+/// owned retained tree; never use a time or byline inside substantive prose
+/// or a foreign nested structured item as the article's metadata.
+private bool localMetadataContext(const ref HtmlTree tree, size_t node, string rule) pure {
+    if (node >= tree.nodes.length) return false;
+    for (size_t p = node; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref current = tree.nodes[p];
+        if (current.name == "p" || current.name == "blockquote" || current.name == "q" ||
+            current.name == "li" || current.name == "figcaption" || current.name == "aside" ||
+            current.name == "td" || current.name == "th" || current.name == "nav") return false;
+        if (p != 0) {
+            if (current.name == "article") return false;
+            bool scopePresent;
+            foreach (ref const attribute; current.attributes)
+                if (attribute.name == "itemscope") scopePresent = true;
+            if (scopePresent && !(rule == "microdata:author-name" &&
+                    metadataAttribute(current, "itemprop") == "author")) return false;
+        }
+    }
+    return true;
+}
+
+private string localEvidenceValue(const ref SemanticRegion region, string value,
+        string rule, size_t node) pure {
+    if (!value.length || value.length > maxMetadataValueBytes ||
+        node >= region.sourceNodes.length || !localMetadataContext(region.tree, node, rule))
+        return "null";
+    return `{"value":` ~ jsonString(value) ~ `,"rule":` ~ jsonString(rule) ~
+        `,"sourceNode":` ~ region.sourceNodes[node].to!string ~ "}";
+}
+
+private string selectedLocalEvidence(const ref SemanticRegion region,
+        const ref MetadataField field) pure {
+    if (field.status != "selected" || field.conflict || field.invalidEvidence || field.overflow)
+        return "null";
+    return localEvidenceValue(region, field.value, field.rule, field.node);
+}
+
+/// A single visible, source-owned h1 is literal evidence of a headline,
+/// not a rewritten/inferred title. If the existing metadata extractor had
+/// competing/invalid title evidence, do not silently replace that conflict.
+private string visibleHeadlineEvidence(const ref SemanticRegion region) pure {
+    import std.string : strip;
+    size_t heading = size_t.max;
+    foreach (i, ref const node; region.tree.nodes)
+        if (node.name == "h1" && localMetadataContext(region.tree, i, "visible:h1")) {
+            if (heading != size_t.max) return "null";
+            heading = i;
+        }
+    if (heading == size_t.max) return "null";
+    auto bytes = appender!string;
+    foreach (ref const node; region.tree.nodes[heading + 1 .. endOf(region.tree, heading)]) {
+        if (node.kind != HtmlNodeKind.text) continue;
+        if (node.text.length > maxMetadataValueBytes - bytes.data.length) return "null";
+        bytes.put(node.text);
+    }
+    return localEvidenceValue(region, bytes.data.strip, "visible:h1", heading);
+}
+
+/// DateModified is explicit machine data under the owned typed article;
+/// no free-text event date, local timestamp, or foreign/prose scope qualifies.
+private string localModificationEvidence(const ref SemanticRegion region,
+        const ref MetadataField existing) pure {
+    string value;
+    size_t origin = size_t.max;
+    foreach (i, ref const node; region.tree.nodes) {
+        if (node.name != "time" || metadataAttribute(node, "itemprop") != "dateModified" ||
+            !localMetadataContext(region.tree, i, "microdata:dateModified")) continue;
+        auto candidate = explicitOwnedArticleModificationDate(region.tree, i);
+        if (!candidate.length) return "null";
+        if (value.length && value != candidate) return "null";
+        if (!value.length) { value = candidate; origin = i; }
+    }
+    if (!value.length) return selectedLocalEvidence(region, existing);
+    if (existing.status != "absent" &&
+        (existing.status != "selected" || existing.conflict || existing.invalidEvidence ||
+            existing.overflow || existing.value != value)) return "null";
+    return localEvidenceValue(region, value, "microdata:dateModified", origin);
+}
+
+/// Only invoked for pages with multiple corroborated article regions.
+/// Keep source metadata unchanged and separately record local evidence,
+/// mapped back from the retained tree to original source-tree ordinals.
+private string articleEvidenceJson(const ref SemanticRegion region) pure {
+    if (region.tree.nodes.length != region.sourceNodes.length) return "null";
+    auto metadata = extractHtmlMetadata(region.tree);
+    auto title = metadata.title.status == "absent" ? visibleHeadlineEvidence(region) :
+        selectedLocalEvidence(region, metadata.title);
+    return `{"title":` ~ title ~ `,"author":` ~ selectedLocalEvidence(region, metadata.author) ~
+        `,"publishedDate":` ~ selectedLocalEvidence(region, metadata.date) ~
+        `,"modifiedDate":` ~ localModificationEvidence(region, metadata.modifiedDate) ~ "}";
+}
+
+// Source-node and reply-root mappings are emitted in original preorder.
+// Resolve retained evidence to its nearest actual reply root, never a
+// sibling or a nested reply. Each walk is bounded by the parser depth cap.
+private bool retainedReplySource(const ref SemanticRegion region,
+        size_t replyRoot, size_t source) pure {
+    import effects.html_tree : maxDepth;
+    if (source == size_t.max) return true;
+    if (source < replyRoot || region.sourceNodes.length != region.tree.nodes.length) return false;
+    size_t lo, hi = region.sourceNodes.length;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (region.sourceNodes[mid] < source) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo >= region.sourceNodes.length || region.sourceNodes[lo] != source) return false;
+    size_t node = lo;
+    foreach (_; 0 .. maxDepth + 1) {
+        size_t origin = region.sourceNodes[node];
+        if (origin == replyRoot) return true;
+        size_t left, right = region.replies.length;
+        while (left < right) {
+            size_t mid = left + (right - left) / 2;
+            if (region.replies[mid].sourceRoot < origin) left = mid + 1;
+            else right = mid;
+        }
+        if (left < region.replies.length && region.replies[left].sourceRoot == origin)
+            return false;
+        auto parent = region.tree.nodes[node].parentIndex;
+        if (parent == size_t.max || parent >= node) return false;
+        node = parent;
+    }
+    return false;
+}
+
+/// No partially accepted child list: validate and own everything before
+/// returning the existing split decision. Source metadata is inherited
+/// unchanged, not asserted as metadata independently measured on a child.
+/// The typed section records the source-root ordinal, not a stable HTML ID.
+private StageDecision splitRegions(StageDocument input, SemanticExtraction result,
+        bool retainDiscussion, string fallbackMarkdown = null) pure {
+    if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
+    if (result.abstained || !result.regions.length)
+        return StageDecision.quarantine("semanticAbstained");
+    if (result.regions.length > maxSemanticChildrenV1)
+        return StageDecision.quarantine("semanticChildLimit");
+    StageDocument[] children;
+    size_t aggregate;
+    size_t replies;
+    size_t previousRoot;
+    size_t articleCount;
+    foreach (ref const region; result.regions)
+        if (region.kind == SemanticRegionKind.article) ++articleCount;
+    foreach (i, ref region; result.regions) {
+        if ((i && region.sourceRoot <= previousRoot) || (region.sourceRoot == size_t.max && !fallbackMarkdown.length))
+            return StageDecision.quarantine("semanticInvalidOrder");
+        previousRoot = region.sourceRoot;
+        const discussion = region.kind == SemanticRegionKind.discussion ||
+            region.kind == SemanticRegionKind.forum;
+        if (!retainDiscussion && discussion) continue;
+        if (region.replies.length > maxSemanticRepliesV1 - replies)
+            return StageDecision.quarantine("semanticReplyLimit");
+        replies += region.replies.length;
+        // The selected tree belongs to the region, but the normalization
+        // must not mutate the selector's returned node array or source tree.
+        auto tree = region.tree;
+        tree.nodes = tree.nodes.dup;
+        foreach (ref node; tree.nodes)
+            if (sectioningBlockTag(node.name)) node.name = "div";
+        string markdown;
+        try {
+            if (fallbackMarkdown.length) markdown = fallbackMarkdown;
+            else if (region.compatibilityFallback)
+                markdown = renderMarkdownFrom(tree, 0);
+            else markdown = renderMarkdown(tree);
+        }
+        catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+        if (!markdown.length)
+            return StageDecision.quarantine("semanticEmptyRegion");
+        if (markdown.length > maxSemanticAggregateBytesV1 - aggregate)
+            return StageDecision.quarantine("semanticAggregateLimit");
+        aggregate += markdown.length;
+
+        // Use structured metadata rather than the 512-byte extension slot
+        // for thread/reply evidence. Raw author/time values are not logged.
+        // Empty strings and absent parents remain unknown, never inferred.
+        string kind = region.kind.to!string;
+        auto section = appender!string;
+        section.put(`{"version":"` ~ semanticSplitSectionV1 ~ `","kind":"` ~ kind ~
+            `","sourceRoot":` ~ (region.sourceRoot == size_t.max ? "null" : region.sourceRoot.to!string) ~
+            `,"selection":"` ~ ((fallbackMarkdown.length || region.compatibilityFallback) ? "compatibility-fallback" : "semantic") ~
+            `","kindEvidence":"` ~ (region.kind == SemanticRegionKind.other ?
+                "unclassified-compatibility" : "structural-inference") ~ '"');
+        if (articleCount > 1 && region.kind == SemanticRegionKind.article)
+            section.put(`,"articleEvidence":` ~ articleEvidenceJson(region));
+        section.put(`,"replies":[`);
+        size_t previousReplyRoot;
+        foreach (j, ref reply; region.replies) {
+            if ((j && reply.sourceRoot <= previousReplyRoot) ||
+                reply.sourceRoot == size_t.max || reply.sourceRoot < region.sourceRoot ||
+                (reply.parentReply != size_t.max && reply.parentReply >= j))
+                return StageDecision.quarantine("semanticInvalidReplyOrder");
+            previousReplyRoot = reply.sourceRoot;
+            if (!retainedReplySource(region, reply.sourceRoot, reply.bodySource) ||
+                !retainedReplySource(region, reply.sourceRoot, reply.authorSource) ||
+                !retainedReplySource(region, reply.sourceRoot, reply.timestampSource))
+                return StageDecision.quarantine("semanticInvalidReplyEvidence");
+            // Reject oversized evidence rather than record a truncated name
+            // or silently remove provenance from a successfully emitted child.
+            if (reply.author.length > 512 || reply.timestamp.length > 512 ||
+                reply.body.length > maxSemanticReplyBodyBytes)
+                return StageDecision.quarantine("semanticReplyEvidenceLimit");
+            if (j) section.put(',');
+            try section.put(`{"sourceRoot":` ~ reply.sourceRoot.to!string ~
+                `,"parentReply":` ~ (reply.parentReply == size_t.max ? "null" :
+                    reply.parentReply.to!string) ~ `,"author":` ~ jsonString(reply.author) ~
+                `,"timestamp":` ~ jsonString(reply.timestamp) ~
+                `,"authorSource":` ~ (reply.authorSource == size_t.max ? "null" :
+                    reply.authorSource.to!string) ~
+                `,"timestampSource":` ~ (reply.timestampSource == size_t.max ? "null" :
+                    reply.timestampSource.to!string) ~ `,"bodySource":` ~
+                    (reply.bodySource == size_t.max ? "null" : reply.bodySource.to!string) ~
+                    `,"body":` ~ jsonString(reply.body) ~ "}");
+            catch (UTFException) return StageDecision.quarantine("semanticInvalidReplyEvidence");
+            if (section.data.length > maxStructuredSectionPayloadBytes ||
+                section.data.length > maxSemanticAggregateBytesV1 - aggregate)
+                return StageDecision.quarantine("semanticAggregateLimit");
+        }
+        section.put("]}");
+        string encoded = section.data;
+        if (encoded.length > maxStructuredSectionPayloadBytes ||
+            encoded.length > maxSemanticAggregateBytesV1 - aggregate)
+            return StageDecision.quarantine("semanticAggregateLimit");
+        aggregate += encoded.length;
+        auto child = input;
+        try {
+            child.metadata = input.metadata
+                .withExtensionField(semanticSplitKindV1, cast(immutable(ubyte)[]) kind,
+                    semanticSplitStageKeyV1)
+                .withStructuredSection(semanticSplitSectionV1, cast(immutable(ubyte)[]) encoded,
+                    semanticSplitStageKeyV1);
+        } catch (Exception) {
+            return StageDecision.quarantine("semanticMetadataConflict");
+        }
+        child.document.outputName = OutputName(input.document.outputName.text ~
+            ".semantic-v1-" ~ children.length.to!string ~ "-" ~ kind ~ ".md");
+        child.content = new Content([ContentPiece.own(cast(const(ubyte)[]) markdown)]);
+        children ~= child;
+    }
+    if (!children.length) return StageDecision.quarantine("semanticNoRetainedRegions");
+    return StageDecision.split(children);
+}
+
+private StageDecision applySemanticSplit(StageDocument input,
+        immutable(StageConfiguration) configuration) pure {
+    auto configured = cast(immutable(SemanticSplitConfiguration)) configuration;
+    enforce(configured !is null, "invalid semantic split configuration");
+    if (input.content.size > configured.byteLimit)
+        return StageDecision.quarantine("rawLimit");
+    auto outcome = parseHtml(input.content.copy(), configured.charset,
+        input.document.source.recordKey, configured.byteLimit);
+    if (!outcome.isParsed) {
+        auto failure = outcome.failure;
+        auto reason = failure.reason.to!string;
+        if (failure.reason == HtmlFailureReason.decode) {
+            reason ~= ":" ~ failure.decodeReason.to!string;
+            if (failure.hasOffendingOffset)
+                reason ~= "@" ~ failure.offendingOffset.to!string;
+        }
+        return StageDecision.quarantine(reason);
+    }
+    SemanticExtraction regions;
+    try regions = extractSemanticBlocks(outcome.tree);
+    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+    catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+    // Overflow is not a statement that the page has no semantic content.
+    // Never mask a selector limit, nor fall back into an observed discussion
+    // scope. In particular, a caller's omit policy is not bypassed.
+    if (regions.abstained && !regions.limitExceeded && !regions.discussionEvidence) {
+        try {
+            auto legacy = extractMainContentMarkdown(outcome.tree);
+            if (legacy.status == MainContentStatus.selected ||
+                legacy.status == MainContentStatus.selectedStructuredData) {
+                SemanticRegion region;
+                region.kind = SemanticRegionKind.other;
+                region.sourceRoot = legacy.node;
+                regions = SemanticExtraction.init;
+                regions.regions = [region];
+                return splitRegions(input, regions, configured.retainDiscussion, legacy.markdown);
+            }
+        } catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+        catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+    }
+    return splitRegions(input, regions, configured.retainDiscussion);
+}
+
+private ConfiguredStageTransform factory(const ref StageOptions options) {
+    auto charset = "charset" in options;
+    auto limit = "max-html-bytes" in options;
+    auto policy = "discussion-policy" in options;
+    auto value = policy is null ? "retain" : policy.asText();
+    enforce(value == "retain" || value == "omit",
+        "discussion-policy must be retain or omit");
+    return ConfiguredStageTransform(&applySemanticSplit,
+        new immutable SemanticSplitConfiguration(charset is null ? null : charset.asText(),
+            limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
+            value == "retain"));
+}
+
+static this() {
+    auto registration = StageRegistration(StageDeclaration(semanticSplitStageKeyV1,
+        PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
+        [OptionDeclaration("charset", OptionType.text),
+        OptionDeclaration("max-html-bytes", OptionType.integer),
+        OptionDeclaration("discussion-policy", OptionType.text)],
+        null, null, &factory, FilterPlacement.none, StageCardinality.maySplit,
+        SideOutputCapability.none);
+    registration.requiresRawHtmlInput = true;
+    registration.producesHtmlShape = HtmlOutputShape.nonHtml;
+    registerStage(registration);
+}
+
+unittest {
+    import domain.document : Document, SourceLocator;
+    import domain.document_metadata : StandardMetadataKey;
+    import effects.html_semantic_blocks : SemanticRegion, SemanticReply;
+    import stages.contract : runStage, EventKind;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import domain.source_rights : DerivedArtifactRelation, RightsArtifactId, ProvenanceId, RightsAction, RightsReason, evaluateSourceRights;
+    import std.array : replicate;
+    import std.exception : enforce;
+
+    // The executor/cap/metadata seam is tested independently of changing
+    // selection heuristics. No corpus content, no private discussion.
+    auto document = Document(SourceLocator("synthetic", "source", "record"),
+        OutputName("nested/page.html"));
+    auto input = StageDocument(document, new Content([
+        ContentPiece.own(cast(const(ubyte)[]) "<html></html>")]));
+    input.metadata = input.metadata
+        .withStandardField(StandardMetadataKey.url, "https://example.invalid/page", "source")
+        .withExtensionField("rights", cast(immutable(ubyte)[]) "private-test", "source");
+    import effects.html_tree : HtmlNode, HtmlNodeKind;
+    auto articleTree = HtmlTree([
+        HtmlNode(HtmlNodeKind.element, size_t.max, "article"),
+        HtmlNode(HtmlNodeKind.element, 0, "h1"),
+        HtmlNode(HtmlNodeKind.text, 1, null, "Title"),
+        HtmlNode(HtmlNodeKind.element, 0, "p"),
+        HtmlNode(HtmlNodeKind.text, 3, null, "Editorial only.")], 0);
+    auto discussionTree = HtmlTree([
+        HtmlNode(HtmlNodeKind.element, size_t.max, "section"),
+        HtmlNode(HtmlNodeKind.element, 0, "p"),
+        HtmlNode(HtmlNodeKind.text, 1, null, "Reply only.")], 0);
+    SemanticRegion article;
+    article.kind = SemanticRegionKind.article;
+    article.sourceRoot = 10;
+    article.tree = articleTree;
+    SemanticRegion discussion;
+    discussion.kind = SemanticRegionKind.discussion;
+    discussion.sourceRoot = 20;
+    discussion.tree = discussionTree;
+    discussion.sourceNodes = [20, 21, 22];
+    SemanticReply first;
+    first.sourceRoot = 21;
+    first.author = "An \"example\" \\ name\nعربي";
+    first.timestamp = "";
+    first.authorSource = 21;
+    first.body = "Original reply only";
+    SemanticReply second;
+    second.sourceRoot = 22;
+    second.parentReply = 0;
+    second.body = "Nested reply only";
+    discussion.replies = [first, second];
+    SemanticExtraction result;
+    result.regions = [article, discussion];
+    auto declaration = StageDeclaration("split-v1", PassMode.singlePass, ResourceDeclaration(1, 4096));
+    auto run = (StageDocument root, bool retain) =>
+        runStage([root], declaration, (StageDocument doc) => splitRegions(doc, result, retain));
+    auto batch = run(input, true);
+    enforce(batch.processed == 1 && batch.events.length == 2);
+    foreach (i, ref event; batch.events) {
+        enforce(event.kind == EventKind.emitted && event.isChild &&
+            event.parentId == document.id && event.childOrdinal == i);
+        enforce(event.payload.document.id == Document.derivedChild(document,
+            declaration.key, i, event.payload.document.outputName).id);
+        enforce(event.payload.document.source.recordKey == "record");
+        enforce(event.payload.metadata.standardValue(StandardMetadataKey.url) ==
+            "https://example.invalid/page");
+        enforce(event.payload.metadata.extensionFields[0].key == "rights");
+        enforce(event.payload.metadata.structuredSections.length == 1);
+    }
+    // The existing rights graph can reach the emitted actual child IDs.
+    // It remains caller-owned; this stage never widens source permissions.
+    DerivedArtifactRelation[] relations;
+    foreach (i, event; batch.events)
+        relations ~= DerivedArtifactRelation(RightsArtifactId.document(event.parentId),
+            RightsArtifactId.document(event.payload.document.id),
+            ProvenanceId.fromCanonicalText("provenance:v1:" ~ (6+i).to!string.replicate(64)));
+    auto unknownRights = evaluateSourceRights(document.id, [], relations);
+    enforce(unknownRights.action == RightsAction.denyUse &&
+        unknownRights.reason == RightsReason.unknownEvidence &&
+        unknownRights.closureComplete && unknownRights.affectedIds.length == 3);
+
+    auto editorial = cast(string) batch.events[0].payload.content.copy;
+    auto thread = cast(string) batch.events[1].payload.content.copy;
+    enforce(editorial.canFind("Editorial only") && !editorial.canFind("Reply only"));
+    enforce(thread.canFind("Reply only") && !thread.canFind("Editorial only"));
+    auto evidence = parseJSON(cast(string) batch.events[1].payload.metadata.structuredSections[0].payload);
+    enforce(evidence["kind"].str == "discussion" &&
+        evidence["kindEvidence"].str == "structural-inference" &&
+        evidence["replies"].array[0]["author"].str == first.author &&
+        evidence["replies"].array[0]["authorSource"].integer == 21 &&
+        evidence["replies"].array[0]["body"].str == first.body &&
+        evidence["replies"].array[1]["body"].str == second.body &&
+        evidence["replies"].array[1]["parentReply"].integer == 0);
+    auto replay = run(input, true);
+    foreach (i, ref event; replay.events) {
+        enforce(event.payload.document.id == batch.events[i].payload.document.id);
+        enforce(event.payload.document.outputName == batch.events[i].payload.document.outputName);
+        enforce(event.payload.content.copy == batch.events[i].payload.content.copy);
+        enforce(event.payload.metadata.structuredSections[0].payload ==
+            batch.events[i].payload.metadata.structuredSections[0].payload);
+    }
+    auto omitted = run(input, false);
+    enforce(omitted.events.length == 1 && omitted.events[0].isChild);
+    enforce(omitted.events[0].payload.document.id == batch.events[0].payload.document.id);
+    // Cancel before a root, or after its entire split, never midway.
+    auto before = runStage([input], declaration,
+        (StageDocument doc) => splitRegions(doc, result, true), () => true);
+    enforce(before.cancelled && before.processed == 0 && !before.events.length);
+    int polls;
+    auto after = runStage([input, input], declaration,
+        (StageDocument doc) => splitRegions(doc, result, true), () => ++polls > 1);
+    enforce(after.cancelled && after.processed == 1 && after.events.length == 2);
+
+    // Reject the whole parent on malformed second child; never emit a
+    // successfully rendered first child alongside an invalid later child.
+    result.regions[1].sourceRoot = result.regions[0].sourceRoot;
+    auto duplicate = run(input, true);
+    enforce(duplicate.events.length == 1 && duplicate.events[0].kind == EventKind.quarantined &&
+        duplicate.events[0].reason == "semanticInvalidOrder");
+    result.regions[1].sourceRoot = 20;
+    result.regions[1].replies[1].parentReply = 1;
+    auto invalidReply = run(input, true);
+    enforce(invalidReply.events.length == 1 && invalidReply.events[0].reason == "semanticInvalidReplyOrder");
+    result.regions[1].replies[1].parentReply = 0;
+    foreach (invalidBody; [cast(size_t)19, cast(size_t)99]) {
+        result.regions[1].replies[1].bodySource = invalidBody;
+        auto invalid = run(input, true);
+        enforce(invalid.events.length == 1 && invalid.events[0].kind == EventKind.quarantined &&
+            invalid.events[0].reason == "semanticInvalidReplyEvidence");
+    }
+    result.regions[1].replies[1].bodySource = size_t.max;
+    // The nested reply node is region-owned, but not owned by its parent
+    // reply. Refuse every provenance field if it crosses that boundary.
+    foreach (field; 0 .. 3) {
+        auto realAuthor = result.regions[1].replies[0].authorSource;
+        switch (field) {
+        case 0: result.regions[1].replies[0].bodySource = 22; break;
+        case 1: result.regions[1].replies[0].authorSource = 22; break;
+        case 2: result.regions[1].replies[0].timestampSource = 22; break;
+        default: assert(0);
+        }
+        auto invalid = run(input, true);
+        enforce(invalid.events.length == 1 && invalid.events[0].reason == "semanticInvalidReplyEvidence");
+        result.regions[1].replies[0].bodySource = size_t.max;
+        result.regions[1].replies[0].authorSource = realAuthor;
+        result.regions[1].replies[0].timestampSource = size_t.max;
+    }
+    // Same source-root ordering with a true subsequent sibling reply.
+    result.regions[1].tree.nodes[2].parentIndex = 0;
+    result.regions[1].replies[1].parentReply = size_t.max;
+    result.regions[1].replies[0].bodySource = 22;
+    auto sibling = run(input, true);
+    enforce(sibling.events.length == 1 && sibling.events[0].reason == "semanticInvalidReplyEvidence");
+    result.regions[1].tree.nodes[2].parentIndex = 1;
+    result.regions[1].replies[1].parentReply = 0;
+    result.regions[1].replies[0].bodySource = size_t.max;
+    auto metadataConflict = input;
+    metadataConflict.metadata = metadataConflict.metadata.withExtensionField(
+        semanticSplitKindV1, cast(immutable(ubyte)[]) "previous", "previous");
+    auto conflict = run(metadataConflict, true);
+    enforce(conflict.events.length == 1 && conflict.events[0].reason == "semanticMetadataConflict");
+    auto priorReplies = result.regions[1].replies;
+    result.regions[1].replies.length = maxSemanticRepliesV1 + 1;
+    auto replyCap = run(input, true);
+    enforce(replyCap.events.length == 1 && replyCap.events[0].reason == "semanticReplyLimit");
+    result.regions[1].replies = priorReplies;
+    auto originalBody = result.regions[1].replies[0].body;
+    result.regions[1].replies[0].body = "X".replicate(maxSemanticReplyBodyBytes + 1);
+    auto bodyCap = run(input, true);
+    enforce(bodyCap.events.length == 1 && bodyCap.events[0].reason == "semanticReplyEvidenceLimit");
+    result.regions[1].replies[0].body = originalBody;
+    // Valid independent regions can collectively exceed the output cap.
+    auto largeTree = HtmlTree([
+        HtmlNode(HtmlNodeKind.element, size_t.max, "p"),
+        HtmlNode(HtmlNodeKind.text, 0, null, "word ".replicate(450_000))], 0);
+    auto originalArticleTree = result.regions[0].tree;
+    auto originalDiscussionTree = result.regions[1].tree;
+    result.regions[0].tree = largeTree;
+    result.regions[1].tree = largeTree;
+    auto aggregateCap = run(input, true);
+    enforce(aggregateCap.events.length == 1 &&
+        aggregateCap.events[0].kind == EventKind.quarantined &&
+        aggregateCap.events[0].reason == "semanticAggregateLimit");
+    result.regions[0].tree = originalArticleTree;
+    result.regions[1].tree = originalDiscussionTree;
+    result.limitExceeded = true;
+    auto selectorCap = run(input, true);
+    enforce(selectorCap.events.length == 1 && selectorCap.events[0].reason == "semanticSelectorLimit");
+    result.limitExceeded = false;
+    auto originalRegions = result.regions;
+    result.regions = [discussion];
+    auto omittedOnly = run(input, false);
+    enforce(omittedOnly.events.length == 1 && omittedOnly.events[0].reason == "semanticNoRetainedRegions");
+    result.regions = originalRegions;
+    auto nestedInput = batch.events[0].payload;
+    auto nested = runStage([nestedInput], StageDeclaration("chunk-v1", PassMode.singlePass,
+        ResourceDeclaration(1, 4096)), (StageDocument doc) {
+            auto child = doc;
+            child.document.outputName = OutputName("nested-child.md");
+            return StageDecision.split([child]);
+        });
+    enforce(nested.events.length == 1 && nested.events[0].parentId ==
+        nestedInput.document.id && nested.events[0].payload.document.id ==
+        Document.derivedChild(nestedInput.document, "chunk-v1", 0, OutputName("nested-child.md")).id);
+    result.regions.length = maxSemanticChildrenV1 + 1;
+    auto cap = run(input, true);
+    enforce(cap.events.length == 1 && cap.events[0].reason == "semanticChildLimit");
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.executor : runCompiledStage;
+    import domain.document : Document, SourceLocator;
+    import effects.document_metadata_publish_stage;
+    import effects.html_main_content_markdown_stage;
+    import effects.html_metadata_annotate_stage;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.exception : enforce, assertThrown;
+
+    auto compile(string json) {
+        auto spec = parseJobJson(json);
+        return compileJob(spec);
+    }
+    // The compiler's existing safety rails remain unchanged.
+    enum split = `{"id":"split-v1","implementation":"html-semantic-split","options":{},"filters":[]}`;
+    enum publish = `{"id":"publish","implementation":"document-metadata-publish","options":{},"filters":[]}`;
+    enum legacy = `{"id":"legacy","implementation":"html-main-content-markdown","options":{},"filters":[]}`;
+    auto plan = compile(`{"version":3,"stages":[` ~ split ~ `]}`);
+    enforce(plan.stages[0].cardinality == StageCardinality.maySplit);
+    enforce(plan.stages[0].sideOutputCapability == SideOutputCapability.none);
+    assertThrown(compile(`{"version":3,"stages":[` ~ split ~ "," ~ publish ~ `]}`));
+    assertThrown(compile(`{"version":3,"stages":[` ~ split ~ "," ~ legacy ~ `]}`));
+    assertThrown(compile(`{"version":3,"stages":[` ~ legacy ~ "," ~ split ~ `]}`));
+    assertThrown(compile(`{"version":3,"stages":[
+        {"id":"split-v1","implementation":"html-semantic-split",
+        "options":{"discussion-policy":"unsafe"}, "filters":[]}]}`));
+
+    auto tiny = compile(`{"version":3,"stages":[
+        {"id":"split-v1","implementation":"html-semantic-split",
+        "options":{"max-html-bytes":8}, "filters":[]}]}`);
+    auto input = StageDocument(Document(SourceLocator("synthetic", "source", "record"), OutputName("record.html")),
+        new Content([ContentPiece.own(cast(const(ubyte)[]) "<html><body></body></html>")]));
+    auto capped = runCompiledStage([input], tiny.stages[0]);
+    enforce(capped.events.length == 1 && capped.events[0].kind == EventKind.quarantined &&
+        capped.events[0].reason == "rawLimit");
+}
+
+unittest {
+    // Real selector integration proves source-owned reply bodies can be
+    // replayed from the child alone; the first must not duplicate its nested
+    // reply, metadata or editorial content.
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import std.exception : enforce;
+    auto html = "<article><h1>EDITORIAL HEADLINE</h1><div itemprop='articleBody'>" ~
+        "<p>Editorial witnesses described the public meeting and the proposed change. " ~
+        "The local council published the details independently.</p></div>" ~
+        "<section class='comments'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<span itemprop='author'>Root Author</span><time datetime='2026-01-01T12:00:00Z'>12:00</time>" ~
+        "<p>ROOT REPLY gives relevant details about a public meeting.</p>" ~
+        "<div class='replies'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<span itemprop='author'>Nested Author</span><time datetime='2026-01-01T13:00:00Z'>13:00</time>" ~
+        "<p>NESTED REPLY responds to that first public meeting comment.</p>" ~
+        "</div></div></div></section></article><nav>UNRELATED</nav>";
+    auto spec = parseJobJson(`{"version":3,"stages":[{"id":"semantic-v1",
+        "implementation":"html-semantic-split","options":{},"filters":[]}]}`);
+    auto plan = compileJob(spec);
+    auto input = StageDocument(Document(SourceLocator("synthetic", "fixture", "mixed.html"),
+        OutputName("mixed.html")), new Content([ContentPiece.own(cast(const(ubyte)[]) html)]));
+    auto events = runCompiledJob(input, plan);
+    enforce(events.length == 2 && events[0].kind == EventKind.emitted &&
+        events[1].kind == EventKind.emitted);
+    auto article = cast(string)events[0].payload.content.copy;
+    auto discussion = cast(string)events[1].payload.content.copy;
+    enforce(article.canFind("EDITORIAL HEADLINE") &&
+        !article.canFind("ROOT REPLY") && !article.canFind("NESTED REPLY"));
+    enforce(discussion.canFind("ROOT REPLY") && discussion.canFind("NESTED REPLY") &&
+        discussion.canFind("Root Author") && discussion.canFind("Nested Author") &&
+        !discussion.canFind("EDITORIAL HEADLINE"));
+    auto section = parseJSON(cast(string)events[1].payload.metadata.structuredSections[0].payload);
+    auto replies = section["replies"].array;
+    enforce(replies.length == 2 && replies[1]["parentReply"].integer == 0);
+    enforce(replies[0]["body"].str.canFind("ROOT REPLY") &&
+        !replies[0]["body"].str.canFind("NESTED REPLY") &&
+        !replies[0]["body"].str.canFind("Root Author") &&
+        !replies[0]["body"].str.canFind("12:00") &&
+        replies[1]["body"].str.canFind("NESTED REPLY"));
+    enforce(replies[0]["author"].str == "Root Author" &&
+        replies[1]["author"].str == "Nested Author");
+    // Structured chunking is a separate library operation over a derived
+    // semantic child. Supply a deliberately simple span covering each
+    // complete Markdown document; do not invent an HTML/chunk hierarchy.
+    import domain.structured_chunks : ChunkMetadata, StructuredSpan, SpanKind, chunkStructured;
+    import effects.chunk_jsonl : encodeChunkJsonl, decodeChunkJsonl;
+    import domain.shard_format : ShardDocument;
+    import std.digest : toHexString, LetterCase;
+    foreach (ref event; events) {
+        auto bytes = event.payload.content.copy;
+        auto markdown = cast(string) bytes;
+        // Reuse the existing content-revision digest API. The SHA facade
+        // caller inventory is intentionally frozen; this is test-only.
+        auto shard = ShardDocument(event.payload.document.source,
+            event.payload.document.outputName, bytes);
+        auto revision = toHexString!(LetterCase.lower)(shard.contentDigest()).idup;
+        auto chunks = chunkStructured(event.payload.document.id, revision, markdown,
+            [StructuredSpan(SpanKind.paragraph, 0, markdown.length, [0])],
+            ChunkMetadata.init, 64);
+        string reconstructed;
+        size_t offset;
+        foreach (ref chunk; chunks) {
+            enforce(chunk.documentId == event.payload.document.id && chunk.start == offset);
+            enforce(chunk.end - chunk.start == chunk.text.length);
+            auto roundTrip = decodeChunkJsonl(encodeChunkJsonl(chunk));
+            enforce(roundTrip.documentId == event.payload.document.id &&
+                roundTrip.id == chunk.id && roundTrip.text == chunk.text);
+            reconstructed ~= chunk.text;
+            offset = chunk.end;
+        }
+        enforce(reconstructed == markdown && offset == markdown.length);
+    }
+
+    // Two independently authored sibling articles, one attached thread,
+    // and a recommendation card: emitted files preserve source order and
+    // independently owned material, not every <article> wrapper.
+    string independent = "<main><article><h1>Recommendation</h1><p>UNRELATED CARD " ~
+        "Readers can discover another public report with interesting background information about the neighborhood.</p></article>" ~
+        "<article><h1>WATER NETWORK REPAIRS</h1><p>Residents attended the public meeting and heard detailed testimony from engineers about repairs to the water network.</p>" ~
+        "<p>The local council released the project timeline and explained how residents may contact the district office to report future problems.</p>" ~
+        "<section class='comments'><div itemscope itemtype='https://schema.org/Comment'><span itemprop='author'>Local Reader</span>" ~
+        "<p>THREAD RESPONSE questions the proposed repair schedule and the planned water shutdown.</p></div></section></article>" ~
+        "<article><h1>LIBRARY RENOVATION</h1><p>Library volunteers met this afternoon to discuss planned improvements to the reading room.</p>" ~
+        "<p>Workers prepared a separate schedule for reopening the building after inspection by the town council.</p></article></main>";
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) independent)]);
+    auto multiple = runCompiledJob(input, plan);
+    enforce(multiple.length == 3);
+    foreach (i, marker; ["WATER NETWORK REPAIRS", "THREAD RESPONSE", "LIBRARY RENOVATION"]) {
+        auto own = cast(string)multiple[i].payload.content.copy;
+        enforce(multiple[i].kind == EventKind.emitted && multiple[i].isChild &&
+            multiple[i].parentId == input.document.id && multiple[i].childOrdinal == i &&
+            own.canFind(marker) && !own.canFind("UNRELATED CARD"));
+        foreach (j, foreign; ["WATER NETWORK REPAIRS", "THREAD RESPONSE", "LIBRARY RENOVATION"])
+            if (i != j) enforce(!own.canFind(foreign));
+        auto ownSection = parseJSON(cast(string)multiple[i].payload.metadata.structuredSections[0].payload);
+        enforce(ownSection["kind"].str == (i == 1 ? "discussion" : "article"));
+    }
+
+    // Distinct independent articles may each supply their own title,
+    // explicit author and publication date. Keep source/parent metadata
+    // unchanged and label only local evidence with original source index.
+    string localMetadata = "<main><article itemscope itemtype='https://schema.org/NewsArticle'>" ~
+        "<h1>County water report</h1><div itemprop='author' itemscope itemtype='https://schema.org/Person'>" ~
+        "<span itemprop='name'>Water Reporter</span></div>" ~
+        "<time itemprop='datePublished' datetime='2024-04-03'>Published 3 April 2024</time>" ~
+        "<time itemprop='dateModified' datetime='2024-04-05'>Updated 5 April 2024</time>" ~
+        "<p>Residents attended the public meeting and heard detailed testimony from engineers about water network repairs.</p>" ~
+        "<p>The local council released the project timeline and explained how residents may contact the district office.</p></article>" ~
+        "<article itemscope itemtype='https://schema.org/NewsArticle'><h1>Library renovation report</h1>" ~
+        "<div itemprop='author' itemscope itemtype='https://schema.org/Person'><span itemprop='name'>Library Reporter</span></div>" ~
+        "<time itemprop='dateModified' datetime='2025-05-06'>Updated 6 May 2025</time>" ~
+        "<p>Library volunteers met on <time itemprop='datePublished' datetime='2025-05-04'>4 May</time> to discuss the planned reading room improvements.</p>" ~
+        "<p>Workers prepared a separate schedule for reopening the building after inspection by the town council.</p></article></main>";
+    import domain.document_metadata : StandardMetadataKey;
+    auto localInput = input;
+    localInput.content = new Content([ContentPiece.own(cast(const(ubyte)[]) localMetadata)]);
+    localInput.metadata = localInput.metadata
+        .withStandardField(StandardMetadataKey.title, "Publisher collection title", "source")
+        .withStandardField(StandardMetadataKey.author, "Publisher collection author", "source");
+    auto localEvents = runCompiledJob(localInput, plan);
+    enforce(localEvents.length == 2);
+    auto localSource = parseHtml(cast(const(ubyte)[]) localMetadata);
+    enforce(localSource.isParsed);
+    enforce(extractHtmlMetadata(localSource.tree).modifiedDate.status == "absent"); // Default unchanged.
+    foreach (i, ref localEvent; localEvents) {
+        enforce(localEvent.kind == EventKind.emitted && localEvent.payload.metadata.standardValue(
+            StandardMetadataKey.title) == "Publisher collection title");
+        enforce(localEvent.payload.metadata.standardValue(StandardMetadataKey.author) ==
+            "Publisher collection author" && localEvent.payload.metadata.standardSourceStage(StandardMetadataKey.author) == "source");
+        auto meta = parseJSON(cast(string)localEvent.payload.metadata.structuredSections[0].payload);
+        auto evidence = meta["articleEvidence"];
+        enforce(evidence["title"]["value"].str == (i == 0 ? "County water report" : "Library renovation report"));
+        enforce(evidence["title"]["rule"].str == "visible:h1");
+        enforce(localSource.tree.nodes[evidence["title"]["sourceNode"].integer].name == "h1");
+        enforce(evidence["author"]["value"].str == (i == 0 ? "Water Reporter" : "Library Reporter"));
+        enforce(evidence["author"]["rule"].str == "microdata:author-name");
+        enforce(metadataAttribute(localSource.tree.nodes[evidence["author"]["sourceNode"].integer], "itemprop") == "name");
+        import std.json : JSONType;
+        if (i == 0) {
+            enforce(evidence["publishedDate"]["value"].str == "2024-04-03");
+            enforce(metadataAttribute(localSource.tree.nodes[evidence["publishedDate"]["sourceNode"].integer], "itemprop") == "datePublished");
+        } else enforce(evidence["publishedDate"].type == JSONType.null_, "inline event date is not publication");
+        enforce(evidence["modifiedDate"]["value"].str == (i == 0 ? "2024-04-05" : "2025-05-06"));
+        enforce(evidence["modifiedDate"]["rule"].str == "microdata:dateModified");
+        enforce(metadataAttribute(localSource.tree.nodes[evidence["modifiedDate"]["sourceNode"].integer], "itemprop") == "dateModified");
+        enforce((cast(string)localEvent.payload.content.copy).canFind(i == 0 ? "Updated 5 April 2024" : "Updated 6 May 2025"));
+    }
+
+    // Strict modification evidence: reject invalid, ambiguous and local
+    // timestamps; ignore prose and foreign structured-item event dates.
+    import std.array : replace;
+    import std.json : JSONType;
+    foreach (replacement; [
+        "<time itemprop='dateModified' datetime='2024-02-30'>Invalid date</time>",
+        "<time itemprop='dateModified' datetime='2024-04-05T12:00'>Local time</time>",
+        "<time itemprop='dateModified' datetime='2024-04-05'>Updated</time><time itemprop='dateModified' datetime='2024-04-06'>Conflicting update</time>",
+        "<p>Quoted event <time itemprop='dateModified' datetime='2024-04-05'>time</time></p>",
+        "<div itemscope itemtype='https://schema.org/Event'><time itemprop='dateModified' datetime='2024-04-05'>Event time</time></div>"
+    ]) {
+        auto changed = localMetadata.replace(
+            "<time itemprop='dateModified' datetime='2024-04-05'>Updated 5 April 2024</time>", replacement);
+        localInput.content = new Content([ContentPiece.own(cast(const(ubyte)[]) changed)]);
+        auto changedEvents = runCompiledJob(localInput, plan);
+        enforce(changedEvents.length == 2 && changedEvents[0].kind == EventKind.emitted);
+        auto changedMeta = parseJSON(cast(string)changedEvents[0].payload.metadata.structuredSections[0].payload);
+        enforce(changedMeta["articleEvidence"]["modifiedDate"].type == JSONType.null_);
+        enforce(changedMeta["articleEvidence"]["publishedDate"]["value"].str == "2024-04-03");
+    }
+
+    // Exact body provenance is optional and retained by its own region.
+    string explicitBody = "<article><p>The city council met to review the timetable for repairs and discussed access to public buildings with residents.</p></article>" ~
+        "<section id='comments'><div class='comment' id='r'><div class='comment-author'><b class='fn'>Reader One</b></div>" ~
+        "<div class='comment-content'><p>BODY REPLAY asks about the opening hours and the proposed timetable.</p></div></div></section>";
+    foreach (bool explicitOnly; [true, false]) {
+        auto fixture = explicitOnly ? explicitBody : explicitBody.replace(
+            "<div class='comment-content'>",
+            "<p>OTHER SUBSTANTIVE TEXT gives an independent explanation of the situation.</p><div class='comment-content'>");
+        input.content = new Content([ContentPiece.own(cast(const(ubyte)[])fixture)]);
+        auto bodyEvents = runCompiledJob(input, plan);
+        enforce(bodyEvents.length == 2 && bodyEvents[1].kind == EventKind.emitted);
+        auto bodyMeta = parseJSON(cast(string)bodyEvents[1].payload.metadata.structuredSections[0].payload);
+        auto reply = bodyMeta["replies"].array[0];
+        enforce(reply["body"].str.canFind("BODY REPLAY"));
+        if (explicitOnly) {
+            enforce(reply["bodySource"].type == JSONType.integer);
+            auto source = parseHtml(cast(const(ubyte)[])fixture);
+            enforce(source.isParsed && metadataAttribute(source.tree.nodes[reply["bodySource"].integer], "class") == "comment-content");
+        } else enforce(reply["bodySource"].type == JSONType.null_ && reply["body"].str.canFind("OTHER SUBSTANTIVE TEXT"));
+    }
+
+    auto headerEvidence = explicitBody.replace(
+        "<b class='fn'>Reader One</b>", "Correction: <b class='fn'>Reader One</b>");
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[])headerEvidence)]);
+    auto headerEvents = runCompiledJob(input, plan);
+    enforce(headerEvents.length == 2 && headerEvents[1].kind == EventKind.emitted);
+    auto headerMeta = parseJSON(cast(string)headerEvents[1].payload.metadata.structuredSections[0].payload);
+    auto headerReply = headerMeta["replies"].array[0];
+    enforce(headerReply["bodySource"].type == JSONType.null_ &&
+        headerReply["body"].str.canFind("Correction:") && headerReply["body"].str.canFind("BODY REPLAY"));
+
+    // A bold lead is boundary corroboration, not explicit author evidence.
+    // Preserve the lead and reply content; record unknown author rather
+    // than turn an editorial correction into an invented author.
+    auto ambiguous = "<article><p>The council convened to announce the library reopening schedule and details of public maintenance works.</p>" ~
+        "<section id='comments'><div id='r1' class='comment'><strong>Correction:</strong>" ~
+        "<p>The public meeting happened on Friday rather than Thursday, according to the council's announcement.</p>" ~
+        "</div></section></article>";
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) ambiguous)]);
+    auto ambiguity = runCompiledJob(input, plan);
+    enforce(ambiguity.length == 2 && ambiguity[1].kind == EventKind.emitted);
+    auto ambiguousSection = parseJSON(cast(string)ambiguity[1].payload.metadata.structuredSections[0].payload);
+    auto ambiguousReply = ambiguousSection["replies"].array[0];
+    import std.json : JSONType;
+    enforce(ambiguousReply["author"].type == JSONType.null_ &&
+        ambiguousReply["authorSource"].type == JSONType.null_ &&
+        ambiguousReply["body"].str.canFind("Correction:") &&
+        ambiguousReply["body"].str.canFind("public meeting"));
+    // Unknown ordinary pages may use a visibly marked conservative fallback;
+    // a known discussion cannot bypass omission through that fallback.
+    string paragraph = "A substantive plain page reports a public meeting and independently established details. ";
+    import std.array : replicate;
+    string plain = "<main><div><p>" ~ paragraph.replicate(25) ~ "</p></div></main>";
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) plain)]);
+    auto fallback = runCompiledJob(input, plan);
+    enforce(fallback.length == 1 && fallback[0].kind == EventKind.emitted);
+    auto fallbackSection = parseJSON(cast(string)fallback[0].payload.metadata.structuredSections[0].payload);
+    enforce(fallbackSection["selection"].str == "compatibility-fallback" &&
+        fallbackSection["kind"].str == "other" &&
+        fallbackSection["kindEvidence"].str == "unclassified-compatibility");
+    // The content selector can explicitly prove the exact retained legacy
+    // tree disjoint from recognized discussion boundaries. Rendering that
+    // fallback must match legacy's normalization and root renderer.
+    string disjoint = "<main><div class='entry-content'><p>" ~ paragraph.replicate(8) ~
+        "</p><p>Residents monitor progress throughout the spring months.</p></div>" ~
+        "<section class='comments'><p>Discussion is closed here.</p></section></main>";
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) disjoint)]);
+    auto disjointResult = runCompiledJob(input, plan);
+    enforce(disjointResult.length == 1 && disjointResult[0].kind == EventKind.emitted);
+    auto disjointMeta = parseJSON(cast(string)disjointResult[0].payload.metadata.structuredSections[0].payload);
+    enforce(disjointMeta["selection"].str == "compatibility-fallback" &&
+        disjointMeta["kind"].str == "other" &&
+        disjointMeta["kindEvidence"].str == "unclassified-compatibility");
+    auto legacyParsed = parseHtml(cast(const(ubyte)[]) disjoint);
+    auto legacy = extractMainContentMarkdown(legacyParsed.tree);
+    enforce(cast(string)disjointResult[0].payload.content.copy == legacy.markdown);
+    enforce(!legacy.markdown.canFind("Discussion is closed"));
+    auto omitSpec = parseJobJson(`{"version":3,"stages":[{"id":"semantic-v1",
+        "implementation":"html-semantic-split","options":{"discussion-policy":"omit"},"filters":[]}]}`);
+    auto omitPlan = compileJob(omitSpec);
+    auto forum = "<main><div itemscope itemtype='https://schema.org/DiscussionForumPosting'>" ~
+        "<h1>Standalone question</h1><p>" ~ paragraph ~ "</p>" ~
+        "<div itemscope itemtype='https://schema.org/Comment'><p>" ~ paragraph ~ "</p></div></div></main>";
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) forum)]);
+    auto omitted = runCompiledJob(input, omitPlan);
+    enforce(omitted.length == 1 && omitted[0].kind == EventKind.quarantined &&
+        omitted[0].reason == "semanticNoRetainedRegions");
+    // Omit only discussion/forum. Independently evidenced documentation
+    // and listing regions remain typed children, with stable naming.
+    auto docs = "<nav>ACCOUNT LINKS</nav><main><h1>Installation instructions</h1>" ~
+        "<section><h2>Connect the sensor</h2><p>Attach the sensor to the available input socket and check that the indicator flashes before proceeding.</p>" ~
+        "<pre><code>meter status --local</code></pre></section><section><h2>Record the result</h2>" ~
+        "<p>Use the displayed measurement to enter the date and calibration values into the report after recording the sample.</p><ul><li>Check battery</li></ul></section></main>";
+    auto listing = "<main><h1>Workshop schedule</h1><div>" ~
+        "<a href='/one'><h2>Repair bicycles</h2><p>Saturday morning at the market</p></a>" ~
+        "<a href='/two'><h2>Plant exchange</h2><p>Sunday afternoon at the gardens</p></a>" ~
+        "<a href='/three'><h2>Book group</h2><p>Monday evening at the library</p></a></div></main>";
+    foreach (i, fixture; [docs, listing]) {
+        string kind = i == 0 ? "documentation" : "listing";
+        input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) fixture)]);
+        auto retained = runCompiledJob(input, omitPlan);
+        enforce(retained.length == 1 && retained[0].kind == EventKind.emitted &&
+            retained[0].isChild && retained[0].payload.document.outputName.text ==
+                input.document.outputName.text ~ ".semantic-v1-0-" ~ kind ~ ".md");
+        auto meta = parseJSON(cast(string)retained[0].payload.metadata.structuredSections[0].payload);
+        enforce(meta["kind"].str == kind && meta["selection"].str == "semantic" &&
+            meta["kindEvidence"].str == "structural-inference");
+        auto markdown = cast(string)retained[0].payload.content.copy;
+        if (i == 0) enforce(markdown.canFind("meter status --local") &&
+            markdown.canFind("Record the result") && !markdown.canFind("ACCOUNT LINKS"));
+        else enforce(markdown.canFind("Repair bicycles") && markdown.canFind("Plant exchange") &&
+            markdown.canFind("Book group"));
+    }
+    input.content = new Content([ContentPiece.own([cast(ubyte)0xff])]);
+    auto malformed = runCompiledJob(input, plan);
+    enforce(malformed.length == 1 && malformed[0].kind == EventKind.quarantined);
+
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import domain.document_metadata : DocumentMetadata, StandardMetadataKey;
+    import effects.html_metadata_annotate_stage : htmlMetadataAnnotateStageKeyV1,
+        htmlMetadataAnnotateLicenseKeyV1;
+    import effects.similarity_signature_annotate_stage : similaritySignatureSectionIdV1,
+        decodeSimilaritySignaturePayload;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.exception : enforce;
+
+    auto spec = parseJobJson(`{"version":3,"stages":[
+        {"id":"source-meta","implementation":"html-metadata-annotate","options":{},"filters":[]},
+        {"id":"semantic-v1","implementation":"html-semantic-split","options":{},"filters":[]},
+        {"id":"child-signature","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`);
+    auto plan = compileJob(spec);
+    auto root = Document(SourceLocator("synthetic", "fixture", "same-source.html"),
+        OutputName("same-source.html"));
+    auto run(string comment) {
+        string html = `<html><head><title>Original Editorial Title</title>
+        <meta name="author" content="Editorial Byline">
+        <meta property="article:published_time" content="2024-04-03">
+        <link rel="license" href="https://creativecommons.org/licenses/by/4.0/">
+        </head><body><article><h1>Original Editorial Title</h1><div itemprop="articleBody">
+        <p>The original council report independently records witnesses, documents and testimony
+        about public works. A separately published response explains the process in detail.</p></div>
+        <section class="comments"><div itemscope itemtype="https://schema.org/Comment">
+        <span itemprop="author">Comment Author</span><p>` ~ comment ~ "</p></div></section></article></body></html>";
+        return runCompiledJob(StageDocument(root, new Content([ContentPiece.own(cast(const(ubyte)[])html)])), plan);
+    }
+    auto first = run("A resident supports the revised library hours and asks about access.");
+    auto second = run("Another reader disagrees entirely, discussing a new bus timetable and service.");
+    enforce(first.length == 2 && second.length == 2);
+    foreach (i; 0 .. 2) {
+        enforce(first[i].kind == EventKind.emitted && second[i].kind == EventKind.emitted &&
+            first[i].parentId == root.id && second[i].parentId == root.id &&
+            first[i].payload.document.id == second[i].payload.document.id);
+        foreach (metadata; [first[i].payload.metadata, second[i].payload.metadata]) {
+            enforce(metadata.standardValue(StandardMetadataKey.title) == "Original Editorial Title" &&
+                metadata.standardValue(StandardMetadataKey.author) == "Editorial Byline" &&
+                metadata.standardValue(StandardMetadataKey.date) == "2024-04-03");
+            foreach (key; [StandardMetadataKey.title, StandardMetadataKey.author, StandardMetadataKey.date])
+                enforce(metadata.standardSourceStage(key) == htmlMetadataAnnotateStageKeyV1);
+            bool hasLicense;
+            foreach (entry; metadata.extensionFields)
+                if (entry.key == htmlMetadataAnnotateLicenseKeyV1)
+                    hasLicense = cast(string)entry.value == "https://creativecommons.org/licenses/by/4.0/" &&
+                        entry.sourceStage == htmlMetadataAnnotateStageKeyV1;
+            enforce(hasLicense);
+        }
+    }
+    immutable(ubyte)[] signature(const ref DocumentMetadata metadata) {
+        foreach (section; metadata.structuredSections)
+            if (section.sectionId == similaritySignatureSectionIdV1)
+                return section.payload;
+        throw new Exception("missing child signature");
+    }
+    // Same root identity and editorial region, different attached comment:
+    // compare actual bytes and canonical MinHash lane payload, not a proxy.
+    enforce(first[0].payload.content.copy == second[0].payload.content.copy);
+    auto articleSignature = signature(first[0].payload.metadata);
+    enforce(articleSignature == signature(second[0].payload.metadata));
+    enforce(decodeSimilaritySignaturePayload(articleSignature).hasKeys);
+    enforce(first[1].payload.content.copy != second[1].payload.content.copy);
+    auto discussionSignature = signature(first[1].payload.metadata);
+    enforce(decodeSimilaritySignaturePayload(discussionSignature).hasKeys &&
+        discussionSignature != signature(second[1].payload.metadata));
+}
+
+version (unittest) {
+    import extraction.contracts : TextDocumentV1, ExtractionProvenanceV1;
+    import extraction.port : ExtractionInputV1, ExtractorConfigurationV1,
+        ConfiguredExtractorV1, ExtractorOptionsV1;
+
+    // Fixture-only identity extractor. No new shipped HTML dispatch route
+    // or routing behavior is introduced by this test.
+    private TextDocumentV1 rawHtmlFixtureExtractor(ExtractionInputV1 input,
+            immutable(ExtractorConfigurationV1)) pure {
+        ubyte[] bytes;
+        input.source.stream((const(ubyte)[] value) { bytes ~= value; });
+        return TextDocumentV1.extractedOwned(input.document, bytes, input.detection,
+            "raw-html-fixture", "raw-html-fixture:v1", [],
+            ExtractionProvenanceV1(input.detection.outcome, input.routeName, input.source.size));
+    }
+
+    private ConfiguredExtractorV1 rawHtmlFixtureFactory(const ref ExtractorOptionsV1 options) {
+        enforce(options.length == 0, "fixture takes no options");
+        return ConfiguredExtractorV1(&rawHtmlFixtureExtractor);
+    }
+}
+
+unittest {
+    // V4's common stage compiler shares the V3 compiler, but the actual V4
+    // routed executor has an exactly-one-root contract, not child fanout.
+    import composition.dispatch_compiler : compileDispatchJobV1;
+    import composition.dispatch_executor : runDispatchJobV1, DispatchExecutionFailureV1;
+    import domain.document : Document, SourceLocator;
+    import extraction.contracts : DetectionOutcomeV1;
+    import extraction.port : ExtractorRegistrationV1, ExtractorRegistryV1, ExtractorResourcesV1;
+    import job.dispatch_spec : DispatchActionKindV1, DispatchActionSpecV1,
+        DispatchContainerSpecV1, DispatchDetectorSpecV1, DispatchJobSpecV1,
+        DispatchOutcomeV1, DispatchRouteSpecV1, DispatchSpecV1;
+    import job.spec : JobSpec, JobStageSpec;
+    import std.algorithm.searching : canFind;
+    import std.exception : collectException, enforce;
+
+    ExtractorRegistryV1 extractors;
+    extractors.add(ExtractorRegistrationV1("raw-html-fixture", "raw-html-fixture:v1",
+        [DetectionOutcomeV1.html], ExtractorResourcesV1(1, 4096), null, &rawHtmlFixtureFactory));
+    DispatchActionSpecV1[] actions;
+    foreach (i; 0 .. cast(size_t) DispatchOutcomeV1.max + 1) {
+        auto outcome = cast(DispatchOutcomeV1) i;
+        if (outcome == DispatchOutcomeV1.html)
+            actions ~= DispatchActionSpecV1.route(outcome, "html");
+        else actions ~= DispatchActionSpecV1.policy(outcome, DispatchActionKindV1.reject, "not selected");
+    }
+    JobSpec common;
+    common.stages = [JobStageSpec("semantic-v1", semanticSplitStageKeyV1)];
+    auto spec = DispatchJobSpecV1(DispatchSpecV1(
+        DispatchDetectorSpecV1(4096, 16, 8),
+        DispatchContainerSpecV1(1024, 2048, 10, 2, 100),
+        [DispatchRouteSpecV1("html", "raw-html-fixture")], actions), common);
+    auto compiled = compileDispatchJobV1(spec, &extractors);
+    auto doc = Document(SourceLocator("synthetic", "dispatch", "page.html"), OutputName("page.html"));
+    string article = "<!DOCTYPE html><html><body><article><h1>Local Report</h1>" ~
+        "<p>The council published new documents about local library repairs and the public hearing. Residents can examine those reports.</p>";
+    string comments = "<section class='comments'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<p>The library meeting prompted public discussion of the proposed opening hours.</p></div></section>";
+    foreach (attachedDiscussion; [false, true]) {
+        auto html = article ~ (attachedDiscussion ? comments : "") ~ "</article></body></html>";
+        auto root = StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[]) html)]));
+        auto failure = collectException!DispatchExecutionFailureV1(
+            runDispatchJobV1(root, compiled, "text/html", "page.html"));
+        enforce(failure !is null && failure.phase == "common");
+        enforce(failure.original.msg.canFind(attachedDiscussion ?
+            "exactly one terminal event" : "must not split or derive a child"));
+    }
+}

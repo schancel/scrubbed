@@ -47,6 +47,7 @@ void main(string[] args) {
             item["type"] = JSONValue(kind);
             item["text"] = JSONValue(cast(string) payload.content.copy);
             item["selection"] = section["selection"];
+            item["kindEvidence"] = section["kindEvidence"];
             auto rawReplies = section["replies"].array;
             JSONValue[] replies;
             foreach (i, ref raw; rawReplies) {

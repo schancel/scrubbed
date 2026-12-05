@@ -76,7 +76,10 @@ Child metadata uses extension key `semantic-document-kind` (one of
 `article`, `discussion`, `forum`, `other`, `documentation`, `listing`) and structured section
 `semantic-document:v1`, a fixed-field-order JSON object with `version`,
 `kind`, `sourceRoot` (nullable), `selection` (`semantic` or
-`compatibility-fallback`) and `replies`. Each reply includes
+`compatibility-fallback`), `kindEvidence` and `replies`. Kind evidence is
+`structural-inference` for typed regions (a heuristic, not an authoritative
+document classification or inferred author/date claim) and
+`unclassified-compatibility` for `other`. Each reply includes
 `sourceRoot`, `parentReply` (nullable zero-based index), `author` and
 `timestamp` (nullable strings; supplied visible evidence only), plus nullable
 `authorSource` and `timestampSource` source-node ordinal provenance, and `body` (nullable normalized visible

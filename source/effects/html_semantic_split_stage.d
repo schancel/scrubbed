@@ -112,7 +112,8 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         section.put(`{"version":"` ~ semanticSplitSectionV1 ~ `","kind":"` ~ kind ~
             `","sourceRoot":` ~ (region.sourceRoot == size_t.max ? "null" : region.sourceRoot.to!string) ~
             `,"selection":"` ~ ((fallbackMarkdown.length || region.compatibilityFallback) ? "compatibility-fallback" : "semantic") ~
-            `","replies":[`);
+            `","kindEvidence":"` ~ (region.kind == SemanticRegionKind.other ?
+                "unclassified-compatibility" : "structural-inference") ~ `","replies":[`);
         size_t previousReplyRoot;
         foreach (j, ref reply; region.replies) {
             if ((j && reply.sourceRoot <= previousReplyRoot) ||
@@ -319,6 +320,7 @@ unittest {
     enforce(thread.canFind("Reply only") && !thread.canFind("Editorial only"));
     auto evidence = parseJSON(cast(string) batch.events[1].payload.metadata.structuredSections[0].payload);
     enforce(evidence["kind"].str == "discussion" &&
+        evidence["kindEvidence"].str == "structural-inference" &&
         evidence["replies"].array[0]["author"].str == first.author &&
         evidence["replies"].array[0]["authorSource"].integer == 21 &&
         evidence["replies"].array[0]["body"].str == first.body &&
@@ -574,7 +576,8 @@ unittest {
     enforce(fallback.length == 1 && fallback[0].kind == EventKind.emitted);
     auto fallbackSection = parseJSON(cast(string)fallback[0].payload.metadata.structuredSections[0].payload);
     enforce(fallbackSection["selection"].str == "compatibility-fallback" &&
-        fallbackSection["kind"].str == "other");
+        fallbackSection["kind"].str == "other" &&
+        fallbackSection["kindEvidence"].str == "unclassified-compatibility");
     // The content selector can explicitly prove the exact retained legacy
     // tree disjoint from recognized discussion boundaries. Rendering that
     // fallback must match legacy's normalization and root renderer.
@@ -586,7 +589,8 @@ unittest {
     enforce(disjointResult.length == 1 && disjointResult[0].kind == EventKind.emitted);
     auto disjointMeta = parseJSON(cast(string)disjointResult[0].payload.metadata.structuredSections[0].payload);
     enforce(disjointMeta["selection"].str == "compatibility-fallback" &&
-        disjointMeta["kind"].str == "other");
+        disjointMeta["kind"].str == "other" &&
+        disjointMeta["kindEvidence"].str == "unclassified-compatibility");
     auto legacyParsed = parseHtml(cast(const(ubyte)[]) disjoint);
     auto legacy = extractMainContentMarkdown(legacyParsed.tree);
     enforce(cast(string)disjointResult[0].payload.content.copy == legacy.markdown);
@@ -619,7 +623,8 @@ unittest {
             retained[0].isChild && retained[0].payload.document.outputName.text ==
                 input.document.outputName.text ~ ".semantic-v1-0-" ~ kind ~ ".md");
         auto meta = parseJSON(cast(string)retained[0].payload.metadata.structuredSections[0].payload);
-        enforce(meta["kind"].str == kind && meta["selection"].str == "semantic");
+        enforce(meta["kind"].str == kind && meta["selection"].str == "semantic" &&
+            meta["kindEvidence"].str == "structural-inference");
         auto markdown = cast(string)retained[0].payload.content.copy;
         if (i == 0) enforce(markdown.canFind("meter status --local") &&
             markdown.canFind("Record the result") && !markdown.canFind("ACCOUNT LINKS"));

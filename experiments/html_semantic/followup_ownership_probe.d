@@ -18,23 +18,29 @@ import job.json : parseJobJson;
 import stages.contract : StageDocument, StageEvent, EventKind,
     StageDeclaration, StageTransform, ResourceDeclaration, runStage;
 import std.exception : enforce;
+import std.algorithm : canFind;
 import std.json : JSONValue, JSONType, parseJSON;
 import effects.html_tree : HtmlTree, parseHtml;
 import std.stdio : writeln;
 
-private auto planFor(string stage) {
+private auto planFor(string stage, bool sourceIdentity = false, bool structureAll = false) {
+    string sourceOptions, extractionOptions;
+    if (sourceIdentity) sourceOptions = `,"source-url-from-record-key":true,"include-source-identity":true`;
+    if (structureAll) extractionOptions = `,"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true`;
     auto specification = parseJobJson(`{"version":3,"stages":[
-        {"id":"source-meta","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"},"filters":[]},
-        {"id":"extract","implementation":"` ~ stage ~ `","options":{"charset":"UTF-8"},"filters":[]},
+        {"id":"source-meta","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ sourceOptions ~ `},"filters":[]},
+        {"id":"extract","implementation":"` ~ stage ~ `","options":{"charset":"UTF-8"` ~ extractionOptions ~ `},"filters":[]},
         {"id":"native-minhash","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`);
     return compileJob(specification);
 }
 
 private string fixture(string body, bool attach, string user = "Reader One",
-        string posted = "2025-02-02T13:00:00Z") {
-    auto editorial = `<html><head><title>Council publishes transport report</title>
+        string posted = "2025-02-02T13:00:00Z", bool sourceIdentity = false,
+        bool structureAll = false) {
+    auto editorial = `<html` ~ (sourceIdentity ? ` lang="en-US"` : "") ~ `><head><title>Council publishes transport report</title>
         <meta name="author" content="Staff Reporter">
-        <meta property="article:published_time" content="2025-02-01">
+        <meta property="article:published_time" content="2025-02-01">` ~
+        (sourceIdentity ? `<meta name="publisher" content="Synthetic Gazette"><link rel="canonical" href="/news/transport">` : "") ~ `
         </head><body><main><article><h1>Council publishes transport report</h1>
         <div itemprop="articleBody">
         <p>The council released its annual transportation spending report on Tuesday.
@@ -42,7 +48,8 @@ private string fixture(string body, bool attach, string user = "Reader One",
         a separate section describing proposals for footpaths and cycle routes.</p>
         <p>Local library staff will hold a public information meeting next week.
         The meeting will explain how the council chooses projects and reviews feedback.</p>
-        </div>`;
+        ` ~ (structureAll ? `<table><tr><th rowspan="2">A</th><th>B</th></tr><tr><td>C</td></tr></table>
+        <p>Persian display sample: می‌روم</p>` : "") ~ `</div>`;
     auto thread = attach ? (`<section class="comments"><h2>Reader comments</h2>
         <div itemscope itemtype="https://schema.org/Comment"><span itemprop="author">` ~ user ~ `</span>
         <time itemprop="datePublished" datetime="` ~ posted ~ `">Posted</time>
@@ -135,18 +142,46 @@ private void verifyReplyEvidence(const ref StageEvent event, string source,
         parsed.tree.nodes[bodySource].name == "p", "wrong authored evidence node roles");
 }
 
+private void verifyEditorialMetadata(const ref StageEvent event, bool sourceIdentity, bool structureAll) {
+    const metadata = event.payload.metadata;
+    enforce(metadata.standardValue(StandardMetadataKey.author) == "Staff Reporter" &&
+        metadata.standardValue(StandardMetadataKey.title) == "Council publishes transport report" &&
+        metadata.standardValue(StandardMetadataKey.date) == "2025-02-01",
+        "editorial metadata not retained");
+    if (sourceIdentity) {
+        string publisherName, language;
+        foreach (field; metadata.extensionFields) {
+            if (field.key == "publisher-name") publisherName = cast(string) field.value;
+            if (field.key == "declared-language") language = cast(string) field.value;
+        }
+        enforce(publisherName == "Synthetic Gazette" && language == "en-us" &&
+            metadata.standardValue(StandardMetadataKey.url) == "https://resource.invalid/news/transport",
+            "explicit source identity/canonical metadata not retained");
+    }
+    if (structureAll) {
+        auto markdown = cast(string)event.payload.content.copy;
+        enforce(markdown.canFind("|  | C |") && markdown.canFind("می‌روم"),
+            "explicit article structure options not retained");
+    }
+}
+
 void main(string[] args) {
-    enforce(args.length == 2 && (args[1] == "html-discussion-split" ||
+    enforce(args.length >= 2 && (args[1] == "html-discussion-split" ||
         args[1] == "html-semantic-split" || args[1] == "html-main-content-markdown"),
         "specify experiment stage");
-    auto stage = planFor(args[1]);
-    auto legacy = planFor("html-main-content-markdown");
-    auto root = Document(SourceLocator("synthetic", "proof", "same-source.html"),
+    auto flags = args[2 .. $];
+    foreach (flag; flags) enforce(flag == "--source-identity" || flag == "--structure-all", "unknown test option");
+    bool sourceIdentity = flags.canFind("--source-identity");
+    bool structureAll = flags.canFind("--structure-all");
+    auto stage = planFor(args[1], sourceIdentity, structureAll);
+    auto legacy = planFor("html-main-content-markdown", sourceIdentity, structureAll);
+    auto root = Document(SourceLocator("synthetic", "proof", sourceIdentity ?
+        "https://resource.invalid/capture/original.html" : "same-source.html"),
         OutputName("same-source.html"));
-    auto a = fixture("I commute by bicycle and think a protected route would help students reach class safely.", true);
+    auto a = fixture("I commute by bicycle and think a protected route would help students reach class safely.", true, "Reader One", "2025-02-02T13:00:00Z", sourceIdentity, structureAll);
     auto b = fixture("I usually take the bus, and weekend frequency would improve trips to the library.",
-        true, "Reader Two", "2025-02-03T15:00:00Z");
-    auto bare = fixture("", false);
+        true, "Reader Two", "2025-02-03T15:00:00Z", sourceIdentity, structureAll);
+    auto bare = fixture("", false, "Reader One", "2025-02-02T13:00:00Z", sourceIdentity, structureAll);
 
     auto base = ownedArticle(invoke(root,legacy,bare));
     if (args[1] == "html-main-content-markdown") {
@@ -161,7 +196,8 @@ void main(string[] args) {
         enforce(articleA.payload.content.copy == base.payload.content.copy &&
             signature(articleA) == signature(base),
             "article-only output retained attached comments");
-        writeln(JSONValue(["article_only":JSONValue(true),"fixture_count":JSONValue(3),
+        foreach (article; [articleA, articleB, base]) verifyEditorialMetadata(article, sourceIdentity, structureAll);
+        writeln(JSONValue(["source_identity_optin":JSONValue(sourceIdentity),"structure_optin":JSONValue(structureAll),"article_only":JSONValue(true),"fixture_count":JSONValue(3),
             "root_identity":JSONValue(true),"article_exact_mutation":JSONValue(true),
             "article_exact_comment_free":JSONValue(true),"real_minhash":JSONValue(true)]).toString);
         return;
@@ -203,12 +239,7 @@ void main(string[] args) {
     enforce(primaryA.payload.content.copy == base.payload.content.copy &&
         signature(primaryA) == signature(base),
         "article differs from comment-free legacy reference");
-    foreach (article; [primaryA, primaryB]) {
-        enforce(article.payload.metadata.standardValue(StandardMetadataKey.author) == "Staff Reporter" &&
-            article.payload.metadata.standardValue(StandardMetadataKey.title) == "Council publishes transport report" &&
-            article.payload.metadata.standardValue(StandardMetadataKey.date) == "2025-02-01",
-            "editorial metadata not retained");
-    }
+    foreach (article; [primaryA, primaryB, base]) verifyEditorialMetadata(article, sourceIdentity, structureAll);
 
     // Actual configured extraction transform at the StageDecision boundary:
     // cancellation must expose neither a half split nor the next input.
@@ -266,5 +297,6 @@ void main(string[] args) {
         "discussion_changes":JSONValue(true), "editorial_metadata":JSONValue(true),
         "atomic_cancellation":JSONValue(true), "malformed_next_source":JSONValue(true),
         "reply_author_timestamp_body_provenance":JSONValue(args[1] == "html-discussion-split"),
+        "source_identity_optin":JSONValue(sourceIdentity), "structure_optin":JSONValue(structureAll),
         "released_source_ownership":JSONValue(true)]).toString);
 }

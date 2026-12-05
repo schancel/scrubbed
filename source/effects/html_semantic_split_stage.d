@@ -457,7 +457,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             if (fact.has(SemanticNodeFlag.hidden)) continue;
             if (!fact.has(SemanticNodeFlag.article) && !fact.has(SemanticNodeFlag.articleBody)) continue;
             bool nested;
-            for (auto p = source.nodes[i].parentIndex; p != size_t.max; p = source.nodes[p].parentIndex)
+            for (size_t p = source.nodes[i].parentIndex; p != size_t.max; p = source.nodes[p].parentIndex)
                 if (analysis.nodes[p].has(SemanticNodeFlag.article) || analysis.nodes[p].has(SemanticNodeFlag.articleBody)) { nested = true; break; }
             if (!nested) witnessRoots ~= i;
             if (witnessRoots.length > 16) break;

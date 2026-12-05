@@ -129,6 +129,48 @@ private bool validFacts(const ref HtmlTree tree, const ref SemanticAnalysis fact
     return true;
 }
 
+/// Revalidate an internal fallback selection before attributing protected
+/// alternate evidence to the visible editorial owner. Containment alone is
+/// insufficient: every retained node must have an unambiguous source path
+/// to the same explicit article owner. No foreign, hidden, or chrome path
+/// can lend authority, even when a substantive sibling is also retained.
+package bool isOwnedEditorialSelectionFromFacts(const ref HtmlTree source,
+        const ref SemanticAnalysis facts, size_t ownerRoot,
+        scope const(size_t)[] selectedSourceNodes) pure {
+    if (!validFacts(source, facts) || ownerRoot >= source.nodes.length ||
+            !articleOwner(source.nodes[ownerRoot]) || !selectedSourceNodes.length ||
+            selectedSourceNodes.length > source.nodes.length) return false;
+    for (size_t p = ownerRoot; p != none; p = source.nodes[p].parentIndex) {
+        // A nested article or any foreign scope above the purported owner
+        // is ambiguous, just as in the independently expanded selector.
+        if (blockedPathNode(source, facts, p, ownerRoot)) return false;
+    }
+    const end = facts.nodes[ownerRoot].subtreeEnd;
+    const root = selectedSourceNodes[0];
+    if (root < ownerRoot || root >= end) return false;
+    const selectionEnd = facts.nodes[root].subtreeEnd;
+    auto permitted = new bool[end - ownerRoot];
+    auto retained = new bool[end - ownerRoot];
+    permitted[0] = true;
+    for (size_t p = ownerRoot + 1; p < end; ++p)
+        permitted[p - ownerRoot] = permitted[source.nodes[p].parentIndex - ownerRoot] &&
+            !blockedPathNode(source, facts, p, ownerRoot);
+    bool substantive;
+    foreach (i, p; selectedSourceNodes) {
+        if (p < root || p >= selectionEnd || (i && p <= selectedSourceNodes[i-1]) ||
+                !permitted[p - ownerRoot]) return false;
+        if (i) {
+            const parent = source.nodes[p].parentIndex;
+            if (parent < root || !retained[parent - ownerRoot]) return false;
+        }
+        retained[p - ownerRoot] = true;
+        if (source.nodes[p].kind == HtmlNodeKind.text &&
+                !facts.nodes[p].has(SemanticNodeFlag.inLink) && facts.nodes[p].ownTextBytes)
+            substantive = true;
+    }
+    return substantive;
+}
+
 private struct WorkingTree {
     HtmlTree tree;
     size_t[] origins;
@@ -401,5 +443,47 @@ unittest {
         auto hidden = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~ tab ~ "</article>"));
         auto f = analyzeSemanticHtml(hidden.tree);
         assert(!selectOwnedEditorialFromFacts(hidden.tree,f).selected);
+    }
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum html = `<article><div id="body"><p>Independent substantive article text about the local council.</p>
+        <aside>Foreign chrome</aside><div hidden>Hidden control</div><article>Nested owner</article>
+        <div itemscope itemtype="https://schema.org/Product">Foreign scope</div>
+        <section class="comments">Reader text</section>
+        <nav>Navigation</nav></div><div>Outside selected root</div></article>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])html);
+    assert(parsed.isParsed);
+    const facts = analyzeSemanticHtml(parsed.tree);
+    size_t owner = none, root = none, paragraph = none, text = none;
+    size_t[] blocked;
+    foreach (i, ref const node; parsed.tree.nodes) {
+        if (owner == none && node.name == "article") owner = i;
+        if (attribute(node,"id") == "body") root = i;
+        if (node.name == "p") paragraph = i;
+        if (node.kind == HtmlNodeKind.text && node.parentIndex == paragraph) text = i;
+        if (node.name == "aside" || node.name == "nav" || node.name == "section" ||
+                (node.name == "article" && i != owner) || scopePresent(node) ||
+                facts.nodes[i].has(SemanticNodeFlag.hidden) && node.parentIndex == root)
+            blocked ~= i;
+    }
+    assert(owner != none && root != none && paragraph != none && text != none);
+    const selection = [root, paragraph, text];
+    assert(isOwnedEditorialSelectionFromFacts(parsed.tree, facts, owner, selection));
+    assert(!isOwnedEditorialSelectionFromFacts(parsed.tree, facts, owner, [root, text]));
+    assert(!isOwnedEditorialSelectionFromFacts(parsed.tree, facts, owner, [root, paragraph]));
+    assert(!isOwnedEditorialSelectionFromFacts(parsed.tree, facts, root, selection));
+    assert(!isOwnedEditorialSelectionFromFacts(parsed.tree, facts, owner, [root, paragraph, paragraph, text]));
+    assert(blocked.length >= 6);
+    foreach (i; blocked)
+        assert(!isOwnedEditorialSelectionFromFacts(parsed.tree, facts, owner, selection ~ i));
+    auto foreign = parseHtml(cast(const(ubyte)[])`<div itemscope itemtype="https://schema.org/Product"><article><p>Foreign scope.</p></article></div>`);
+    const f = analyzeSemanticHtml(foreign.tree);
+    foreach (i, ref const n; foreign.tree.nodes) if (n.name == "article") {
+        size_t[] nodes;
+        foreach (p; i .. f.nodes[i].subtreeEnd) nodes ~= p;
+        assert(!isOwnedEditorialSelectionFromFacts(foreign.tree, f, i, nodes));
     }
 }

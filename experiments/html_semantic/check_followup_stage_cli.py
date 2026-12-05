@@ -32,11 +32,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--manifest-hook", type=Path, help="separate ManifestCliHarness binary")
+    parser.add_argument("--table-spans", action="store_true",
+                        help="run with explicitly enabled GFM headerless and span options")
     parser.add_argument("--stage", choices=("html-semantic-split", "html-discussion-split"),
                         default="html-discussion-split")
     args = parser.parse_args()
     binary = str(args.binary.resolve())
     stage = ["--stage", "semantic-v1=" + args.stage]
+    html = HTML
+    table_options = []
+    config_options = {}
+    if args.table_spans:
+        table_options = ["--stage-option", "gfm-headerless-tables=boolean:true",
+                         "--stage-option", "gfm-table-spans=boolean:true"]
+        config_options = {"gfm-headerless-tables": True, "gfm-table-spans": True}
+        stage += table_options
+        table = ("<table><caption>EDITORIAL TIMETABLE</caption><tr><th rowspan='2'>A</th>"
+                 "<th>B</th></tr><tr><td>C</td></tr></table>")
+        html = html.replace("</p></div>\n<section class=", "</p>" + table + "</div>\n<section class=", 1)
+        assert table in html
     primary_suffix = "-other.md" if args.stage == "html-discussion-split" else "-article.md"
 
     def invoke(arguments, data=None, success=True, executable=binary):
@@ -59,13 +73,16 @@ def main():
         assert "EDITORIAL HEADLINE" not in d
         assert "Synthetic Author" in d and "Synthetic Nested" in d
         assert "UNRELATED NAV" not in a + d
+        if args.table_spans:
+            assert "|  | C |" in a and "| C |  |" not in a
+            assert "EDITORIAL TIMETABLE" in a and "EDITORIAL TIMETABLE" not in d
         return {p.relative_to(output): p.read_bytes() for p in files}
 
     with tempfile.TemporaryDirectory(prefix="semantic-cli-authored-") as tmp:
         root = Path(tmp)
         source = root / "input"
         source.mkdir()
-        (source / "page.html").write_text(HTML)
+        (source / "page.html").write_text(html)
         normal = root / "normal"
         base = ["--input", str(source), "--threads", "1"]
         invoke([*base, "--output", str(normal), *stage])
@@ -92,13 +109,13 @@ def main():
             # currently selected legacy article path; opt-in naming differs.
             clean_source = root / "clean-source"
             clean_source.mkdir()
-            plain = HTML[:HTML.index('<section class="comments">')] + "</article>"
+            plain = html[:html.index('<section class="comments">')] + "</article>"
             (clean_source / "page.html").write_text(plain)
             clean = root / "clean-discussion"
             clean_base = root / "clean-legacy"
             invoke(["--input", str(clean_source), "--threads", "1", "--output", str(clean), *stage])
             invoke(["--input", str(clean_source), "--threads", "1", "--output", str(clean_base),
-                    "--stage", "legacy=html-main-content-markdown"])
+                    "--stage", "legacy=html-main-content-markdown", *table_options])
             recovered = [f.read_bytes() for f in clean.rglob("*") if f.is_file()]
             legacy = [f.read_bytes() for f in clean_base.rglob("*") if f.is_file()]
             assert len(recovered) == len(legacy) == 1 and recovered == legacy
@@ -158,7 +175,7 @@ def main():
                 "--stage", "publish=document-metadata-publish"], success=False)
         assert not incompatible.exists()
 
-        original = (json.dumps({"text": HTML}) + "\n").encode()
+        original = (json.dumps({"text": html}) + "\n").encode()
         unsupported = invoke(["--input", "-", "--output", "-", "--jsonl-fields", "text",
                               "--dataset-namespace", "semantic-test", "--source-key", "authored",
                               *stage], data=original, success=False)
@@ -169,12 +186,12 @@ def main():
         # preserve the unchanged source, not pretend to execute fanout.
         v4_input = root / "v4-input"
         v4_input.mkdir()
-        raw = "<!DOCTYPE html><html><body>" + HTML + "</body></html>"
+        raw = "<!DOCTYPE html><html><body>" + html + "</body></html>"
         (v4_input / "page.html").write_text(raw)
         v4_spec = json.loads((Path(__file__).resolve().parents[2] /
                               "scrubbed.dispatch.example.json").read_text())
         v4_spec["common"]["stages"] = [{"id": "semantic-v1",
-            "implementation": args.stage, "options": {}, "filters": []}]
+            "implementation": args.stage, "options": config_options, "filters": []}]
         actions = v4_spec["dispatch"]["actions"]
         html_index = next(i for i, action in enumerate(actions) if action["outcome"] == "html")
         actions[html_index] = {"outcome": "html", "action": "pass", "reason": "authored-smoke"}

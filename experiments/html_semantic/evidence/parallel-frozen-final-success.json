@@ -1,0 +1,129 @@
+{
+  "frozen": {
+    "input_seals": [
+      "15f9231201d48bcc83f92df96d572dc63491d4e99939b08089f91e9ba40020df",
+      "9fc407c532fe0318d41d3d8c48787a44ae6479ff0b2c984d3c87c95e5b4a3afb",
+      "a3c30924d8eeccd50b27fa3f077ed71b60b23a3f80ff8a7bc47bc3a416b4633d",
+      "a512e48dd8106332a4a3362b2090b297a5c1467b6c2f3e266df6896c27ba92ea"
+    ],
+    "cohorts": {
+      "forums-final": {
+        "seal": "a512e48dd8106332a4a3362b2090b297a5c1467b6c2f3e266df6896c27ba92ea",
+        "kind": "mixed",
+        "pages": 10,
+        "domains": 2,
+        "families": 2,
+        "languages": {
+          "en": 10
+        }
+      },
+      "multilingual-final": {
+        "seal": "a3c30924d8eeccd50b27fa3f077ed71b60b23a3f80ff8a7bc47bc3a416b4633d",
+        "kind": "editorial",
+        "pages": 31,
+        "domains": 1,
+        "families": 1,
+        "languages": {
+          "fa": 4,
+          "ru": 10,
+          "ar": 8,
+          "zh": 9
+        }
+      },
+      "structure-final": {
+        "seal": "15f9231201d48bcc83f92df96d572dc63491d4e99939b08089f91e9ba40020df",
+        "kind": "editorial",
+        "pages": 1,
+        "domains": 1,
+        "families": 1,
+        "languages": {
+          "en": 1
+        }
+      },
+      "structure-final-supplement": {
+        "seal": "9fc407c532fe0318d41d3d8c48787a44ae6479ff0b2c984d3c87c95e5b4a3afb",
+        "kind": "editorial",
+        "pages": 4,
+        "domains": 1,
+        "families": 1,
+        "languages": {
+          "en": 4
+        }
+      }
+    },
+    "plan_sha": "636828b5c47365417b8ce17ab232ec0d9f4b093393d012c1bfbdddc9133637c4",
+    "modes": {
+      "article-only": {
+        "commit": "988a9edf0b90b2bacdc8d2d65d30732b52d3fb52",
+        "split": true
+      },
+      "combined": {
+        "commit": "aa4d4b72d60068e8ec5c735970c7ba5a191eb280",
+        "discussion_options": {
+          "gfm-headerless-tables": true,
+          "gfm-table-spans": true,
+          "preserve-join-controls": true
+        },
+        "editorial_options": {
+          "gfm-headerless-tables": true,
+          "gfm-table-spans": true,
+          "preserve-join-controls": true
+        },
+        "metadata_options": {
+          "include-source-identity": true,
+          "source-url-from-record-key": true
+        },
+        "split": true
+      },
+      "combined-default": {
+        "commit": "aa4d4b72d60068e8ec5c735970c7ba5a191eb280",
+        "split": true
+      },
+      "discussion-only": {
+        "commit": "8e29fbcfbbbe7e0c4c96acf36a7d189ff7409dd4",
+        "split": true
+      },
+      "legacy": {
+        "commit": "9781f210c10af8adc7ce6fde159676425d81dae3",
+        "split": false
+      },
+      "metadata-only": {
+        "commit": "3b8bef9f2f28135d36115ce28d65c4d3276d083f",
+        "metadata_options": {
+          "include-source-identity": true,
+          "source-url-from-record-key": true
+        },
+        "split": true
+      },
+      "prior": {
+        "commit": "40a4fa33b920300efce8989cda190a469bea79b6",
+        "split": true
+      },
+      "structure-only": {
+        "commit": "a6d860bc92ec8661b270b558e4000f954460cb94",
+        "editorial_options": {
+          "gfm-headerless-tables": true,
+          "gfm-table-spans": true,
+          "preserve-join-controls": true
+        },
+        "split": true
+      }
+    },
+    "lexbor_sha": "8e84d0c40509f6b669542cbf247fd78abc6ae9800ec68ea7a2d7ba2e41d366ed",
+    "binaries": {
+      "article-only": "7fbbdb58615d9659b56c680a06fd09c548861df9afa542107ec91bc12fcf28d4",
+      "combined": "cf36a71d9bee5db58eb89d05d1ffea36d99c8de68d51a6629e932705bc7ba8e5",
+      "combined-default": "b341f4bdef673605bc64205b2e41e905ef439de440884360e3452381d7075656",
+      "discussion-only": "17d1ee26438b87aaa8850458c444f3794b8ef5b3beb4e40d23d27df1a8ea2765",
+      "legacy": "2e2c45d916d95d09ea06651ccb8759bd9dbaf95e06e5c51f5bae1561c9fc7e8e",
+      "metadata-only": "8a45c6250d8e43fb8f54655b81f37b0fc6def21cdcaeec58e3020f4caf7f6b38",
+      "prior": "50168b211043bfb0f1fb4fa50f2479e96bbd94b851e982e80a7cb3acae48d4a3",
+      "structure-only": "9a8217bf5813f10370e2625a9449a078fce00f07870ef087f3686e1f4b7b8875"
+    },
+    "evaluation_commit": "3996a564136b582dc71ca18b6f3ca7446ea98fbe",
+    "evaluator_sha": "d2cb6959c7ae85a0b24aa829ba7c616fe6ee2e453ed00fb0c2a060d7ecf18986",
+    "probe_sha": "bcd45cdaf3f55e298a9897c61cd5c8eb7f6e643cde70c9666fd18b461e8a5883",
+    "structural_evaluator_sha": "a1ebcf1b2dcb71fb49f18c13c400b632ba436d98b236589595a2600e9da370dd"
+  },
+  "aggregate_sha": "12e4871d329a3b180ab6a4442855a0cc23c518019fe8615a14bc908c763dba97"
+}

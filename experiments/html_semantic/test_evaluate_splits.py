@@ -42,6 +42,16 @@ class SplitMetrics(unittest.TestCase):
         self.assertEqual(empty["reply_count_exact"],0)
         self.assertEqual(empty["reply_topology_exact"],0)
 
+    def test_additional_visible_channel_retains_raw(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/"gold").write_text("Headline link")
+            case={"documents":[{"type":"article","gold":"gold","required":["Headline link"]}]}
+            row={"documents":[{"type":"article","text":"Headline [link](extra URL)"}]}
+            m=evaluate_page(case,row,root,lambda text:"Headline link")
+            self.assertLess(m["article_f1_sum"],1)
+            self.assertEqual(m["article_visible_f1_sum"],1)
+            self.assertEqual(m["article_visible_required_correct"],1)
+
     def test_forum_annotation_alias_is_explicit(self):
         target={"documents":[{"type":"discussion"}],"page_type":"forum"}
         actual={"documents":[{"type":"forum","text":"Forum thread"}]}

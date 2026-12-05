@@ -15,11 +15,13 @@ import std.json : JSONValue, JSONType, parseJSON;
 import std.stdio : writeln, File;
 
 void main(string[] args) {
+    bool independent = args.length > 1 && args[1] == "--independent-discussion";
+    auto implementation = independent ? "html-discussion-split" : "html-semantic-split";
     auto spec = parseJobJson(`{"version":3,"stages":[
-        {"id":"semantic-v1","implementation":"html-semantic-split","options":{"charset":"UTF-8"},"filters":[]}]}`);
+        {"id":"semantic-v1","implementation":"` ~ implementation ~ `","options":{"charset":"UTF-8"},"filters":[]}]}`);
     auto plan = compileJob(spec);
     auto buffer = new ubyte[defaultExtractHtmlBytes + 1];
-    foreach (path; args[1 .. $]) {
+    foreach (path; args[(independent ? 2 : 1) .. $]) {
         auto document = Document(SourceLocator("offline-semantic-probe:v1", "private-corpus", path),
             OutputName("probe.html"));
         auto file = File(path, "rb");

@@ -13,7 +13,8 @@ The municipal council shared this schedule at its latest public meeting.</p>
 <table><caption>Opening times</caption><tr><th rowspan='2'>Branch</th><th>Hours</th></tr>
 <tr><td>Weekdays</td></tr><tr><td>East</td><td>9 AM</td></tr></table>
 <p>Residents may request additional information from staff at each branch. The library
-will continue to publish updates while the renovations and schedules are evaluated.</p>
+will continue to publish updates while the renovations and schedules are evaluated.
+A Persian sign uses می‌روم in the sample announcement.</p>
 </article></body></html>"""
 
 
@@ -37,6 +38,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("baseline", type=Path)
+    parser.add_argument("--join-controls", action="store_true")
     args = parser.parse_args()
     candidate, baseline = args.candidate.resolve(), args.baseline.resolve()
     with tempfile.TemporaryDirectory(prefix="parallel-structure-cli-") as directory:
@@ -57,6 +59,14 @@ def main():
             assert "East" in enabled and "9 AM" in enabled and "Opening times" in enabled
             run(baseline, "baseline-unsupported", ("--stage-option", "gfm-table-spans=boolean:true"), success=False)
             run(candidate, "invalid-type", ("--stage-option", "gfm-table-spans=text:true"), success=False)
+            if args.join_controls:
+                with_join = run(candidate, "all-structure", (
+                    "--stage-option", "gfm-headerless-tables=boolean:true",
+                    "--stage-option", "gfm-table-spans=boolean:true",
+                    "--stage-option", "preserve-join-controls=boolean:true"))
+                assert "می‌روم" not in current and "می‌روم" in with_join
+                assert "|  | Weekdays |" in with_join
+                run(candidate, "invalid-join-type", ("--stage-option", "preserve-join-controls=text:true"), success=False)
             print(f"{stage}: explicit span opt-in, unchanged default, boolean validation, visible data and caption: PASS")
 
 

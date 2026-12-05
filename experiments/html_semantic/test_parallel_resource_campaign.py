@@ -117,7 +117,8 @@ class PipelineResourceTests(unittest.TestCase):
                             "<table><tr><td>Branch</td><td>Opening</td></tr>"
                             "<tr><td rowspan='2'>East</td><td>Monday 9 AM</td></tr>"
                             "<tr><td>Tuesday 8 AM</td></tr></table>"
-                            "<p>The building will offer new reading spaces and public meetings throughout the year.</p>"
+                            "<p>The building will offer new reading spaces and public meetings throughout the year. "
+                            "The Persian sign uses می\u200cروم in the sample announcement.</p>"
                             "</article>")
             baseline = Path(os.environ["SCRUBD_FOLLOWUP_PROBE"])
             default = run(Mode("default", baseline, "html-markdown"), 1, 2, [path])
@@ -128,6 +129,9 @@ class PipelineResourceTests(unittest.TestCase):
                 old = run(Mode("candidate-old-gfm", runtime, "html-markdown-gfm"), 1, 2, [path])
                 spans = run(Mode("candidate-spans", runtime, "html-markdown-spans"), 1, 2, [path])
                 self.assertNotEqual(old["cohort_output_sha256"], spans["cohort_output_sha256"])
+                if os.getenv("SCRUBD_PARALLEL_JOIN_PROBE"):
+                    opts = run(Mode("candidate-all", runtime, "html-markdown-all"), 1, 2, [path])
+                    self.assertNotEqual(opts["cohort_output_sha256"], spans["cohort_output_sha256"])
                 # Both metadata+article aliases must resolve through the real
                 # article registration, not silently fall back to defaults.
                 for stage in ("metadata-article-gfm", "metadata-article-spans"):

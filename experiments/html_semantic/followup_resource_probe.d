@@ -68,15 +68,18 @@ private auto planFor(string stage) {
         case "metadata-article":
         case "metadata-article-gfm":
         case "metadata-article-spans":
+        case "metadata-article-all":
             stage = "html-main-content-markdown";
             break;
         case "metadata-discussion":
         case "metadata-discussion-gfm":
         case "metadata-discussion-spans":
+        case "metadata-discussion-all":
             stage = "html-discussion-split";
             break;
         case "html-markdown-gfm":
         case "html-markdown-spans":
+        case "html-markdown-all":
             stage = "html-markdown";
             break;
         default:
@@ -85,10 +88,12 @@ private auto planFor(string stage) {
     import std.algorithm : startsWith, endsWith;
     if (original.startsWith("metadata-"))
         prefix = `{"id":"source-metadata","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"},"filters":[]},`;
-    if (original.endsWith("-gfm") || original.endsWith("-spans"))
+    if (original.endsWith("-gfm") || original.endsWith("-spans") || original.endsWith("-all"))
         extraOptions = `,"gfm-headerless-tables":true`;
-    if (original.endsWith("-spans"))
+    if (original.endsWith("-spans") || original.endsWith("-all"))
         extraOptions ~= `,"gfm-table-spans":true`;
+    if (original.endsWith("-all"))
+        extraOptions ~= `,"preserve-join-controls":true`;
     auto spec = parseJobJson(`{"version":3,"stages":[` ~ prefix ~ `{"id":"bench","implementation":"` ~ stage ~
         `","options":{"charset":"UTF-8"` ~ extraOptions ~ `},"filters":[]}]}`);
     return compileJob(spec);

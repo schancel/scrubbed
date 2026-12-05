@@ -186,3 +186,14 @@ these are observed sample counts only. Native count instrumentation above
 remains the authority for actual entry calls. No new parser fusion is
 authorized by this profile alone. Aggregate-only evidence `parallel-prior-pipeline-profiles.json`
 SHA-256 `586be87bb6a07a68bca247bf28490ff631d3184065e8fe475697b479f5c5a099`.
+
+The selected structure runtime additionally supports explicit
+`preserve-join-controls: true`. The `*-all` benchmark aliases enable this
+alongside headerless GFM and span projection; `*-spans` retains only the
+first two options so join-control cost can be isolated. Actual authored
+Persian join-control and table fixture checks passed exact selected
+structure runtime `a6d860b` with all three flags. No default changes are
+inferred from these opt-in tests. The optional CLI structure gates expose
+the same flags through real V3 registrations and, where supported in the
+combined runtime, exercise manifest crash/recovery and downstream ownership
+with the opt-in options.

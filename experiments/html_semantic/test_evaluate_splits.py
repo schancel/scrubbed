@@ -28,4 +28,29 @@ class SplitMetrics(unittest.TestCase):
         candidate[1]["parent_id"]=None
         self.assertEqual(evaluate_page({"documents":[{"type":"discussion","replies":rows}]},
             {"documents":[{"type":"discussion","replies":candidate}]},Path("."))["reply_topology_exact"],0)
+    def test_missing_replies_count_against_metadata(self):
+        rows=[{"id":"x","author":"A","timestamp":"2026-01-01","text":"First reply"}]
+        m=evaluate_page({"documents":[{"type":"discussion","replies":rows}]},
+                        {"documents":[]},Path("."))
+        self.assertEqual(m["reply_author_expected"],1)
+        self.assertEqual(m["reply_timestamp_expected"],1)
+        self.assertEqual(m["reply_author_exact"],0)
+        self.assertEqual(m["reply_text_f1_sum"],0)
+        self.assertEqual(m["reply_topology_exact"],0)
+        empty=evaluate_page({"documents":[{"type":"discussion","replies":[]}]},
+                            {"documents":[]},Path("."))
+        self.assertEqual(empty["reply_count_exact"],0)
+        self.assertEqual(empty["reply_topology_exact"],0)
+
+    def test_invalid_parent_reference(self):
+        rows=[{"id":"x"},{"id":"y","parent_id":"x"}]
+        for bad in ([{"id":"1","parent_id":"2"},{"id":"2"}],
+                    [{"id":"1","parent_id":"1"},{"id":"2"}],
+                    [{"id":"1"},{"id":"1"}],
+                    [{"id":"1"},{"id":"2","parent_id":"missing"}]):
+            m=evaluate_page({"documents":[{"type":"discussion","replies":rows}]},
+                            {"documents":[{"type":"discussion","replies":bad}]},Path("."))
+            self.assertEqual(m["reply_topology_invalid"],1)
+            self.assertEqual(m["reply_topology_exact"],0)
+
 if __name__=="__main__":unittest.main()

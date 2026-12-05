@@ -51,24 +51,42 @@ def evaluate_page(case, result, root):
                 if not isinstance(marker,str) or not marker: raise ValueError("invalid marker")
                 out[f"{typ}_{field}_total"] += 1
                 out[f"{typ}_{field}_correct"] += bool(actual) and ((marker in text)==correct)
-        if "replies" in target:
+        if "replies" in target and (typ in ("discussion", "forum") or target["replies"]):
             out["reply_labelled_threads"] += 1
             expected_replies = target["replies"]
             actual_replies = actual.get("replies", [])
             out["expected_replies"] += len(expected_replies)
-            out["matched_reply_count"] += min(len(expected_replies),len(actual_replies))
-            out["reply_count_exact"] += len(expected_replies)==len(actual_replies)
+            out["reply_count_overlap"] += min(len(expected_replies),len(actual_replies))
+            out["reply_count_exact"] += bool(actual) and len(expected_replies)==len(actual_replies)
             # Compare source-order parent relationships, not arbitrary IDs.
+            # A reply must refer to an earlier, uniquely identified reply.
             def topology(rows):
-                ids={r["id"]:i for i,r in enumerate(rows)}
-                if len(ids)!=len(rows): raise ValueError("duplicate reply id")
-                return [None if r.get("parent_id") is None else ids.get(r["parent_id"],-1) for r in rows]
-            out["reply_topology_exact"] += topology(expected_replies)==topology(actual_replies)
-            for ex,ac in zip(expected_replies,actual_replies):
+                ids = {}
+                parents = []
+                for i, row in enumerate(rows):
+                    rid = row.get("id")
+                    parent = row.get("parent_id")
+                    if rid is None or rid in ids or (parent is not None and parent not in ids):
+                        return None
+                    parents.append(None if parent is None else ids[parent])
+                    ids[rid] = i
+                return parents
+            expected_topology = topology(expected_replies)
+            if expected_topology is None:
+                raise ValueError("invalid expected reply topology")
+            actual_topology = topology(actual_replies)
+            out["reply_topology_invalid"] += actual_topology is None
+            out["reply_topology_exact"] += bool(actual) and expected_topology == actual_topology
+            for i, ex in enumerate(expected_replies):
+                ac = actual_replies[i] if i < len(actual_replies) else {}
                 for k in ("author","timestamp"):
                     if k in ex and ex[k] is not None:
                         out[f"reply_{k}_expected"]+=1
                         out[f"reply_{k}_exact"]+=ex[k]==ac.get(k)
+                if ex.get("text"):
+                    out["reply_text_expected"] += 1
+                    _,_,f = score(words(ex["text"]), ac.get("text",""))
+                    out["reply_text_f1_sum"] += f
     return out
 
 def main():

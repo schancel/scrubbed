@@ -43,3 +43,14 @@ Further research:
 - [Multilingual evaluation SIGIR 2025](https://doi.org/10.1145/3726302.3730234): performance varies by language and structural complexity; DAnIEL provides a useful Russian/Chinese/Polish/Greek/English future reserve. Current final news reserve is mostly English; do not claim multilingual coverage from it.
 
 Final reserve regenerated from original, non-deduplicated manifests in optimization-final-news-v4; still 272/135 domains and no extraction evaluation. Structural development prototype candidate matched 38,956/69,550 blocks vs 36,828 baseline, but nested-article blocker prevents acceptance pending repair.
+
+Iteration 3 accepted: PR #620 merged a333e1246a79aee3b88884fe70d7e29e62cd21da, independent review and 103 modules passed.
+
+### Content iteration 1 repaired and accepted
+f34c9fa vetoes promotion encompassing independent nested articles, retains safe lower ancestor, reuses original sibling arrays. Independently reproduced prior leak and verified exclusion. Global WCXB article validation F1 81.69% (baseline 76.98%) retained; overall validation F1 55.93 -> 56.86%; no selection coverage change. Interleaved p95 17.21 -> 18.33ms (+6.5%); independent serial p95 15.86 -> 20.94ms (+32%, absolute +5ms), median and RSS essentially unchanged. Meaningful recall benefit justifies measured tail tradeoff; continue optimizing. PR #621 merged 8afdb6843b2d519b8afd71af54ba5fe942b9645a, combined full 103-module gate passed.
+
+### Iteration 4 — corroborated title heading
+b31158f: use sole H1 only when selected ambiguous-free title exactly equals observed H1 + separator + independently selected site name. Preserve evidence/provenance. WCXB development titles 375/958 -> 414/958; validation 99/265 -> 110/265 (+4.15 points). Other fields/snippets unchanged. Both independent reviews clean; combined release gate running.
+
+### Content iteration 2 — visibility (working)
+Development Zyte ties contained duplicate hidden articleBody nodes and separate visible text. Explicit inline display:none pruning hypothesis; rejected indiscriminate hidden attribute pruning after development article regression (streamed DOM suspense). No hidden-content extraction or paywall access. Pending validation and review.

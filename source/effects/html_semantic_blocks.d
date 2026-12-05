@@ -118,6 +118,42 @@ private bool classSuffix(const ref HtmlNode node, string suffix) pure {
     return false;
 }
 
+/// A compound class-role suffix recognizes boundaries used by common
+/// component systems (hyphen, underscore, and camel-case transitions),
+/// never an arbitrary substring. Only callers with independent ownership
+/// evidence use this for reply fields and repeated post roots.
+private bool classRoleSuffix(const ref HtmlNode node, string suffix) pure {
+    auto classes = attribute(node, "class");
+    bool upper(char c) pure nothrow @nogc { return c >= 'A' && c <= 'Z'; }
+    bool lowerOrDigit(char c) pure nothrow @nogc { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }
+    bool separator(char c) pure nothrow @nogc { return c == '-' || c == '_'; }
+    size_t at;
+    while (at < classes.length) {
+        while (at < classes.length && tokenSpace(classes[at])) ++at;
+        size_t end = at;
+        while (end < classes.length && !tokenSpace(classes[end])) ++end;
+        auto token = classes[at .. end];
+        size_t tokenEnd = token.length, expectedEnd = suffix.length;
+        bool matches = tokenEnd != 0;
+        while (matches && expectedEnd) {
+            size_t expectedStart = expectedEnd;
+            while (expectedStart && suffix[expectedStart-1] != '-') --expectedStart;
+            size_t tokenStart = tokenEnd;
+            if (!tokenEnd || separator(token[tokenEnd-1])) break;
+            --tokenStart;
+            while (tokenStart && !separator(token[tokenStart-1]) &&
+                    !(upper(token[tokenStart]) && lowerOrDigit(token[tokenStart-1]))) --tokenStart;
+            matches = tokenEqual(token[tokenStart .. tokenEnd], suffix[expectedStart .. expectedEnd]);
+            expectedEnd = expectedStart ? expectedStart-1 : 0;
+            tokenEnd = tokenStart;
+            while (tokenEnd && separator(token[tokenEnd-1])) --tokenEnd;
+        }
+        if (matches && !expectedEnd) return true;
+        at = end;
+    }
+    return false;
+}
+
 private bool itemScope(const ref HtmlNode node) pure nothrow @nogc {
     foreach (ref const a; node.attributes) if (a.name == "itemscope") return true;
     return false;
@@ -216,7 +252,8 @@ private size_t scopedAuthorNameRoot(const ref HtmlTree tree, const ref SemanticA
 private bool explicitForumPost(const ref HtmlNode node) pure {
     return classOrId(node, "forum-post") ||
         (classOrId(node, "message") && !classOrId(node, "userContent")) ||
-        classOrId(node, "itemcomment") || classOrId(node, "itemdiscussion");
+        classOrId(node, "itemcomment") || classOrId(node, "itemdiscussion") ||
+        (node.name == "article" && attribute(node, "id").length && classRoleSuffix(node, "comment"));
 }
 
 private bool explicitReplyRoot(const ref HtmlNode node, const ref SemanticAnalysis analysis, size_t i) pure {
@@ -235,7 +272,8 @@ private bool pairedReplyField(const ref HtmlTree tree, const ref SemanticAnalysi
     if (node.name != "div" && node.name != "span" && node.name != "a" &&
             node.name != "p" && node.name != "blockquote") return false;
     auto parent = node.parentIndex;
-    if (parent == size_t.max || (parent != root && !replyBodyWrapper(tree.nodes[parent]))) return false;
+    if (parent == size_t.max || (parent != root && (!replyBodyWrapper(tree.nodes[parent]) ||
+            tree.nodes[parent].parentIndex != root))) return false;
     size_t matches;
     for (size_t i = parent + 1; i < analysis.nodes[parent].subtreeEnd;
             i = analysis.nodes[i].subtreeEnd) {
@@ -255,6 +293,13 @@ private ubyte replyAuthorPriority(const ref HtmlTree tree, const ref SemanticAna
             classSuffix(node, "reply-author-name") || classSuffix(node, "forum-post-author")) return 4;
     if (explicitForumPost(tree.nodes[replyRoot]) && node.name == "a" && classOrId(node, "username")) return 4;
     if (pairedReplyField(tree, analysis, index, replyRoot, "username", "content")) return 3;
+    if (explicitForumPost(tree.nodes[replyRoot])) {
+        if ((node.name == "a" || node.name == "span" || node.name == "h3" || node.name == "h4") &&
+                (classRoleSuffix(node, "author-pane-author") || classRoleSuffix(node, "post-author-name") ||
+                    classRoleSuffix(node, "message-author-name"))) return 4;
+        if (classRoleSuffix(node, "comment-author") || classRoleSuffix(node, "message-author") ||
+                classRoleSuffix(node, "post-author")) return 1;
+    }
     // A formatted-name field inside explicit comment attribution is more
     // specific than its enclosing label/avatar/author wrapper.
     if (classOrId(node, "fn") && (node.name == "cite" || node.name == "b" ||
@@ -283,6 +328,10 @@ private bool explicitReplyBodyMarker(const ref HtmlNode node, bool typedRoot) pu
     if (typedRoot && hasToken(attribute(node, "itemprop"), "text")) return true;
     foreach (suffix; ["comment-content", "comment-text", "comment-message", "reply-content", "reply-body", "forum-post-content"])
         if (classSuffix(node, suffix)) return true;
+    if (!replyBodyWrapper(node) && (classRoleSuffix(node, "comment-content") || classRoleSuffix(node, "comment-text") ||
+            classRoleSuffix(node, "reply-content") || classRoleSuffix(node, "message-content") ||
+            classRoleSuffix(node, "message-text") || classRoleSuffix(node, "post-content")))
+        return true;
     return classOrId(node, "messageText") ||
         (classOrId(node, "message") && classOrId(node, "userContent"));
 }
@@ -1137,7 +1186,8 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
             (fact.has(SemanticNodeFlag.reply) && inlineTypedCommentRoot(tree, analysis, markers, i)) ||
             labelledReplyCollection(tree, analysis, i);
         if (fact.visibleTextBytes) {
-            discussionEvidence |= markers[i] || fact.has(SemanticNodeFlag.reply);
+            discussionEvidence |= markers[i] || fact.has(SemanticNodeFlag.reply) ||
+                (discussionOnly && explicitForumPost(node) && attribute(node, "id").length != 0);
         }
         if (!linkedForumFeed(tree, analysis, i)) continue;
         size_t root = i;
@@ -1218,6 +1268,54 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         }
         if (nested && (replyLeads[i] == semanticNoNode || !explicitRoot)) continue;
         replyCandidates[i] = true;
+    }
+    if (discussionOnly) {
+        // Some forums supply author/body and stable post IDs but no
+        // collection marker. Corroborate a repeated direct sibling
+        // collection only when every visible substantive child is a
+        // structurally identified post (not arbitrary article cards).
+        auto repeated = new uint[n];
+        foreach (i, ref const node; tree.nodes) {
+            auto parent = node.parentIndex;
+            if (parent == size_t.max || !replyCandidates[i] ||
+                    (node.name != "article" && node.name != "li") ||
+                    !attribute(node, "id").length ||
+                    !(typedReply(node) || explicitForumPost(node))) continue;
+            ++repeated[parent];
+        }
+        foreach (root, countAtRoot; repeated) {
+            if (countAtRoot < 2 || markers[root]) continue;
+            bool insideMarker, editorialAncestor;
+            for (size_t p = tree.nodes[root].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
+                if (markers[p]) { insideMarker = true; break; }
+                if (analysis.nodes[p].has(SemanticNodeFlag.article) ||
+                        analysis.nodes[p].has(SemanticNodeFlag.articleBody)) editorialAncestor = true;
+            }
+            if (insideMarker || editorialAncestor) continue;
+            string[] ids;
+            bool qualified = true;
+            for (size_t i = root+1; i < analysis.nodes[root].subtreeEnd;
+                    i = analysis.nodes[i].subtreeEnd) {
+                const ref node = tree.nodes[i];
+                const ref fact = analysis.nodes[i];
+                if (fact.has(SemanticNodeFlag.hidden) || !fact.visibleTextBytes) continue;
+                if (node.kind == HtmlNodeKind.text || !replyCandidates[i] ||
+                        (node.name != "article" && node.name != "li") ||
+                        !(typedReply(node) || explicitForumPost(node))) { qualified = false; break; }
+                auto id = attribute(node, "id");
+                if (!id.length || id.length > maxSemanticReplyFieldBytes || ids.length >= maxSemanticReplies) {
+                    qualified = false; break;
+                }
+                foreach (prior; ids) if (prior == id) { qualified = false; break; }
+                if (!qualified) break;
+                ids ~= id;
+            }
+            if (qualified && ids.length >= 2) {
+                markers[root] = true;
+                forumRoots[root] = true;
+                discussionEvidence = true;
+            }
+        }
     }
     foreach (i, ref const node; tree.nodes) {
         if (!replyCandidates[i]) continue;
@@ -2503,4 +2601,41 @@ unittest {
     assert(reply.bodySource == size_t.max);
     assert(reply.body.canFind("Correction: not true.") && reply.body.canFind("in-body reference"));
     assert(!reply.body.canFind("INTERACTIVE"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+
+    // Distinct source-supplied IDs plus repeated explicit post roots and
+    // body/author roles prove an otherwise unlabelled forum collection,
+    // independent of component prefix/separator conventions.
+    enum page = `<main><h1>Forum discussion</h1><div><form>
+        <a id="bookmark-a"></a>
+        <article class="uiComment" id="post-a">
+          <aside class="uiComment_author"><h3 class="uiAuthorPane_author">Fixture A</h3><small>Member role</small></aside>
+          <div class="uiComment_content"><p>The first contributor reports the results of a field measurement.</p></div>
+        </article>
+        <a id="bookmark-b"></a>
+        <article class="uiComment" id="post-b">
+          <aside class="uiComment_author"><h3 class="uiAuthorPane_author">Fixture B</h3></aside>
+          <div class="uiComment_content"><p>The second contributor asks for the measurement timing details.</p></div>
+        </article></form></div></main>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])page);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].kind == SemanticRegionKind.forum);
+    assert(result.regions[0].replies.length == 2);
+    assert(result.regions[0].replies[0].author == "Fixture A");
+    assert(result.regions[0].replies[1].author == "Fixture B");
+    assert(result.regions[0].replies[0].body.canFind("field measurement"));
+    // Ordinary article cards carrying title/body/date and distinct IDs
+    // are not a forum solely because they repeat a similar layout.
+    enum cards = `<main><div>
+        <article class="card" id="story-a"><h2>Editorial story A</h2><p>Editorial body text describes an upcoming event.</p></article>
+        <article class="card" id="story-b"><h2>Editorial story B</h2><p>Another independently authored editorial story.</p></article>
+        </div></main>`;
+    auto negative = parseHtml(cast(const(ubyte)[])cards);
+    auto nf = analyzeSemanticHtml(negative.tree);
+    assert(extractDiscussionBlocks(negative.tree, nf).regions.length == 0);
 }

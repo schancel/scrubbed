@@ -19,7 +19,7 @@ def evaluate(binary, cases, root):
     rows = []
     for start in range(0, len(cases), 64):
         rows.extend(subprocess.run([str(binary), *[str(root / c["path"]) for c in cases[start:start+64]]],
-                          check=True, capture_output=True, text=True, timeout=120).stdout.splitlines())
+                          check=True, capture_output=True, text=True, timeout=120).stdout.rstrip("\n").split("\n"))
     if len(rows) != len(cases):
         raise ValueError("probe output count mismatch")
     return [json.loads(row) for row in rows]

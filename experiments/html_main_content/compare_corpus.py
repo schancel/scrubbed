@@ -24,7 +24,7 @@ def probe(command, paths):
     start = time.monotonic()
     result = subprocess.run([*command, *map(str, paths)], check=True,
                             capture_output=True, text=True, timeout=180)
-    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    rows = [json.loads(line) for line in result.stdout.rstrip("\n").split("\n")]
     if len(rows) != len(paths): raise ValueError("probe result count mismatch")
     return rows, time.monotonic() - start
 

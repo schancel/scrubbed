@@ -36,8 +36,9 @@ void main(string[] args) {
     extractOptions["charset"] = JSONValue("UTF-8");
     metadataOptions["charset"] = JSONValue("UTF-8");
     auto job = `{"version":3,"stages":[`;
-    if (!ownership) job ~= `{"id":"source-metadata","implementation":"html-metadata-annotate","options":` ~ metadataOptions.toString ~ `,"filters":[]}`;
-    if (!metadataOnly) job ~= (ownership ? "" : ",") ~ `{"id":"extract","implementation":"` ~ implementation ~ `","options":` ~ extractOptions.toString ~ `,"filters":[]}`;
+    const fused = ownership && extractOptions.object.get("annotate-source-metadata", JSONValue(false)).boolean;
+    if (!fused) job ~= `{"id":"source-metadata","implementation":"html-metadata-annotate","options":` ~ metadataOptions.toString ~ `,"filters":[]}`;
+    if (!metadataOnly) job ~= (fused ? "" : ",") ~ `{"id":"extract","implementation":"` ~ implementation ~ `","options":` ~ extractOptions.toString ~ `,"filters":[]}`;
     auto spec = parseJobJson(job ~ `]}`);
     auto plan = compileJob(spec);
     auto buffer = new ubyte[defaultExtractHtmlBytes + 1];

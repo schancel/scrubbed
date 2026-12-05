@@ -557,7 +557,15 @@ private uint threadForReply(const ref HtmlTree tree, const ref SemanticAnalysis 
         }
         if ((fact.has(SemanticNodeFlag.article) || fact.has(SemanticNodeFlag.articleBody)) && !replyCandidates[p])
             break;
-        if (itemScope(tree.nodes[p]) && !typedReply(tree.nodes[p])) return noOwner;
+        if (itemScope(tree.nodes[p]) && !typedReply(tree.nodes[p])) {
+            // A foreign scope *between* the reply and a thread cannot
+            // lend its content to the thread. Once a thread boundary is
+            // reached, however, a typed page shell (e.g. Blog or WebPage)
+            // outside that boundary cannot revoke independently owned
+            // replies. Stop searching outward; retain the proven owner.
+            if (thread == noOwner) return noOwner;
+            break;
+        }
     }
     return thread;
 }
@@ -2374,4 +2382,30 @@ unittest {
     assert(result.regions[0].replies[0].author == "Fixture A");
     assert(result.regions[0].replies[1].author == "Fixture B");
     assert(result.regions[0].replies[0].body == "The first contributor explains the route and its timetable.");
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+
+    // An independently marked comment collection remains owned on a
+    // typed Blog/WebPage shell. A foreign Organization nested *inside*
+    // the collection still cannot lend a purported reply to that owner.
+    enum page = `<main itemscope itemtype="https://schema.org/Blog">
+        <article><p>The editorial report describes the programme through several independently reported details.</p></article>
+        <section class="comments"><ol class="comment-list">
+        <li class="comment" itemscope itemtype="https://schema.org/Comment">
+        <span itemprop="author">Fixture A</span><div itemprop="text">The reader describes the programme from the local perspective.</div></li>
+        <li itemscope itemtype="https://schema.org/Organization">
+        <div itemscope itemtype="https://schema.org/Comment"><p>This unrelated foreign scope must not become an owned reply.</p></div></li>
+        </ol></section>
+        </main>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])page);
+    assert(parsed.isParsed);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+    assert(result.regions[0].replies[0].author == "Fixture A");
+    assert(result.regions[0].replies[0].body == "The reader describes the programme from the local perspective.");
+    import std.algorithm.searching : canFind;
+    assert(!renderSemanticPlainText(result.regions[0].tree).canFind("foreign scope"));
 }

@@ -1534,3 +1534,39 @@ unittest {
         }
     }
 }
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.json : parseJSON;
+    auto spec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-region-evidence":true},"filters":[]}]}`);
+    auto plainSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{},"filters":[]}]}`);
+    auto plan = compileJob(spec), plain = compileJob(plainSpec);
+    auto root = Document(SourceLocator("synthetic", "fixture", "ownership-table"), OutputName("page.html"));
+    string article = `<article><h1>Library timetable</h1><p>The library announced a revised timetable for repairs and explained how the schedule will affect residents. The council invited written submissions before the next public meeting.</p><table><tr><th rowspan="2">Office</th><th>Hours</th></tr><tr><td>12:30</td></tr></table><p>Officials will publish the decision in the usual monthly report.</p></article>`;
+    string reader = `<section class="comments"><div itemscope itemtype="https://schema.org/Comment"><span itemprop="author">Reader</span><p>A reader requested more information about the repairs.</p></div></section>`;
+    auto input = StageDocument(root,new Content([ContentPiece.own(cast(const(ubyte)[])(article~reader))]));
+    auto a = runCompiledJob(input, plain), b = runCompiledJob(input, plan);
+    assert(a.length == 2 && b.length == 2);
+    foreach(i;0..a.length) {
+        assert(a[i].kind == EventKind.emitted && b[i].kind == EventKind.emitted);
+        assert(a[i].payload.content.copy == b[i].payload.content.copy);
+    }
+    bool sawGrid, sawReader;
+    foreach(s; b[0].payload.metadata.structuredSections) if(s.sectionId == ownershipRegionSectionV1) {
+        auto evidence = parseJSON(cast(string)s.payload);
+        assert(evidence["ownerRoot"].integer >= 0);
+        auto anchors = evidence["tables"][0]["anchors"].array;
+        assert(anchors.length == 3 && anchors[0]["declaredRowSpan"].integer == 2 && anchors[2]["column"].integer == 1);
+        sawGrid = true;
+    }
+    foreach(s; b[1].payload.metadata.structuredSections) if(s.sectionId == ownershipRegionSectionV1) {
+        auto evidence = parseJSON(cast(string)s.payload);
+        assert(evidence["role"].str == "discussion" && evidence["tables"].array.length == 0);
+        sawReader = true;
+    }
+    assert(sawGrid && sawReader);
+}

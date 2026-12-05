@@ -34,21 +34,28 @@ class CampaignTests(unittest.TestCase):
     def test_ordinary_count_instrumented_event_parity(self):
         identity = {key: "same" for key in IDENTITY}
         identity["revisions"] = {"prior": "abc"}
-        ordinary = [{**identity, "gc_request_instrumented": False}]
-        counted = [{**identity, "gc_request_instrumented": True}]
+        identity["cohort"] = 1
+        ordinary = [{**identity, "gc_request_instrumented": False, "cycles": 2, "repetitions": 2}]
+        counted = [{**identity, "gc_request_instrumented": True, "cycles": 1, "repetitions": 2}]
         for workers in (1, 4):
             row = {"mode": "prior", "workers": workers, "summary": True,
                    "cohort_output_sha256": "same", "attempts": workers * 2,
                    "emitted": workers * 2, "quarantined": 0, "rejected": 0,
                    "output_bytes": workers * 20}
             ordinary.append(row)
-            counted.append({**row, "attempts": workers, "emitted": workers,
-                            "output_bytes": workers * 10})
+            count_row = {**row, "attempts": workers, "emitted": workers,
+                         "output_bytes": workers * 10}
+            counted.append(count_row)
+            for repeat in (0, 1):
+                ordinary.append({**row, "summary": False, "repeat": repeat,
+                                 "deterministic_attempts": workers * 2})
+                counted.append({**count_row, "summary": False, "repeat": repeat,
+                                "deterministic_attempts": workers})
             counted.append({"mode": "prior", "workers": workers,
                             "native_parse_summary": True})
         self.assertTrue(verify(ordinary, counted)["parity_verified"])
         counted[1]["cohort_output_sha256"] = "other"
-        with self.assertRaisesRegex(ValueError, "changed complete event digest"):
+        with self.assertRaisesRegex(ValueError, "actual rows"):
             verify(ordinary, counted)
 
     def test_explicit_matched_reference_is_not_legacy(self):

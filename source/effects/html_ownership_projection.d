@@ -393,7 +393,7 @@ private void localField(ref JsonBuffer outbuf, const ref SemanticRegion region,
 
 // Trusted effects-only seam: facts must have been computed from this exact
 // immutable source. External consumers use the recomputing public overload.
-package ProjectionEvidence projectRegionEvidence(const ref HtmlTree source, const ref SemanticAnalysis facts,
+package ProjectionEvidence projectRegionEvidenceFromFacts(const ref HtmlTree source, const ref SemanticAnalysis facts,
         const ref SemanticRegion region) pure {
     size_t[] retained;
     if (!validMap(source, facts, region, retained)) return ProjectionEvidence.init;
@@ -456,7 +456,7 @@ package ProjectionEvidence projectRegionEvidence(const ref HtmlTree source, cons
 
 ProjectionEvidence projectRegionEvidence(const ref HtmlTree source, const ref SemanticRegion region) pure {
     auto facts = analyzeSemanticHtml(source);
-    return projectRegionEvidence(source, facts, region);
+    return projectRegionEvidenceFromFacts(source, facts, region);
 }
 
 version(unittest) private SemanticRegion fixtureRegion(const ref HtmlTree tree,
@@ -490,7 +490,7 @@ unittest {
     assert(parsed.isParsed);
     auto facts = analyzeSemanticHtml(parsed.tree);
     auto r = fixtureRegion(parsed.tree,facts);
-    auto evidence = projectRegionEvidence(parsed.tree,facts,r);
+    auto evidence = projectRegionEvidenceFromFacts(parsed.tree,facts,r);
     assert(evidence.status == ProjectionStatus.projected);
     assert(projectRegionEvidence(parsed.tree,r).json == evidence.json);
     auto j = parseJSON(evidence.json);
@@ -524,7 +524,7 @@ unittest {
     // A deliberately pruned anchor has no invented coordinates in an
     // "incomplete" table, but the remaining owned anchor is not discarded.
     auto pruned = fixtureRegion(parsed.tree,facts,"article",cast(size_t)a[2]["cellNode"].integer);
-    auto partial = parseJSON(projectRegionEvidence(parsed.tree,facts,pruned).json)["tables"].array[0];
+    auto partial = parseJSON(projectRegionEvidenceFromFacts(parsed.tree,facts,pruned).json)["tables"].array[0];
     assert(partial["status"].str == "incomplete");
     assert(partial["rows"].type == JSONType.null_ && partial["anchors"].array.length == a.length-1);
     foreach (x; partial["anchors"].array) assert(x["row"].type == JSONType.null_ && x["column"].type == JSONType.null_);
@@ -532,10 +532,10 @@ unittest {
     auto bad = r;
     bad.tree.nodes = bad.tree.nodes.dup;
     bad.tree.nodes[1].name = "invented";
-    assert(projectRegionEvidence(parsed.tree,facts,bad).status == ProjectionStatus.invalidSourceMap);
+    assert(projectRegionEvidenceFromFacts(parsed.tree,facts,bad).status == ProjectionStatus.invalidSourceMap);
     bad = r; bad.sourceNodes = bad.sourceNodes.dup;
     bad.sourceNodes[1] = bad.sourceNodes[0];
-    assert(projectRegionEvidence(parsed.tree,facts,bad).status == ProjectionStatus.invalidSourceMap);
+    assert(projectRegionEvidenceFromFacts(parsed.tree,facts,bad).status == ProjectionStatus.invalidSourceMap);
 }
 
 unittest {
@@ -543,7 +543,7 @@ unittest {
     import std.json : parseJSON, JSONType;
     auto parsed = parseHtml(cast(const(ubyte)[])`<article><table><tr><td rowspan="2">A</td><td>B</td><td rowspan="2">C</td></tr><tr><td colspan="2">Collision</td></tr></table><table><tr><td colspan="1001">Overspan</td></tr></table><table><tr><td hidden>Hidden</td><td>Kept</td></tr></table></article>`);
     auto facts = analyzeSemanticHtml(parsed.tree);
-    auto r = fixtureRegion(parsed.tree,facts); auto evidence = projectRegionEvidence(parsed.tree,facts,r);
+    auto r = fixtureRegion(parsed.tree,facts); auto evidence = projectRegionEvidenceFromFacts(parsed.tree,facts,r);
     assert(evidence.status == ProjectionStatus.projected);
     auto tables = parseJSON(evidence.json)["tables"].array;
     assert(tables.length == 3);
@@ -559,14 +559,14 @@ unittest {
     auto parsed = parseHtml(cast(const(ubyte)[])`<article itemscope itemtype="https://schema.org/NewsArticle"><h1>Editorial</h1><div itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">Owned Writer</span></div><time itemprop="datePublished" datetime="2026-01-02">January 2</time><time itemprop="dateModified" datetime="2026-01-03">January 3</time><p>Observed event <time itemprop="datePublished" datetime="2024-02-02">February 2</time>.</p><section class="comments" itemscope itemtype="https://schema.org/Comment"><div itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">Foreign Reader</span></div><time itemprop="datePublished" datetime="2026-02-03">Reader Date</time></section></article>`);
     auto facts = analyzeSemanticHtml(parsed.tree);
     auto r = fixtureRegion(parsed.tree,facts);
-    auto md = parseJSON(projectRegionEvidence(parsed.tree,facts,r).json)["regionMetadata"];
+    auto md = parseJSON(projectRegionEvidenceFromFacts(parsed.tree,facts,r).json)["regionMetadata"];
     assert(md["author"]["value"].str == "Owned Writer");
     // Conflicting owned explicit date inside prose must abstain, not silently
     // select a different candidate; modified date remains independent.
     assert(md["publishedDate"].type == JSONType.null_);
     assert(md["modifiedDate"]["value"].str == "2026-01-03");
     r.kind = SemanticRegionKind.discussion;
-    auto other = parseJSON(projectRegionEvidence(parsed.tree,facts,r).json)["regionMetadata"];
+    auto other = parseJSON(projectRegionEvidenceFromFacts(parsed.tree,facts,r).json)["regionMetadata"];
     assert(other["author"].type == JSONType.null_ && other["modifiedDate"].type == JSONType.null_);
 }
 

@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""One-shot ownership campaign. Final admission requires exact reviewed plan."""
+from __future__ import annotations
+import argparse, collections, hashlib, json, os, subprocess, tarfile
+from pathlib import Path
+from run_parallel_final import canonical, verified_cohorts, summarize_cohorts, admit, structures, sum_metrics
+from run_followup_final import article_metrics, aggregate_article, paired_article, article_primary, buckets, git, pin, sha, verify_case_bytes
+from evaluate_complete_threads import metrics as thread_metrics, aggregate as thread_aggregate, paired_ci as thread_ci
+from evaluate_parallel_metadata import field_counts
+from evaluate_ownership_evidence import metrics as evidence_metrics
+from evaluate_structural_alignment import metrics as structure_metrics
+
+HERE=Path(__file__).resolve().parent
+REPO=HERE.parents[1]
+BASE='9781f210c10af8adc7ce6fde159676425d81dae3'
+PRIOR='c8be4df03e4064805eea87a62df5916d1b2da1fd'
+FROZEN={
+ 'editorial-final':('editorial','3982635f1ab0bbb759fbed1ccf44f64748fcee0939732d1ee9ca717a65f2c477'),
+ 'editorial-final-supplement':('editorial','e25a6b15b3d5df16f54caaf01ab294171f9cd5b5017a72387bd13ea601a80acb'),
+ 'forum-final':('mixed','2b226bb7ac8677c56e2b10bcadf62947d46dcf8add6d6564f26d760eb65e8be9')}
+BLIND={
+ 'editorial-validation':('editorial','7dbf8fc28572f7c1546b9173aa37bcefaa6bd38512959b774339945a0919e3f1'),
+ 'editorial-validation-supplement':('editorial','c23c13b0a4ac78590c9af4afb7f9988d98ca0088bbdb41a9958bd274bd1eba9e'),
+ 'editorial-validation-localnews':('editorial','f93cfdc719e9f74779d011004e11cfafa2f88ff491ae8fac07cba3476ce354d3'),
+ 'forum-validation':('mixed','67a60ac7a9a3fd5259c20d5510a71bef2c5f83d339601fee60c8f1b0d3d8bac5')}
+FLAGS={'annotate-source-metadata','owned-editorial','include-alternates','include-region-evidence','include-discussion-graph'}
+LANES={'metadata-only':'annotate-source-metadata','regions-only':'owned-editorial','alternates-only':'include-alternates','projection-only':'include-region-evidence','discussion-only':'include-discussion-graph'}
+
+
+def validate_plan(plan):
+    candidate=plan['candidate_commit']
+    if len(candidate)!=40 or pin(candidate)!=candidate:raise ValueError('exact candidate required')
+    git(['merge-base','--is-ancestor',PRIOR,candidate])
+    enabled=plan['enabled_flags']
+    if not isinstance(enabled,list) or len(enabled)!=len(set(enabled)) or not set(enabled)<=FLAGS:raise ValueError('invalid activation set')
+    modes={'legacy':dict(commit=BASE,route='legacy',options={}),
+           'prior':dict(commit=PRIOR,route='discussion',options={}),
+           'analysis-only':dict(commit=candidate,route='ownership',options={}),
+           'combined-default':dict(commit=candidate,route='ownership',options={})}
+    for lane,flag in LANES.items():
+        modes[lane]=dict(commit=candidate,route='ownership',options={flag:True} if flag in enabled else {})
+    modes['combined']=dict(commit=candidate,route='ownership',options={k:True for k in enabled})
+    return modes
+
+
+def build(label,mode,out,lex):
+    source=out/(label+'-src');source.mkdir()
+    archive=out/(label+'.tar')
+    with archive.open('xb') as f:subprocess.run(['git','-C',str(REPO),'archive',mode['commit']],stdout=f,check=True)
+    with tarfile.open(archive) as t:t.extractall(source,filter='data')
+    archive.unlink()
+    binary=out/(label+'-probe')
+    cmd=['ldc2','-O2','-preview=dip1000','-I'+str(source/'source'),'-i','-of='+str(binary)]
+    if mode['route']!='legacy':cmd.append('-d-version=FollowupDiscussionStage')
+    cmd += [str(HERE/'architecture_quality_probe.d'),str(lex)]
+    with (out/(label+'.build.log')).open('xb') as f:
+        subprocess.run(cmd,cwd=source,stdout=f,stderr=subprocess.STDOUT,timeout=900,check=True)
+    return binary
+
+
+def native(binary,mode,batch,root,mixed):
+    route=mode['route']
+    if route=='legacy':route='legacy-mixed' if mixed else 'article'
+    cmd=[str(binary),route,canonical(mode['options']).decode(),'{}']
+    for c in batch:
+        verify_case_bytes(c,root,mixed)
+        cmd += [str(root/c['path']),c.get('final_url') or c['url']]
+    p=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=300,check=True)
+    rows=[json.loads(r) for r in p.stdout.splitlines()]
+    if len(rows)!=len(batch) or any(not isinstance(r.get('documents'),list) for r in rows):raise ValueError('native result mismatch')
+    return rows
+
+
+def evaluate(cohorts,modes,binaries):
+    data=collections.defaultdict(lambda:collections.defaultdict(lambda:collections.defaultdict(list)))
+    families=sorted({c.get('publisher_family') or c['registrable_domain'] for v in cohorts.values() for c in v['cases']})
+    codes={f:'family:'+str(i+1).zfill(2) for i,f in enumerate(families)}
+    def put(channel,label,name,c,root,value):
+        family=c.get('publisher_family') or c['registrable_domain']
+        for group in set(buckets(c,root))|{'cohort:'+name,codes[family]}:
+            data[channel][label][group].append((family,value))
+    for name,v in sorted(cohorts.items()):
+        root=v['root'];mixed=v['kind']=='mixed';cases=v['cases']
+        for label,mode in modes.items():
+            for start in range(0,len(cases),16):
+                batch=cases[start:start+16]
+                for c,row in zip(batch,native(binaries[label],mode,batch,root,mixed)):
+                    put('ownership-evidence',label,name,c,root,evidence_metrics(c,row))
+                    if mixed:
+                        put('discussion',label,name,c,root,thread_metrics(c,row,'markdown'))
+                        target=next((d for d in c['documents'] if d['type']=='article'),None)
+                    else:target=c
+                    if target:
+                        put('editorial',label,name,c,root,article_metrics(c,row,root,target))
+                        doc,_=article_primary(row)
+                        fields=field_counts(c,doc.get('metadata',{}));fields['pages']=1
+                        put('metadata',label,name,c,root,fields)
+                        s=structures(c)
+                        if s:
+                            st=structure_metrics(s,doc.get('text',''));st['pages']=1
+                            put('structure',label,name,c,root,st)
+    for channel,labels in sorted(data.items()):
+        aggregate=aggregate_article if channel=='editorial' else thread_aggregate if channel=='discussion' else sum_metrics
+        for label,groups in labels.items():
+            for group,rs in sorted(groups.items()):
+                yield dict(channel=channel,mode=label,group=group,domains=len({f for f,_ in rs}),**aggregate(rs))
+                if label!='prior' and channel in ('editorial','discussion'):
+                    pair=paired_article if channel=='editorial' else thread_ci
+                    result=pair(labels['prior'][group],rs)
+                    if result is not None:yield dict(channel=channel,group=group,pair=['prior',label],**result)
+
+
+def validation_cohorts(config):
+    items=json.loads(config.read_bytes());result={};families={};seen=set()
+    if len(items)!=len(BLIND):raise ValueError('validation cohort mismatch')
+    for v in items:
+        name=v['name'];kind,digest=BLIND[name]
+        if name in result or v['kind']!=kind or v['manifest_sha256']!=digest:raise ValueError('invalid validation seal')
+        path=Path(v['manifest']).resolve(strict=True)
+        if sha(path)!=digest:raise ValueError('validation seal mismatch')
+        cases=json.loads(path.read_bytes())
+        for case in cases:
+            if case['partition']!='validation':raise ValueError('wrong validation partition')
+            verify_case_bytes(case,path.parent,kind=='mixed')
+            f=case['publisher_family']
+            if case['sha256'] in seen or (f in families and families[f]!=name):raise ValueError('cross-cohort case or family')
+            seen.add(case['sha256']);families[f]=name
+        result[name]=dict(root=path.parent,kind=kind,digest=digest,cases=cases)
+    return result
+
+
+def authored_smoke(modes,binaries,out):
+    root=out/'authored';root.mkdir()
+    raw=b'<html><head><title>Wooden toys</title></head><body><article><h1>Wooden toys</h1><p>A reading room contains painted wooden toys arranged by size and shape for visitors.</p><table><tr><td>Cube</td><td>Two</td></tr></table><p>A second paragraph describes the novel toy arrangements.</p></article><textarea aria-label="Republish this article">&lt;p&gt;A reading room contains painted wooden toys arranged by size and shape for visitors.&lt;/p&gt;</textarea></body></html>'
+    (root/'authored.html').write_bytes(raw)
+    text='A reading room contains painted wooden toys arranged by size and shape for visitors. Cube Two A second paragraph describes the novel toy arrangements.'
+    (root/'authored.txt').write_text(text)
+    c=dict(path='authored.html',sha256=hashlib.sha256(raw).hexdigest(),gold='authored.txt',reference_sha256=hashlib.sha256(text.encode()).hexdigest(),url='https://authored.invalid/a',publisher_family='authored.invalid',registrable_domain='authored.invalid',language='en',page_type='article',alternate_representations=[],ownership_regions=[dict(role='editorial',blocks=[text])])
+    result=list(evaluate({'smoke':dict(kind='editorial',root=root,cases=[c])},modes,binaries))
+    if not result:raise ValueError('authored smoke empty')
+    return len(result)
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--cohorts',type=Path,required=True);p.add_argument('--plan',type=Path,required=True)
+    p.add_argument('--plan-sha',required=True);p.add_argument('--lexbor',type=Path,required=True)
+    p.add_argument('--out',type=Path,required=True);p.add_argument('--partition',choices=['validation','final'],required=True)
+    p.add_argument('--acknowledge-converged',action='store_true')
+    a=p.parse_args();os.umask(0o077)
+    if sha(a.plan)!=a.plan_sha or git(['status','--porcelain']):raise ValueError('sealed clean evaluator required')
+    if a.partition=='final' and not a.acknowledge_converged:raise ValueError('final explicit freeze required')
+    modes=validate_plan(json.loads(a.plan.read_bytes()))
+    cohorts=verified_cohorts(a.cohorts,FROZEN) if a.partition=='final' else validation_cohorts(a.cohorts)
+    summary=summarize_cohorts(cohorts)
+    out=a.out.resolve();lex=a.lexbor.resolve(strict=True)
+    if out.is_relative_to(REPO):raise ValueError('private output required')
+    out.mkdir(mode=0o700,parents=False,exist_ok=False)
+    by_commit={};binaries={}
+    for label,m in modes.items():
+        if m['commit'] not in by_commit:by_commit[m['commit']]=build(label,m,out,lex)
+        binaries[label]=by_commit[m['commit']]
+    smoke=authored_smoke(modes,binaries,out)
+    current=verified_cohorts(a.cohorts,FROZEN) if a.partition=='final' else validation_cohorts(a.cohorts)
+    if summary!=summarize_cohorts(current):raise ValueError('cohorts changed after build')
+    frozen=dict(input_seals=sorted(v['digest'] for v in current.values()),cohorts=summary,plan_sha=a.plan_sha,modes=modes,
+        lexbor_sha=sha(lex),binaries={k:sha(v) for k,v in binaries.items()},evaluation_commit=pin('HEAD'),smoke_rows=smoke)
+    (out/'freeze.json').write_text(json.dumps(frozen,indent=2))
+    if a.partition=='final':admit(frozen,Path.home()/'Library/Caches/scrubd-arch-private/final-run-admissions')
+    with (out/'aggregate.jsonl').open('x') as f:
+        for row in evaluate(current,modes,binaries):f.write(json.dumps(row,sort_keys=True)+'\n')
+    digest=sha(out/'aggregate.jsonl')
+    (out/'SUCCESS.json').write_text(json.dumps(dict(frozen=frozen,aggregate_sha=digest),indent=2))
+    print(json.dumps(dict(status='complete',partition=a.partition,aggregate_sha=digest,cohorts=summary),sort_keys=True))
+
+
+if __name__=='__main__':
+    try:main()
+    except (ValueError,RuntimeError,OSError,subprocess.SubprocessError,KeyError,TypeError):
+        raise SystemExit('private ownership campaign failed; no source diagnostics emitted') from None

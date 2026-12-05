@@ -45,6 +45,7 @@ struct SemanticReply {
     size_t authorSource = size_t.max;
     size_t timestampSource = size_t.max;
     string body; // visible source-owned text, excluding nested replies and supplied metadata
+    size_t bodySource = size_t.max; // explicit retained body root, when independently identifiable
 }
 
 struct SemanticRegion {
@@ -82,6 +83,25 @@ private bool hasToken(string value, string token) pure nothrow @nogc {
 
 private bool classOrId(const ref HtmlNode node, string token) pure {
     return hasToken(attribute(node, "class"), token) || hasToken(attribute(node, "id"), token);
+}
+
+/// Match a complete class token or a hyphen-delimited semantic suffix.
+/// This recognizes framework-generated prefixes without matching arbitrary
+/// substrings or using publisher/domain identity.
+private bool classSuffix(const ref HtmlNode node, string suffix) pure {
+    auto value = attribute(node, "class");
+    size_t start;
+    while (start < value.length) {
+        while (start < value.length && tokenSpace(value[start])) ++start;
+        size_t end = start;
+        while (end < value.length && !tokenSpace(value[end])) ++end;
+        auto token = value[start .. end];
+        if (asciiEqualIgnoreCase(token, suffix)) return true;
+        if (token.length > suffix.length + 1 && token[$ - suffix.length - 1] == '-' &&
+                asciiEqualIgnoreCase(token[$ - suffix.length .. $], suffix)) return true;
+        start = end;
+    }
+    return false;
 }
 
 private bool itemScope(const ref HtmlNode node) pure nothrow @nogc {
@@ -177,30 +197,164 @@ private size_t scopedAuthorNameRoot(const ref HtmlTree tree, const ref SemanticA
     return foreignScope ? size_t.max : root;
 }
 
-private bool explicitReplyAuthor(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+private bool explicitForumPost(const ref HtmlNode node) pure {
+    return classOrId(node, "forum-post") ||
+        (classOrId(node, "message") && !classOrId(node, "userContent")) ||
+        classOrId(node, "itemcomment") || classOrId(node, "itemdiscussion");
+}
+
+private bool explicitReplyRoot(const ref HtmlNode node, const ref SemanticAnalysis analysis, size_t i) pure {
+    return analysis.nodes[i].has(SemanticNodeFlag.reply) || explicitForumPost(node);
+}
+
+private ubyte replyAuthorPriority(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t index, size_t replyRoot) pure {
     const ref node = tree.nodes[index];
-    if (!permittedAuthorScope(node)) return false;
-    if (analysis.nodes[index].has(SemanticNodeFlag.byline) || classOrId(node, "comment-author") ||
-            classOrId(node, "reply-author")) return true;
-    // hCard formatted-name convention is only author evidence in an
-    // explicitly marked comment-body attribution footer, not any cite.fn.
-    if (node.name != "cite" || !classOrId(node, "fn")) return false;
-    bool footer;
-    for (size_t p = node.parentIndex; p != size_t.max && p != replyRoot;
-            p = tree.nodes[p].parentIndex) {
-        if (itemScope(tree.nodes[p])) return false;
-        if (tree.nodes[p].name == "footer") footer = true;
-        if (footer && classOrId(tree.nodes[p], "comment-body")) return true;
+    if (!permittedAuthorScope(node)) return 0;
+    if (hasToken(attribute(node, "rel"), "author") || classSuffix(node, "comment-author-name") ||
+            classSuffix(node, "reply-author-name") || classSuffix(node, "forum-post-author")) return 4;
+    if (explicitForumPost(tree.nodes[replyRoot]) && node.name == "a" && classOrId(node, "username")) return 4;
+    // A formatted-name field inside explicit comment attribution is more
+    // specific than its enclosing label/avatar/author wrapper.
+    if (classOrId(node, "fn") && (node.name == "cite" || node.name == "b" ||
+            node.name == "span" || node.name == "a")) {
+        bool footer;
+        for (size_t p = node.parentIndex; p != size_t.max && p != replyRoot;
+                p = tree.nodes[p].parentIndex) {
+            if (itemScope(tree.nodes[p])) break;
+            if (classSuffix(tree.nodes[p], "comment-author")) return 4;
+            if (tree.nodes[p].name == "footer") footer = true;
+            if (footer && classOrId(tree.nodes[p], "comment-body")) return 4;
+        }
+    }
+    if (hasToken(attribute(node, "itemprop"), "author")) return 3;
+    if (analysis.nodes[index].has(SemanticNodeFlag.byline)) return 2;
+    if (classSuffix(node, "comment-author") || classSuffix(node, "reply-author")) return 1;
+    return 0;
+}
+
+private bool explicitReplyAuthor(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index, size_t replyRoot) pure {
+    return replyAuthorPriority(tree, analysis, index, replyRoot) != 0;
+}
+
+private bool explicitReplyBodyMarker(const ref HtmlNode node, bool typedRoot) pure {
+    if (typedRoot && hasToken(attribute(node, "itemprop"), "text")) return true;
+    foreach (suffix; ["comment-content", "comment-text", "comment-message", "reply-content", "reply-body", "forum-post-content"])
+        if (classSuffix(node, suffix)) return true;
+    return classOrId(node, "messageText") ||
+        (classOrId(node, "message") && classOrId(node, "userContent"));
+}
+
+private bool explicitAttributionPath(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index, size_t stop, size_t replyRoot) pure {
+    for (size_t p = index; p != size_t.max && p != stop; p = tree.nodes[p].parentIndex) {
+        const ref n = tree.nodes[p];
+        const ref f = analysis.nodes[p];
+        if (f.has(SemanticNodeFlag.hidden) || explicitChromeMarker(n) || n.name == "button" || n.name == "form" ||
+                f.has(SemanticNodeFlag.timestamp) || replyAuthorPriority(tree, analysis, p, replyRoot)) return true;
+        foreach (marker; ["comment-header", "comment-meta", "comment-metadata", "reply-header", "reply-meta",
+                "forum-post-header", "forum-post-meta", "comment-actions", "reply-actions", "comment-reply-link"])
+            if (classSuffix(n, marker)) return true;
+        if (explicitForumPost(tree.nodes[replyRoot]))
+            foreach (marker; ["messageUserInfo", "messageMeta", "privateControls", "underPost"])
+                if (classOrId(n, marker)) return true;
     }
     return false;
+}
+
+/// A nested explicit body is narrower only when the surrounding source
+/// contains no other substantive text. General block or long direct prose
+/// outside an explicit body likewise prevents incomplete replay bodies.
+private bool substantiveOutsideBody(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t outer, size_t inner, size_t replyRoot, bool anyText) pure {
+    for (size_t i = outer + 1; i < analysis.nodes[outer].subtreeEnd; ++i) {
+        const ref n = tree.nodes[i];
+        const ref f = analysis.nodes[i];
+        if (i == inner || f.has(SemanticNodeFlag.hidden) ||
+                (explicitReplyRoot(n, analysis, i) && (attribute(n, "id").length || typedReply(n)))) {
+            i = f.subtreeEnd - 1;
+            continue;
+        }
+        if (n.kind != HtmlNodeKind.text || !f.visibleTextBytes ||
+                explicitAttributionPath(tree, analysis, i, outer, replyRoot)) continue;
+        if (anyText || f.visibleTextBytes >= 40) return true;
+        for (size_t p = n.parentIndex; p != size_t.max && p != outer; p = tree.nodes[p].parentIndex) {
+            const ref a = analysis.nodes[p];
+            if (a.has(SemanticNodeFlag.paragraph) || a.has(SemanticNodeFlag.quote) ||
+                    a.has(SemanticNodeFlag.code) || a.has(SemanticNodeFlag.table)) return true;
+        }
+    }
+    return false;
+}
+
+private struct ExplicitReplyEvidence {
+    uint body = semanticNoNode;
+    bool hasExplicitBody;
+    uint author = semanticNoNode;
+}
+
+/// Within a separately identified reply root, exact body/author markup
+/// can survive arbitrary presentation wrappers. Foreign scopes and nested
+/// replies are never evidence for their parent. Ambiguous disjoint body
+/// wrappers do not authorize selectively dropping any of them.
+private ExplicitReplyEvidence explicitReplyEvidence(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t root) pure {
+    ExplicitReplyEvidence result;
+    bool ambiguousBody;
+    size_t bodyCandidates;
+    size_t end = analysis.nodes[root].subtreeEnd;
+    bool typed = typedReply(tree.nodes[root]);
+    for (size_t i = root + 1; i < end; ++i) {
+        const ref node = tree.nodes[i];
+        const ref fact = analysis.nodes[i];
+        if (fact.has(SemanticNodeFlag.hidden) || (explicitReplyRoot(node, analysis, i) &&
+                (attribute(node, "id").length || typedReply(node))) || itemScope(node)) {
+            i = fact.subtreeEnd - 1; continue;
+        }
+        bool body = explicitReplyBodyMarker(node, typed);
+        // A standalone paragraph in a conventional body wrapper is
+        // also explicit body evidence if there is no separate body role.
+        if (!body && node.name == "p" && node.parentIndex != size_t.max &&
+                classOrId(tree.nodes[node.parentIndex], "comment-body") &&
+                !replyAuthorPriority(tree, analysis, i, root)) body = true;
+        if (body && fact.visibleTextBytes >= 24 && fact.linkTextBytes <= 0.5 * fact.visibleTextBytes) {
+            result.hasExplicitBody = true;
+            if (++bodyCandidates > 64) { ambiguousBody = true; break; }
+            if (result.body == semanticNoNode) result.body = cast(uint)i;
+            else if (i < analysis.nodes[result.body].subtreeEnd) {
+                if (!substantiveOutsideBody(tree, analysis, result.body, i, root, true)) result.body = cast(uint)i;
+            } else ambiguousBody = true;
+        }
+    }
+    if (ambiguousBody || (result.body != semanticNoNode &&
+            substantiveOutsideBody(tree, analysis, root, result.body, root, false))) result.body = semanticNoNode;
+    ubyte priority;
+    for (size_t i = root + 1; i < end; ++i) {
+        const ref node = tree.nodes[i];
+        const ref fact = analysis.nodes[i];
+        if (i == result.body || (result.body == semanticNoNode && explicitReplyBodyMarker(node, typed)) ||
+                fact.has(SemanticNodeFlag.hidden) ||
+                (explicitReplyRoot(node, analysis, i) && (attribute(node, "id").length || typedReply(node))) ||
+                (itemScope(node) && !permittedAuthorScope(node))) { i = fact.subtreeEnd - 1; continue; }
+        auto candidate = replyAuthorPriority(tree, analysis, i, root);
+        if (candidate > priority && fact.visibleTextBytes && fact.visibleTextBytes <= maxSemanticReplyFieldBytes) {
+            priority = candidate;
+            result.author = cast(uint)i;
+        }
+        if (itemScope(node)) i = fact.subtreeEnd - 1;
+    }
+    return result;
 }
 
 private bool attributionFooter(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t index, size_t replyRoot = size_t.max) pure {
     if (tree.nodes[index].name != "footer" || explicitChromeMarker(tree.nodes[index])) return false;
     const ref fact = analysis.nodes[index];
-    if (fact.linkTextBytes > 0.35 * fact.visibleTextBytes) return false;
+    bool explicitReplyFooter = replyRoot != size_t.max && fact.visibleTextBytes <= 1024 &&
+        (classSuffix(tree.nodes[index], "comment-meta") || classSuffix(tree.nodes[index], "comment-metadata") ||
+            classSuffix(tree.nodes[index], "reply-meta"));
+    if (fact.linkTextBytes > 0.35 * fact.visibleTextBytes && !explicitReplyFooter) return false;
     foreach (i; index + 1 .. cast(size_t) fact.subtreeEnd)
         if (!analysis.nodes[i].has(SemanticNodeFlag.hidden) &&
                 (analysis.nodes[i].has(SemanticNodeFlag.byline) ||
@@ -219,8 +373,11 @@ private bool discussionMarker(const ref HtmlNode node, const ref SemanticAnalysi
     if (analysis.nodes[i].has(SemanticNodeFlag.discussion)) return true;
     const cls = attribute(node, "class"), id = attribute(node, "id");
     if (!cls.length && !id.length) return false;
-    foreach (marker; ["comment-list", "comments-list"])
+    foreach (marker; ["comment-list", "comments-list", "commentlist", "message-list", "messageList"])
         if (hasToken(cls, marker) || hasToken(id, marker)) return true;
+    // Public block-editor container roles, not a generic `*-comments`
+    // suffix that could match an entire page marked no-comments.
+    if (classOrId(node, "wp-block-comments") || classOrId(node, "wp-block-comment-template")) return true;
     return (hasToken(cls, "responses") || hasToken(id, "responses")) &&
         hasToken(attribute(node, "role"), "region");
 }
@@ -796,7 +953,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     }
     bool discussionEvidence, visibleCollection, potentialArticle;
     bool[] blocked;
-    uint[] replyThread, replyCounts, strongReplyCounts;
+    uint[] replyThread, replyCounts, strongReplyCounts, replyBodyRoots;
     auto markers = new bool[n];
     auto forumRoots = new bool[n];
     // Context boundaries precede reply metadata inference. Source order
@@ -850,6 +1007,8 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     if (visibleCollection) {
         replyThread = new uint[n];
         replyThread[] = noOwner;
+        replyBodyRoots = new uint[n];
+        replyBodyRoots[] = semanticNoNode;
         replyCounts = new uint[n];
         strongReplyCounts = new uint[n];
         auto replyCandidates = new bool[n];
@@ -861,10 +1020,23 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
                 fact.has(SemanticNodeFlag.hidden) || fact.has(SemanticNodeFlag.chrome);
             if (blocked[i] || node.kind != HtmlNodeKind.element || fact.visibleTextBytes < 24 ||
                     fact.linkTextBytes > 0.5 * fact.visibleTextBytes) continue;
-            if (typedReply(node)) { replyCandidates[i] = true; continue; }
+            bool explicitRoot = explicitReplyRoot(node, analysis, i);
+            if (typedReply(node)) {
+                auto evidence = explicitReplyEvidence(tree, analysis, i);
+                replyBodyRoots[i] = evidence.body;
+                replyCandidates[i] = true;
+                continue;
+            }
             if (itemScope(node) || (node.name != "article" && node.name != "div" && node.name != "li")) continue;
             if (!fact.has(SemanticNodeFlag.reply) && !attribute(node, "id").length) continue;
-            replyLeads[i] = directReplyLead(tree, analysis, i);
+            if (explicitRoot) {
+                auto evidence = explicitReplyEvidence(tree, analysis, i);
+                if (evidence.hasExplicitBody && evidence.author != semanticNoNode) {
+                    replyBodyRoots[i] = evidence.body;
+                    replyLeads[i] = evidence.author;
+                }
+            }
+            if (replyLeads[i] == semanticNoNode) replyLeads[i] = directReplyLead(tree, analysis, i);
             if (replyLeads[i] == semanticNoNode && !fact.has(SemanticNodeFlag.reply)) continue;
             // A conventional wrapper nested inside an already marked reply
             // is presentation unless it has distinct visible author/prose or
@@ -878,7 +1050,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
                 if ((analysis.nodes[p].has(SemanticNodeFlag.article) ||
                         analysis.nodes[p].has(SemanticNodeFlag.articleBody)) && !collection) break;
             }
-            if (nested && (replyLeads[i] == semanticNoNode || !fact.has(SemanticNodeFlag.reply))) continue;
+            if (nested && (replyLeads[i] == semanticNoNode || !explicitRoot)) continue;
             replyCandidates[i] = true;
         }
         foreach (i, ref const node; tree.nodes) {
@@ -1021,7 +1193,9 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
                     if (!ambiguous && matched != size_t.max &&
                             (parentReply == size_t.max || parentReply == matched)) parentReply = matched;
                 }
-                regions[r].replies ~= SemanticReply(i, parentReply);
+                auto newReply = SemanticReply(i, parentReply);
+                if (replyBodyRoots[i] != semanticNoNode) newReply.bodySource = replyBodyRoots[i];
+                regions[r].replies ~= newReply;
             }
         }
     }
@@ -1030,31 +1204,48 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     // abstain independently, never borrow a nested reply's metadata.
     if (totalReplies) {
         auto authorConflict = new bool[][](count);
+        auto authorPrioritySeen = new ubyte[][](count);
         auto timeConflict = new bool[][](count);
         foreach (r; 0 .. count) {
             authorConflict[r] = new bool[regions[r].replies.length];
+            authorPrioritySeen[r] = new ubyte[regions[r].replies.length];
+            foreach (i, ref reply; regions[r].replies)
+                if (reply.bodySource != size_t.max &&
+                        (owner[reply.bodySource] != r || replyAt[reply.bodySource] != i)) reply.bodySource = size_t.max;
             timeConflict[r] = new bool[regions[r].replies.length];
         }
         foreach (i, ref const node; tree.nodes) {
             auto r = owner[i];
             auto reply = replyAt[i];
             if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.element) continue;
-            bool author = explicitReplyAuthor(tree, analysis, i, regions[r].replies[reply].sourceRoot);
+            const ref activeReply = regions[r].replies[reply];
+            if (activeReply.bodySource != size_t.max && i >= activeReply.bodySource &&
+                    i < analysis.nodes[activeReply.bodySource].subtreeEnd) continue;
+            auto authorPriority = replyAuthorPriority(tree, analysis, i, activeReply.sourceRoot);
+            bool author = authorPriority != 0;
             bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp);
             if (!author && !timestamp) continue;
             // Inline dates and attributions inside substantive prose are
             // evidence about the reply's subject, not the reply's identity.
-            bool insideProse, foreignScope;
+            bool insideProse, foreignScope, insideUnresolvedBody;
             size_t metadataReplyRoot = regions[r].replies[reply].sourceRoot;
             for (size_t p = node.parentIndex; p != size_t.max && replyAt[p] == reply;
                     p = tree.nodes[p].parentIndex) {
                 if (p != metadataReplyRoot && itemScope(tree.nodes[p])) foreignScope = true;
+                if (p != metadataReplyRoot && activeReply.bodySource == size_t.max &&
+                        explicitReplyBodyMarker(tree.nodes[p], typedReply(tree.nodes[metadataReplyRoot])))
+                    insideUnresolvedBody = true;
                 const ref a = analysis.nodes[p];
                 if (a.has(SemanticNodeFlag.paragraph) || a.has(SemanticNodeFlag.quote) ||
                         a.has(SemanticNodeFlag.code) || a.has(SemanticNodeFlag.list) ||
-                        a.has(SemanticNodeFlag.table)) { insideProse = true; break; }
+                        a.has(SemanticNodeFlag.table)) {
+                    bool explicitAttribution = replyAuthorPriority(tree, analysis, p, metadataReplyRoot) ||
+                        classSuffix(tree.nodes[p], "comment-meta") || classSuffix(tree.nodes[p], "comment-metadata") ||
+                        classSuffix(tree.nodes[p], "reply-meta");
+                    if (!explicitAttribution) { insideProse = true; break; }
+                }
             }
-            if (insideProse || foreignScope) continue;
+            if (insideProse || foreignScope || insideUnresolvedBody) continue;
             foreach (isTime; [false, true]) {
                 if (isTime ? !timestamp : !author) continue;
                 auto fieldRoot = isTime ? i : scopedAuthorNameRoot(tree, analysis, i);
@@ -1070,6 +1261,13 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
                         timeConflict[r][reply] = true;
                     }
                 } else {
+                    if (authorPriority < authorPrioritySeen[r][reply]) continue;
+                    if (authorPriority > authorPrioritySeen[r][reply]) {
+                        authorPrioritySeen[r][reply] = authorPriority;
+                        authorConflict[r][reply] = false;
+                        entry.author = null;
+                        entry.authorSource = size_t.max;
+                    }
                     if (authorConflict[r][reply]) continue;
                     if (!entry.author.length) { entry.author = value; entry.authorSource = fieldRoot; }
                     else if (entry.author != value) {
@@ -1090,6 +1288,8 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
             auto reply = replyAt[i];
             if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.text) continue;
             const ref entry = regions[r].replies[reply];
+            if (entry.bodySource != size_t.max && (i < entry.bodySource ||
+                    i >= analysis.nodes[entry.bodySource].subtreeEnd)) continue;
             bool metadata;
             size_t block = entry.sourceRoot;
             bool foundBlock;
@@ -1827,4 +2027,77 @@ unittest {
         "<div class='comment-author'>Reader One<span itemprop='worksFor' itemscope itemtype='https://schema.org/Organization'>FOREIGN EMPLOYER</span></div>" ~ body));
     assert(untypedAmbiguous.isParsed);
     assert(!extractSemanticBlocks(untypedAmbiguous.tree).regions[1].replies[0].author.length);
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string article = "<article><p>The city council met to review the timetable for repairs and discussed access to public buildings with residents.</p></article>";
+    string head = article ~ "<div class='wp-block-comments'><ol class='wp-block-comment-template'><li class='comment' id='c1'>" ~
+        "<div class='presentation'><div class='wp-block-comment-author-name'>Reader One</div>" ~
+        "<div class='wp-block-comment-content'>";
+    string tail = "</div></div></li></ol></div>";
+    auto parsed = parseHtml(cast(const(ubyte)[])(head ~
+        "<p>Beginning substantive material explains why a public meeting is useful.</p><div class='comment-text'>" ~
+        "<p>Ending substantive material asks for additional details on the schedule.</p></div>" ~ tail));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.regions.length == 2 && result.regions[1].replies.length == 1);
+    auto reply = result.regions[1].replies[0];
+    assert(reply.author == "Reader One" && reply.bodySource != size_t.max);
+    assert(parsed.tree.nodes[reply.bodySource].name == "div");
+    assert(reply.body.canFind("Beginning substantive material") && reply.body.canFind("Ending substantive material"));
+    auto noComments = parseHtml(cast(const(ubyte)[])("<body class='no-comments'>" ~ article ~ "</body>"));
+    assert(noComments.isParsed && extractSemanticBlocks(noComments.tree).regions.length == 1);
+    auto precise = parseHtml(cast(const(ubyte)[])(article ~ "<section id='comments'><div class='comment' id='r'>" ~
+        "<div class='comment-author'>Reader One says: <b class='fn'>Reader One</b></div>" ~
+        "<div class='comment-content'><p>BODY REPLAY asks about the opening hours and the proposed timetable.</p></div></div></section>"));
+    assert(precise.isParsed);
+    auto exact = extractSemanticBlocks(precise.tree).regions[1].replies[0];
+    assert(exact.author == "Reader One" && exact.bodySource != size_t.max);
+    assert(exact.body == "BODY REPLAY asks about the opening hours and the proposed timetable.");
+    auto separate = parseHtml(cast(const(ubyte)[])(article ~ "<section id='comments'><div class='comment' id='r'>" ~
+        "<div class='comment-author'>Reader One</div><p>OTHER SUBSTANTIVE TEXT gives an independent explanation of the situation.</p>" ~
+        "<div class='comment-content'><p>BODY REPLAY asks about the opening hours and the proposed timetable.</p></div></div></section>"));
+    assert(separate.isParsed);
+    auto complete = extractSemanticBlocks(separate.tree).regions[1].replies[0];
+    assert(complete.bodySource == size_t.max && complete.body.canFind("OTHER SUBSTANTIVE TEXT") && complete.body.canFind("BODY REPLAY"));
+    string nested = article ~ "<section id='comments'><div class='comment' id='r'><div class='comment-author'>Reader One</div>";
+    foreach (i; 0 .. 65) nested ~= "<div class='comment-content'>";
+    nested ~= "<p>Deeply nested substantive material must still remain in the source-owned reply.</p>";
+    foreach (i; 0 .. 65) nested ~= "</div>";
+    nested ~= "</div></section>";
+    auto bounded = parseHtml(cast(const(ubyte)[])nested);
+    assert(bounded.isParsed);
+    auto capped = extractSemanticBlocks(bounded.tree).regions[1].replies[0];
+    assert(capped.bodySource == size_t.max && capped.body.canFind("Deeply nested substantive material"));
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    auto parsed = parseHtml(cast(const(ubyte)[])("<article><p>The council met to review proposed library repairs and published the public opening schedule.</p></article>" ~
+        "<div id='comments'><ol class='comment-list'><li class='comment' id='c1'><article><header class='comment-header'>" ~
+        "<p class='comment-author'><span class='comment-author-name'>Reader One</span> says:</p>" ~
+        "<p class='comment-meta'><time datetime='2026-01-01'>January 1</time></p></header>" ~
+        "<div class='comment-content'><p>BODY REPLAY will attend the opening at the library after the council meeting.</p>" ~
+        "<p>On <time datetime='2026-01-03'>Saturday</time> we can discuss the books with neighbors.</p></div>" ~
+        "</article></li></ol></div>"));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.regions.length == 2 && result.regions[1].replies.length == 1);
+    auto reply = result.regions[1].replies[0];
+    assert(reply.author == "Reader One" && reply.timestamp == "2026-01-01");
+    assert(reply.body.canFind("Saturday") && !reply.body.canFind("Reader One"));
+    auto footer = parseHtml(cast(const(ubyte)[])("<article><p>The council met to review proposed library repairs and published the public opening schedule.</p></article>" ~
+        "<div id='comments'><div class='comment' id='c2'><article class='comment-body'><footer class='comment-meta'>" ~
+        "<div class='comment-author'><a href='/profile'><b class='fn'>Reader Two</b></a></div>" ~
+        "<div class='comment-metadata'><a href='#c2'><time datetime='2026-01-02'>January 2</time></a></div></footer>" ~
+        "<div class='comment-content'><p>BODY REPLAY asks whether the local library will provide new opening hours.</p></div></article></div></div>"));
+    assert(footer.isParsed);
+    auto second = extractSemanticBlocks(footer.tree).regions[1].replies[0];
+    assert(second.author == "Reader Two" && second.timestamp == "2026-01-02");
+    assert(second.body.canFind("BODY REPLAY") && !second.body.canFind("Reader Two"));
 }

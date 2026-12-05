@@ -67,6 +67,7 @@ void main(string[] args) {
                 number(hash, reply.authorSource);
                 number(hash, reply.timestampSource);
                 field(hash, reply.body);
+                number(hash, reply.bodySource);
             }
         }
         writeln(toHexString(hash.finish()));

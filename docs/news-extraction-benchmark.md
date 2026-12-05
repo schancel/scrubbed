@@ -68,3 +68,11 @@ required snippets 1,168/2,052 retained and forbidden snippets 1,621/1,710
 excluded. Missing fields count against the accuracy denominators. Exact
 title comparison is strict (e.g. suffixes may differ). Metadata accuracy
 remains a major improvement opportunity independent of article selection.
+
+Full WebMainBench holdout comparison (1,492 pages; all-site, not news-only):
+base 59.85% F1, repaired candidate 59.68%, Readability 80.06%, Trafilatura
+77.60%. The narrow news-focused changes slightly regress aggregate broad-web
+accuracy (-0.17 percentage points), consistent with the unresolved distinction
+between editorial articles and conversational pages. Measured batch wall time
+3.88 s candidate, 4.43 s base, 80.35 s Trafilatura, 217.94 s Readability on this
+machine; not controlled peak-memory or per-page latency measurements.

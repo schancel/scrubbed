@@ -117,3 +117,34 @@ This is not an accepted runtime quality improvement.
   Author fixtures preserve 30/30 content and correctly flag 15/15 chrome.
   Reject profile-assisted removal: no quality benefit, do not confuse
   token-overlap diagnostic with actual labeled block truth.
+
+Additional diagnostics:
+- Actual stage vs legacy Markdown on 517 development WCXB articles with
+  reference Markdown: 506/489 nonempty (legacy/initial), ordered reference
+  blocks 28,737/28,892 of 43,063. Heading count overlap 5,746/5,702; tables
+  66/70; quotes 47/49; list items 5,251/5,698. Initial over-emits many blocks;
+  these count overlaps are not a license to accept article precision loss.
+  No gold images; caption fidelity requires independent authored evidence.
+- Independently reviewed exact stage 0b09de5+0d11566+054c9e3+f0d71f6+d31d8e6:
+  34 module units, real CLI partial child publication/SIGKILL/uncertain
+  recovery/explicit retry passed. Identical source and revised comments:
+  stable IDs and article bytes/actual MinHash payload, different discussion
+  bytes/MinHash. Original title/date/byline/license provenance inherited;
+  it is not a discussion-author claim. No SimHash implementation found.
+- Independent review found reply-inline time erroneously treated as metadata,
+  and Persian ZWNJ stripped. e2cf954 repairs both; independent original
+  fail-before fixtures now pass, 34 units green.
+- Contextual block research 148389b: 12 authored dev/8 validation, exact
+  independent units 80/80 and 47/48, unknown masked. Validation macro F1
+  rules .6294, local logistic .6497, contextual .7532, Viterbi .7325.
+  Reject DP; contextual classifier promising but too few independent real
+  labels to route/delete content. Same-document contradictions masked in
+  a94aea8 (6 tests pass). No runtime learned block model.
+- Allocator 0afe7ad, independently reviewed corrected 135,000 attempts;
+  five modes identical outputs. Four-worker p95 ms append/exact/reserved/
+  grow-fresh/grow-reused 10.57/11.71/11.30/11.09/14.30; peak RSS MiB
+  152/169/155/185/171. Single-worker reserve p95 +10.64% vs exact.
+  Lookup direct/checked byte offset/table 1.18/1.39/2.04ns. Custom arena
+  eliminates scratch GC but no reliable end-to-end gain; reject production
+  adoption pending actual-stage profiling. Use direct indices/contiguous
+  exact buffers; retain experimental implementation.

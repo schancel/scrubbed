@@ -225,6 +225,92 @@ private bool permittedAuthorScope(const ref HtmlNode node) pure {
     return any;
 }
 
+/// A source-owned byline can contain the profile name and a machine
+/// posting time in sibling anchors. The entire byline is not the name.
+/// Only a unique non-time profile link adjacent to explicit avatar
+/// markup supports a narrower name; otherwise combined metadata abstains.
+private size_t bylineNameRoot(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t root) pure {
+    bool machineTime;
+    size_t profile = size_t.max;
+    bool multipleProfiles;
+    for (size_t i = root + 1; i < analysis.nodes[root].subtreeEnd; ++i) {
+        const ref node = tree.nodes[i];
+        const ref fact = analysis.nodes[i];
+        if (fact.has(SemanticNodeFlag.hidden)) { i = fact.subtreeEnd-1; continue; }
+        if (node.name == "time" && attribute(node, "datetime").length) machineTime = true;
+        if (node.name != "a" || !attribute(node, "href").length || !fact.visibleTextBytes) continue;
+        bool timeLink;
+        foreach (child; i+1 .. cast(size_t)fact.subtreeEnd)
+            if (tree.nodes[child].name == "time" && attribute(tree.nodes[child], "datetime").length)
+                timeLink = machineTime = true;
+        if (timeLink) { i = fact.subtreeEnd-1; continue; }
+        if (profile != size_t.max) multipleProfiles = true;
+        profile = i;
+        i = fact.subtreeEnd-1; // nested anchors are invalid and not independent profile evidence
+    }
+    if (!machineTime) return root; // a simple text-only byline remains a literal author field
+    if (multipleProfiles || profile == size_t.max || attribute(tree.nodes[profile], "href")[0] == '#')
+        return size_t.max;
+    auto parent = tree.nodes[profile].parentIndex;
+    if (parent == size_t.max) return size_t.max;
+    bool avatar;
+    for (size_t i = parent+1; i < analysis.nodes[parent].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        if (i == profile) continue;
+        const ref node = tree.nodes[i];
+        const ref fact = analysis.nodes[i];
+        if (fact.visibleTextBytes) continue;
+        if (!fact.has(SemanticNodeFlag.hidden) && node.name == "img" && classOrId(node, "avatar")) avatar = true;
+        // A decorative avatar link may be aria-hidden, but can still
+        // corroborate the independently visible profile link when the
+        // supplied href is identical. No hidden text becomes identity.
+        if (node.name == "a" && attribute(node, "href") == attribute(tree.nodes[profile], "href"))
+            foreach (child; i+1 .. cast(size_t)fact.subtreeEnd)
+                if (tree.nodes[child].name == "img" && classOrId(tree.nodes[child], "avatar")) avatar = true;
+    }
+    return avatar ? profile : size_t.max;
+}
+
+private bool explicitDisplayNameRole(const ref HtmlNode node) pure {
+    return classSuffix(node, "comment-author-name") || classSuffix(node, "reply-author-name") ||
+        classSuffix(node, "forum-post-author") || classRoleSuffix(node, "author-pane-author") ||
+        classRoleSuffix(node, "post-author-name") || classRoleSuffix(node, "message-author-name");
+}
+
+/// An explicitly named author field can contain an independently authored
+/// anchor/strong child plus punctuation-only presentation badges. Select
+/// the unique visible name child only if no other substantive text is
+/// discarded. This is not a rule for arbitrary bold headings.
+private size_t displayNameChild(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t root) pure {
+    if (!explicitDisplayNameRole(tree.nodes[root])) return root;
+    size_t name = size_t.max;
+    for (size_t i = root+1; i < analysis.nodes[root].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref node = tree.nodes[i];
+        const ref fact = analysis.nodes[i];
+        if (fact.has(SemanticNodeFlag.hidden) || !fact.visibleTextBytes ||
+                (node.name != "a" && node.name != "strong")) continue;
+        if (name != size_t.max) return size_t.max;
+        name = i;
+    }
+    if (name == size_t.max) return root;
+    import std.uni : isPunctuation, isSymbol;
+    foreach (i; root+1 .. cast(size_t)analysis.nodes[root].subtreeEnd) {
+        if (i >= name && i < analysis.nodes[name].subtreeEnd) continue;
+        const ref node = tree.nodes[i];
+        if (node.kind != HtmlNodeKind.text || analysis.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        size_t at;
+        while (at < node.text.length) {
+            auto c = decode!(UseReplacementDchar.yes)(node.text, at);
+            if (!isWhite(c) && !isControl(c) && !isPunctuation(c) && !isSymbol(c))
+                return size_t.max;
+        }
+    }
+    return name;
+}
+
 /// An explicit author field, typed or not, is its own identity scope,
 /// not concatenated text borrowed from independently typed descendants.
 private size_t scopedAuthorNameRoot(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
@@ -246,7 +332,9 @@ private size_t scopedAuthorNameRoot(const ref HtmlTree tree, const ref SemanticA
         i = fact.subtreeEnd - 1;
     }
     if (nameRoot != size_t.max) return nameRoot;
-    return foreignScope ? size_t.max : root;
+    if (foreignScope) return size_t.max;
+    if (classOrId(tree.nodes[root], "byline")) return bylineNameRoot(tree, analysis, root);
+    return displayNameChild(tree, analysis, root);
 }
 
 private bool explicitForumPost(const ref HtmlNode node) pure {
@@ -2739,4 +2827,34 @@ unittest {
         <div class="comment">Name:</div><button>Submit</button></form></section>`);
     auto ff = analyzeSemanticHtml(form.tree);
     assert(extractDiscussionBlocks(form.tree, ff).regions.length == 0);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // The authored display name is a unique source-owned profile anchor,
+    // not all visible byline contents including a machine time. An
+    // unrelated second profile/control link makes the field ambiguous.
+    enum head = `<section class="comments"><div class="comment" id="a"><div class="byline"><span>
+        <a href="/author" aria-hidden="true"><img class="avatar" src="/avatar"></a><a href="/author">Fixture A</a>
+        <a href="#a"><time datetime="2026-01-01">January 1</time></a>`;
+    enum tail = `</span></div><div class="comment-content">The contributor describes the relevant measurement.</div></div></section>`;
+    foreach (extra; ["", `<a href="/other">Unrelated account</a>`]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])(head ~ extra ~ tail));
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1);
+        assert(result.regions[0].replies[0].author == (extra.length ? null : "Fixture A"));
+        assert(result.regions[0].replies[0].timestamp == "2026-01-01");
+    }
+    // Duplicate responsive display-name fields agree after separating
+    // source display-name children from punctuation-only badges.
+    enum responsive = `<div class="forum-thread"><article class="forum-post" id="post-a">
+        <h3 class="uiAuthorPane_author"><a href="/a">Fixture A</a><span>★</span></h3>
+        <h3 class="uiAuthorPane_author"><strong>Fixture A</strong></h3>
+        <div class="forum-post-content">The first contributor describes the relevant measurement.</div>
+        </article></div>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])responsive);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies[0].author == "Fixture A");
 }

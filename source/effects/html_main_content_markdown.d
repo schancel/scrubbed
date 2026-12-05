@@ -83,12 +83,12 @@ struct MainContentMarkdownResult {
 // body: any raw newline within a single JSON string is itself whitespace
 // that `CollapsingWriter.feed` already collapsed to an ordinary space
 // before it ever reached `.text`.
-private string structuredDataMarkdown(string text) pure {
+private string structuredDataMarkdown(string text, bool preserveJoinControls = false) pure {
     if (!text.length) return null;
     string result;
     foreach (i, paragraph; text.split("\n\n")) {
         if (i) result ~= "\n\n";
-        result ~= clean(paragraph);
+        result ~= clean(paragraph, false, preserveJoinControls);
     }
     result ~= "\n";
     return result;
@@ -96,8 +96,10 @@ private string structuredDataMarkdown(string text) pure {
 
 /// Restricted companion path for an independently evidenced NewsArticle
 /// alongside a forum; not used by ordinary main-content extraction.
-package string independentNewsArticleMarkdown(const ref HtmlTree tree) pure {
-    return structuredDataMarkdown(independentNewsArticleFallbackText(tree));
+package string independentNewsArticleMarkdown(const ref HtmlTree tree,
+        bool preserveJoinControls = false) pure {
+    return structuredDataMarkdown(independentNewsArticleFallbackText(tree, preserveJoinControls),
+        preserveJoinControls);
 }
 
 /// Runs `extractMainContent` completely unchanged -- same scoring, same
@@ -131,7 +133,7 @@ package string independentNewsArticleMarkdown(const ref HtmlTree tree) pure {
 MainContentMarkdownResult extractMainContentMarkdown(const ref HtmlTree tree,
         const MarkdownRenderOptions options = MarkdownRenderOptions.init,
         ExtractionMode mode = ExtractionMode.standard) pure {
-    auto selection = extractMainContent(tree, true, mode);
+    auto selection = extractMainContent(tree, true, mode, options.preserveJoinControls);
     MainContentMarkdownResult result;
     result.status = selection.status;
     result.node = selection.node;
@@ -144,7 +146,7 @@ MainContentMarkdownResult extractMainContentMarkdown(const ref HtmlTree tree,
             if (sectioningBlockTag(node.name)) node.name = "div";
         result.markdown = renderMarkdownFrom(content, 0, options);
     } else if (selection.status == MainContentStatus.selectedStructuredData)
-        result.markdown = structuredDataMarkdown(selection.text);
+        result.markdown = structuredDataMarkdown(selection.text, options.preserveJoinControls);
     return result;
 }
 

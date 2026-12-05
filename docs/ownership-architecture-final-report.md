@@ -29,3 +29,15 @@ The gain is better explicitly owned evidence and shared processing, not a proven
 ## Next integration boundary
 
 Consider the shared-parsing stage first, after separate acceptance and normal downstream review. Source region, graph and alternate interfaces remain explicitly enabled experimental options. Before wider use, collect independent multilingual and civic/statistical source-grid positives, explicit republish/structured alternate labels from publisher families not yet represented, and full thread authority labels for conventional/detached discussions. Extend the source ownership evidence contract rather than relaxing explicit authority, collapsing ambiguous text, or tuning against the consumed final. No allocator rewrite is warranted by the current results. Do not ingest experimental reader/alternate evidence in production without a versioned downstream admission, retention and privacy review.
+
+## Exact native performance
+
+105 development documents, balanced interleaved ordinary and counted actual V3 stages, one/four workers. 103,950 timed final attempts, in addition to 84,240 preliminary attempts. Values are median trial stage latency in ms and process peak RSS in MiB; throughput includes verifier. Host contention makes matched ratios preferable for comparison.
+
+| Mode | p50 1/4 | p95 1/4 | docs/s 1/4 | RSS 1/4 |
+|---|---:|---:|---:|---:|
+| Prior sequential metadata pipeline | 1.289/2.398 | 10.907/16.724 | 373/847 | 84.2/122.7 |
+| Fused parse | 0.824/1.449 | 7.042/11.069 | 521/1290 | 77.3/114.6 |
+| All architecture flags | 1.114/1.653 | 12.839/15.670 | 354/983 | 79.8/114.0 |
+
+Matched fused/prior p95 0.662/0.662, matched full/prior 1.184/0.973; full/fused 1.720/1.504. Full/prior matched throughput 0.933/1.139. Native parser entries 184→92 for 105 attempts; 13 were pre-parse guards. Native requested allocation bytes approximately halve, D GC request count drops 30.6%, full stage GC allocation bytes increase 1.1%. Fused successful emitted content and metadata value digests match prior; failed metadata intentionally differs because fused transactions are atomic. Full standalone and matched source/render ablation tables and per-size evidence: [resource report](extraction-ownership-performance.md).

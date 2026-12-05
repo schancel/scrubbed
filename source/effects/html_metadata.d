@@ -245,25 +245,6 @@ private bool graphContainerType(string name) pure {
     return name == "WebPage";
 }
 
-// Only a sole editorial article declared as the main entity of a
-// permitted page/container is considered here. Do not recursively inspect
-// arbitrary nested objects, related articles, or foreign typed graphs.
-private JSONValue[] withSoleMainEntity(JSONValue[] entries) pure {
-    foreach (entry; entries) if (isArticleAuthorType(entry)) return entries;
-    JSONValue[] nested;
-    foreach (entry; entries) {
-        if (!validTypedObject(entry, &graphContainerType, true)) continue;
-        auto entity = "mainEntity" in entry.object;
-        if (entity is null) continue;
-        if (entity.type == JSONType.array) {
-            if (entity.array.length != 1) return entries;
-            if (isArticleAuthorType(entity.array[0])) nested ~= entity.array[0];
-        } else if (isArticleAuthorType(*entity)) nested ~= *entity;
-        if (nested.length > 1) return entries;
-    }
-    return nested.length == 1 ? entries ~ nested : entries;
-}
-
 // An explicitly declared actor identity URL/fragment is not its display
 // name. Keep this distinction without guessing a name from slugs or links.
 private string personDisplayName(string input) pure {
@@ -1093,7 +1074,6 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
                     validTypedObject(root, &graphContainerType, true)) ? graphField.array : [root];
             }
             if (entries.length == 0) continue;
-            entries = withSoleMainEntity(entries);
             auto idMap = ldJsonIdMap(entries);
             foreach (entry; entries) {
                 if (!isArticleAuthorType(entry)) continue;
@@ -2061,19 +2041,4 @@ unittest {
     assert(!m.date.value.length && m.modifiedDate.value == "2024-04-04");
     m = extractFromHtml(open ~ `<section class="comments"><span itemprop="datePublished">2024-04-04</span></section></article>`);
     assert(!m.date.value.length);
-}
-
-// A sole explicitly typed article in a WebPage.mainEntity relationship can
-// supply its own metadata. Foreign or multiple competing primary entities
-// cannot be promoted just because they contain Article-shaped objects.
-unittest {
-    enum story = `{"@type":"NewsArticle","headline":"Owned Headline","author":{"@type":"Person","name":"Owned Writer"},"datePublished":"2024-01-02"}`;
-    auto m = extractFromHtml(`<script type="application/ld+json">{"@type":"WebPage","mainEntity":` ~ story ~ `}</script>`);
-    assert(m.title.value == "Owned Headline" && m.author.value == "Owned Writer" && m.date.value == "2024-01-02");
-    foreach (ld; [`{"@type":"Comment","mainEntity":` ~ story ~ `}`,
-            `{"@type":["WebPage","Comment"],"mainEntity":` ~ story ~ `}`,
-            `{"@type":"WebPage","mainEntity":[` ~ story ~ `,` ~ story ~ `]}`]) {
-        m = extractFromHtml(`<script type="application/ld+json">` ~ ld ~ `</script>`);
-        assert(!m.title.value.length && !m.author.value.length && !m.date.value.length);
-    }
 }

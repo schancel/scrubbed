@@ -137,3 +137,51 @@ page in this Persian collection, a substantial unresolved selection
 failure. One family cannot establish cross-publisher uncertainty. The
 table in this corpus lacks span-aware alignment gold and is not scored.
 No final source or final result was opened for these comparisons.
+
+### Exact combined eight-mode validation
+
+Prospective integration `da238f449150a4e51cddb8a9651db7e4b961f421`
+(pre-final): plan SHA-256
+`342c48f36071510feb6c05b97fa88b783b43ab07e3a46f70f73140cc27952ac1`;
+aggregate SHA-256
+`aff2b6249939fd240e0bb7a6c4e211daaf2dfe5d1a198665cdcdaec421a2b1f5`.
+All eight native builds and authored fixtures passed before validation. Four
+sealed cohorts, 43 pages / 7 publisher families, including Persian
+supplement. No final data was used.
+
+| Mode | 30 editorial macro P | R | F1 | 43 expected replies identified | Exact reply bodies | 13 thread macro F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy | 95.822% | 68.281% | 70.661% | 0 | 0 | 0% |
+| Prior | 95.822% | 68.281% | 70.661% | 10 | 0 | 17.384% |
+| Article only | 95.822% | 68.281% | 70.661% | 10 | 0 | 17.384% |
+| Discussion only | 95.822% | 68.281% | 70.661% | 25 | 18 | 69.030% |
+| Metadata only | 95.822% | 68.281% | 70.661% | 10 | 0 | 17.384% |
+| Structure only (editorial opt-in) | 98.912% | 68.748% | 71.480% | 10 | 0 | 17.384% |
+| Combined default | 95.822% | 68.281% | 70.661% | 25 | 18 | 69.030% |
+| Combined opt-in | 98.912% | 68.748% | 71.480% | 25 | 18 | 69.030% |
+
+Combined structural options were forwarded into the actual integrated split
+route, which achieved the same +0.819 pp editorial F1; standalone structure
+ablation only opts into its editorial renderer and its split output remains
+baseline. Native editorial success 30/30, no extra editorial documents.
+Discussion matching regions 4→9/13, no invalid threads or wrong-known author
+and timestamp values. Cluster intervals are wide: editorial improvement
++0.819 pp [0,+2.633] (4 families), discussion +51.645 pp [0,+100]
+(3 families). This is coverage-specific evidence, not a representative
+population quality estimate.
+
+| Metadata field (source-evidenced) | Prior/default exact | Combined or metadata-only opt-in |
+| --- | ---: | ---: |
+| Canonical | 26/30 | 30/30 |
+| Publisher | 0/22 | 18/22 |
+| Declared language | 0/22 | 22/22 |
+| Author literal | 15/23 | 15/23 |
+| Title literal | 23/30 | 23/30 |
+| Publication and modification day (each) | 15/15 | 15/15 |
+
+The other 8 known authors and 7 known titles remain wrong-present in both
+prior and combined; no new wrong-present. Structure paragraphs 279→286/604
+with opt-in, all other structural totals unchanged (1/4 tables corresponding,
+0/374 exact anchors, 67/134 headings, 55 list items, 37 captions). No material
+negative aggregate movement observed, but weak baseline editorial retention
+in Persian, table selection and association remain distinct limitations.

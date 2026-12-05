@@ -877,7 +877,20 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         }
         bool independentlyMultiple;
         foreach (marked; keep) independentlyMultiple |= marked;
-        if (independentlyMultiple) {
+        // A unique independently substantive article beside explicitly
+        // labelled recommendations is not ambiguous in the same way as
+        // an unlabeled group of cards. Keep that article, not a longer
+        // recommendation that happens to win a generic text score.
+        size_t independentCount, independentIndex;
+        bool explicitRecommendation;
+        foreach (i, ref const region; result.regions) {
+            if (region.kind != SemanticRegionKind.article) continue;
+            if (headlines[i].length) { ++independentCount; independentIndex = i; }
+            explicitRecommendation |= classOrId(tree.nodes[region.sourceRoot], "recommendation");
+        }
+        bool uniqueEditorial = independentCount == 1 && explicitRecommendation;
+        if (uniqueEditorial) keep[independentIndex] = true;
+        if (independentlyMultiple || uniqueEditorial) {
             SemanticRegion[] corroborated;
             foreach (i, ref region; result.regions) {
                 if (region.kind != SemanticRegionKind.article || keep[i]) corroborated ~= region;
@@ -1318,7 +1331,9 @@ unittest {
         c1 ~ "</p><p>" ~ c2 ~ "</p><a href='/next'>Read more</a></article></main>"));
     assert(parsed.isParsed);
     auto result = extractSemanticBlocks(parsed.tree);
-    assert(result.regions.length <= 1); // explicit recommendation is never a second independent article
+    assert(result.regions.length == 1);
+    assert(renderSemanticPlainText(result.regions[0].tree).canFind("Editorial Library Article"));
+    assert(!renderSemanticPlainText(result.regions[0].tree).canFind("Other site recommendation"));
     auto standalone = parseHtml(cast(const(ubyte)[])("<article class='recommendation'><h1>Editorial recommendations</h1><p>" ~
         a1 ~ "</p><p>" ~ a2 ~ "</p></article>"));
     assert(standalone.isParsed);

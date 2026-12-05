@@ -153,11 +153,10 @@ private bool permittedAuthorScope(const ref HtmlNode node) pure {
     return any;
 }
 
-/// A typed author is its own identity scope, not the concatenated text of
-/// nested employers, products, or other independently typed entities.
+/// An explicit author field, typed or not, is its own identity scope,
+/// not concatenated text borrowed from independently typed descendants.
 private size_t scopedAuthorNameRoot(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t root) pure {
-    if (!itemScope(tree.nodes[root])) return root;
     if (!permittedAuthorScope(tree.nodes[root])) return size_t.max;
     bool foreignScope;
     size_t nameRoot = size_t.max;
@@ -1818,4 +1817,14 @@ unittest {
         "<span itemprop='worksFor' itemscope itemtype='https://schema.org/Organization'>FOREIGN EMPLOYER</span></span>" ~ body));
     assert(ambiguous.isParsed);
     assert(!extractSemanticBlocks(ambiguous.tree).regions[1].replies[0].author.length);
+    auto untyped = parseHtml(cast(const(ubyte)[])(head ~
+        "<div class='comment-author'><span itemprop='name'>Reader One</span>" ~
+        "<span itemprop='worksFor' itemscope itemtype='https://schema.org/Organization'><span itemprop='name'>FOREIGN EMPLOYER</span></span></div>" ~ body));
+    assert(untyped.isParsed);
+    auto ownName = extractSemanticBlocks(untyped.tree).regions[1].replies[0];
+    assert(ownName.author == "Reader One" && ownName.body.canFind("FOREIGN EMPLOYER"));
+    auto untypedAmbiguous = parseHtml(cast(const(ubyte)[])(head ~
+        "<div class='comment-author'>Reader One<span itemprop='worksFor' itemscope itemtype='https://schema.org/Organization'>FOREIGN EMPLOYER</span></div>" ~ body));
+    assert(untypedAmbiguous.isParsed);
+    assert(!extractSemanticBlocks(untypedAmbiguous.tree).regions[1].replies[0].author.length);
 }

@@ -15,3 +15,5 @@ Base `40a4fa33b920300efce8989cda190a469bea79b6` (draft #669). Prior runtime `dde
 | Coordinator | root | parallel-quality | integration, independent review, final freeze, tracker |
 
 No worker merges sibling code. Changes touching shared interfaces require coordinator agreement. All rejected experiments retain evidence; quality over marginal latency. See full goal in parallel-quality-convergence-goal.md.
+
+Tracker [#670](https://github.com/schancel/scrubbed/issues/670); relates #614, #667, #664 and #662.

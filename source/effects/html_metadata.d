@@ -377,6 +377,31 @@ private void decide(ref MetadataField field) pure {
     }
 }
 
+// Reconcile an already selected, unambiguous title against the sole
+// heading and independently selected site name. No inferred text: the
+// replacement must be an exact observed heading and the entire suffix
+// must match publisher-supplied site metadata.
+private void reconcileSiteTitle(ref HtmlMetadata result, const ref HtmlTree tree) pure {
+    if (result.title.status != "selected" || result.siteName.status != "selected" ||
+        result.siteName.conflict || result.title.candidates.length == maxMetadataCandidates)
+        return;
+    size_t headingNode = size_t.max;
+    foreach (i, node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element || node.name != "h1") continue;
+        if (headingNode != size_t.max) return;
+        headingNode = i;
+    }
+    if (headingNode == size_t.max) return;
+    auto heading = normalized(descendantText(tree, headingNode));
+    if (!heading.length) return;
+    foreach (separator; [" | ", " - ", " – ", " — ", ": ", " » ", " :: ", " • "]) {
+        if (result.title.value != heading ~ separator ~ result.siteName.value) continue;
+        offer(result.title, heading, "h1:site-title-confirmed", headingNode, -1);
+        decide(result.title);
+        return;
+    }
+}
+
 /// Head evidence is eligible for every field except a few narrow,
 /// specifically-scoped exceptions (see the second pass below): a body
 /// `<a rel="license" href>` license link, and three author signals --
@@ -565,6 +590,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
     }
     decide(result.title); decide(result.author); decide(result.date); decide(result.url);
     decide(result.rights); decide(result.siteName); decide(result.description);
+    reconcileSiteTitle(result, tree);
     return result;
 }
 
@@ -1128,4 +1154,22 @@ unittest {
     assert(unrelated.author.status == "absent");
     auto preferred = extractFromHtml(`<meta name="author" content="Named Author"><script type="application/ld+json">{"@type":"TechArticle","author":"Other Author"}</script>`);
     assert(preferred.author.value == "Named Author" && preferred.author.conflict);
+}
+
+// Choose the observed heading, rather than inventing a shortened title,
+// only when its suffix is separately verified by explicit site metadata.
+unittest {
+    auto metadata = extractFromHtml(`<meta property="og:title" content="Council report | Local Gazette"><meta property="og:site_name" content="Local Gazette"><h1>Council report</h1>`);
+    assert(metadata.title.value == "Council report");
+    assert(metadata.title.rule == "h1:site-title-confirmed");
+    assert(metadata.title.conflict);
+    assert(metadata.title.candidates.length == 2);
+    auto subtitle = extractFromHtml(`<meta property="og:title" content="Council report | Important context"><meta property="og:site_name" content="Local Gazette"><h1>Council report</h1>`);
+    assert(subtitle.title.value == "Council report | Important context");
+    auto noHeading = extractFromHtml(`<title>Council report | Local Gazette</title><meta property="og:site_name" content="Local Gazette">`);
+    assert(noHeading.title.value == "Council report | Local Gazette");
+    auto ambiguous = extractFromHtml(`<meta property="og:title" content="Council report | Local Gazette"><meta property="og:site_name" content="Local Gazette"><h1>Council report</h1><h1>Unrelated</h1>`);
+    assert(ambiguous.title.value == "Council report | Local Gazette");
+    auto conflicting = extractFromHtml(`<meta property="og:title" content="Council report | Local Gazette"><meta property="og:title" content="Other report"><meta property="og:site_name" content="Local Gazette"><h1>Council report</h1>`);
+    assert(conflicting.title.status == "ambiguous");
 }

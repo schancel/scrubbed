@@ -18,7 +18,8 @@ import job.json : parseJobJson;
 import stages.contract : StageDocument, StageEvent, EventKind,
     StageDeclaration, StageTransform, ResourceDeclaration, runStage;
 import std.exception : enforce;
-import std.json : JSONValue;
+import std.json : JSONValue, JSONType, parseJSON;
+import effects.html_tree : HtmlTree, parseHtml;
 import std.stdio : writeln;
 
 private auto planFor(string stage) {
@@ -29,7 +30,8 @@ private auto planFor(string stage) {
     return compileJob(specification);
 }
 
-private string fixture(string body, bool attach) {
+private string fixture(string body, bool attach, string user = "Reader One",
+        string posted = "2025-02-02T13:00:00Z") {
     auto editorial = `<html><head><title>Council publishes transport report</title>
         <meta name="author" content="Staff Reporter">
         <meta property="article:published_time" content="2025-02-01">
@@ -42,8 +44,8 @@ private string fixture(string body, bool attach) {
         The meeting will explain how the council chooses projects and reviews feedback.</p>
         </div>`;
     auto thread = attach ? (`<section class="comments"><h2>Reader comments</h2>
-        <div itemscope itemtype="https://schema.org/Comment"><span itemprop="author">Reader One</span>
-        <time itemprop="datePublished" datetime="2025-02-02T13:00:00Z">February 2</time>
+        <div itemscope itemtype="https://schema.org/Comment"><span itemprop="author">` ~ user ~ `</span>
+        <time itemprop="datePublished" datetime="` ~ posted ~ `">Posted</time>
         <p itemprop="text">` ~ body ~ `</p></div></section>`) : "";
     return editorial ~ thread ~ "</article></main></body></html>";
 }
@@ -92,6 +94,47 @@ private StageEvent ownedDiscussion(StageEvent[] events) {
     return discussions[0];
 }
 
+private bool inside(const ref HtmlTree tree, size_t node, size_t root) {
+    while (node != size_t.max && node < tree.nodes.length) {
+        if (node == root) return true;
+        const parent = tree.nodes[node].parentIndex;
+        if (parent != size_t.max && parent >= node) return false;
+        node = parent;
+    }
+    return false;
+}
+
+private void verifyReplyEvidence(const ref StageEvent event, string source,
+        string author, string timestamp, string body) {
+    auto parsed = parseHtml(cast(const(ubyte)[]) source, "UTF-8");
+    enforce(parsed.isParsed, "authored source did not parse");
+    JSONValue section;
+    foreach (entry; event.payload.metadata.structuredSections)
+        if (entry.sectionId == "semantic-document:v1")
+            section = parseJSON(cast(string) entry.payload);
+    enforce(section.type == JSONType.object, "discussion evidence missing");
+    auto replies = section["replies"].array;
+    enforce(replies.length == 1 && replies[0]["parentReply"].type == JSONType.null_,
+        "invalid authored reply ancestry");
+    auto reply = replies[0];
+    enforce(reply["author"].str == author && reply["timestamp"].str == timestamp &&
+        reply["body"].str == body, "reply evidence value does not match visible source");
+    auto root = cast(size_t) reply["sourceRoot"].integer;
+    auto region = cast(size_t) section["sourceRoot"].integer;
+    enforce(inside(parsed.tree, root, region), "reply root not in discussion scope");
+    foreach (field; ["authorSource", "timestampSource", "bodySource"]) {
+        enforce(reply[field].type == JSONType.integer, "authored explicit source index missing");
+        auto node = cast(size_t) reply[field].integer;
+        enforce(inside(parsed.tree, node, root), "reply evidence source is outside reply root");
+    }
+    auto authorSource = cast(size_t) reply["authorSource"].integer;
+    auto postedSource = cast(size_t) reply["timestampSource"].integer;
+    auto bodySource = cast(size_t) reply["bodySource"].integer;
+    enforce(parsed.tree.nodes[authorSource].name == "span" &&
+        parsed.tree.nodes[postedSource].name == "time" &&
+        parsed.tree.nodes[bodySource].name == "p", "wrong authored evidence node roles");
+}
+
 void main(string[] args) {
     enforce(args.length == 2 && (args[1] == "html-discussion-split" ||
         args[1] == "html-semantic-split" || args[1] == "html-main-content-markdown"),
@@ -101,7 +144,8 @@ void main(string[] args) {
     auto root = Document(SourceLocator("synthetic", "proof", "same-source.html"),
         OutputName("same-source.html"));
     auto a = fixture("I commute by bicycle and think a protected route would help students reach class safely.", true);
-    auto b = fixture("I usually take the bus, and weekend frequency would improve trips to the library.", true);
+    auto b = fixture("I usually take the bus, and weekend frequency would improve trips to the library.",
+        true, "Reader Two", "2025-02-03T15:00:00Z");
     auto bare = fixture("", false);
 
     auto base = ownedArticle(invoke(root,legacy,bare));
@@ -144,6 +188,12 @@ void main(string[] args) {
     }
     enforce(primaryA.payload.document.id != discussionA.payload.document.id,
         "duplicate child identity");
+    if (args[1] == "html-discussion-split") {
+        verifyReplyEvidence(discussionA, a, "Reader One", "2025-02-02T13:00:00Z",
+            "I commute by bicycle and think a protected route would help students reach class safely.");
+        verifyReplyEvidence(discussionB, b, "Reader Two", "2025-02-03T15:00:00Z",
+            "I usually take the bus, and weekend frequency would improve trips to the library.");
+    }
     enforce(primaryA.payload.content.copy == primaryB.payload.content.copy &&
         signature(primaryA) == signature(primaryB),
         "reader mutation changed editorial content or native MinHash");
@@ -215,5 +265,6 @@ void main(string[] args) {
         "article_exact_mutation":JSONValue(true), "real_minhash":JSONValue(true),
         "discussion_changes":JSONValue(true), "editorial_metadata":JSONValue(true),
         "atomic_cancellation":JSONValue(true), "malformed_next_source":JSONValue(true),
+        "reply_author_timestamp_body_provenance":JSONValue(args[1] == "html-discussion-split"),
         "released_source_ownership":JSONValue(true)]).toString);
 }

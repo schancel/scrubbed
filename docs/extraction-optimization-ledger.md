@@ -202,3 +202,22 @@ dev +0.806 pp, modern Chinese dev +0.300 pp; other news validation unchanged.
 This counts as one **sub-0.25 pp pooled round** since the last material
 structural gain, while remaining a useful targeted repair. Final merge/gate
 record pending.
+
+Legacy repair accepted in #652, `6741b838cb81dde5b41338635f6f90274101aca8`.
+Independent 25 integrated synthetic cases and full forced 103-module gate
+passed, preserving earlier documentation and consent behavior.
+
+### Explicit metadata evidence audit
+See [audit and reproducible procedure](explicit-metadata-development-audit.md).
+Independent parser identifies supported valid head/typed top-level JSON-LD
+values before reading extractor outputs; conditional denominators are
+gold-matching, unconflicted evidence, not universal metadata accuracy.
+All 3,182 dev pages and exact baseline/current probe results independently
+reproduced. WCXB author 189/222 -> 213/222 (85.1 -> 95.9%);
+publication date 189/266 -> 257/266 (71.1 -> 96.6%); title 169/176 both
+(96.0%). Arabic publication date 41/379 -> 378/379 (10.8 -> 99.7%);
+Russian 77/87 -> 87/87. Missing, conflicting, unsupported evidence
+and small denominators below remain explicitly disclosed. No runtime changes,
+no final or validation extraction in this audit. Metadata improvements are
+now measured on supported explicit evidence rather than claimed from
+favorable aggregate availability alone.

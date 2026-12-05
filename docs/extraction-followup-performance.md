@@ -274,3 +274,102 @@ preserved unchanged bytes, incompatible raw route refused. All gates
 passed. The same adapted checker in historical `html-semantic-split` mode
 passed the original option/omit, replay, crash, terminal, JSONL and V4
 contracts. Repeat both on the exact combined candidate.
+
+## Preliminary four-way resource comparison (superseded runtime)
+
+Exact prospective runtime before independent-review corrections: main
+`9781f210`, article `84344ee`, discussion `c667edc`, combined `109bcc0`.
+Discussion-only includes the earlier additive selected-content source-node
+provenance helper with its null mapping branch, but no ordinary article
+mapping allocation or changed legacy selection policy. The combined runtime
+adds the article patch to the same discussion revision.
+
+8 ordinary balanced repeats, four complete cohort cycles per worker:
+
+| Mode | Workers | p50 ms | p95 ms | docs/s incl verifier | RSS MiB |
+|---|---:|---:|---:|---:|---:|
+| Main | 1 | .218 | 3.008 | 852 | 108.2 |
+| Article | 1 | .215 | 3.347 | 807 | 108.5 |
+| Discussion | 1 | .270 | 4.934 | 708 | 109.9 |
+| Combined | 1 | .275 | 5.000 | 687 | 109.9 |
+| Main | 4 | .395 | 6.792 | 1757 | 130.8 |
+| Article | 4 | .410 | 7.408 | 1694 | 145.1 |
+| Discussion | 4 | .522 | 8.423 | 1580 | 148.4 |
+| Combined | 4 | .514 | 8.425 | 1550 | 149.4 |
+
+Matched block ratios: article p95 .98x single / 1.01x four; combined p95
+1.63x single (observed range 1.43–1.91) / 1.20x four (.96–1.59);
+combined throughput .84x / .88x, stage GC bytes +6%. The single-worker
+increase is a real review trigger (~2 ms absolute), not evidence for
+silently adopting the new stage as an ordinary default. Four counted
+repeats with two cycles yielded exact ordinary/counting cohort digest parity.
+GC requests/attempt were ~2,899 main, 2,898 article, 3,090 discussion,
+3,089 combined. Lexbor requests/bytes were **identical in all four modes
+and both worker counts**, consistent with one native parse, not two.
+Combined emitted 376 children/396 attempts vs main 280 outputs/396 attempts,
+with 104 vs 116 quarantines. Quality and ownership still require separate
+evidence. These measurements precede correctness review repairs and are
+not used as final accepted-candidate numbers.
+
+## Rejected bounded discussion-absence preflight
+
+Hypothesis: most ordinary news/web pages have no potentially recognized
+discussion root. Avoid the full shared semantic facts plus selector passes
+when no *necessary initial discussion evidence* is syntactically possible.
+Prototype retained only on isolated branch `experiment/followup-perf-preflight`
+commit `53aa82ed9c6eb5c666826bf3d065225c9cb0c843`, based on `109bcc0`.
+Coordinator explicitly rejected integration after measurements.
+
+Proof scope: the discussion-only initial loop has an early empty return
+unless it sees direct schema/reply/marker evidence, an additional conventional
+marker, an explicit forum post with source ID, or a linked feed / labelled
+collection. Direct cue function reuses existing schema and marker lists,
+additional marker and forum predicates are shared, and both linked collection
+paths require at least one nonempty `data-parent-id` linked to a prior source
+ID. Inline typed reply roots require direct reply flags. False positives
+fall through to unchanged full analysis; this gate is used only with
+parser-owned valid trees, whose bounds/preorder are already checked. The
+test-only absence probe independently runs full analysis/selector on every
+skipped input and asserts it emits no evidence/regions/limit failures.
+42 native targeted modules passed, including authored cue tests.
+
+Full prior dev + authored/real mixed input cohort, deduplicated by HTML hash:
+8,918 attempts, 8,849 parsed, 7,502 proven absent (84.8%), 1,347 potential.
+Mixed-heavy resource cohort had 79 parsed, 49 proven absent (62%).
+Complete actual executor event parity across **all 8,918** inputs, including
+ordered child/root identities, content, metadata and terminal reasons:
+8,145 emits, 937 quarantines, 0 rejects, 52,239,533 emitted bytes in both
+modes, aggregate ordered-batch digest
+`7beccb099d0b21997569b150ab0af4d747d6cce0671113572b80d4021b8c81e5`.
+No old/new final reserve was accessed.
+
+Reproduce actual parity with the ordinary combined and prototype probes
+compiled against their exact refs, using the same resource harness:
+
+```sh
+python3 experiments/html_semantic/verify_followup_output_parity.py \
+  "$C/labels/dev.json" "$C/mixed-fixed/dev.json" \
+  "$C/mixed-development-supplement-v1/dev.json" \
+  "$C/real-mixed-development-annotations-v3/dev.json" \
+  --baseline /private/tmp/combined --candidate /private/tmp/preflight
+```
+
+Six interleaved paired repetitions per mode/worker count, four cycles,
+mixed-heavy cohort 99 pages and separately ordinary development
+40 admitted-size pages:
+
+| Cohort | Workers | preflight/reference matched p95 ratio | wall ratio | stage GC bytes ratio |
+|---|---:|---:|---:|---:|
+| Mixed-heavy | 1 | .969 (range .737–2.066) | .975 | .988 |
+| Mixed-heavy | 4 | .995 (.601–1.077) | .943 | .988 |
+| Ordinary | 1 | .824 (.461–1.856) | .898 | .987 |
+| Ordinary | 4 | 1.007 (.638–3.304) | .932 | .986 |
+
+Although the ordinary single-worker point estimates improved and event
+parity was exact, mixed/concurrent latency gain was weak or absent, GC bytes
+fell only ~1.2–1.4%, and host timing was variable. This did not establish a
+sustained enough resource gain to earn maintaining another predicate coupled
+to every future root-detector family. Reject rather than jeopardize recall
+or broaden review scope. No classifier, arena or runtime rewrite proposed.
+Further work would need a genuinely shared/fused traversal (not a duplicate
+standalone detector) and fresh independent evidence.

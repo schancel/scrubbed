@@ -452,6 +452,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
     string alternateEvidence;
+    bool alternateComplete;
     AlternateEvidenceResult alternates;
     if (ownership !is null && ownership.includeAlternates) {
         // Witness roots are explicit, visible article scopes; an exact text
@@ -468,7 +469,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         }
         alternates = collectAlternateRepresentationsTrusted(source, analysis, witnessRoots);
         alternateEvidence = encodeAlternateRepresentationEvidence(alternates);
-        if (!alternateEvidence.length)
+        alternateComplete = alternateEvidence.length != 0;
+        if (!alternateComplete)
             alternateEvidence = alternates.limitExceeded ? `{"version":1,"status":"limit-exceeded"}` :
                 `{"version":1,"status":"unavailable"}`;
     }
@@ -518,7 +520,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     bool protectedAlternateReroute;
     size_t protectedOwner = size_t.max;
     if (ownership !is null && ownership.ownedEditorial && ownership.includeAlternates &&
-            alternates.valid && !alternates.limitExceeded && alternateEvidence.length &&
+            alternates.valid && !alternates.limitExceeded && alternateComplete &&
             primary.status == MainContentStatus.selected && origin != size_t.max) {
         // A complete bounded representation must be available before we
         // remove any control. Reserve ample room for the primary's other

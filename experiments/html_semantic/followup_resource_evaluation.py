@@ -141,6 +141,23 @@ def schedule(modes, repeat):
     return first[shift:] + first[:shift]
 
 
+def paired_ratios(rows, baseline):
+    """Match same repetition blocks; range is observed variability, not a CI."""
+    target = {r["repeat"]: r for r in rows}
+    reference = {r["repeat"]: r for r in baseline}
+    if target.keys() != reference.keys():
+        raise ValueError("unbalanced paired trial blocks")
+    ratios = {}
+    for key in ("p50_ns", "p95_ns", "wall_ns", "rss_bytes",
+                "stage_gc_bytes_per_doc", "docs_per_second_with_verifier"):
+        values = [target[i][key] / reference[i][key] for i in target if reference[i][key] > 0]
+        if values:
+            ratios[key] = {"median": statistics.median(values),
+                           "min": min(values), "max": max(values),
+                           "pairs": len(values)}
+    return ratios
+
+
 def benchmark(modes, paths, cycles, repetitions, workers_list):
     docs = cycles * len(paths)  # each worker sees every page exactly cycles times
     results = defaultdict(list)
@@ -164,6 +181,8 @@ def benchmark(modes, paths, cycles, repetitions, workers_list):
     for (workers, name), rows in sorted(results.items()):
         yield {"summary": True, "workers": workers, "mode": name,
                "trials": len(rows), "cohort_output_sha256": outputs[name],
+               "paired_to_legacy": paired_ratios(rows, results[workers, "legacy"])
+                   if name != "legacy" and (workers, "legacy") in results else {},
                "size_metrics": {bucket: {k: statistics.median(r["size_metrics"][bucket][k]
                                         for r in rows) for k in ("attempts","p50_ns","p95_ns","stage_gc_bytes")}
                               for bucket in rows[0].get("size_metrics", {})},

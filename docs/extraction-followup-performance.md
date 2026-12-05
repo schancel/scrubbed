@@ -53,7 +53,10 @@ python3 experiments/html_semantic/followup_resource_evaluation.py "$C/labels/dev
 measurement. The baseline from main `9781f21` is runtime-identical to v1.1.0
 `806f404` (only release verification prose differs).
 
-Resource figures are medians of trial-level p50/p95 and peak RSS. Throughput
+Resource figures are medians of trial-level p50/p95 and peak RSS. Candidate
+relative metrics are paired by repetition; median and observed min/max ratio
+are reported without misrepresenting four trials as a confidence interval.
+Throughput
 is wall throughput **including** the deterministic verifier and input copy;
 the probe also reports the verifier time separately. Stage GC bytes measure
 the per-thread GC allocation counter at the exact timed boundary. Full-loop

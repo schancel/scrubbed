@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from followup_resource_evaluation import (Mode, benchmark, cohort, cohort_summary,
-                                           schedule, size_bucket, run, GC_REQUEST_FIELDS)
+                                           schedule, size_bucket, run, GC_REQUEST_FIELDS, paired_ratios)
 
 
 class CohortTests(unittest.TestCase):
@@ -82,6 +82,15 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(len(calls), 32)
         self.assertTrue(all(n == 12 and p == ("p1", "p2", "p3") for _, _, n, p in calls))
         self.assertEqual(len([row for row in rows if row.get("summary")]), 8)
+
+    def test_pairs_by_repetition_not_sorted_performance(self):
+        fields = ("p50_ns", "p95_ns", "wall_ns", "rss_bytes", "stage_gc_bytes_per_doc",
+                  "docs_per_second_with_verifier")
+        row = lambda repeat, value: {"repeat": repeat, **dict.fromkeys(fields, value)}
+        result = paired_ratios([row(0, 3), row(1, 6)], [row(1, 3), row(0, 1)])
+        self.assertEqual(result["p95_ns"], {"median": 2.5, "min": 2.0, "max": 3.0, "pairs": 2})
+        with self.assertRaisesRegex(ValueError, "unbalanced"):
+            paired_ratios([row(0, 3)], [row(1, 3)])
 
     def test_detects_replay_mismatch_across_trials(self):
         fake_rows = [{"cohort_output_sha256": "a"}, {"cohort_output_sha256": "b"}]

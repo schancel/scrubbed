@@ -1167,6 +1167,14 @@ private bool wrapperExpansionBoundary(const ref HtmlNode node, bool includeArtic
     return false;
 }
 
+// Speculative broader roots must not introduce structural chrome that
+// the ordinary retained-tree filter may keep. A figure is an intentional
+// exception: its image and caption are legitimate editorial structure.
+private bool promotionStructuralBoundary(const ref HtmlNode node) pure {
+    return (tagWeightFor(node.name) < 0.0 && node.name != "figure") ||
+        wrapperExpansionBoundary(node) || nodeHasNegativeKeyword(node);
+}
+
 // Common CMS content-role compounds, matched as complete class/id
 // tokens (ASCII case-folded, hyphen/underscore separators ignored). These
 // designate article prose, unlike generic "main", "content" or "container".
@@ -1571,8 +1579,7 @@ private DocumentationEvidence documentationEvidence(const ref HtmlTree tree) pur
     foreach (ref const node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element) continue;
         if (node.name == "article" || attributeValue(node, "itemprop") == "articleBody" ||
-                explicitProseWrapper(node) || nodeHasNegativeKeyword(node) ||
-                wrapperExpansionBoundary(node) ||
+                explicitProseWrapper(node) || promotionStructuralBoundary(node) ||
                 (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
                     !schemaItem(node, "ImageObject"))) {
             value.foreignScope = true;
@@ -2355,9 +2362,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                         // New descendants under structural chrome must
                         // not leak merely because they supplied no evidence.
                         // Figure/caption is editorial structure, not chrome.
-                        const structuralChrome = tagWeightFor(node.name) < 0.0 &&
-                            node.name != "figure";
-                        if (structuralChrome || wrapperExpansionBoundary(node) || nodeHasNegativeKeyword(node) ||
+                        if (promotionStructuralBoundary(node) ||
                                 (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
                                     !schemaItem(node, "ImageObject"))) {
                             unsafeExpansion = true;
@@ -4282,6 +4287,25 @@ unittest {
         assert(result.text.canFind("FIRST DOC"));
         assert(!result.text.canFind("SECOND DOC"));
     }
+    // Neutral-class structural chrome can survive the ordinary subtree
+    // filter. It must not become newly visible via documentation promotion.
+    foreach (tag; ["form", "aside", "header", "footer"]) {
+        auto blocked = parseHtml(cast(const(ubyte)[])("<main><section>" ~ firstSection ~
+            additional ~ "<" ~ tag ~ ">UNRELATED STRUCTURAL CHROME</" ~ tag ~
+            "></section></main>"));
+        assert(blocked.isParsed);
+        auto result = extractMainContent(blocked.tree, false);
+        assert(result.text.canFind("FIRST DOC"));
+        assert(!result.text.canFind("UNRELATED STRUCTURAL CHROME"));
+        assert(!extractMainContentMarkdown(blocked.tree).markdown.canFind("UNRELATED STRUCTURAL CHROME"));
+    }
+    auto figure = parseHtml(cast(const(ubyte)[])("<main><section>" ~ firstSection ~
+        additional ~ "<figure><img src='/chart.png' alt='Chart'><figcaption>DOCUMENTATION CAPTION</figcaption></figure></section></main>"));
+    assert(figure.isParsed);
+    auto figResult = extractMainContent(figure.tree, false);
+    assert(figResult.text.canFind("SECOND DOC") && figResult.text.canFind("DOCUMENTATION CAPTION"));
+    assert(extractMainContentMarkdown(figure.tree).markdown.canFind("/chart.png"));
+
     // Ordinary article recovery remains isolated from a surrounding
     // documentation-looking landmark; no cross-article expansion.
     auto article = parseHtml(cast(const(ubyte)[])("<main><article>" ~ sections ~

@@ -49,7 +49,8 @@ revision hashes bind the independently emitted child bytes, not source identity.
 
 The stage checks at most 16 children, 512 total replies and 4 MiB of aggregate
 Markdown plus newly written section payloads; author and timestamp evidence
-has a per-field 512-byte cap, never silently truncated. Existing HTML parser,
+has a per-field 512-byte cap, and each normalized reply body a 64 KiB cap,
+never silently truncated. Existing HTML parser,
 Markdown output and document metadata caps still apply. Invalid order,
 duplicate roots, forward/self reply references, malformed input, limits and
 metadata conflicts quarantine the entire root before emitting any children.
@@ -74,7 +75,10 @@ Child metadata uses extension key `semantic-document-kind` (one of
 `compatibility-fallback`) and `replies`. Each reply includes
 `sourceRoot`, `parentReply` (nullable zero-based index), `author` and
 `timestamp` (nullable strings; supplied visible evidence only), plus nullable
-`authorSource` and `timestampSource` source-node ordinal provenance.
+`authorSource` and `timestampSource` source-node ordinal provenance, and `body` (nullable normalized visible
+reply-owned plain text, excluding nested replies and author/timestamp fields).
+The body field permits independent reply replay without the original HTML;
+Markdown is retained as the primary discussion content.
 
 Source locator remains unchanged, and existing rights metadata/extension
 fields remain unchanged. Existing pure `domain.source_rights` policy takes

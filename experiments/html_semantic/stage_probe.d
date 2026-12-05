@@ -23,8 +23,8 @@ void main(string[] args) {
         auto document = Document(SourceLocator("offline-semantic-probe:v1", "private-corpus", path),
             OutputName("probe.html"));
         auto file = File(path, "rb");
-        auto raw = file.rawRead(buffer);
-        auto input = StageDocument(document, new Content([ContentPiece.own(raw)]));
+        auto rawHtml = file.rawRead(buffer);
+        auto input = StageDocument(document, new Content([ContentPiece.own(rawHtml)]));
         auto events = runCompiledJob(input, plan);
         JSONValue result = JSONValue.emptyObject;
         result["status"] = JSONValue("emitted");
@@ -61,6 +61,7 @@ void main(string[] args) {
                 }
                 reply["author"] = raw["author"];
                 reply["timestamp"] = raw["timestamp"];
+                reply["text"] = raw["body"].type == JSONType.null_ ? JSONValue("") : raw["body"];
                 replies ~= reply;
             }
             item["replies"] = JSONValue(replies);

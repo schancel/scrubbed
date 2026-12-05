@@ -8,7 +8,7 @@ import domain.document_metadata : maxStructuredSectionPayloadBytes;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus;
 import effects.html_main_content_markdown : extractMainContentMarkdown;
 import effects.html_markdown : renderMarkdown, HtmlMarkdownOutputLimit, maxMarkdownBytes;
-import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks;
+import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, maxSemanticReplyBodyBytes;
 import effects.html_tree : HtmlTree, HtmlFailureReason, checkedHtmlByteLimit, defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision, StageDeclaration, StageDocument;
 import stages.registry : ConfiguredStageTransform, FilterPlacement, HtmlOutputShape,
@@ -117,7 +117,8 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
             previousReplyRoot = reply.sourceRoot;
             // Reject oversized evidence rather than record a truncated name
             // or silently remove provenance from a successfully emitted child.
-            if (reply.author.length > 512 || reply.timestamp.length > 512)
+            if (reply.author.length > 512 || reply.timestamp.length > 512 ||
+                reply.body.length > maxSemanticReplyBodyBytes)
                 return StageDecision.quarantine("semanticReplyEvidenceLimit");
             if (j) section.put(',');
             try section.put(`{"sourceRoot":` ~ reply.sourceRoot.to!string ~
@@ -127,8 +128,11 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 `,"authorSource":` ~ (reply.authorSource == size_t.max ? "null" :
                     reply.authorSource.to!string) ~
                 `,"timestampSource":` ~ (reply.timestampSource == size_t.max ? "null" :
-                    reply.timestampSource.to!string) ~ "}");
+                    reply.timestampSource.to!string) ~ `,"body":` ~ jsonString(reply.body) ~ "}");
             catch (UTFException) return StageDecision.quarantine("semanticInvalidReplyEvidence");
+            if (section.data.length > maxStructuredSectionPayloadBytes ||
+                section.data.length > maxSemanticAggregateBytesV1 - aggregate)
+                return StageDecision.quarantine("semanticAggregateLimit");
         }
         section.put("]}");
         string encoded = section.data;
@@ -268,9 +272,11 @@ unittest {
     first.author = "An \"example\" \\ name\nعربي";
     first.timestamp = "";
     first.authorSource = 21;
+    first.body = "Original reply only";
     SemanticReply second;
     second.sourceRoot = 22;
     second.parentReply = 0;
+    second.body = "Nested reply only";
     discussion.replies = [first, second];
     SemanticExtraction result;
     result.regions = [article, discussion];
@@ -310,6 +316,8 @@ unittest {
     enforce(evidence["kind"].str == "discussion" &&
         evidence["replies"].array[0]["author"].str == first.author &&
         evidence["replies"].array[0]["authorSource"].integer == 21 &&
+        evidence["replies"].array[0]["body"].str == first.body &&
+        evidence["replies"].array[1]["body"].str == second.body &&
         evidence["replies"].array[1]["parentReply"].integer == 0);
     auto replay = run(input, true);
     foreach (i, ref event; replay.events) {
@@ -352,6 +360,25 @@ unittest {
     auto replyCap = run(input, true);
     enforce(replyCap.events.length == 1 && replyCap.events[0].reason == "semanticReplyLimit");
     result.regions[1].replies = priorReplies;
+    auto originalBody = result.regions[1].replies[0].body;
+    result.regions[1].replies[0].body = "X".replicate(maxSemanticReplyBodyBytes + 1);
+    auto bodyCap = run(input, true);
+    enforce(bodyCap.events.length == 1 && bodyCap.events[0].reason == "semanticReplyEvidenceLimit");
+    result.regions[1].replies[0].body = originalBody;
+    // Valid independent regions can collectively exceed the output cap.
+    auto largeTree = HtmlTree([
+        HtmlNode(HtmlNodeKind.element, size_t.max, "p"),
+        HtmlNode(HtmlNodeKind.text, 0, null, "word ".replicate(450_000))], 0);
+    auto originalArticleTree = result.regions[0].tree;
+    auto originalDiscussionTree = result.regions[1].tree;
+    result.regions[0].tree = largeTree;
+    result.regions[1].tree = largeTree;
+    auto aggregateCap = run(input, true);
+    enforce(aggregateCap.events.length == 1 &&
+        aggregateCap.events[0].kind == EventKind.quarantined &&
+        aggregateCap.events[0].reason == "semanticAggregateLimit");
+    result.regions[0].tree = originalArticleTree;
+    result.regions[1].tree = originalDiscussionTree;
     result.limitExceeded = true;
     auto selectorCap = run(input, true);
     enforce(selectorCap.events.length == 1 && selectorCap.events[0].reason == "semanticSelectorLimit");
@@ -413,4 +440,78 @@ unittest {
     auto capped = runCompiledStage([input], tiny.stages[0]);
     enforce(capped.events.length == 1 && capped.events[0].kind == EventKind.quarantined &&
         capped.events[0].reason == "rawLimit");
+}
+
+unittest {
+    // Real selector integration proves source-owned reply bodies can be
+    // replayed from the child alone; the first must not duplicate its nested
+    // reply, metadata or editorial content.
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import std.exception : enforce;
+    auto html = "<article><h1>EDITORIAL HEADLINE</h1><div itemprop='articleBody'>" ~
+        "<p>Editorial witnesses described the public meeting and the proposed change. " ~
+        "The local council published the details independently.</p></div>" ~
+        "<section class='comments'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<span itemprop='author'>Root Author</span><time datetime='2026-01-01T12:00:00Z'>12:00</time>" ~
+        "<p>ROOT REPLY gives relevant details about a public meeting.</p>" ~
+        "<div class='replies'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<span itemprop='author'>Nested Author</span><time datetime='2026-01-01T13:00:00Z'>13:00</time>" ~
+        "<p>NESTED REPLY responds to that first public meeting comment.</p>" ~
+        "</div></div></div></section></article><nav>UNRELATED</nav>";
+    auto spec = parseJobJson(`{"version":3,"stages":[{"id":"semantic-v1",
+        "implementation":"html-semantic-split","options":{},"filters":[]}]}`);
+    auto plan = compileJob(spec);
+    auto input = StageDocument(Document(SourceLocator("synthetic", "fixture", "mixed.html"),
+        OutputName("mixed.html")), new Content([ContentPiece.own(cast(const(ubyte)[]) html)]));
+    auto events = runCompiledJob(input, plan);
+    enforce(events.length == 2 && events[0].kind == EventKind.emitted &&
+        events[1].kind == EventKind.emitted);
+    auto article = cast(string)events[0].payload.content.copy;
+    auto discussion = cast(string)events[1].payload.content.copy;
+    enforce(article.canFind("EDITORIAL HEADLINE") &&
+        !article.canFind("ROOT REPLY") && !article.canFind("NESTED REPLY"));
+    enforce(discussion.canFind("ROOT REPLY") && discussion.canFind("NESTED REPLY") &&
+        discussion.canFind("Root Author") && discussion.canFind("Nested Author") &&
+        !discussion.canFind("EDITORIAL HEADLINE"));
+    auto section = parseJSON(cast(string)events[1].payload.metadata.structuredSections[0].payload);
+    auto replies = section["replies"].array;
+    enforce(replies.length == 2 && replies[1]["parentReply"].integer == 0);
+    enforce(replies[0]["body"].str.canFind("ROOT REPLY") &&
+        !replies[0]["body"].str.canFind("NESTED REPLY") &&
+        !replies[0]["body"].str.canFind("Root Author") &&
+        !replies[0]["body"].str.canFind("12:00") &&
+        replies[1]["body"].str.canFind("NESTED REPLY"));
+    enforce(replies[0]["author"].str == "Root Author" &&
+        replies[1]["author"].str == "Nested Author");
+    // Unknown ordinary pages may use a visibly marked conservative fallback;
+    // a known discussion cannot bypass omission through that fallback.
+    string paragraph = "A substantive plain page reports a public meeting and independently established details. ";
+    import std.array : replicate;
+    string plain = "<main><div><p>" ~ paragraph.replicate(25) ~ "</p></div></main>";
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) plain)]);
+    auto fallback = runCompiledJob(input, plan);
+    enforce(fallback.length == 1 && fallback[0].kind == EventKind.emitted);
+    auto fallbackSection = parseJSON(cast(string)fallback[0].payload.metadata.structuredSections[0].payload);
+    enforce(fallbackSection["selection"].str == "compatibility-fallback" &&
+        fallbackSection["kind"].str == "other");
+    auto omitSpec = parseJobJson(`{"version":3,"stages":[{"id":"semantic-v1",
+        "implementation":"html-semantic-split","options":{"discussion-policy":"omit"},"filters":[]}]}`);
+    auto omitPlan = compileJob(omitSpec);
+    auto forum = "<main><div itemscope itemtype='https://schema.org/DiscussionForumPosting'>" ~
+        "<h1>Standalone question</h1><p>" ~ paragraph ~ "</p>" ~
+        "<div itemscope itemtype='https://schema.org/Comment'><p>" ~ paragraph ~ "</p></div></div></main>";
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) forum)]);
+    auto omitted = runCompiledJob(input, omitPlan);
+    enforce(omitted.length == 1 && omitted[0].kind == EventKind.quarantined &&
+        omitted[0].reason == "semanticNoRetainedRegions");
+    input.content = new Content([ContentPiece.own([cast(ubyte)0xff])]);
+    auto malformed = runCompiledJob(input, plan);
+    enforce(malformed.length == 1 && malformed[0].kind == EventKind.quarantined);
+
 }

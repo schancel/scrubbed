@@ -611,7 +611,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
             // Flatten a table nested inside a cell to inert prose instead
             // of recursing into `renderTable`'s real `| ... |` / `|---|`
             // syntax -- see this function's own doc comment (`inCell`)
-            // above for why. Walking its children with `inCell` still set
+            // above for why. Walking its children with non-none cell mode
             // reaches this same `table`/`tr` degrade for anything nested
             // deeper, and every real cell's text still survives (only the
             // pipe/dash structure marking it as a table is lost).
@@ -628,7 +628,7 @@ private void renderNode(const ref HtmlTree tree, size_t index,
             // " | " cell separators, which is exactly the same unescaped-
             // structural-pipe hazard one level down. Render each real
             // td/th cell's own content directly, joined by a plain space
-            // (never a pipe), keeping `inCell` set throughout.
+            // (never a structural pipe), keeping the same cell mode throughout.
             writer.block();
             bool firstCell = true;
             for (size_t child = index + 1; child < endOf(tree, index);
@@ -671,21 +671,32 @@ private void renderNode(const ref HtmlTree tree, size_t index,
         return;
     }
     int headingDepth;
-    bool heading = headingLevel(name, headingDepth);
+    if (headingLevel(name, headingDepth)) {
+        // ATX heading syntax has exactly one source line. A <br> or other
+        // parser-repaired block within an HTML heading must not turn the
+        // rest of its title into a separate paragraph in Markdown.
+        import std.algorithm.searching : canFind;
+        Writer title;
+        renderChildren(tree, index, title, depth + 1, options, cellMode);
+        auto value = title.finish();
+        if (value.canFind('\n')) value = singleLine(value);
+        writer.block();
+        foreach (_; 0 .. headingDepth) writer.put("#");
+        writer.put(" ");
+        writer.putText(value);
+        writer.block();
+        return;
+    }
     // "pre" and "blockquote" only ever reach here when their own dedicated,
     // real-syntax branch above was skipped because `options.code`/
     // `options.quotes` is false (that branch always `return`s before this
     // point when the option is on) -- this is exactly the graceful
     // plain-paragraph degrade `MarkdownRenderOptions`'s doc comment
     // describes: same blank-line block separation, no fence/`> ` marker.
-    bool block = heading || name == "p" || name == "div" || name == "li" ||
+    bool block = name == "p" || name == "div" || name == "li" ||
         name == "table" || name == "pre" || name == "blockquote" ||
         name == "figure" || name == "figcaption";
     if (block) writer.block();
-    if (heading) {
-        foreach (_; 0 .. headingDepth) writer.put("#");
-        writer.put(" ");
-    }
     if (options.formatting &&
         (name == "strong" || name == "b" || name == "em" || name == "i")) {
         Writer emphasized;
@@ -750,12 +761,13 @@ private void renderChildren(const ref HtmlTree tree, size_t parent,
 // (present only when a header row was found, dash count matching the
 // widest row's column count, no per-column width/alignment), and every row
 // -- header and data alike -- right-padded with empty cells to that same
-// widest-row column count. `colspan`/`rowspan` are deliberately not
+// widest-row column count. By default `colspan`/`rowspan` are not
 // interpreted (matching this renderer's own pre-existing, already-
 // documented policy in docs/html-markdown.md's "Tables" section, and
 // matching trafilatura's own observed behavior: a `colspan="2")` header
 // cell still occupies exactly one column slot, confirmed against pinned
-// trafilatura==2.2.0). Only rows and cells belonging to THIS table (not a
+// trafilatura==2.2.0). Opt-in gfmTableSpans projects explicit cell anchors.
+// Only rows and cells belonging to THIS table (not a
 // nested `<table>` inside one of its cells) are gathered into the grid --
 // a nested table's own rows/cells are rendered separately, recursively, by
 // the ordinary per-cell `renderChildren` call below (which is a normal
@@ -2151,4 +2163,19 @@ unittest {
         "- `a|b` | Union\n");
     assert(renderMarkdown(headerless.tree, MarkdownRenderOptions(gfmHeaderlessTables: true)) ==
         "| | |\n|---|---|\n| `a\\|b` | Union |\n");
+}
+
+// Source line breaks inside a heading are presentational; ATX heading
+// syntax must retain the complete text as one heading instead of
+// demoting its continuation to a paragraph.
+unittest {
+    import effects.html_tree : parseHtml;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<h1>Regional meeting<br>availability</h1><p>Overview</p>" ~
+        "<h2>How to apply<br><em>before Friday</em></h2>" ~
+        "<h3> Regular heading </h3><p>Final text</p>"));
+    assert(parsed.isParsed);
+    assert(renderMarkdown(parsed.tree) ==
+        "# Regional meeting availability\n\nOverview\n\n" ~
+        "## How to apply *before Friday*\n\n### Regular heading\n\nFinal text\n");
 }

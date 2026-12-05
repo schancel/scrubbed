@@ -81,10 +81,27 @@ identity; callers retaining extraction results should version the selected
 configuration accordingly. The offline Markdown probe also accepts
 `--gfm-headerless-tables` before its input paths for benchmark comparisons.
 
-Block whitespace inside a cell is flattened to spaces. Rowspan and colspan
-are not interpreted, and parser-repaired malformed rows retain tree order.
+Block whitespace inside a cell is flattened to spaces. By default rowspan and
+colspan are not interpreted. Both Markdown stages also accept the independent,
+opt-in boolean `gfm-table-spans` (default `false`). With `true`, source-cell
+anchors are projected into a rectangular grid: the first occupied slot
+contains the source text and continuation slots are blank. No source text
+is copied across a span or interpreted as a new label. GFM has no merged-cell
+semantics; this projection preserves anchor positions, not the original span
+attributes. Rowspans are clipped to existing rows in their row group
+(`rowspan=0` reaches the group's last row), and malformed overlaps or grids
+exceeding 4,096 columns/262,144 slots fall back to the legacy linear rows.
+
+Use both options for a span-aware, syntactically valid headerless table:
+```json
+{"version":3,"stages":[{"id":"extract","implementation":"html-main-content-markdown","options":{"gfm-headerless-tables":true,"gfm-table-spans":true},"filters":[]}]}
+```
+
+Parser-repaired malformed rows retain source tree order. Inside recognized
+GFM tables, literal pipes in code spans and URI targets receive a table-layer
+escape, so a renderer does not split the cell and discard later columns.
 With table rendering disabled, each row degrades to a plain `- ` line with
-cells separated by ` | `.
+cells separated by ` | `, and both GFM options leave that output unchanged.
 
 ## Links and images
 

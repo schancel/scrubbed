@@ -3,7 +3,7 @@
 module experiments.html_semantic.architecture_discussion_probe;
 import effects.html_tree : parseHtml, defaultExtractHtmlBytes;
 import effects.html_semantic_features : analyzeSemanticHtml;
-import effects.html_semantic_blocks : extractDiscussionBlocks, SemanticRegionKind;
+import effects.html_semantic_blocks : extractDiscussionBlocks, extractDiscussionBlocksArchitecture, SemanticRegionKind;
 import effects.html_discussion_graph;
 import effects.html_markdown : renderMarkdown;
 import std.json : JSONValue;
@@ -11,7 +11,8 @@ import std.stdio : File, writeln;
 import std.conv : to;
 
 void main(string[] args) {
-    bool explicitBody = args.length > 1 && args[1] == "--graph-quality";
+    bool architecture = args.length > 1 && args[1] == "--architecture-quality";
+    bool explicitBody = architecture || (args.length > 1 && args[1] == "--graph-quality");
     bool quality = explicitBody || (args.length > 1 && args[1] == "--quality");
     auto buffer = new ubyte[defaultExtractHtmlBytes+1];
     foreach (path; args[quality ? 2 : 1 .. $]) {
@@ -21,11 +22,11 @@ void main(string[] args) {
         JSONValue[] documents;
         if (parsed.isParsed) {
             auto facts = analyzeSemanticHtml(parsed.tree);
-            auto split = extractDiscussionBlocks(parsed.tree, facts);
+            auto split = architecture ? extractDiscussionBlocksArchitecture(parsed.tree) : extractDiscussionBlocks(parsed.tree, facts);
             foreach (ref const region; split.regions) {
                 if (region.kind != SemanticRegionKind.discussion && region.kind != SemanticRegionKind.forum) continue;
                 ++regions;
-                auto graph = buildDiscussionGraph(parsed.tree,region.sourceRoot);
+                auto graph = buildDiscussionGraph(parsed.tree,region.sourceRoot,architecture);
                 if (!graph.valid) continue;
                 ++validGraphs;
                 JSONValue[] posts;

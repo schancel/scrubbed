@@ -1419,6 +1419,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     auto ownDirectText = new size_t[n];
     auto paragraphAccum = new size_t[n];
     auto paragraphCount = new size_t[n];
+    // Evidence of separated prose blocks for conservative body recovery.
+    auto descendantProse = mode == ExtractionMode.precision ? null : new size_t[n];
     // A selected root must not originate within an explicit chrome subtree.
     // Pre-order parent propagation avoids a separate ancestor walk per node.
     auto inExplicitChrome = new bool[n];
@@ -1433,6 +1435,33 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     size_t elementCandidates;
     MainContentCandidate explicitBody;
     size_t explicitBodyCount;
+
+    MainContentCandidate candidateFor(size_t i) pure {
+        ref const node = tree.nodes[i];
+        double clusterBonus = (paragraphCount[i] > maxParagraphClusterBonusCount ?
+            maxParagraphClusterBonusCount : paragraphCount[i]) * paragraphClusterUnit;
+        double ownTagWeight = tagWeightFor(node.name);
+        double ownKeywordScore = keywordScoreFor(node);
+        // A node nested (at any depth) inside a negative-tag container
+        // never gets credit for its own positive tag/keyword match --
+        // see hasNegativeTagAncestor's own comment (issue #27 Case 1).
+        // The negative-tag container's own penalty and any genuinely
+        // negative keyword/tag match on this node itself are untouched.
+        if ((ownTagWeight > 0.0 || ownKeywordScore > 0.0) &&
+                hasNegativeTagAncestor(tree, i)) {
+            if (ownTagWeight > 0.0) ownTagWeight = 0.0;
+            if (ownKeywordScore > 0.0) ownKeywordScore = 0.0;
+        }
+        double base = cast(double) ownDirectText[i] + cast(double) paragraphAccum[i] +
+            clusterBonus + ownTagWeight + ownKeywordScore;
+        double score = base;
+        if (cumulativeText[i] > 0) {
+            double density = cast(double) cumulativeLinkText[i] / cast(double) cumulativeText[i];
+            if (density > 1.0) density = 1.0;
+            score = base * (1.0 - density);
+        }
+        return MainContentCandidate(i, score, cumulativeText[i], node.name);
+    }
 
     for (size_t i = n; i-- > 0;) {
         ref const node = tree.nodes[i];
@@ -1451,29 +1480,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             if (node.name == "a") cumulativeLinkText[i] = cumulativeText[i];
 
             if (!inExplicitChrome[i]) ++elementCandidates;
-            double clusterBonus = (paragraphCount[i] > maxParagraphClusterBonusCount ?
-                maxParagraphClusterBonusCount : paragraphCount[i]) * paragraphClusterUnit;
-            double ownTagWeight = tagWeightFor(node.name);
-            double ownKeywordScore = keywordScoreFor(node);
-            // A node nested (at any depth) inside a negative-tag container
-            // never gets credit for its own positive tag/keyword match --
-            // see hasNegativeTagAncestor's own comment (issue #27 Case 1).
-            // The negative-tag container's own penalty and any genuinely
-            // negative keyword/tag match on this node itself are untouched.
-            if ((ownTagWeight > 0.0 || ownKeywordScore > 0.0) &&
-                    hasNegativeTagAncestor(tree, i)) {
-                if (ownTagWeight > 0.0) ownTagWeight = 0.0;
-                if (ownKeywordScore > 0.0) ownKeywordScore = 0.0;
-            }
-            double base = cast(double) ownDirectText[i] + cast(double) paragraphAccum[i] +
-                clusterBonus + ownTagWeight + ownKeywordScore;
-            double score = base;
-            if (cumulativeText[i] > 0) {
-                double density = cast(double) cumulativeLinkText[i] / cast(double) cumulativeText[i];
-                if (density > 1.0) density = 1.0;
-                score = base * (1.0 - density);
-            }
-            auto candidate = MainContentCandidate(i, score, cumulativeText[i], node.name);
+            auto candidate = candidateFor(i);
             if (attributeValue(node, "itemprop") == "articleBody" &&
                     !inExplicitChrome[i]) {
                 ++explicitBodyCount;
@@ -1483,8 +1490,15 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 insertCandidate(top, topCount, result.candidatesOverflow, candidate);
         }
 
+        if (descendantProse.length && node.kind == HtmlNodeKind.element && node.name == "p" &&
+                !inExplicitChrome[i] && !hasNegativeTagAncestor(tree, i) &&
+                cumulativeVisibleText[i] >= minParagraphTextBytes)
+            descendantProse[i] = cumulativeVisibleText[i] > cumulativeLinkText[i] ?
+                cumulativeVisibleText[i] - cumulativeLinkText[i] : 0;
         if (node.parentIndex != size_t.max) {
             auto p = node.parentIndex;
+            if (descendantProse.length && node.name != "article")
+                descendantProse[p] += descendantProse[i];
             cumulativeText[p] += cumulativeText[i];
             cumulativeVisibleText[p] += cumulativeVisibleText[i];
             cumulativeLinkText[p] += cumulativeLinkText[i];
@@ -1528,6 +1542,62 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 bodyText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length) {
             best = explicitBody;
             collapsing = bodyText;
+        }
+    }
+
+    // A strong paragraph may win even when sibling wrappers contain the
+    // rest of a semantic article. Promote only within the enclosing article,
+    // when the extra visible bytes consist mostly of independent prose.
+    if (mode != ExtractionMode.precision && explicitBodyCount == 0) {
+        size_t articleRoot = size_t.max;
+        for (size_t i = best.node; i != size_t.max; i = tree.nodes[i].parentIndex)
+            if (tree.nodes[i].name == "article") { articleRoot = i; break; }
+        if (articleRoot != size_t.max) {
+            size_t promoted = best.node;
+            for (size_t i = tree.nodes[best.node].parentIndex;
+                    i != size_t.max && i >= articleRoot; i = tree.nodes[i].parentIndex) {
+                // Do not cross a negatively scored ancestor whose subtree
+                // could be pruned by the shared retained-tree filter.
+                if (tagWeightFor(tree.nodes[i].name) < 0.0 ||
+                        keywordScoreFor(tree.nodes[i]) < 0.0)
+                    break;
+                const extra = cumulativeVisibleText[i] - cumulativeVisibleText[best.node];
+                const moreProse = descendantProse[i] >= descendantProse[best.node] ?
+                    descendantProse[i] - descendantProse[best.node] : 0;
+                if (extra >= minSelectableTextBytes &&
+                        moreProse >= 0.7 * extra &&
+                        cumulativeLinkText[i] < 0.15 * cumulativeText[i])
+                    promoted = i;
+                if (i == articleRoot) break;
+            }
+            if (promoted != best.node) {
+                // A root that wins independently is exempt from the normal
+                // subtree filter. Verify it remains present when it becomes
+                // a descendant, including the mode-specific sandwich rule.
+                auto prevSibling = new size_t[n];
+                auto nextSibling = new size_t[n];
+                linkSiblings(tree, prevSibling, nextSibling);
+                bool retainsWinner = true;
+                for (size_t i = best.node; i != promoted; i = tree.nodes[i].parentIndex)
+                    if (excludedFromText(tree, prevSibling, nextSibling, i, mode)) {
+                        retainsWinner = false;
+                        break;
+                    }
+                if (retainsWinner) {
+                    try {
+                        auto body = selectedContentTree(tree, promoted, mode);
+                        CollapsingWriter bodyText;
+                        collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
+                        if (bodyText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length) {
+                            best = candidateFor(promoted);
+                            collapsing = bodyText;
+                        }
+                    } catch (HtmlMainContentOutputLimit) {
+                        // A speculative expansion must not invalidate the
+                        // already-selected bounded paragraph/subtree.
+                    }
+                }
+            }
         }
     }
 
@@ -2628,4 +2698,37 @@ unittest {
         assert(result.text.length == 0);
         assert(result.commentsExtracted);
     }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+
+    // A paragraph-level winner in a semantic article can be only one
+    // of several sibling CMS blocks. Recover their coherent prose,
+    // but do not expand to the surrounding main/other article.
+    string first;
+    foreach (_; 0 .. 12) first ~= "The council discussed its transport plan. ";
+    auto html = "<main><article><div><div><p>FIRST SECTION " ~ first ~
+        "</p></div><div><p>SECOND SECTION The regional council will publish " ~
+        "the proposed timetables and consultation details before its next meeting.</p></div>" ~
+        "<div><p>THIRD SECTION Residents will be able to review those details and " ~
+        "offer written feedback to the planning committee before construction.</p></div>" ~
+        "<aside class='related'><a href='/other'>RELATED CHROME</a></aside>" ~
+        "</div></article><article><p>UNRELATED ARTICLE</p></article>" ~
+        "<nav>OUTSIDE NAVIGATION</nav></main>";
+    auto parsed = parseHtml(cast(const(ubyte)[])html);
+    assert(parsed.isParsed);
+    foreach (mode; [ExtractionMode.standard, ExtractionMode.recall]) {
+        auto result = extractMainContent(parsed.tree, false, mode);
+        assert(result.status == MainContentStatus.selected);
+        foreach (marker; ["FIRST SECTION", "SECOND SECTION", "THIRD SECTION"])
+            assert(result.text.canFind(marker), "omitted sibling prose: " ~ marker);
+        foreach (marker; ["RELATED CHROME", "UNRELATED ARTICLE", "OUTSIDE NAVIGATION"])
+            assert(!result.text.canFind(marker), "expanded past article: " ~ marker);
+    }
+    auto precise = extractMainContent(parsed.tree, false, ExtractionMode.precision);
+    assert(precise.status == MainContentStatus.selected);
+    assert(precise.text.canFind("FIRST SECTION"));
+    assert(!precise.text.canFind("SECOND SECTION"));
 }

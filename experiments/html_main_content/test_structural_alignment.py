@@ -1,5 +1,8 @@
 import unittest
-from evaluate_structural_alignment import metrics, markdown_structure, ordered_pairs
+from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from evaluate_structural_alignment import metrics, markdown_structure, ordered_pairs, run, paired_intervals
 
 def label(rows):
     return {"tables":[{"rows": [[{"row":r,"column":c,"text":v,"rowspan":1,
@@ -51,5 +54,31 @@ class StructuralAlignment(unittest.TestCase):
     def test_one_to_one_order(self):
         self.assertEqual(len(ordered_pairs(["x","x"],["x"],lambda a,b:int(a==b))),1)
         self.assertEqual(len(ordered_pairs(["x","y"],["y","x"],lambda a,b:int(a==b))),1)
+
+    def test_unknown_feature_not_negative(self):
+        result=metrics([{"headings":[]}],"A paragraph")
+        self.assertNotIn("paragraphs_reference",result)
+        self.assertNotIn("paragraphs_output",result)
+
+    def test_manifest_digest_admission(self):
+        with TemporaryDirectory() as tmp:
+            manifest=Path(tmp)/"manifest.json"
+            manifest.write_text("[]")
+            with self.assertRaisesRegex(ValueError,"sealed identity"):
+                run(manifest,"dev",{"base":["must-not-execute"]},expected_sha="wrong")
+
+    def test_paired_rate_uncertainty(self):
+        rows={"group": {
+            "base":Counter(headings_exact=1,headings_reference=2,headings_output=2),
+            "candidate":Counter(headings_exact=2,headings_reference=2,headings_output=2)}}
+        ci=paired_intervals(rows,"base","candidate")
+        self.assertEqual(ci["headings_f1"],[50.0,50.0])
+        self.assertNotIn("cell_anchor_f1",ci)
+
+    def test_reject_duplicate_source_anchor(self):
+        s=label([["One","Two"]])
+        s["tables"][0]["rows"][0][1]["column"]=0
+        with self.assertRaisesRegex(ValueError,"invalid source table anchors"):
+            metrics([s],"|One|Two|\n|---|---|")
 
 if __name__=="__main__":unittest.main()

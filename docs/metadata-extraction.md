@@ -81,7 +81,10 @@ tree order and are capped at 16 per field; more evidence makes the field
 - **Text fields** (`title`, `author`): Unicode whitespace collapsed and
   trimmed, capped at 512 UTF-8 bytes.
 - **`date`**: a valid calendar `YYYY-MM-DD`, or an ISO-style timestamp with
-  seconds and an explicit `Z`/numeric offset. Timestamps emit only their
+  seconds (optionally fractional) and an explicit `Z`/numeric offset in
+  `HH:MM` or the common compact `HHMM` form. This includes fractional
+  seconds described by [RFC 3339 §5.6](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6),
+  plus compact offsets observed in publisher structured metadata. Timestamps emit only their
   date portion — no timezone conversion.
 - **`url`**: absolute `http://`/`https://` only, nonempty non-bracketed
   host, numeric port 1–65535 if present. No whitespace, userinfo, quotes, or

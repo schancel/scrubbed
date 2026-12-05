@@ -204,3 +204,50 @@ Corpus reserve admission repaired and independently reviewed pre-extraction:
 8 separate authored final mixed pages. Corrected manifest byte-identical SHA
 05a600aceac2ebeb1aeee691334945fcfee515e697e6b07dd99d7f523ae25598.
 No features/extraction on final yet. Procedural seal, not OS isolation.
+
+## Round 2: corroborate genuine independent editorial regions
+
+Frozen R2 f0a0b37da1f69bde68070e2bdc4989e45ea11c2b (ff6749a):
+ordinary single article retains safe exact old winner; multiple article
+children require distinct substantive retained headlines and paragraphs
+under coherent independent scopes. Unqualified teaser cards no longer
+displace the main story. On dev this recovered essentially all article
+quality regression; R2 validation (952 news) P .849423, R .860774, F1 .841118
+vs .841269 old. Delta -0.015pp, 193 domain clusters, 95% interval
+[-0.051,+0.005]pp. R1->R2 recovery +1.525pp exceeds meaningful threshold.
+No material news degradation demonstrated. Mixed validation unchanged
+6/12 typed matches, 1/4 exact reply topology, article .659, discussion .236;
+generalization remains weak. Independently reviewed actual authored dev
+article .986798, discussion .973625, 16/18 types, 10/12 exact ordered,
+6/6 topology and 2/2 timestamps; author 0/9 deliberate unknown, body .88918.
+
+Independent R2 review found one explicit recommendation cue corner case:
+a long two-paragraph article root marked singular recommendation was
+incorrectly emitted as a separate article. Repair required before acceptance.
+Stage fixture bf8f172 confirms separate genuine editorial and discussion
+children, stable ordered lineage and no short teaser contamination.
+
+Page-conditioned extraction c8d61b1: independently reproduced 3,797 dev
+news, 248 eligible, 21 changed (3 better/18 worse), F1 .862359→.862170
+(-0.019pp), recall -.310pp, cluster interval [-.0849,+.0247]pp. Reject
+classifier routing; source ownership and old winner remain authoritative.
+No validation/final used for this hypothesis.
+
+General real-page actual Markdown primary projection (R1, nonarticle/unknown
+dev, 5092): macro F1 .563798→.560770. Collections .392632→.347656,
+documentation .648339→.648441, forum .498992→.499323, listing
+.174690→.183541, product .298245→.310762, service .322823→.320678.
+Known primary labels only select evaluation channel, never classifier input.
+R2 repeat under way.
+
+V4 common-stage fanout explicitly unsupported (a6882da): rejects both
+single derived child and multi-child; HTML pass bypasses common unchanged.
+Actual child structured chunking/reconstruction/JSONL roundtrip works as
+separate transformation. V3 local output, journal, durable retry pass;
+JSONL field maps and terminal side-output stages remain guarded.
+
+Frozen dev/validation raw ordered reference digest side evidence:
+936947c6a140caaa57f7c6ac8b83a5f0afff2e4af247cba4e8a2c9fe2cfb71d5
+and 39409eaaf74f28ff8172cc4dc191a9f301806786b5c45b0079dbc4f67337e511;
+zero nonempty NFC/whitespace-normalized exact reference hash overlap.
+No manifest changes. Final corrected seal remains untouched.

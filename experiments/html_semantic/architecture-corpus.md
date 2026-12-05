@@ -85,3 +85,43 @@ The stricter graph metadata authority candidate retained 24/33 observed
 modified timestamps, exact 23 on 31 identified bodies and zero incorrect,
 with unchanged body, posted, author and parent measures. This deliberate
 abstention avoids awarding untyped time anchors source authority.
+
+## Fully integrated prospective candidate 4699dba
+
+Ten actual V3 ablations (legacy, prior split, analysis-only/default plus
+independent flags and combined) were executed on fresh development and blind
+validation, plus historical non-final validation. Each combined output used
+all five explicit activation flags. The untouched final was not evaluated.
+
+| Cohort | Prior editorial F1 | Regions only | Combined F1 |
+|---|---:|---:|---:|
+| Fresh development 11 | 56.534% | 63.381% | 64.921% |
+| Fresh blind validation 13 | 87.059% | 87.059% | 87.059% |
+| Historical validation 30 | 70.661% | 70.939% | 70.939% |
+| Historical Persian 8 | 11.846% | 12.888% | 12.888% |
+| Historical Russian 3 | 73.769% | 73.769% | 73.769% |
+
+The severe absolute prior Persian failure remains unresolved; the measured
+improvement is not a claim of acceptable Persian extraction. The fresh
+development combined route changed one extra editorial primary beyond the
+regions-only mode, with six of six independently labeled alternate texts
+and six residuals retained in both alternate-only and combined modes.
+Development combined projection recovered all 9/9 complete grid positions
+and 591/591 corresponding nonempty table cells, while projection-only
+could not recover those source tables. Fresh blind validation projection
+retained 17/17 matching tables and 1024/1078 corresponding text cells,
+with no exact positions claimed (18 incomplete grids); historical rich
+structure retained one of four matching tables and 79/374 cells.
+Fresh blind alternate evidence remained zero of five controls, despite
+the development positives, so general alternate discovery remains incomplete.
+
+The independent graph evidence added 34/44 exact modified times in fresh
+development and 23/33 in fresh blind validation (zero incorrect).
+Rendered discussion body macro F1 stayed 60.724%, 91.938%, and 69.030%
+in the fresh dev, fresh validation and historical validation cohorts.
+Graph evidence is separate from the prior rendered discussion body;
+the legacy body score does not claim to measure a graph-only improvement.
+
+Aggregate all/language results are in
+`evidence/arch-integrated-4699dba.json`, with private full-report SHA-256
+for each independently evaluated campaign.

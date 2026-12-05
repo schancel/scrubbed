@@ -317,7 +317,8 @@ private size_t nearestMain(const ref HtmlTree tree, const ref SemanticAnalysis a
 
 private bool trackerForeign(const ref HtmlNode n, bool ownModal = false, bool header = false) pure {
     if (foreignNode(n,ownModal,header)) return true;
-    if (n.name == "dialog") return true; // only reviewed div widget may be a modal exception
+    if (n.name == "dialog" || (n.name == "details" && !hasAttribute(n,"open")))
+        return true; // only reviewed div widget may be a modal exception
     const role = attribute(n,"role");
     foreach (r; ["alertdialog","navigation","complementary","contentinfo","banner"])
         if (token(role,r)) return true;
@@ -410,11 +411,11 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
         const ref child = tree.nodes[i];
         if (child.kind == HtmlNodeKind.element) {
             // Hidden labels or nested foreign controls are not source proof.
-            if (!trackerScopePath(tree,a,i,r,labelHidden) || child.name == "textarea") return r;
+            if (!trackerScopePath(tree,a,i,r,labelHidden) || child.name == "textarea" || hiddenTag(child.name)) return r;
         } else {
             if (child.text.length > 4096-labelBytes) return r;
             labelBytes += child.text.length;
-            foreach (c; child.text) if (!asciiWhite(c)) { nonempty = true; break; }
+            if (normalize(child.text).length) nonempty = true;
         }
     }
     if (!nonempty) return r;
@@ -1250,6 +1251,14 @@ unittest {
     assert(run("<main>" ~ article ~ controls.replace("<h2 id='republish-modal-label'>Republish this article</h2>",
         "<div hidden><h2 id='republish-modal-label'>Republish this article</h2></div>") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ article ~ controls.replace("Republish this article","") ~ "</main>").records.length == 0);
+    assert(run("<main><div itemprop='articleBody'>" ~ article ~ "</div>" ~ controls ~ "</main>").records.length == 0);
+    assert(run("<main><dialog open>" ~ article ~ "</dialog>" ~ controls ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("<h2 id='republish-modal-label'>Republish this article</h2>",
+        "<div itemscope itemtype='https://schema.org/Product'><h2 id='republish-modal-label'>Republish this article</h2></div>") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("Republish this article","<script>Republish this article</script>") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("Republish this article","&nbsp;") ~ "</main>").records.length == 0);
+    assert(run("<main><details>" ~ article ~ "</details>" ~ controls ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<details>" ~ controls ~ "</details></main>").records.length == 0);
     auto onlyLiteral = run("<main>" ~ article ~ controls.replace("Editorial correction.</textarea>","Literal &lt;p&gt;not HTML&lt;/p&gt;.</textarea>") ~ "</main>");
     assert(onlyLiteral.records.length == 2 && onlyLiteral.records[1].payload[$-"Literal <p>not HTML</p>.".length .. $] == "Literal <p>not HTML</p>.");
     assert(onlyLiteral.records[1].paragraphSpans.length == 3 && onlyLiteral.records[1].paragraphSpans[$-1].witnessNode == size_t.max);

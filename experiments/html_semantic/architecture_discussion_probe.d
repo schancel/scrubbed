@@ -25,7 +25,7 @@ void main(string[] args) {
             foreach (ref const region; split.regions) {
                 if (region.kind != SemanticRegionKind.discussion && region.kind != SemanticRegionKind.forum) continue;
                 ++regions;
-                auto graph = buildDiscussionGraph(parsed.tree,facts,region);
+                auto graph = buildDiscussionGraph(parsed.tree,region.sourceRoot);
                 if (!graph.valid) continue;
                 ++validGraphs;
                 JSONValue[] posts;

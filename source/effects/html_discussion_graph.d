@@ -5,10 +5,10 @@
 module effects.html_discussion_graph;
 
 import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, maxNodes, maxDepth;
-import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag;
+import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml;
 import std.uni : isWhite, isControl;
 import std.utf : decode, encode, UseReplacementDchar;
-import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind, maxSemanticReplies,
+import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind, extractDiscussionBlocks, extractDiscussionBlocksArchitectureFromFacts, maxSemanticReplies,
     maxSemanticReplyFieldBytes, maxSemanticReplyBodyBytes, maxSemanticReplyAggregateBytes;
 
 enum string discussionGraphVersion = "scrubbed.discussion-graph.v1";
@@ -274,7 +274,23 @@ private bool modifiedField(const ref HtmlTree source, const ref SemanticAnalysis
 /// All returned strings and arrays are independently D-owned. No raw or
 /// parser-owned storage escapes. Complexity O(source + retained + replies)
 /// plus bounded DOM ancestry for explicit modified-role candidates.
-DiscussionGraphV1 buildDiscussionGraph(const ref HtmlTree source,
+/// Public safe source-only facade. The caller selects a source root, not
+/// mutable facts or a purported region capable of forging source authority.
+DiscussionGraphV1 buildDiscussionGraph(const ref HtmlTree source, size_t sourceRoot,
+        bool architecture = false) pure {
+    auto facts = analyzeSemanticHtml(source);
+    if (!facts.valid) return DiscussionGraphV1.init;
+    auto extracted = architecture ? extractDiscussionBlocksArchitectureFromFacts(source, facts) :
+        extractDiscussionBlocks(source,facts);
+    foreach (ref const region; extracted.regions)
+        if (region.sourceRoot == sourceRoot) return buildDiscussionGraphFromFacts(source,facts,region);
+    return DiscussionGraphV1.init;
+}
+
+/// Package-only trusted seam for the already source-owned parser/pipeline.
+/// Shared facts and region have been produced from the same parse and must
+/// never be supplied by an external caller.
+package DiscussionGraphV1 buildDiscussionGraphFromFacts(const ref HtmlTree source,
         const ref SemanticAnalysis analysis, const ref SemanticRegion region) pure {
     if (!analysis.valid || source.nodes.length != analysis.nodes.length || source.nodes.length > maxNodes ||
             (region.kind != SemanticRegionKind.discussion && region.kind != SemanticRegionKind.forum) ||
@@ -483,7 +499,7 @@ unittest {
     auto facts = analyzeSemanticHtml(parsed.tree);
     auto result = extractDiscussionBlocks(parsed.tree, facts);
     assert(result.regions.length == 1 && result.regions[0].replies.length == 2);
-    auto graph = buildDiscussionGraph(parsed.tree, facts, result.regions[0]);
+    auto graph = buildDiscussionGraphFromFacts(parsed.tree, facts, result.regions[0]);
     assert(graph.valid && graph.vertices.length == 2);
     const ref first = graph.vertices[0]; const ref second = graph.vertices[1];
     assert(first.sourceId == "first" && second.sourceId == "second");
@@ -503,14 +519,14 @@ unittest {
     auto corrupted = result.regions[0];
     corrupted.replies = corrupted.replies.dup;
     corrupted.replies[0].authorSource = second.author.sourceNode;
-    assert(!buildDiscussionGraph(parsed.tree, facts, corrupted).valid);
+    assert(!buildDiscussionGraphFromFacts(parsed.tree, facts, corrupted).valid);
 
     // An ID duplicate outside the thread invalidates explicit parent
     // resolution, even if the old forward-only relation was accepted.
     auto duplicate = parseHtml(cast(const(ubyte)[])(root ~ `<div id="first">Duplicate ID elsewhere</div>`));
     auto duplicateFacts = analyzeSemanticHtml(duplicate.tree);
     auto duplicateRegion = extractDiscussionBlocks(duplicate.tree, duplicateFacts).regions[0];
-    auto duplicateGraph = buildDiscussionGraph(duplicate.tree, duplicateFacts, duplicateRegion);
+    auto duplicateGraph = buildDiscussionGraphFromFacts(duplicate.tree, duplicateFacts, duplicateRegion);
     assert(duplicateGraph.valid && duplicateGraph.vertices.length == 2);
     assert(!duplicateGraph.vertices[0].sourceId.length);
     assert(duplicateGraph.vertices[1].parentOrdinal == discussionNoSource);
@@ -528,7 +544,7 @@ unittest {
         auto facts = analyzeSemanticHtml(parsed.tree);
         auto result = extractDiscussionBlocks(parsed.tree, facts);
         assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
-        return buildDiscussionGraph(parsed.tree, facts, result.regions[0]);
+        return buildDiscussionGraphFromFacts(parsed.tree, facts, result.regions[0]);
     }
     enum edited = `<time itemprop="dateModified" datetime="2026-02-28T11:00:00+05:30">February 28</time>`;
     auto valid = graph(edited);
@@ -553,17 +569,17 @@ unittest {
 unittest {
     import effects.html_tree : parseHtml;
     import effects.html_semantic_features : analyzeSemanticHtml;
-    import effects.html_semantic_blocks : extractDiscussionBlocksArchitecture;
+    import effects.html_semantic_blocks : extractDiscussionBlocksArchitectureFromFacts;
     auto parsed=parseHtml(cast(const(ubyte)[])`<article itemscope itemtype="https://schema.org/NewsArticle" itemref="later"><p>The independently owned editorial report announces a public consultation and provides its local timetable.</p></article><section id="later"><div itemscope itemtype="https://schema.org/Comment" itemprop="comment"><span itemprop="author">Fixture Reader</span><p itemprop="text">The independently owned reader note asks a question about the timetable and consultation dates.</p></div></section>`);
     auto facts=analyzeSemanticHtml(parsed.tree);
-    auto outcome=extractDiscussionBlocksArchitecture(parsed.tree,facts);
+    auto outcome=extractDiscussionBlocksArchitectureFromFacts(parsed.tree,facts);
     assert(outcome.regions.length==1);
-    auto graph=buildDiscussionGraph(parsed.tree,facts,outcome.regions[0]);
+    auto graph=buildDiscussionGraphFromFacts(parsed.tree,facts,outcome.regions[0]);
     assert(graph.valid && graph.explicitEditorialOwner==outcome.regions[0].explicitEditorialOwner &&
         graph.explicitEditorialOwner!=discussionNoSource);
     auto forged=outcome.regions[0];
     forged.explicitEditorialOwner=0;
-    assert(!buildDiscussionGraph(parsed.tree,facts,forged).valid);
+    assert(!buildDiscussionGraphFromFacts(parsed.tree,facts,forged).valid);
 }
 
 enum string discussionGraphSectionV1 = "discussion-graph:v1";

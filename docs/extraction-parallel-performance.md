@@ -133,3 +133,29 @@ Do not infer default performance from opt-in measurements. Actual authored
 headerless/spanning table pipeline tests verify distinct complete event
 digests and real article registration behavior against the prior reference
 and candidate structure commit `13e3d4f`.
+
+## Preliminary structure-only resource comparison (not final)
+
+Provisional renderer commit `4eefb93` compared with prior `40a4fa3` on 96
+historical development table-rich pages (28 small, 68 medium), actual
+full Markdown and metadata→article paths, six balanced rotations.
+17,280 verified ordinary attempts. This is under heavy concurrent builds,
+not a quiet-host final result; the accepted exact renderer may differ.
+
+| Candidate/reference feature | Workers | matched median p95 ratio | throughput ratio | GC stage bytes/attempt ratio | RSS ratio |
+|---|---:|---:|---:|---:|---:|
+| structure-full-gfm / prior-full-gfm | 1 | 1.001 | 0.872 | 0.999 | 0.990 |
+| structure-full-gfm / prior-full-gfm | 4 | 0.958 | 1.016 | 0.997 | 1.011 |
+| structure-full-spans / structure-full-gfm | 1 | 0.979 | 1.154 | 1.000 | 1.007 |
+| structure-full-spans / structure-full-gfm | 4 | 1.063 | 0.927 | 1.001 | 0.997 |
+| structure-article-gfm / prior-article-gfm | 1 | 1.049 | 0.922 | 1.006 | 1.017 |
+| structure-article-gfm / prior-article-gfm | 4 | 1.094 | 0.935 | 0.999 | 0.986 |
+| structure-article-spans / structure-article-gfm | 1 | 1.179 | 0.921 | 0.997 | 0.990 |
+| structure-article-spans / structure-article-gfm | 4 | 0.903 | 1.093 | 0.996 | 1.023 |
+
+There is no clear systematic allocation increase for the span option on
+this sample. Timing effects vary across worker counts; do not claim a
+speed improvement or impose an arbitrary latency veto. Continue quality
+selection and remeasure the accepted exact option/runtime against the
+same-path reference. Aggregate data `parallel-provisional-structure-normal.jsonl` SHA-256
+`73991ec4ed7f96bbe59a6997e8bffe6f243276ff34ae1ee4a237b84f0319188f`.

@@ -25,3 +25,11 @@ class MetadataEvaluation(unittest.TestCase):
         v=field_counts(dict(metadata=dict(language='en-US')),dict(declared_language='en-us'))
         self.assertEqual(v['language:literal_exact'],0)
         self.assertEqual(v['language:normalized_exact'],1)
+        self.assertEqual(v['language:incorrect_present'],0)
+    def test_strict_literal_vs_normalized_space(self):
+        v=field_counts(dict(metadata=dict(title='A  B')),dict(title='A B'))
+        self.assertEqual(v['title:literal_exact'],0)
+        self.assertEqual(v['title:normalized_exact'],1)
+        self.assertEqual(v['title:incorrect_present'],0)
+    def test_invalid_iso_clock_not_inferred(self):
+        self.assertEqual(equivalent_date('2026-01-01T99:99:99Z','2026-01-01','en'),(False,False))

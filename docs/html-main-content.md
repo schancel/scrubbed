@@ -210,7 +210,8 @@ idiom, are explicit rather than a best-effort guess:
   strong score signal) fails on length with its score already sufficient.
 - `abstainedTie` — the top score is shared by more than one candidate (for
   example, two independently scoped `<article>` blocks). Duplicate candidates
-  within one scope may be resolved only under structural equivalence.
+  within one scope or shared non-root container may be resolved only under
+  structural equivalence.
 
 Explicit ad/comment containers and descendants cannot win candidate selection.
 After a non-tied initial winner clears the text and score floors, standard
@@ -230,16 +231,19 @@ optimization pass (see [experiment ledger](extraction-optimization-ledger.md)):
   text, link density and output bounds remain checked.
 - An unambiguous inline `display:none` subtree is excluded from selection and
   retained output, including hidden structured-data scripts. Arbitrary CSS,
-  accessibility attributes, or hidden alternate contents are not a mechanism for
-  recovering text outside the visible article.
+  bare hidden attributes and accessibility attributes are not a complete static
+  visibility model; streamed article markup remains distinct from an explicit
+  inline display-none declaration.
 - Explicitly typed forum replies may be retained within the same forum/reply
   scope; unrelated nested structured items and untyped widgets are not borrowed.
 - Standard/recall can recover an independently qualifying visible semantic
   candidate when the highest scorer clears the score floor but fails the
-  minimum retained-length requirement. Negative ancestor/root cues disqualify
+  initial raw-text floor; retained output must independently qualify. Negative
+  ancestor/root cues disqualify
   speculative recovery; the bounded top-candidate list is retained.
 - A score tie can select one equivalent copy within a shared semantic scope
-  rather than abstain, subject to bounded candidate count and bytes. Equivalent
+  (or a shared non-root container if neither has a semantic scope), rather than
+  abstain, subject to bounded candidate count and bytes. Equivalent
   retained DOM shape, rendering attributes, links, images, list numbering and
   preformatted whitespace are checked. Distinct or independently scoped
   candidates remain ambiguous. Existing successful structured-data rescue

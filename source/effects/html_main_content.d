@@ -787,6 +787,16 @@ private string structuredDataFallbackText(const ref HtmlTree tree) pure {
     foreach (i, ref node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element || node.name != "script") continue;
         if (attributeValue(node, "type") != structuredDataScriptType) continue;
+        // A structured copy inside an explicitly inline-hidden container
+        // is not an alternate way to obtain unavailable DOM content.
+        bool hiddenAncestor;
+        for (size_t parent = node.parentIndex; parent != size_t.max;
+                parent = tree.nodes[parent].parentIndex)
+            if (explicitlyHidden(tree.nodes[parent])) {
+                hiddenAncestor = true;
+                break;
+            }
+        if (hiddenAncestor) continue;
         auto scriptText = scriptOwnText(tree, i);
         if (scriptText.length == 0) continue;
         if (aggregateBytesScanned + scriptText.length > maxStructuredDataAggregateBytes) continue;
@@ -1112,6 +1122,7 @@ private bool inlineDisplayNone(string style) pure nothrow @nogc {
     // Avoid interpreting declaration delimiters embedded inside CSS values.
     foreach (i, c; style)
         if (c == '"' || c == '\'' || c == '\\' || c == '(' || c == ')' ||
+                c == '{' || c == '}' || c == '[' || c == ']' ||
                 (c == '/' && i + 1 < style.length && style[i + 1] == '*'))
             return false;
     bool found;
@@ -1144,6 +1155,31 @@ private bool explicitlyHidden(const ref HtmlNode node) pure nothrow @nogc {
     // its final visibility without resolving that framework's rendering.
     foreach (ref attr; node.attributes) {
         if (attr.name == "style" && inlineDisplayNone(attr.value)) return true;
+    }
+    return false;
+}
+
+// Only an existing, explicit unrelated chrome ancestor relaxes the
+// hidden-article veto. Text length, decorative-looking prose and a hidden
+// article's own class cannot prove that its unavailable body is unrelated.
+private bool hasUnrelatedChromeAncestor(const ref HtmlTree tree, size_t index) pure {
+    for (size_t parent = tree.nodes[index].parentIndex; parent != size_t.max;
+            parent = tree.nodes[parent].parentIndex) {
+        ref const node = tree.nodes[parent];
+        if (node.name == "nav" || explicitChromeContainer(node)) return true;
+        foreach (attribute; ["class", "id"]) {
+            auto value = attributeValue(node, attribute);
+            size_t start;
+            while (start < value.length) {
+                while (start < value.length && isHtmlTokenSpace(value[start])) ++start;
+                size_t end = start;
+                while (end < value.length && !isHtmlTokenSpace(value[end])) ++end;
+                if (sameAsciiToken(value[start .. end], "related") &&
+                        keywordScoreFor(node) < 0.0)
+                    return true;
+                start = end;
+            }
+        }
     }
     return false;
 }
@@ -1495,7 +1531,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         inHidden[i] = (node.parentIndex != size_t.max && inHidden[node.parentIndex]) ||
             (node.kind == HtmlNodeKind.element && explicitlyHidden(node));
         if (inHidden[i] && node.kind == HtmlNodeKind.element &&
-                (node.name == "article" || attributeValue(node, "itemprop") == "articleBody"))
+                (attributeValue(node, "itemprop") == "articleBody" ||
+                    (node.name == "article" && !hasUnrelatedChromeAncestor(tree, i))))
             hiddenArticle = true;
         inExplicitChrome[i] = (node.parentIndex != size_t.max &&
             inExplicitChrome[node.parentIndex]) ||
@@ -2863,6 +2900,8 @@ unittest {
     assert(!inlineDisplayNone("content:'display:none'"));
     assert(!inlineDisplayNone("color:var(--something);display:none"));
     assert(!inlineDisplayNone("display:none /* comment */;display:block"));
+    assert(!inlineDisplayNone("--foo:{color:red;display:none;};color:black"));
+    assert(!inlineDisplayNone("--foo:[color:red;display:none;];color:black"));
 
     string hiddenText, visibleText;
     foreach (_; 0 .. 25) hiddenText ~= "HIDDEN DUPLICATE ARTICLE BODY. ";
@@ -2905,4 +2944,34 @@ unittest {
     assert(abstained.status != MainContentStatus.selected);
     assert(abstained.status != MainContentStatus.selectedStructuredData);
     assert(abstained.text.length == 0);
+
+    auto ld = "<script type='application/ld+json'>{\"@type\":\"NewsArticle\",\"articleBody\":\"" ~
+        visibleText ~ "\"}</script>";
+    // A short hidden article may be an unavailable teaser, so classless
+    // cases remain fail-closed. Relax only proven unrelated chrome.
+    auto ambiguous = parseHtml(cast(const(ubyte)[])(
+        ld ~ "<article style='display:none'>Short hidden article</article>"));
+    assert(ambiguous.isParsed);
+    assert(extractMainContent(ambiguous.tree, false).text.length == 0);
+    auto related = parseHtml(cast(const(ubyte)[])(
+        ld ~ "<div class='related'><article style='display:none'>" ~
+        hiddenText ~ "</article></div>"));
+    assert(related.isParsed);
+    auto recovered = extractMainContent(related.tree, false);
+    assert(recovered.status == MainContentStatus.selectedStructuredData);
+    assert(recovered.text.canFind("VISIBLE EDITORIAL"));
+    auto hiddenExplicit = parseHtml(cast(const(ubyte)[])(
+        ld ~ "<div class='related'>" ~ copy ~ "</div>"));
+    assert(hiddenExplicit.isParsed);
+    assert(extractMainContent(hiddenExplicit.tree, false).text.length == 0);
+
+    auto hiddenScript = parseHtml(cast(const(ubyte)[])(
+        "<div style='display:none'>" ~ ld ~ "</div>"));
+    assert(hiddenScript.isParsed);
+    assert(extractMainContent(hiddenScript.tree, false).text.length == 0);
+    auto cssCustom = parseHtml(cast(const(ubyte)[])(
+        "<main><article style='--foo:{color:red;display:none;};color:black'><p>" ~
+        visibleText ~ "</p></article></main>"));
+    assert(cssCustom.isParsed);
+    assert(extractMainContent(cssCustom.tree, false).text.canFind("VISIBLE EDITORIAL"));
 }

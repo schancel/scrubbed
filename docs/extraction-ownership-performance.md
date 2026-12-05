@@ -117,3 +117,13 @@ sampled wall-stack attribution, not a precise CPU-time comparison; the
 actual native parse-entry counter above provides the direct evidence.
 `arch-fused-profiles.json` preserves aggregate phase, copy and allocator
 stack observations, not raw stack paths.
+
+The exact 3e62950 local release and separate ManifestCliHarness builds
+passed five actual CLI/recovery configurations: new ownership default,
+fused, fused+all structure opts, prior discussion+all structure opts,
+and prior semantic split. Each exercised source-order two-child output,
+ordinary output collision refusal, manifest/journal replay, explicit retry
+after process kill following first child publication, terminal and JSONL
+rejection, and V4 pass/incompatible route behavior. `arch-fused-cli.jsonl`
+records exact binary SHA-256, flags and authored checks. This was a local
+compatibility build, not a release or deployment.

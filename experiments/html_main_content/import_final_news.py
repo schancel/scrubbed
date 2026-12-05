@@ -32,7 +32,7 @@ def main():
         url=row["link"]
         host=(urlsplit(url).hostname or "").lower()
         domain=get_sld(host,strict=True)
-        source=(a.checkout/row["html_file"]).resolve()
+        source=(a.checkout/"html"/(row["html_file"]+".html")).resolve()
         if not source.is_relative_to(a.checkout.resolve()): raise ValueError("invalid input path")
         body=source.read_text(errors="replace")
         gold=row["text"]

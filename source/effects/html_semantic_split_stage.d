@@ -7,7 +7,7 @@ import domain.document : OutputName;
 import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructuredSectionsAggregatePayloadBytes;
 import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
-import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts;
+import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, selectedContentTreeWithSourceNodes;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
@@ -65,9 +65,10 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool includeDiscussionGraph;
     bool includeAlternates;
     bool ownedEditorial;
+    bool repairSourceTableHeaders;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
-            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial) immutable {
+            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool repairSourceTableHeaders = false) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -78,6 +79,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.includeDiscussionGraph = includeDiscussionGraph;
         this.includeAlternates = includeAlternates;
         this.ownedEditorial = ownedEditorial;
+        this.repairSourceTableHeaders = repairSourceTableHeaders;
     }
 }
 
@@ -610,6 +612,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     if (ownership !is null && ownership.ownedEditorial) {
         auto expanded = selectOwnedEditorialFromFacts(source, analysis, exclusions, options.preserveJoinControls);
         if (expanded.selected && (!protectedAlternateReroute || expanded.region.sourceRoot == protectedOwner)) {
+            if (ownership.repairSourceTableHeaders)
+                repairSelectedTableHeadersFromFacts(source, analysis, expanded.region, exclusions);
             result.regions ~= expanded.region;
             ownedSelected = true;
         }
@@ -640,8 +644,18 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
                 if (exclusions.length)
                     foreach (ref src; region.sourceNodes) src = projected.origins[src];
             }
-            result.regions ~= region;
             markdown = primary.markdown;
+            if (ownership !is null && ownership.repairSourceTableHeaders &&
+                    repairSelectedTableHeadersFromFacts(source, analysis, region, exclusions)) {
+                // Keep compatibility classification and use the exact legacy
+                // normalization/render path on the repaired source map.
+                auto tree = region.tree;
+                tree.nodes = tree.nodes.dup;
+                foreach (ref node; tree.nodes)
+                    if (sectioningBlockTag(node.name)) node.name = "div";
+                markdown = renderMarkdownFrom(tree, 0, options);
+            }
+            result.regions ~= region;
         }
     }
     import std.algorithm.sorting : sort;
@@ -751,11 +765,16 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto graph = "include-discussion-graph" in options;
     auto alternates = "include-alternates" in options;
     auto editorial = "owned-editorial" in options;
+    auto repairHeaders = "repair-source-table-headers" in options;
     bool annotateSource = annotate !is null && annotate.asBoolean;
     bool urlContext = sourceContext !is null && sourceContext.asBoolean;
     bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
     enforce(annotateSource || (!urlContext && !identity),
         "source metadata options require annotate-source-metadata");
+    bool repairTableHeaders = repairHeaders !is null && repairHeaders.asBoolean;
+    enforce(!repairTableHeaders || (editorial !is null && editorial.asBoolean &&
+        evidence !is null && evidence.asBoolean),
+        "repair-source-table-headers requires owned-editorial and include-region-evidence");
     auto renderOptions = MarkdownRenderOptions(
         gfmHeaderlessTables: headerless !is null && headerless.asBoolean,
         gfmTableSpans: spans !is null && spans.asBoolean,
@@ -765,7 +784,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
-            editorial !is null && editorial.asBoolean));
+            editorial !is null && editorial.asBoolean, repairTableHeaders));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -831,7 +850,8 @@ static this() {
          OptionDeclaration("include-region-evidence", OptionType.boolean),
          OptionDeclaration("include-discussion-graph", OptionType.boolean),
          OptionDeclaration("include-alternates", OptionType.boolean),
-         OptionDeclaration("owned-editorial", OptionType.boolean)],
+         OptionDeclaration("owned-editorial", OptionType.boolean),
+         OptionDeclaration("repair-source-table-headers", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
@@ -1824,4 +1844,64 @@ unittest {
             if (section.sectionId==alternateRepresentationSectionV1)
                 assert("routing" !in parseJSON(cast(string)section.payload).object);
     }
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import std.exception : assertThrown;
+    import std.array : replace;
+    enum text = "The council published these independent observations following a review of the regional water infrastructure. Researchers collected measurements at designated locations over several weeks and submitted the results to the public meeting. ";
+    enum table = "<table><thead><tr><th id='header-ref'>Measured year</th><th id='site'>Location</th></tr></thead><tbody><tr><td headers='header-ref'>2042</td><td headers='site'>North</td></tr></tbody></table>";
+    enum page = "<article><div class='article-content'><p>" ~ text ~ text ~ "</p><p>" ~ text ~ text ~ "</p>" ~ table ~ "</div></article>";
+    enum jobPrefix = "{\"version\":3,\"stages\":[{\"id\":\"owned\",\"implementation\":\"html-ownership-split\",\"options\":";
+    enum jobSuffix = ",\"filters\":[]}]}";
+    enum oldOpts = "{\"owned-editorial\":true,\"include-region-evidence\":true}";
+    enum newOpts = "{\"owned-editorial\":true,\"include-region-evidence\":true,\"repair-source-table-headers\":true}";
+    auto badSpec1=parseJobJson(jobPrefix ~ "{\"repair-source-table-headers\":true}" ~ jobSuffix);
+    auto badSpec2=parseJobJson(jobPrefix ~ "{\"repair-source-table-headers\":true,\"owned-editorial\":true}" ~ jobSuffix);
+    assertThrown(compileJob(badSpec1));
+    assertThrown(compileJob(badSpec2));
+    auto oldSpec=parseJobJson(jobPrefix ~ oldOpts ~ jobSuffix);
+    auto newSpec=parseJobJson(jobPrefix ~ newOpts ~ jobSuffix);
+    auto oldPlan = compileJob(oldSpec);
+    auto newPlan = compileJob(newSpec);
+    auto doc=Document(SourceLocator("synthetic","fixture","source-grid-repair"),OutputName("source-grid.html"));
+    auto input=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])page)]));
+    auto before=runCompiledJob(input,oldPlan);
+    auto after=runCompiledJob(input,newPlan);
+    assert(before.length==1 && before[0].kind==EventKind.emitted &&
+        after.length==1 && after[0].kind==EventKind.emitted);
+    auto beforeText=cast(string)before[0].payload.content.copy;
+    auto afterText=cast(string)after[0].payload.content.copy;
+    assert(!beforeText.canFind("Measured year") && afterText.canFind("Measured year"));
+    assert(beforeText.canFind("2042") && afterText.canFind("2042") && afterText.canFind(text[0..40]));
+    string sectionPayload(const ref StageDocument d,string id) {
+        foreach(ref s;d.metadata.structuredSections) if(s.sectionId==id) return cast(string)s.payload;
+        return null;
+    }
+    auto oldGrid=parseJSON(sectionPayload(before[0].payload,ownershipRegionSectionV1));
+    auto newGrid=parseJSON(sectionPayload(after[0].payload,ownershipRegionSectionV1));
+    auto prior=parseJSON(sectionPayload(before[0].payload,semanticSplitSectionV1));
+    auto repaired=parseJSON(sectionPayload(after[0].payload,semanticSplitSectionV1));
+    assert(prior==repaired); // the selected source and role did not change
+    assert(oldGrid["tables"][0]["status"].str=="incomplete" && newGrid["tables"][0]["status"].str=="complete");
+    assert(newGrid["tables"][0]["anchors"][0]["text"].str=="Measured year");
+    assert(newGrid["tables"][0]["anchors"][0]["header"].boolean);
+    // Repaired output and evidence must not change upon unrelated duplicate
+    // ID, cross-table, or reader mutation when the owning relation is absent.
+    auto deniedPage=page.replace("headers='header-ref'","headers='missing-ref'");
+    auto deniedInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])deniedPage)]));
+    auto deniedBefore=runCompiledJob(deniedInput,oldPlan);
+    auto deniedAfter=runCompiledJob(deniedInput,newPlan);
+    assert(deniedBefore.length==1 && deniedAfter.length==1 && deniedBefore[0].kind==EventKind.emitted &&
+        deniedAfter[0].kind==EventKind.emitted);
+    assert(deniedBefore[0].payload.content.copy==deniedAfter[0].payload.content.copy);
+    assert(sectionPayload(deniedBefore[0].payload,ownershipRegionSectionV1)==
+        sectionPayload(deniedAfter[0].payload,ownershipRegionSectionV1));
 }

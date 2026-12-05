@@ -60,8 +60,9 @@ fallbacks below can also appear in the body. Lower priority number wins:
 | `url` | `link rel=canonical` | `meta property=og:url` | |
 | `rights` | `link rel=license` | `meta name=dc.rights` | `meta name=copyright` |
 
-Matching is exact — attribute name and kind both matter (`property=og:title`
-never matches `name=og:title`), with no permissive token or case matching.
+Primary matching is exact — attribute name and kind both matter (`property=og:title`
+never matches `name=og:title`). The experimental explicit aliases and their
+case-fold rules are listed separately below, without permissive substring matching.
 JSON-LD string values for `headline` and `datePublished` are considered only
 on explicit editorial article entries in the existing bounded author
 traversal (including arrays and `@graph`). The exact allowlist comprises

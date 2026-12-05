@@ -1221,6 +1221,27 @@ private bool hasRoleToken(const ref HtmlNode node, string expected) pure {
     return false;
 }
 
+// WAI-ARIA maps a page-level footer to contentinfo, but a footer within
+// a native or explicit sectioning region is local to its article/section.
+// A site-wide footer is not a plausible independent article winner; this
+// fence applies only to root selection, not to retained article descendants.
+private bool siteFooterLandmark(const ref HtmlTree tree, size_t index) pure {
+    ref const node = tree.nodes[index];
+    if (sameAsciiToken(trimHtmlSpace(attributeValue(node, "role")), "contentinfo"))
+        return true;
+    if (node.name != "footer") return false;
+    if (attributeValue(node, "role").length) return false;
+    for (size_t i = node.parentIndex; i != size_t.max; i = tree.nodes[i].parentIndex) {
+        ref const ancestor = tree.nodes[i];
+        if (ancestor.name == "article" || ancestor.name == "aside" || ancestor.name == "main" ||
+                ancestor.name == "nav" || ancestor.name == "section")
+            return false;
+        foreach (role; ["article", "complementary", "main", "navigation", "region"])
+            if (hasRoleToken(ancestor, role)) return false;
+    }
+    return true;
+}
+
 private bool consentModal(const ref HtmlNode node) pure {
     if (node.name == "dialog") return true;
     return sameAsciiToken(attributeValue(node, "aria-modal"), "true") &&
@@ -2189,7 +2210,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         inExplicitChrome[i] = (node.parentIndex != size_t.max &&
             inExplicitChrome[node.parentIndex]) ||
             (node.kind == HtmlNodeKind.element &&
-                (explicitChromeContainer(node) || confirmedConsentOverlay(consent, i))) ||
+                (explicitChromeContainer(node) || confirmedConsentOverlay(consent, i) ||
+                    siteFooterLandmark(tree, i))) ||
             inHidden[i];
     }
 
@@ -4691,4 +4713,34 @@ unittest {
     assert(facts.length == parsed.tree.nodes.length);
     foreach (i; 0 .. facts.length)
         assert(confirmedConsentOverlay(facts, i) == referenceConsentOverlay(parsed.tree, i));
+}
+
+// A long page-level legal footer previously won root selection even when
+// substantive article content was present. Local editorial footers remain
+// eligible; explicit contentinfo landmarks are site-level boilerplate.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string prose = "BridgeMarker the local council resumed the bridge replacement project " ~
+        "after a safety inspection confirmed the supporting foundations were intact. " ~
+        "Engineers will restore footpaths and bicycle lanes during the work and notify " ~
+        "residents before every closure.";
+    string disclaimer;
+    foreach (_; 0 .. 5)
+        disclaimer ~= "FooterMarker visitors must read the terms and conditions, limitations, " ~
+            "supplementary notices, conditions and schedules incorporated into them. ";
+    foreach (footer; ["<footer><p>" ~ disclaimer ~ "</p></footer>",
+            "<div role='contentinfo'><p>" ~ disclaimer ~ "</p></div>"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[]) ("<article><p>" ~ prose ~
+            "</p></article>" ~ footer));
+        assert(parsed.isParsed);
+        auto result = extractMainContent(parsed.tree, false);
+        assert(result.status == MainContentStatus.selected);
+        assert(result.text.canFind("BridgeMarker"));
+        assert(!result.text.canFind("FooterMarker"));
+    }
+    auto local = parseHtml(cast(const(ubyte)[]) ("<article><footer><p>" ~ prose ~
+        "</p></footer></article>"));
+    assert(local.isParsed);
+    assert(extractMainContent(local.tree, false).text.canFind("BridgeMarker"));
 }

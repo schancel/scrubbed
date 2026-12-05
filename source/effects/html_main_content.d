@@ -507,6 +507,20 @@ private double keywordScoreFor(const ref HtmlNode node, bool discussionScope = f
     return total;
 }
 
+// Conservative recovery must not let positive class tokens cancel
+// independent chrome evidence. Reuse the existing word-boundary matcher,
+// not a looser substring heuristic.
+private bool hasNegativeKeywordContext(const ref HtmlTree tree, size_t index) pure {
+    for (size_t i = index; i != size_t.max; i = tree.nodes[i].parentIndex) {
+        bool[15] matched;
+        static assert(negativeKeywords.length == matched.length);
+        markKeywordWords(attributeValue(tree.nodes[i], "class"), negativeKeywords, matched);
+        markKeywordWords(attributeValue(tree.nodes[i], "id"), negativeKeywords, matched);
+        foreach (hit; matched) if (hit) return true;
+    }
+    return false;
+}
+
 // Issue #27 Case 1 (france.attac.org): a boilerplate <p> (a mailing-list
 // signup form's own legal/explanatory text, class="explication", no keyword
 // match either way) nested inside a <form> was outscoring the real, much
@@ -1753,6 +1767,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 ref const node = tree.nodes[candidate.node];
                 if (node.name != "article" && attributeValue(node, "itemprop") != "articleBody" &&
                         keywordScoreFor(node) <= 0.0) continue;
+                if (hasNegativeKeywordContext(tree, candidate.node)) continue;
                 if (!found) {
                     best = candidate;
                     found = true;
@@ -3229,4 +3244,15 @@ unittest {
     auto ambiguous = parseHtml(cast(const(ubyte)[])(start ~ body ~ body ~ "</body>"));
     assert(ambiguous.isParsed);
     assert(extractMainContent(ambiguous.tree, false).text.length == 0);
+
+    foreach (related; [
+            "<article class='related'>" ~ editorialBody ~ "</article>",
+            "<div class='related'><article>" ~ editorialBody ~ "</article></div>",
+            "<article class='article related'>" ~ editorialBody ~ "</article>",
+            "<div class='article related'><article>" ~ editorialBody ~ "</article></div>"]) {
+        auto negative = parseHtml(cast(const(ubyte)[])("<body><p class='content'>" ~ shortWinner ~ "</p>" ~ related ~ "</body>"));
+        assert(negative.isParsed);
+        assert(extractMainContent(negative.tree, false).text.length == 0);
+        assert(extractMainContentMarkdown(negative.tree).markdown.length == 0);
+    }
 }

@@ -1,12 +1,12 @@
 // Private offline prototype. Output text is consumed by the evaluator only.
-module experiments.html_semantic.owned_editorial_probe;
+module effects.owned_editorial_probe;
 import effects.html_tree : parseHtml, HtmlTree, HtmlNode, defaultExtractHtmlBytes;
 import effects.html_semantic_features : analyzeSemanticHtml;
 import effects.html_semantic_blocks : extractDiscussionBlocks;
 import effects.html_main_content_markdown : extractMainContentMarkdown;
 import effects.html_main_content : sectioningBlockTag;
 import effects.html_markdown : renderMarkdownFrom, MarkdownRenderOptions;
-import effects.html_owned_regions : selectOwnedEditorial;
+import effects.html_owned_regions : selectOwnedEditorialFromFacts;
 import std.stdio : File, writeln;
 import std.json : JSONValue;
 import std.exception : enforce;
@@ -32,7 +32,7 @@ void main(string[] args) {
                 size_t[] excluded;
                 foreach (ref region; discussions.regions) excluded ~= region.sourceRoot;
                 if (!baseline) {
-                    auto candidate = selectOwnedEditorial(parsed.tree, facts, excluded, false);
+                    auto candidate = selectOwnedEditorialFromFacts(parsed.tree, facts, excluded, false);
                     reason = candidate.reason;
                     if (candidate.selected) {
                         auto tree = candidate.region.tree;

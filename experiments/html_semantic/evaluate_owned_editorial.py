@@ -3,14 +3,15 @@
 from collections import Counter, defaultdict
 import argparse, hashlib, json
 from pathlib import Path
-from run_followup_final import verify_case_bytes, article_metrics, aggregate_article, paired_article, buckets
+from run_followup_final import verify_case_bytes, article_metrics, aggregate_article, paired_article, buckets, article_primary
 from evaluate_complete_threads import private_probe
 from evaluate_structural_alignment import metrics as structural_metrics
 from run_parallel_final import structures as source_structures
 
 POLICIES = ('baseline', 'selected')
 
-def evaluate(manifest, partition, binary, policies=POLICIES):
+def evaluate(manifest, partition, binary, policies=POLICIES, prior_binary=None):
+    policies = tuple(policies) + (('prior-semantic',) if prior_binary else ())
     root = manifest.parent.resolve()
     raw = manifest.read_bytes()
     cases = json.loads(raw)
@@ -47,7 +48,11 @@ def evaluate(manifest, partition, binary, policies=POLICIES):
         paths = [root/c['path'] for c in batch]
         rows0 = None
         for policy in policies:
-            rows,_ = private_probe([str(binary),policy], paths)
+            rows,_ = private_probe(
+                [str(prior_binary)] if policy == 'prior-semantic' else [str(binary),policy], paths)
+            if policy == 'prior-semantic':
+                for row in rows:
+                    row['text'] = article_primary(row)[0].get('text','')
             if len(rows)!=len(batch): raise ValueError('wrong output count')
             if rows0 is None: rows0 = rows
             for c,row,base in zip(batch,rows,rows0):
@@ -72,8 +77,9 @@ def evaluate(manifest, partition, binary, policies=POLICIES):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('manifest',type=Path);p.add_argument('--partition',required=True,choices=['dev','validation']);p.add_argument('--binary',required=True,type=Path);p.add_argument('--policy',action='append',choices=POLICIES)
+    p.add_argument('--prior-semantic-binary',type=Path)
     a=p.parse_args()
     try:
-        for row in evaluate(a.manifest,a.partition,a.binary,a.policy or POLICIES): print(json.dumps(row,sort_keys=True))
+        for row in evaluate(a.manifest,a.partition,a.binary,a.policy or POLICIES,a.prior_semantic_binary): print(json.dumps(row,sort_keys=True))
     except (OSError,ValueError,RuntimeError,KeyError):raise SystemExit('private evaluation failed; source diagnostics withheld') from None
 if __name__=='__main__':main()

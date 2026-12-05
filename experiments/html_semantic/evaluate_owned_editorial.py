@@ -8,7 +8,7 @@ from evaluate_complete_threads import private_probe
 from evaluate_structural_alignment import metrics as structural_metrics
 from run_parallel_final import structures as source_structures
 
-POLICIES = ('baseline', 'supporting', 'adjacent', 'explicit','figure-alt','section','empty-figure','siblings','main')
+POLICIES = ('baseline', 'supporting', 'adjacent', 'explicit','figure-alt','section','empty-figure','siblings','main','visible-table')
 
 def evaluate(manifest, partition, binary, policies=POLICIES):
     root = manifest.parent.resolve()
@@ -18,10 +18,32 @@ def evaluate(manifest, partition, binary, policies=POLICIES):
         raise ValueError('unadmitted partition')
     cases = [c for c in cases if c.get('gold') and c.get('page_type') in ('article','statistical-release','civic','civic-notice','liveblog')]
     if not cases: raise ValueError('no article labels')
+    # The older fixed semantic dev/validation reference manifests predate
+    # per-record reference hashes. Snapshot those reference bytes once before
+    # running; never create or admit an unsealed final manifest here.
+    historical = manifest.resolve() == (Path.home()/'Library/Caches/scrubd-semantic-corpus-v1/labels'/f'{partition}.json').resolve()
+    derived_reference_hashes = 0
+    for c in cases:
+        if not c.get('reference_sha256'):
+            if not historical: raise ValueError('missing sealed reference hash')
+            c['reference_sha256'] = hashlib.sha256((root/c['gold']).read_bytes()).hexdigest()
+            derived_reference_hashes += 1
     groups = defaultdict(lambda: defaultdict(list)); structures = defaultdict(Counter); changes = Counter(); attempts = Counter()
     for start in range(0, len(cases), 32):
         batch = cases[start:start+32]
-        for c in batch: verify_case_bytes(c,root,False)
+        for c in batch:
+            if not historical: verify_case_bytes(c,root,False)
+            else:
+                # Historical fixed labels explicitly name existing absolute
+                # benchmark-cache paths; allow only these known cache roots.
+                cache = Path.home()/'Library/Caches'
+                for name,digest in ((c['path'],c['sha256']),(c['gold'],c['reference_sha256'])):
+                    p = Path(name)
+                    if not p.is_absolute() or p.is_symlink() or not p.resolve().is_relative_to(cache.resolve()):
+                        raise ValueError('historical source mismatch')
+                    first = p.resolve().relative_to(cache.resolve()).parts[0]
+                    if not (first == 'scrubd-bench' or first.startswith('scrubd-bench-asian.')) or hashlib.sha256(p.read_bytes()).hexdigest()!=digest:
+                        raise ValueError('historical source mismatch')
         paths = [root/c['path'] for c in batch]
         rows0 = None
         for policy in policies:
@@ -41,6 +63,7 @@ def evaluate(manifest, partition, binary, policies=POLICIES):
             if g == 'all':
                 yield {'policy':policy,'group':g,'manifest_sha':hashlib.sha256(raw).hexdigest(),
                        'attempted_expansions':attempts[policy],'changed_outputs':changes[policy],
+                       'historical_reference_hashes_derived':derived_reference_hashes,
                        **aggregate_article(rows),**structures[policy]}
             else: yield {'policy':policy,'group':g,**aggregate_article(rows)}
         if policy != policies[0]:

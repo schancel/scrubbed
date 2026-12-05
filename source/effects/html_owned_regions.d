@@ -31,7 +31,7 @@ struct OwnedEditorialProjection {
     OwnedRegionDescriptor[] descriptors;
 }
 
-enum OwnedEditorialPolicy : ubyte { supporting, adjacentProse, explicitBodies, figureAlt, anchoredSection, emptyFigure, siblingSections, mainLandmark }
+enum OwnedEditorialPolicy : ubyte { supporting, adjacentProse, explicitBodies, figureAlt, anchoredSection, emptyFigure, siblingSections, mainLandmark, visibleTable }
 
 private bool equalAscii(string a, string b) pure nothrow @nogc {
     if (a.length != b.length) return false;
@@ -250,7 +250,7 @@ private OwnedEditorialProjection selectWorking(const ref HtmlTree source,
             alt |= node.name == "img" && attribute(node, "alt").length > 0;
         }
         return image && (caption || (policy == OwnedEditorialPolicy.figureAlt && alt) ||
-            (policy == OwnedEditorialPolicy.emptyFigure && images == 1 && !alt && facts.nodes[root].visibleTextBytes == 0));
+            ((policy == OwnedEditorialPolicy.emptyFigure || policy == OwnedEditorialPolicy.visibleTable) && images == 1 && !alt && facts.nodes[root].visibleTextBytes == 0));
     }
     size_t section = none;
     if (policy == OwnedEditorialPolicy.anchoredSection || policy == OwnedEditorialPolicy.siblingSections ||
@@ -339,13 +339,25 @@ private OwnedEditorialProjection selectWorking(const ref HtmlTree source,
         // Do not partially project a table or figure to hide malformed or
         // foreign evidence. A disjoint safe retained subtree is required.
         bool entire = true;
-        foreach (j; i .. end) if (!safe[j] || keep[j] || (j >= baselineRoot && j < baselineEnd)) {
-            entire = false; break;
+        for (size_t j = i; j < end; ++j) {
+            if (keep[j] || (j >= baselineRoot && j < baselineEnd)) { entire=false; break; }
+            if (safe[j]) continue;
+            // Explicit hidden inline evidence cannot lend visible text to a
+            // source region. A table may still keep its visible cell/row
+            // anchors when only an inline hidden span (or inert script/style)
+            // is excluded; never suppress hidden structural cells or rows.
+            if (policy == OwnedEditorialPolicy.visibleTable && role == OwnedRegionRole.supportingTable &&
+                    facts.nodes[j].has(SemanticNodeFlag.hidden) && source.nodes[j].kind == HtmlNodeKind.element &&
+                    (source.nodes[j].name == "span" || source.nodes[j].name == "script" || source.nodes[j].name == "style")) {
+                j = facts.nodes[j].subtreeEnd - 1;
+                continue;
+            }
+            entire=false; break;
         }
         if (!entire) continue;
         if (result.regionRoots.length >= maxOwnedEditorialFragments) return OwnedEditorialProjection.init;
         ancestors(node.parentIndex);
-        foreach (j; i .. end) keep[j] = true;
+        foreach (j; i .. end) if (safe[j]) keep[j] = true;
         result.regionRoots ~= i;
         result.descriptors ~= OwnedRegionDescriptor(i, end, owner, role);
         additional = true;
@@ -474,4 +486,25 @@ unittest {
     assert(!selectOwnedEditorial(imageOnly.tree,imageFacts).selected);
     auto imageResult = selectOwnedEditorialVariant(imageOnly.tree,imageFacts,null,false,OwnedEditorialPolicy.emptyFigure);
     assert(imageResult.selected && renderMarkdownFrom(imageResult.region.tree,0).canFind("https://example.invalid/photo.png"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_semantic_features : analyzeSemanticHtml;
+    import effects.html_markdown : renderMarkdownFrom;
+    import std.algorithm.searching : canFind;
+    enum p = "Residents discussed the municipal project during a public council meeting last week. The independent report contains contextual details about the schedule, costs and consultation period. Local officials published the timetable after receiving community feedback. ";
+    enum body = `<div class="article-content"><p>` ~ p ~ p ~ p ~ `</p><p>` ~ p ~ p ~ `</p></div>`;
+    enum table = `<table><tr><th>Route</th><th>Hour</th></tr><tr><td>A<span hidden>FOREIGN HIDDEN</span></td><td>17:30</td></tr></table>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~ table ~ "</article>"));
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    assert(!selectOwnedEditorial(parsed.tree,facts).selected);
+    auto restored = selectOwnedEditorialVariant(parsed.tree, facts, null, false, OwnedEditorialPolicy.visibleTable);
+    assert(restored.selected);
+    auto rendered = renderMarkdownFrom(restored.region.tree,0);
+    assert(rendered.canFind("17:30") && rendered.canFind("| A | 17:30 |") && !rendered.canFind("FOREIGN HIDDEN"));
+    auto hiddenCell = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~
+        `<table><tr><th>Route</th><th>Hour</th></tr><tr><td hidden>A</td><td>17:30</td></tr></table></article>`));
+    auto hFacts=analyzeSemanticHtml(hiddenCell.tree);
+    assert(!selectOwnedEditorialVariant(hiddenCell.tree,hFacts,null,false,OwnedEditorialPolicy.visibleTable).selected);
 }

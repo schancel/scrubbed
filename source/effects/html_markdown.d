@@ -699,7 +699,11 @@ private void renderNode(const ref HtmlTree tree, size_t index,
     // point when the option is on) -- this is exactly the graceful
     // plain-paragraph degrade `MarkdownRenderOptions`'s doc comment
     // describes: same blank-line block separation, no fence/`> ` marker.
+    // Markdown has no ordinary definition-list syntax. Separate source
+    // terms and definitions into paragraphs rather than concatenating
+    // adjacent dt/dd text and gluing otherwise distinct words.
     bool block = name == "p" || name == "div" || name == "li" ||
+        name == "dl" || name == "dt" || name == "dd" ||
         name == "table" || name == "pre" || name == "blockquote" ||
         name == "figure" || name == "figcaption";
     if (block) writer.block();
@@ -2262,4 +2266,18 @@ unittest {
     auto legacy = renderMarkdown(parsed.tree);
     assert(legacy == "میرود \U0001f469\U0001f4bb Text\n\n`میرود` ![میرود](</ok.png>)\n\nUnsafeAlt\n");
     assert(renderMarkdown(parsed.tree, MarkdownRenderOptions(preserveJoinControls: false)) == legacy);
+}
+
+// Definition-list syntax is unavailable in CommonMark/GFM; preserve each
+// actual term and definition boundary as an ordered paragraph with no
+// invented headings or labels.
+unittest {
+    import effects.html_tree : parseHtml;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<p>Introduction</p><dl><dt>Applicant</dt><dd>The resident.</dd>" ~
+        "<dt>Supporting document</dt><dd>Verification material.</dd></dl><p>End</p>"));
+    assert(parsed.isParsed);
+    assert(renderMarkdown(parsed.tree) ==
+        "Introduction\n\nApplicant\n\nThe resident.\n\nSupporting document\n\nVerification material.\n\nEnd\n");
+    assert(renderMarkdown(parsed.tree, MarkdownRenderOptions(lists: false)) == renderMarkdown(parsed.tree));
 }

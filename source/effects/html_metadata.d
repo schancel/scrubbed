@@ -453,6 +453,22 @@ private string schemaItemType(const ref HtmlNode node) pure {
     return null;
 }
 
+/// Opt-in evidence helper for a caller-owned article subtree. Deliberately
+/// not called by extractHtmlMetadata or the existing default stages.
+string explicitOwnedArticleModificationDate(const ref HtmlTree tree, size_t i) pure {
+    if (!tree.nodes.length || i >= tree.nodes.length) return null;
+    const ref node = tree.nodes[i];
+    if (node.kind != HtmlNodeKind.element || node.name != "time" ||
+        attribute(node, "itemprop") != "dateModified" || hasItemScope(node))
+        return null;
+    if (nearestItemScope(tree, i) != 0 || !hasItemScope(tree.nodes[0]) ||
+        !isEditorialArticleType(schemaItemType(tree.nodes[0]))) return null;
+    auto raw = attribute(node, "datetime");
+    if (raw.length > maxMetadataValueBytes) return null;
+    auto value = normalized(raw);
+    return validDate(value) ? value[0 .. 10] : null;
+}
+
 // Missing-byline fallback from explicit local microdata. The name belongs
 // to the nearest Person/Organization item, which is itself an author of the
 // nearest editorial Article item. Nested comments and employer items cannot

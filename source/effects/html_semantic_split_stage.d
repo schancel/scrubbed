@@ -9,7 +9,8 @@ import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimi
 import effects.html_main_content_markdown : extractMainContentMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes;
 import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, maxSemanticReplyBodyBytes;
-import effects.html_metadata : extractHtmlMetadata, MetadataField, maxMetadataValueBytes;
+import effects.html_metadata : extractHtmlMetadata, MetadataField, maxMetadataValueBytes,
+    explicitOwnedArticleModificationDate;
 import effects.html_tree_walk : endOf;
 import effects.html_tree : HtmlNode, HtmlNodeKind, HtmlTree, HtmlFailureReason, checkedHtmlByteLimit, defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision, StageDeclaration, StageDocument;
@@ -127,6 +128,27 @@ private string visibleHeadlineEvidence(const ref SemanticRegion region) pure {
     return localEvidenceValue(region, bytes.data.strip, "visible:h1", heading);
 }
 
+/// DateModified is explicit machine data under the owned typed article;
+/// no free-text event date, local timestamp, or foreign/prose scope qualifies.
+private string localModificationEvidence(const ref SemanticRegion region,
+        const ref MetadataField existing) pure {
+    string value;
+    size_t origin = size_t.max;
+    foreach (i, ref const node; region.tree.nodes) {
+        if (node.name != "time" || metadataAttribute(node, "itemprop") != "dateModified" ||
+            !localMetadataContext(region.tree, i, "microdata:dateModified")) continue;
+        auto candidate = explicitOwnedArticleModificationDate(region.tree, i);
+        if (!candidate.length) return "null";
+        if (value.length && value != candidate) return "null";
+        if (!value.length) { value = candidate; origin = i; }
+    }
+    if (!value.length) return selectedLocalEvidence(region, existing);
+    if (existing.status != "absent" &&
+        (existing.status != "selected" || existing.conflict || existing.invalidEvidence ||
+            existing.overflow || existing.value != value)) return "null";
+    return localEvidenceValue(region, value, "microdata:dateModified", origin);
+}
+
 /// Only invoked for pages with multiple corroborated article regions.
 /// Keep source metadata unchanged and separately record local evidence,
 /// mapped back from the retained tree to original source-tree ordinals.
@@ -137,7 +159,7 @@ private string articleEvidenceJson(const ref SemanticRegion region) pure {
         selectedLocalEvidence(region, metadata.title);
     return `{"title":` ~ title ~ `,"author":` ~ selectedLocalEvidence(region, metadata.author) ~
         `,"publishedDate":` ~ selectedLocalEvidence(region, metadata.date) ~
-        `,"modifiedDate":` ~ selectedLocalEvidence(region, metadata.modifiedDate) ~ "}";
+        `,"modifiedDate":` ~ localModificationEvidence(region, metadata.modifiedDate) ~ "}";
 }
 
 /// No partially accepted child list: validate and own everything before
@@ -661,6 +683,7 @@ unittest {
     enforce(localEvents.length == 2);
     auto localSource = parseHtml(cast(const(ubyte)[]) localMetadata);
     enforce(localSource.isParsed);
+    enforce(extractHtmlMetadata(localSource.tree).modifiedDate.status == "absent"); // Default unchanged.
     foreach (i, ref localEvent; localEvents) {
         enforce(localEvent.kind == EventKind.emitted && localEvent.payload.metadata.standardValue(
             StandardMetadataKey.title) == "Publisher collection title");
@@ -679,10 +702,31 @@ unittest {
             enforce(evidence["publishedDate"]["value"].str == "2024-04-03");
             enforce(metadataAttribute(localSource.tree.nodes[evidence["publishedDate"]["sourceNode"].integer], "itemprop") == "datePublished");
         } else enforce(evidence["publishedDate"].type == JSONType.null_, "inline event date is not publication");
-        // The existing metadata extractor does not normalize body
-        // dateModified. Never map it to publication or invent a calendar date.
-        enforce(evidence["modifiedDate"].type == JSONType.null_);
+        enforce(evidence["modifiedDate"]["value"].str == (i == 0 ? "2024-04-05" : "2025-05-06"));
+        enforce(evidence["modifiedDate"]["rule"].str == "microdata:dateModified");
+        enforce(metadataAttribute(localSource.tree.nodes[evidence["modifiedDate"]["sourceNode"].integer], "itemprop") == "dateModified");
         enforce((cast(string)localEvent.payload.content.copy).canFind(i == 0 ? "Updated 5 April 2024" : "Updated 6 May 2025"));
+    }
+
+    // Strict modification evidence: reject invalid, ambiguous and local
+    // timestamps; ignore prose and foreign structured-item event dates.
+    import std.array : replace;
+    import std.json : JSONType;
+    foreach (replacement; [
+        "<time itemprop='dateModified' datetime='2024-02-30'>Invalid date</time>",
+        "<time itemprop='dateModified' datetime='2024-04-05T12:00'>Local time</time>",
+        "<time itemprop='dateModified' datetime='2024-04-05'>Updated</time><time itemprop='dateModified' datetime='2024-04-06'>Conflicting update</time>",
+        "<p>Quoted event <time itemprop='dateModified' datetime='2024-04-05'>time</time></p>",
+        "<div itemscope itemtype='https://schema.org/Event'><time itemprop='dateModified' datetime='2024-04-05'>Event time</time></div>"
+    ]) {
+        auto changed = localMetadata.replace(
+            "<time itemprop='dateModified' datetime='2024-04-05'>Updated 5 April 2024</time>", replacement);
+        localInput.content = new Content([ContentPiece.own(cast(const(ubyte)[]) changed)]);
+        auto changedEvents = runCompiledJob(localInput, plan);
+        enforce(changedEvents.length == 2 && changedEvents[0].kind == EventKind.emitted);
+        auto changedMeta = parseJSON(cast(string)changedEvents[0].payload.metadata.structuredSections[0].payload);
+        enforce(changedMeta["articleEvidence"]["modifiedDate"].type == JSONType.null_);
+        enforce(changedMeta["articleEvidence"]["publishedDate"]["value"].str == "2024-04-03");
     }
 
     // A bold lead is boundary corroboration, not explicit author evidence.

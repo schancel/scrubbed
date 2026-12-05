@@ -7,7 +7,7 @@ import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxN
 import effects.html_tree_walk : attribute, asciiEqualIgnoreCase, hiddenTag;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag,
     analyzeSemanticHtml, semanticNoNode;
-import std.uni : isWhite, isControl, isFormat;
+import std.uni : isWhite, isControl;
 import std.utf : decode, encode, UseReplacementDchar;
 
 enum string semanticBlocksVersion = "semantic-blocks-v1";
@@ -219,7 +219,7 @@ private string replyField(const ref HtmlTree tree, const ref SemanticAnalysis an
         while (at < value.length) {
             auto c = decode!(UseReplacementDchar.yes)(value, at);
             if (isWhite(c)) { pending = bytes.length != 0; continue; }
-            if (isControl(c) || isFormat(c)) continue;
+            if (isControl(c)) continue;
             char[4] encoded;
             auto len = encode(encoded, c);
             if (bytes.length + len + (pending ? 1 : 0) > maxSemanticReplyFieldBytes) return null;
@@ -258,7 +258,7 @@ private struct ReplyBodyWriter {
         while (at < value.length) {
             auto c = decode!(UseReplacementDchar.yes)(value, at);
             if (isWhite(c)) { pending = bytes.length != 0; continue; }
-            if (isControl(c) || isFormat(c)) continue;
+            if (isControl(c)) continue;
             char[4] encoded;
             auto len = encode(encoded, c);
             auto extra = len + (pending ? 1 : 0);
@@ -475,6 +475,17 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         bool author = analysis.nodes[i].has(SemanticNodeFlag.byline);
         bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp);
         if (!author && !timestamp) continue;
+        // Inline dates and attributions inside substantive prose are
+        // evidence about the reply's subject, not the reply's identity.
+        bool insideProse;
+        for (size_t p = node.parentIndex; p != size_t.max && replyAt[p] == reply;
+                p = tree.nodes[p].parentIndex) {
+            const ref a = analysis.nodes[p];
+            if (a.has(SemanticNodeFlag.paragraph) || a.has(SemanticNodeFlag.quote) ||
+                    a.has(SemanticNodeFlag.code) || a.has(SemanticNodeFlag.list) ||
+                    a.has(SemanticNodeFlag.table)) { insideProse = true; break; }
+        }
+        if (insideProse) continue;
         foreach (isTime; [false, true]) {
             if (isTime ? !timestamp : !author) continue;
             auto value = replyField(tree, analysis, owner, replyAt, r, reply, i, isTime);
@@ -513,9 +524,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         bool foundBlock;
         for (size_t p = node.parentIndex; p != size_t.max && p != entry.sourceRoot;
                 p = tree.nodes[p].parentIndex) {
-            if (p == entry.authorSource || p == entry.timestampSource ||
-                    analysis.nodes[p].has(SemanticNodeFlag.byline) ||
-                    analysis.nodes[p].has(SemanticNodeFlag.timestamp)) {
+            if (p == entry.authorSource || p == entry.timestampSource) {
                 metadata = true;
                 break;
             }
@@ -586,7 +595,7 @@ string renderSemanticPlainText(const ref HtmlTree tree) pure {
         while (at < node.text.length) {
             auto c = decode!(UseReplacementDchar.yes)(node.text, at);
             if (isWhite(c)) { pending = bytes.length != 0; continue; }
-            if (isControl(c) || isFormat(c)) continue;
+            if (isControl(c)) continue;
             char[4] encoded;
             auto len = encode(encoded, c);
             if (bytes.length + len + (pending ? 1 : 0) > limit) throw new SemanticOutputLimit;
@@ -670,4 +679,25 @@ unittest {
         "<article hidden><p>HIDDEN BODY should never be restored; this is deliberately enough text to qualify otherwise.</p></article>"));
     assert(hidden.isParsed);
     assert(extractSemanticBlocks(hidden.tree).abstained);
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<article><p>The council will convene to schedule the public building repair and reopen the local library next month.</p>" ~
+        "<section id='comments'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<span itemprop='author'>Reader</span><p>Readers will arrive on <time datetime='2026-12-05'>Saturday</time>" ~
+        " after the meeting. <span itemprop='author'>A quoted observer</span> gave directions. " ~
+        "من به کتابخانه می‌روم و با دوستانم درباره بازگشایی گفتگو می‌کنم. 👩‍🔬</p>" ~
+        "</div></section></article>"));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.regions.length == 2);
+    auto reply = result.regions[1].replies[0];
+    assert(reply.author == "Reader" && reply.timestamp.length == 0);
+    assert(reply.body.canFind("Saturday") && reply.body.canFind("A quoted observer"));
+    assert(reply.body.canFind("می‌روم") && reply.body.canFind("می‌کنم") && reply.body.canFind("👩‍🔬"));
+    assert(renderSemanticPlainText(result.regions[1].tree).canFind("می‌روم"));
 }

@@ -108,3 +108,12 @@ The fused mode halves native parse entries and native requested bytes; GC
 request counts fall about 43% and stage GC allocated bytes about 11%. Native
 allocation and parse counter behavior is identical across worker scaling.
 The counted build is not used for ordinary latency comparison.
+
+Approximate ten-second actual executor wall-stack sampling on the same
+78 development inputs (both modes exact 3e62950 runtime, uninstrumented)
+shows 4,123/7,953 parser/tree observations (51.8%) on sequential
+metadata→discussion vs 2,534/7,641 (33.2%) on fused-only. This is
+sampled wall-stack attribution, not a precise CPU-time comparison; the
+actual native parse-entry counter above provides the direct evidence.
+`arch-fused-profiles.json` preserves aggregate phase, copy and allocator
+stack observations, not raw stack paths.

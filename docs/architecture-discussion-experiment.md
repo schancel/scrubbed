@@ -1,0 +1,23 @@
+# Discussion graph architecture experiment
+
+Baseline `c8be4df03e4064805eea87a62df5916d1b2da1fd`. This lane adds a graph projection to an independently validated retained discussion region, not a new default extractor. Private text and captures are not included. Development and prospective validation were separately source-labelled; final holdout access is reserved to the integration owner.
+
+## Decisions and measured evidence
+
+| Revision | Hypothesis / decision | Evidence |
+|---|---|---|
+| `bf39240` | Retained source IDs, strict fields and ordinal ancestry support auditable graph; additive | Ten linked native modules pass. Unknown parents remain unknown; explicit IDs must be globally unique. |
+| `cdaacf9` | Explicit source body can be exposed separately without losing retained ancillary text; additive evidence, not body replacement | Fresh development 10 pages/44 replies: 44 identified both, exact 6→23, macro F1 97.1588→98.3990%; 44 explicit bodies, 3,731 outside bytes. Independent fresh blind 9 pages/33 replies: 31 identified, 12 exact both, F1 91.93776→91.94700% (only +0.00924 pp); no wrong author/time/parent, 33 explicit bodies/IDs, 1,068 outside bytes. No material validated body-quality gain, so conservative body remains present. |
+| `7f306b6` | Explicit same-tree detached comment reference can establish article ownership; bounded opt-in graph prototype | Authored synthetic positive and malformed/ambiguous negatives pass. No relevant itemref cases in fresh blind: no recovery gain demonstrated on that cohort. |
+| `07a55f4` | Isolate trusted region/facts calls; public source-only graph recomputes facts and source region | Native tests pass; external named trusted function not available via wildcard import; distinct package function name avoids compiler package-overload leak. |
+| `5651237` | Explicit hidden modification time belongs to exact reply only via posted-time anchor | Source-audited labels: development 44/44 modification fields recovered vs 0, blind 31/33 exact and 33 observed vs 0; no wrong or conflicting values; no body/author/parent regressions. Superseded by review fix below. |
+| `27be7f1` (rejected branch) | Conventional repeated card with repeated linked profile, author header, machine time and body role can recover standalone phpBB | Fresh separately-labelled 6 captures/21 posts: baseline and candidate both 0/21 and F1=0; ten native modules passed but no actual recovery. Full prototype retained at `experiment/arch-discussion-conventional-rejected`, not accepted. |
+| `6bc35c7` | Review finding: require exact unique valid machine date with explicit publication role before hidden dateModified sibling is attributable | Native tests pass including malformed/missing/generic/ambiguous anchor negatives. Fresh dev 34/44 fields observed, 0 conflicting; ten generic time elements intentionally abstain. |
+
+Fresh development supplemental manifest SHA-256 `82fb6871c077d3c8c2ec8da7c7421fb07e62be444e6a204bda55cf7276babb67`; source-only modification label manifest SHA-256 `7687fc40cce5d4b4a7093d701c7d937ad21001bf27306e9051677d0e6285f938`. No private content in the repository. The previous consumed conventional development cohort (phpBB 5 captures/19 posts, SMF 4/13) also failed earlier conservative role probes; generic layout recovery remains unresolved rather than relaxed into unrelated editorial material.
+
+## Explicit source semantics and architecture boundary
+
+[WHATWG HTML Microdata](https://html.spec.whatwg.org/multipage/microdata.html) specifies `itemref` as explicit same-tree ID references contributing properties to a typed item. [Schema.org NewsArticle](https://schema.org/NewsArticle) inherits `comment` from CreativeWork; the opt-in extractor uses these exact source declarations, never infers detached ownership from proximity. Independent article and discussion remain separate. Nonrendered modification-time evidence is not inserted into body content; source node handles are separately enumerated. Explicit machine date validation abstains on malformed or ambiguous values, does not reinterpret date strings, and does not guess author or parent.
+
+Conventional cards are not structurally authoritative just because visually similar. Further material generic recovery likely requires the shared ownership analyzer to express repeated source-template relations and detached conventional posting roles consistently, with independent labelled publisher families to evaluate false grants. Current prototype evidence does not justify shipping a weaker heuristic or replacing existing extraction. The graph section is opt-in, bounded, and old output remains unchanged. Editorial source IDs and MinHash are integration-owned gates.

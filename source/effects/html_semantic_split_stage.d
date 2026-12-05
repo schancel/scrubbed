@@ -1278,7 +1278,7 @@ unittest {
     enum unrelated = `{"@type":"DiscussionForumPosting","articleBody":"FOREIGN FORUM ` ~ article ~ `"}`;
     enum conflicting = `{"@type":["NewsArticle","Comment"],"articleBody":"FOREIGN CONFLICT ` ~ article ~ `"}`;
     enum foreignEntity = `{"@type":"Comment","mainEntity":` ~ typed ~ "}";
-    foreach (ld; [typed, `{"@graph":[` ~ typed ~ "," ~ faq ~ "," ~ howto ~ "]}", 
+    foreach (ld; [typed, `{"@graph":[` ~ typed ~ "," ~ faq ~ "," ~ howto ~ "]}",
             `{"@type":"WebPage","mainEntity":` ~ typed ~ "}"]) {
         auto events = run(ld);
         assert(events.length == 2 && events[0].kind == EventKind.emitted && events[1].kind == EventKind.emitted);

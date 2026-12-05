@@ -174,6 +174,92 @@ private void verifyEditorialMetadata(const ref StageEvent event, bool sourceIden
     }
 }
 
+// Verify the integrated optional evidence sections through the actual
+// registered stage, using independently authored source roles and indices.
+// These are not pure lane helper calls or count-overlap proxies.
+private JSONValue section(const ref StageEvent event, string wanted) {
+    foreach (entry; event.payload.metadata.structuredSections)
+        if (entry.sectionId == wanted) return parseJSON(cast(string)entry.payload);
+    return JSONValue.init;
+}
+
+private void verifyArchitectureEvidence(Plan)(const ref Document root, const ref Plan stage) {
+    enum first = "The council published detailed plans for road maintenance and reopened the library after the public consultation.";
+    enum second = "Residents can review the maps and proposed schedule at the municipal office before the next independently planned meeting.";
+    enum third = "The annual budget includes independent updates about public transport, local infrastructure and community programs.";
+    string html = `<html><head><title>Public report</title></head><body><article itemscope itemtype="https://schema.org/NewsArticle"><h1>Public report</h1><div itemprop="articleBody"><p>` ~ first ~
+        "</p><p>" ~ second ~ "</p><p>" ~ third ~
+        `</p><table><caption>Public schedule</caption><tr><th rowspan="2">Office</th><th>Hours</th></tr><tr><td>Monday at nine</td></tr></table></div></article>
+        <div class="republish-popup"><textarea>&lt;p&gt;` ~ first ~ `&lt;/p&gt;&lt;p&gt;` ~ second ~
+        `&lt;/p&gt;&lt;p&gt;ALTERNATE UNIQUE CORRECTION retained as supplied evidence.&lt;/p&gt;</textarea></div>
+        <section class="comments"><div id="first" itemscope itemtype="https://schema.org/Comment">
+        <span itemprop="author">Fixture Reader</span><time itemprop="datePublished" datetime="2026-02-01T09:00:00Z">February 1</time>
+        <time itemprop="dateModified" datetime="2026-02-02T09:00:00Z">Edited February 2</time>
+        <p itemprop="text">The original reader explains the timetable and asks about the next meeting.</p>
+        <div id="second" data-parent-id="first" itemscope itemtype="https://schema.org/Comment"><span itemprop="author">Fixture Child</span>
+        <time itemprop="datePublished" datetime="2026-02-03T10:00:00Z">February 3</time>
+        <p itemprop="text">The child answers the question and describes another date <time itemprop="dateModified" datetime="2026-02-04">February 4</time> in the body.</p>
+        </div></div></section></body></html>`;
+    auto events = invoke(root, stage, html);
+    auto editorial = ownedArticle(events), reader = ownedDiscussion(events);
+    enforce(events.length == 2, "alternate evidence caused extra output children");
+    auto text = cast(string)editorial.payload.content.copy;
+    enforce(text.canFind(first) && text.canFind(second) && text.canFind(third) &&
+            !text.canFind("ALTERNATE UNIQUE CORRECTION") && !text.canFind("original reader"),
+            "editorial ownership lost source content or promotes alternate/reader evidence");
+    enforce(signature(editorial).length && signature(reader).length,
+            "all evidence sections left no room for native MinHash");
+    const region = section(editorial, "ownership-region:v1");
+    const discussion = section(reader, "discussion-graph:v1");
+    const alternate = section(editorial, "alternate-representations:v1");
+    enforce(region.type == JSONType.object && discussion.type == JSONType.object &&
+        alternate.type == JSONType.object, "missing additive evidence section");
+    enforce(section(editorial, "discussion-graph:v1").type == JSONType.null_ &&
+        section(reader, "alternate-representations:v1").type == JSONType.null_,
+        "ownership evidence is on the wrong child");
+    auto parsed = parseHtml(cast(const(ubyte)[]) html, "UTF-8");
+    enforce(parsed.isParsed, "authored architecture source did not parse");
+    auto tables = region["tables"].array;
+    enforce(tables.length == 1 && tables[0]["status"].str == "complete",
+        "expected complete authored table source grid");
+    auto tableNode = cast(size_t)tables[0]["tableNode"].integer;
+    enforce(tableNode < parsed.tree.nodes.length && parsed.tree.nodes[tableNode].name == "table",
+        "table source provenance does not identify original table");
+    auto anchors = tables[0]["anchors"].array;
+    enforce(anchors.length == 3 && anchors[0]["text"].str == "Office" &&
+        anchors[0]["effectiveRowSpan"].integer == 2 && anchors[2]["column"].integer == 1 &&
+        anchors[2]["text"].str == "Monday at nine", "incorrect table anchor/span evidence");
+    foreach (a; anchors) {
+        auto node = cast(size_t)a["cellNode"].integer;
+        enforce(inside(parsed.tree,node,tableNode) && (parsed.tree.nodes[node].name == "td" ||
+            parsed.tree.nodes[node].name == "th"), "cell anchor does not belong to table");
+    }
+    auto records = alternate["representations"].array;
+    enforce(records.length == 1 && records[0]["kind"].str == "republishControl" &&
+        records[0]["payload"].str.canFind("ALTERNATE UNIQUE CORRECTION"),
+        "alternate evidence lost original unique residual");
+    auto representation = records[0];
+    auto control = cast(size_t)representation["sourceNode"].integer;
+    enforce(control < parsed.tree.nodes.length && parsed.tree.nodes[control].name == "textarea",
+        "alternate evidence is not mapped to source control");
+    auto vertices = discussion["vertices"].array;
+    enforce(vertices.length == 2 && vertices[0]["sourceId"].str == "first" &&
+        vertices[1]["sourceId"].str == "second" && vertices[1]["parentOrdinal"].integer == 0 &&
+        vertices[1]["parentEvidence"].str == "explicitId", "discussion graph parent authority lost");
+    enforce(vertices[0]["author"]["value"].str == "Fixture Reader" &&
+        vertices[0]["posted"]["value"].str == "2026-02-01T09:00:00Z" &&
+        vertices[0]["modified"]["value"].str == "2026-02-02T09:00:00Z" &&
+        vertices[1]["modified"]["state"].str == "unknown",
+        "discussion graph conflates author/posted/modified or in-body dates");
+    foreach (v; vertices) {
+        auto vroot = cast(size_t)v["sourceRoot"].integer;
+        foreach (name; ["author","posted","modified"])
+            if (v[name]["state"].str == "present")
+                enforce(inside(parsed.tree, cast(size_t)v[name]["sourceNode"].integer, vroot),
+                    "discussion graph evidence outside original reply");
+    }
+}
+
 void main(string[] args) {
     enforce(args.length >= 2 && (args[1] == "html-discussion-split" ||
         args[1] == "html-semantic-split" || args[1] == "html-main-content-markdown" ||
@@ -330,7 +416,8 @@ void main(string[] args) {
                 batch.events[i].payload.metadata),
             "child retained invalid borrowed/scratch backing");
     }
-    writeln(JSONValue(["fixture_count":JSONValue(3),"replay":JSONValue(true),
+    if (ownershipAll) verifyArchitectureEvidence(root, stage);
+    writeln(JSONValue(["fixture_count":JSONValue(3 + (ownershipAll ? 1 : 0)),"replay":JSONValue(true),
         "lineage":JSONValue(true),"article_exact_legacy_checked":JSONValue(!ownershipAll),
         "article_exact_same_mode_bare":JSONValue(true),
         "article_exact_mutation":JSONValue(true), "real_minhash":JSONValue(true),
@@ -340,5 +427,6 @@ void main(string[] args) {
         "source_identity_optin":JSONValue(sourceIdentity), "structure_optin":JSONValue(structureAll),
         "fused":JSONValue(fused), "ownership_all":JSONValue(ownershipAll),
         "atomic_failed_metadata_checked":JSONValue(fused),
+        "integrated_architecture_evidence_checked":JSONValue(ownershipAll),
         "released_source_ownership":JSONValue(true)]).toString);
 }

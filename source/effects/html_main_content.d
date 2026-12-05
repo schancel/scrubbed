@@ -1213,9 +1213,9 @@ private bool hasRoleToken(const ref HtmlNode node, string expected) pure {
 }
 
 private bool consentModal(const ref HtmlNode node) pure {
-    return node.name == "dialog" ||
-        ((hasRoleToken(node, "dialog") || hasRoleToken(node, "alertdialog")) &&
-            sameAsciiToken(attributeValue(node, "aria-modal"), "true"));
+    if (node.name == "dialog") return true;
+    return sameAsciiToken(attributeValue(node, "aria-modal"), "true") &&
+        (hasRoleToken(node, "dialog") || hasRoleToken(node, "alertdialog"));
 }
 
 // Schema.org Article and editorial descendants, including the NewsArticle
@@ -1270,14 +1270,16 @@ private bool explicitEditorialScope(const ref HtmlNode node) pure {
 // longer than the article. Match complete cookie+UI-role compounds, not
 // bare topic words or arbitrary "modal"/"noindex" substrings.
 private bool explicitConsentOverlay(const ref HtmlNode node) pure {
-    if (node.name != "div" && node.name != "section" &&
-            node.name != "aside" && node.name != "dialog") return false;
     const classValue = attributeValue(node, "class");
     const idValue = attributeValue(node, "id");
     if (!classValue.length && !idValue.length) return false;
     const modal = consentModal(node);
+    if (node.name != "div" && node.name != "section" &&
+            node.name != "aside" && node.name != "dialog" && !modal) return false;
     bool eligibleOverlay() pure {
-        return !explicitEditorialScope(node);
+        // A declared consent UI dialog is an overlay even when its
+        // content is annotated as an article/document for accessibility.
+        return modal || !explicitEditorialScope(node);
     }
     foreach (value; [classValue, idValue]) {
         size_t start;
@@ -1333,15 +1335,26 @@ private bool explicitConsentOverlay(const ref HtmlNode node) pure {
 // basis of class/id alone. Explicit modal consent remains an overlay.
 private bool confirmedConsentOverlay(const ref HtmlTree tree, size_t index) pure {
     const ref node = tree.nodes[index];
+    if (consentModal(node)) {
+        if (explicitConsentOverlay(node)) return true;
+        // A modal descendant of an explicitly marked consent container
+        // inherits its consent context, not a generic modal elsewhere.
+        for (size_t parent = node.parentIndex; parent != size_t.max;
+                parent = tree.nodes[parent].parentIndex)
+            if (explicitConsentOverlay(tree.nodes[parent])) return true;
+        return false;
+    }
     if (!explicitConsentOverlay(node)) return false;
-    if (consentModal(node)) return true;
     foreach (i; index + 1 .. endOf(tree, index)) {
         ref const descendant = tree.nodes[i];
         if (descendant.kind != HtmlNodeKind.element || !explicitEditorialScope(descendant))
             continue;
         bool visible = true;
         for (size_t j = i; j != index; j = tree.nodes[j].parentIndex)
-            if (explicitlyHidden(tree.nodes[j]) || hiddenTag(tree.nodes[j].name)) {
+            // Editorial semantics within a modal UI do not establish
+            // that its outer consent wrapper is page content.
+            if (explicitlyHidden(tree.nodes[j]) || hiddenTag(tree.nodes[j].name) ||
+                    consentModal(tree.nodes[j])) {
                 visible = false;
                 break;
             }
@@ -4037,6 +4050,39 @@ unittest {
         ~ "<p>" ~ editorial ~ "</p></div></div>"));
     assert(multipleTypes.isParsed);
     assert(extractMainContent(multipleTypes.tree, false).text.canFind("EDITORIAL BODY"));
+
+    foreach (attrs; ["itemscope itemtype='https://schema.org/AnalysisNewsArticle'",
+            "itemprop='articleBody'"]) {
+        auto typedModal = parseHtml(cast(const(ubyte)[])(
+            "<div class='cookie-consent-dialog' role='dialog' aria-modal='true' " ~ attrs ~
+            "><p>" ~ consent ~ "</p></div>"));
+        assert(typedModal.isParsed);
+        assert(extractMainContent(typedModal.tree, false).text.length == 0);
+        assert(extractMainContentMarkdown(typedModal.tree).markdown.length == 0);
+    }
+    auto modalDocument = "<div role='dialog' aria-modal='true'><div role='document'>" ~
+        "<p>" ~ consent ~ "</p></div></div>";
+    auto nestedModal = parseHtml(cast(const(ubyte)[])(
+        "<div class='cookie-banner'>" ~ modalDocument ~ "</div>"));
+    assert(nestedModal.isParsed);
+    assert(extractMainContent(nestedModal.tree, false).text.length == 0);
+    assert(extractMainContentMarkdown(nestedModal.tree).markdown.length == 0);
+
+    auto editorialSibling = parseHtml(cast(const(ubyte)[])(
+        "<div class='cookie-banner'>" ~ modalDocument ~ article ~ "</div>"));
+    assert(editorialSibling.isParsed);
+    auto siblingText = extractMainContent(editorialSibling.tree, false);
+    auto siblingMarkdown = extractMainContentMarkdown(editorialSibling.tree);
+    assert(siblingText.text.canFind("EDITORIAL BODY"));
+    assert(!siblingText.text.canFind("CONSENT OVERLAY"));
+    assert(siblingMarkdown.markdown.canFind("EDITORIAL BODY"));
+    assert(!siblingMarkdown.markdown.canFind("CONSENT OVERLAY"));
+
+    auto genericModal = parseHtml(cast(const(ubyte)[])(
+        "<div role='dialog' aria-modal='true'><div role='document'><p>" ~ editorial ~
+        "</p></div></div>"));
+    assert(genericModal.isParsed);
+    assert(extractMainContent(genericModal.tree, false).text.canFind("EDITORIAL BODY"));
 
     auto hidden = parseHtml(cast(const(ubyte)[])(
         "<article style='display:none'><p>" ~ editorial ~ "</p></article>" ~

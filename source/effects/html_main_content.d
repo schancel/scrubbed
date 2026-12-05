@@ -1340,8 +1340,12 @@ private bool confirmedConsentOverlay(const ref HtmlTree tree, size_t index) pure
         // A modal descendant of an explicitly marked consent container
         // inherits its consent context, not a generic modal elsewhere.
         for (size_t parent = node.parentIndex; parent != size_t.max;
-                parent = tree.nodes[parent].parentIndex)
+                parent = tree.nodes[parent].parentIndex) {
+            // A genuine article/main scope owns its own dialogs. The
+            // ambiguous outer consent-like marker cannot cross that scope.
+            if (explicitEditorialScope(tree.nodes[parent])) return false;
             if (explicitConsentOverlay(tree.nodes[parent])) return true;
+        }
         return false;
     }
     if (!explicitConsentOverlay(node)) return false;
@@ -4083,6 +4087,16 @@ unittest {
         "</p></div></div>"));
     assert(genericModal.isParsed);
     assert(extractMainContent(genericModal.tree, false).text.canFind("EDITORIAL BODY"));
+
+    foreach (tag; ["article", "main"]) {
+        auto editorialModal = parseHtml(cast(const(ubyte)[])(
+            "<div class='cookie-banner'><" ~ tag ~
+            "><div role='dialog' aria-modal='true'><div role='document'><p>" ~ editorial ~
+            "</p></div></div></" ~ tag ~ "></div>"));
+        assert(editorialModal.isParsed);
+        assert(extractMainContent(editorialModal.tree, false).text.canFind("EDITORIAL BODY"));
+        assert(extractMainContentMarkdown(editorialModal.tree).markdown.canFind("EDITORIAL BODY"));
+    }
 
     auto hidden = parseHtml(cast(const(ubyte)[])(
         "<article style='display:none'><p>" ~ editorial ~ "</p></article>" ~

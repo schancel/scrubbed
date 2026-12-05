@@ -510,14 +510,18 @@ private double keywordScoreFor(const ref HtmlNode node, bool discussionScope = f
 // Conservative recovery must not let positive class tokens cancel
 // independent chrome evidence. Reuse the existing word-boundary matcher,
 // not a looser substring heuristic.
+private bool nodeHasNegativeKeyword(const ref HtmlNode node) pure {
+    bool[15] matched;
+    static assert(negativeKeywords.length == matched.length);
+    markKeywordWords(attributeValue(node, "class"), negativeKeywords, matched);
+    markKeywordWords(attributeValue(node, "id"), negativeKeywords, matched);
+    foreach (hit; matched) if (hit) return true;
+    return false;
+}
+
 private bool hasNegativeKeywordContext(const ref HtmlTree tree, size_t index) pure {
-    for (size_t i = index; i != size_t.max; i = tree.nodes[i].parentIndex) {
-        bool[15] matched;
-        static assert(negativeKeywords.length == matched.length);
-        markKeywordWords(attributeValue(tree.nodes[i], "class"), negativeKeywords, matched);
-        markKeywordWords(attributeValue(tree.nodes[i], "id"), negativeKeywords, matched);
-        foreach (hit; matched) if (hit) return true;
-    }
+    for (size_t i = index; i != size_t.max; i = tree.nodes[i].parentIndex)
+        if (nodeHasNegativeKeyword(tree.nodes[i])) return true;
     return false;
 }
 
@@ -1120,11 +1124,86 @@ private bool isHtmlTokenSpace(char c) pure nothrow @nogc {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
 }
 
+// An explicit UI/chrome role, form control or separate article role is
+// a boundary for speculative wrapper expansion. This is not a general removal
+// rule: ordinary selected articles keep their pre-existing behavior.
+// Widget vocabulary follows WAI-ARIA 1.2 §5.3.2, excluding link, tabpanel,
+// grid/gridcell, tree/treeitem/treegrid and other content-bearing roles that
+// can represent legitimate editorial structures. See
+// https://www.w3.org/TR/wai-aria-1.2/#widget_roles
+private immutable string[] wrapperExcludedRoles = [
+    "navigation", "search", "banner", "contentinfo", "complementary", "form",
+    "dialog", "alertdialog", "toolbar", "tooltip", "article",
+    "button", "checkbox", "menuitem", "menuitemcheckbox", "menuitemradio",
+    "option", "progressbar", "radio", "scrollbar", "searchbox", "slider",
+    "spinbutton", "switch", "tab", "textbox", "combobox", "listbox",
+    "menu", "menubar", "radiogroup", "tablist"
+];
+private immutable string[] wrapperExcludedControls = [
+    "select", "option", "optgroup", "textarea", "dialog", "menu", "button",
+    "fieldset", "label", "datalist", "legend", "output", "progress", "meter"
+];
+
+private bool wrapperExpansionBoundary(const ref HtmlNode node, bool includeArticleRole = true) pure {
+    foreach (tag; wrapperExcludedControls)
+        if (node.name == tag) return true;
+    if (node.name == "input" && !sameAsciiToken(attributeValue(node, "type"), "hidden"))
+        return true;
+    auto value = attributeValue(node, "role");
+    size_t start;
+    while (start < value.length) {
+        while (start < value.length && isHtmlTokenSpace(value[start])) ++start;
+        size_t end = start;
+        while (end < value.length && !isHtmlTokenSpace(value[end])) ++end;
+        auto token = value[start .. end];
+        foreach (role; wrapperExcludedRoles)
+            if ((includeArticleRole || role != "article") && sameAsciiToken(token, role)) return true;
+        // ARIA categorizes a focusable separator as a widget; a plain
+        // editorial separator remains legitimate content structure.
+        if (sameAsciiToken(token, "separator") && attributeValue(node, "tabindex").length)
+            return true;
+        start = end;
+    }
+    return false;
+}
+
+// Common CMS content-role compounds, matched as complete class/id
+// tokens (ASCII case-folded, hyphen/underscore separators ignored). These
+// designate article prose, unlike generic "main", "content" or "container".
+private bool explicitProseWrapper(const ref HtmlNode node) pure nothrow @nogc {
+    if (node.name != "div" && node.name != "section") return false;
+    foreach (attribute; ["class", "id"]) {
+        foreach (ref attr; node.attributes) {
+            if (attr.name != attribute) continue;
+            size_t start;
+            while (start < attr.value.length) {
+                while (start < attr.value.length && isHtmlTokenSpace(attr.value[start])) ++start;
+                size_t end = start;
+                while (end < attr.value.length && !isHtmlTokenSpace(attr.value[end])) ++end;
+                char[32] compact;
+                size_t n;
+                foreach (ch; attr.value[start .. end]) {
+                    if (ch == '-' || ch == '_') continue;
+                    if (n == compact.length) break;
+                    compact[n++] = ch;
+                }
+                auto token = compact[0 .. n];
+                foreach (role; ["articlebody", "articlecontent", "articletext", "articlemaintext",
+                        "entrybody", "entrycontent", "entrytext", "postbody", "postcontent",
+                        "posttext", "storybody", "storycontent", "storytext", "bodytext"])
+                    if (sameAsciiToken(token, role)) return true;
+                start = end;
+            }
+        }
+    }
+    return false;
+}
+
 // Inline styling is not a full CSS cascade. Recognize only unambiguous
 // literal display:none declarations. Quoted/function/escaped values or
 // conflicting display declarations leave visibility unknown rather than
 // accidentally stripping visible editorial content.
-private bool sameAsciiToken(string value, string token) pure nothrow @nogc {
+private bool sameAsciiToken(scope const(char)[] value, string token) pure nothrow @nogc {
     if (value.length != token.length) return false;
     foreach (i, c; value) if (!asciiFoldEq(c, token[i])) return false;
     return true;
@@ -1275,6 +1354,40 @@ private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t
         if (mask[i - root] & (replyContent | replyPath))
             mask[tree.nodes[i].parentIndex - root] |= replyPath;
     return mask;
+}
+
+// Count actual retained prose bytes, not every byte of a wrapper. Text
+// directly inside ordinary prose elements is counted once, including
+// div/span paragraphs used by CMSs without semantic <p>; links and
+// non-rendered content supply no evidence for broadening a selection.
+private size_t retainedProseBytes(const ref HtmlTree tree, bool excludeRootText = false) pure {
+    size_t total;
+    foreach (i, ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.text || node.parentIndex == size_t.max ||
+                (excludeRootText && node.parentIndex == 0) ||
+                node.text.length < minParagraphTextBytes) continue;
+        const parent = tree.nodes[node.parentIndex].name;
+        if (parent != "p" && parent != "div" && parent != "span" &&
+                parent != "blockquote") continue;
+        bool excluded;
+        for (size_t j = node.parentIndex; j != size_t.max; j = tree.nodes[j].parentIndex) {
+            const name = tree.nodes[j].name;
+            // List-item spans can be large social-share menus. Lists are
+            // retained when part of a selected body, but are not evidence
+            // for promoting an otherwise short prose winner.
+            if (name == "a" || name == "ul" || name == "ol" || name == "li" ||
+                    hiddenTag(name) || tagWeightFor(name) < 0.0 ||
+                    startsMicrodataScope(tree.nodes[j])) {
+                excluded = true;
+                break;
+            }
+        }
+        if (excluded) continue;
+        CollapsingWriter text;
+        text.feed(node.text);
+        if (text.writer.bytes.length >= minParagraphTextBytes) total += text.writer.bytes.length;
+    }
+    return total;
 }
 
 private bool isDiscussionReplyPath(const ubyte[] mask, size_t offset) pure nothrow @nogc {
@@ -1975,11 +2088,111 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         }
     }
 
+    // Some CMSs represent editorial paragraphs with ordinary div/span
+    // siblings in an explicit article-prose wrapper. Recover only the
+    // nearest such body, with actual retained independent prose evidence.
+    bool semanticWrapperPromoted;
+    if (!equivalentTie && mode != ExtractionMode.precision && explicitBodyCount == 0 &&
+            explicitDiscussionCount == 0 && !explicitProseWrapper(tree.nodes[best.node])) {
+        size_t wrapper = size_t.max;
+        for (size_t i = tree.nodes[best.node].parentIndex; i != size_t.max;
+                i = tree.nodes[i].parentIndex) {
+            if (descendantArticle[i] || tagWeightFor(tree.nodes[i].name) < 0.0 ||
+                    keywordScoreFor(tree.nodes[i]) < 0.0 ||
+                    startsMicrodataScope(tree.nodes[i]) || tree.nodes[i].name == "article")
+                break;
+            if (explicitProseWrapper(tree.nodes[i])) { wrapper = i; break; }
+        }
+        bool wrapperRoleChrome;
+        if (wrapper != size_t.max)
+            for (size_t i = wrapper; i != size_t.max; i = tree.nodes[i].parentIndex)
+                if (wrapperExpansionBoundary(tree.nodes[i], false)) {
+                    wrapperRoleChrome = true;
+                    break;
+                }
+        if (wrapper != size_t.max && !wrapperRoleChrome && !hasNegativeKeywordContext(tree, wrapper) &&
+                cumulativeVisibleText[wrapper] >= cumulativeVisibleText[best.node] + minSelectableTextBytes &&
+                cumulativeLinkText[wrapper] < 0.15 * cumulativeText[wrapper]) {
+            bool retainsWinner = true;
+            for (size_t i = best.node; i != wrapper; i = tree.nodes[i].parentIndex)
+                if (excludedFromText(tree, prevSibling, nextSibling, i, mode)) {
+                    retainsWinner = false;
+                    break;
+                }
+            // A separately marked prose wrapper outside the original
+            // winner may represent an independent article or lesson.
+            // Only an enclosing nearest wrapper owns the winning prose;
+            // do not infer sibling wrapper ownership from a class match.
+            if (retainsWinner) {
+                const winnerEnd = endOf(tree, best.node);
+                foreach (i; wrapper + 1 .. endOf(tree, wrapper)) {
+                    if ((i >= best.node && i < winnerEnd) || inExplicitChrome[i] ||
+                            !explicitProseWrapper(tree.nodes[i])) continue;
+                    bool retained = true;
+                    for (size_t j = i; j != wrapper; j = tree.nodes[j].parentIndex)
+                        if (excludedFromText(tree, prevSibling, nextSibling, j, mode)) {
+                            retained = false;
+                            break;
+                        }
+                    if (retained) {
+                        retainsWinner = false;
+                        break;
+                    }
+                }
+            }
+            if (retainsWinner) {
+                try {
+                    auto body = selectedContentTreeWithSiblings(tree, wrapper, mode, prevSibling, nextSibling);
+                    bool unsafeExpansion;
+                    foreach (ref node; body.nodes[1 .. $]) {
+                        if (node.kind != HtmlNodeKind.element) continue;
+                        // If the ordinary filter retains a mixed positive
+                        // and negative class, do not broaden into it.
+                        // New descendants under structural chrome must
+                        // not leak merely because they supplied no evidence.
+                        // Figure/caption is editorial structure, not chrome.
+                        const structuralChrome = tagWeightFor(node.name) < 0.0 &&
+                            node.name != "figure";
+                        if (structuralChrome || wrapperExpansionBoundary(node) || nodeHasNegativeKeyword(node) ||
+                                (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
+                                    !schemaItem(node, "ImageObject"))) {
+                            unsafeExpansion = true;
+                            break;
+                        }
+                    }
+                    CollapsingWriter bodyText;
+                    if (!unsafeExpansion) collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
+                    if (bodyText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length &&
+                            bodyText.writer.bytes.length >= collapsing.writer.bytes.length + minSelectableTextBytes) {
+                        const originalProse = retainedProseBytes(content);
+                        // Unstructured direct text of the outer wrapper can be
+                        // dates, stand-alone share controls, or attribution.
+                        // Require independently nested editorial blocks.
+                        const bodyProse = retainedProseBytes(body, true);
+                        import std.algorithm.searching : find;
+                        auto retained = bodyText.writer.bytes.find(collapsing.writer.bytes);
+                        if (bodyProse >= originalProse &&
+                                bodyProse - originalProse >= 0.7 *
+                                    (bodyText.writer.bytes.length - collapsing.writer.bytes.length) &&
+                                retained.length &&
+                                !retained[collapsing.writer.bytes.length .. $].find(collapsing.writer.bytes).length) {
+                            best = candidateFor(wrapper);
+                            collapsing = bodyText;
+                            semanticWrapperPromoted = true;
+                        }
+                    }
+                } catch (HtmlMainContentOutputLimit) {
+                    // Keep the original bounded winner.
+                }
+            }
+        }
+    }
+
     // A strong paragraph may win even when sibling wrappers contain the
     // rest of a semantic article. Promote only within the enclosing article,
     // when the extra visible bytes consist mostly of independent prose.
-    if (!equivalentTie && mode != ExtractionMode.precision && explicitBodyCount == 0 &&
-            !explicitDiscussionScope(tree.nodes[best.node])) {
+    if (!semanticWrapperPromoted && !equivalentTie && mode != ExtractionMode.precision &&
+            explicitBodyCount == 0 && !explicitDiscussionScope(tree.nodes[best.node])) {
         size_t articleRoot = size_t.max;
         for (size_t i = best.node; i != size_t.max; i = tree.nodes[i].parentIndex)
             if (tree.nodes[i].name == "article") { articleRoot = i; break; }
@@ -3450,5 +3663,143 @@ unittest {
         assert(ambiguous.isParsed);
         assert(extractMainContent(ambiguous.tree, false).status == MainContentStatus.abstainedTie);
         assert(extractMainContentMarkdown(ambiguous.tree).markdown.length == 0);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import std.algorithm.searching : canFind;
+    string first, second, third;
+    foreach (_; 0 .. 30) first ~= "FIRST EDITORIAL BLOCK. ";
+    foreach (_; 0 .. 20) {
+        second ~= "SECOND EDITORIAL BLOCK. ";
+        third ~= "THIRD EDITORIAL BLOCK. ";
+    }
+    auto body = "<div><span>" ~ first ~ "</span></div><div><span>" ~ second ~
+        "</span></div><div><span>" ~ third ~ "</span></div>";
+    auto explicitWrapper = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText'>" ~ body ~
+        "<div class='related'>UNRELATED CARD</div></div></main>"));
+    assert(explicitWrapper.isParsed);
+    auto result = extractMainContent(explicitWrapper.tree, false);
+    auto md = extractMainContentMarkdown(explicitWrapper.tree);
+    assert(result.status == MainContentStatus.selected);
+    foreach (marker; ["FIRST EDITORIAL BLOCK", "SECOND EDITORIAL BLOCK", "THIRD EDITORIAL BLOCK"]) {
+        assert(result.text.canFind(marker));
+        assert(md.markdown.canFind(marker));
+    }
+    assert(!result.text.canFind("UNRELATED CARD"));
+    assert(!md.markdown.canFind("UNRELATED CARD"));
+    assert(!extractMainContent(explicitWrapper.tree, false, ExtractionMode.precision).text.canFind(
+        "SECOND EDITORIAL BLOCK"));
+
+    auto nestedOwnership = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='article-text'><div><span>" ~ first ~ "</span></div>"
+        ~ "<div class='storybody'><div><span>" ~ second ~ "</span></div><div><span>" ~ third ~
+        "</span></div></div></div></main>"));
+    assert(nestedOwnership.isParsed);
+    assert(extractMainContent(nestedOwnership.tree, false).text.canFind("FIRST EDITORIAL BLOCK"));
+    assert(!extractMainContent(nestedOwnership.tree, false).text.canFind("SECOND EDITORIAL BLOCK"));
+    assert(!extractMainContentMarkdown(nestedOwnership.tree).markdown.canFind("SECOND EDITORIAL BLOCK"));
+
+    auto nearestOwnership = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='article-text'><div class='storybody'>" ~ body ~
+        "</div><div>OUTSIDE NEAREST BODY</div></div></main>"));
+    assert(nearestOwnership.isParsed);
+    assert(extractMainContent(nearestOwnership.tree, false).text.canFind("SECOND EDITORIAL BLOCK"));
+    assert(!extractMainContent(nearestOwnership.tree, false).text.canFind("OUTSIDE NEAREST BODY"));
+
+    auto withFigure = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText'>" ~ body ~
+        "<figure><img src='/exhibit.png'><figcaption>EDITORIAL CAPTION</figcaption></figure></div></main>"));
+    assert(withFigure.isParsed);
+    assert(extractMainContent(withFigure.tree, false).text.canFind("EDITORIAL CAPTION"));
+    assert(extractMainContentMarkdown(withFigure.tree).markdown.canFind("EDITORIAL CAPTION"));
+
+    foreach (tag; ["form", "aside", "footer", "header", "button"]) {
+        auto structuralChrome = parseHtml(cast(const(ubyte)[])(
+            "<main><div class='articleMainText'>" ~ body ~ "<" ~ tag ~
+            ">UNRELATED CHROME CONTENT</" ~ tag ~ "></div></main>"));
+        assert(structuralChrome.isParsed);
+        auto selected = extractMainContent(structuralChrome.tree, false);
+        assert(selected.text.canFind("FIRST EDITORIAL BLOCK"));
+        assert(!selected.text.canFind("UNRELATED CHROME CONTENT"));
+        assert(!extractMainContentMarkdown(structuralChrome.tree).markdown.canFind("UNRELATED CHROME CONTENT"));
+    }
+
+    foreach (role; wrapperExcludedRoles ~ ["  unknown navigation  ", "\tmenu\nsearch"]) {
+        auto ariaChrome = parseHtml(cast(const(ubyte)[])(
+            "<main><div class='articleMainText'>" ~ body ~
+            "<div role='" ~ role ~ "'><p>UNRELATED ROLE CONTENT</p></div></div></main>"));
+        assert(ariaChrome.isParsed);
+        assert(extractMainContent(ariaChrome.tree, false).text.canFind("FIRST EDITORIAL BLOCK"));
+        assert(!extractMainContent(ariaChrome.tree, false).text.canFind("UNRELATED ROLE CONTENT"));
+        assert(!extractMainContentMarkdown(ariaChrome.tree).markdown.canFind("UNRELATED ROLE CONTENT"));
+    }
+    auto chromeRoot = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText' role='navigation'>" ~ body ~ "</div></main>"));
+    assert(chromeRoot.isParsed);
+    assert(!extractMainContent(chromeRoot.tree, false).text.canFind("SECOND EDITORIAL BLOCK"));
+    auto articleRoleRoot = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText' role='article'>" ~ body ~ "</div></main>"));
+    assert(articleRoleRoot.isParsed);
+    assert(extractMainContent(articleRoleRoot.tree, false).text.canFind("SECOND EDITORIAL BLOCK"));
+
+    // Pin the explicit role/control vocabulary without conflating
+    // content-bearing widgets with ordinary editorial structure.
+    bool boundaryFor(HtmlNode node) { return wrapperExpansionBoundary(node); }
+    foreach (tag; wrapperExcludedControls)
+        assert(boundaryFor(HtmlNode(HtmlNodeKind.element, size_t.max, tag, null, null)));
+    assert(boundaryFor(HtmlNode(HtmlNodeKind.element, size_t.max, "input", null, null)));
+    assert(!boundaryFor(HtmlNode(HtmlNodeKind.element, size_t.max, "input", null,
+        [HtmlAttribute("type", "hidden")])));
+    foreach (role; ["grid", "gridcell", "tree", "treeitem", "treegrid", "link", "tabpanel",
+            "paragraph", "notnavigation", "separator"])
+        assert(!boundaryFor(HtmlNode(HtmlNodeKind.element, size_t.max, "div", null,
+            [HtmlAttribute("role", role)])));
+    assert(boundaryFor(HtmlNode(HtmlNodeKind.element, size_t.max, "div", null,
+        [HtmlAttribute("role", "separator"), HtmlAttribute("tabindex", "0")])));
+
+    auto controls = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText'>" ~ body ~
+        "<fieldset><label>UNRELATED OPTION CONTENT</label>"
+        ~ "<select><option>UNRELATED OPTION CONTENT</option></select>"
+        ~ "<datalist><option>UNRELATED OPTION CONTENT</option></datalist></fieldset></div></main>"));
+    assert(controls.isParsed);
+    assert(extractMainContent(controls.tree, false).text.canFind("FIRST EDITORIAL BLOCK"));
+    assert(!extractMainContent(controls.tree, false).text.canFind("UNRELATED OPTION CONTENT"));
+    assert(!extractMainContentMarkdown(controls.tree).markdown.canFind("UNRELATED OPTION CONTENT"));
+    auto editorialRole = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText'>" ~ body ~
+        "<div role='paragraph'><p>Editorial topic includes navigation menus.</p></div></div></main>"));
+    assert(editorialRole.isParsed);
+    assert(extractMainContent(editorialRole.tree, false).text.canFind("Editorial topic includes navigation menus."));
+
+    foreach (markup; [
+            "<div class='content'>" ~ body ~ "</div>",
+            "<div class='article-text'><div><span>" ~ first ~ "</span></div>"
+                ~ "<div><a href='/elsewhere'>" ~ second ~ third ~ "</a></div></div>",
+            "<div class='entry-content'><div><p>" ~ first ~ "</p></div>"
+                ~ "<ul><li><span>" ~ second ~ "</span></li><li><span>" ~ third ~
+                "</span></li></ul></div>",
+            "<div class='article-text'><div><span>" ~ first ~ "</span></div>"
+                ~ "<div class='article related'><span>" ~ second ~ "</span></div>"
+                ~ "<div><span>" ~ third ~ "</span></div></div>",
+            "<div class='article-text'><div><span>" ~ first ~ "</span></div>"
+                ~ "<div itemscope itemtype='https://schema.org/Person'><span>" ~ second ~
+                "</span><span>" ~ third ~ "</span></div></div>",
+            "<div class='entry-content'>" ~ second[0 .. 200] ~ "<div><p>" ~ first ~ "</p></div>" ~
+                third[0 .. 200] ~ "</div>",
+            "<div class='article-text'><div><span>" ~ first ~ "</span></div>"
+                ~ "<div itemscope itemtype='https://schema.org/NewsArticle'><span>" ~ second ~ third ~
+                "</span></div></div>"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])("<main>" ~ markup ~ "</main>"));
+        assert(parsed.isParsed);
+        auto selected = extractMainContent(parsed.tree, false);
+        // Negative evidence cannot trigger wrapper expansion. Independent
+        // roots may still be selected by the ordinary scoring contract.
+        assert(!(selected.text.canFind("FIRST EDITORIAL BLOCK") &&
+            selected.text.canFind("SECOND EDITORIAL BLOCK")));
     }
 }

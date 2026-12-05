@@ -48,7 +48,8 @@ private bool validMap(const ref HtmlTree source, const ref SemanticAnalysis fact
         auto p = source.nodes[i].parentIndex;
         if (p != none && (p >= i || facts.nodes[p].subtreeEnd < f.subtreeEnd)) return false;
     }
-    if (source.nodes[region.sourceRoot].kind != HtmlNodeKind.element) return false;
+    if (source.nodes[region.sourceRoot].kind != HtmlNodeKind.element ||
+            facts.nodes[region.sourceRoot].has(SemanticNodeFlag.hidden)) return false;
     retained = new size_t[source.nodes.length];
     retained[] = none;
     foreach (i, src; region.sourceNodes) {
@@ -61,7 +62,6 @@ private bool validMap(const ref HtmlTree source, const ref SemanticAnalysis fact
             if (b.parentIndex != none) return false;
         } else if (b.parentIndex >= i || region.sourceNodes[b.parentIndex] != a.parentIndex)
             return false;
-        if (facts.nodes[src].has(SemanticNodeFlag.hidden)) return false;
         retained[src] = i;
     }
     return true;
@@ -205,17 +205,17 @@ private bool grid(const ref HtmlTree source, const ref SemanticAnalysis facts,
         if (node.name == "table") { i = facts.nodes[i].subtreeEnd; continue; }
         if (node.kind != HtmlNodeKind.element) { ++i; continue; }
         if (node.name == "caption" && node.parentIndex == root) {
-            if (retained[i] != none) result.captions ~= i;
+            if (retained[i] != none && !facts.nodes[i].has(SemanticNodeFlag.hidden)) result.captions ~= i;
         }
         if (node.name != "tr") { ++i; continue; }
         SourceRow row;
         row.node = i;
         if (!rowGroup(source, root, i, row.group)) malformed = true;
-        if (retained[i] == none) incomplete = true;
+        if (retained[i] == none || facts.nodes[i].has(SemanticNodeFlag.hidden)) incomplete = true;
         for (size_t j = i+1; j < facts.nodes[i].subtreeEnd; j = facts.nodes[j].subtreeEnd) {
             const ref cell = source.nodes[j];
             if (cell.parentIndex != i || (cell.name != "td" && cell.name != "th")) continue;
-            if (retained[j] == none) { incomplete = true; continue; }
+            if (retained[j] == none || facts.nodes[j].has(SemanticNodeFlag.hidden)) { incomplete = true; continue; }
             if (++anchorCount > maxProjectedAnchors) return false;
             Anchor a;
             a.node = j; a.rowNode = i; a.groupNode = row.group;
@@ -381,10 +381,19 @@ private bool localContext(const ref HtmlTree tree, size_t i, bool author) pure {
     return true;
 }
 private void localField(ref JsonBuffer outbuf, const ref SemanticRegion region,
-        const ref MetadataField f, string requiredRule, bool author=false) pure {
+        const ref SemanticAnalysis facts, const size_t[] retained, const ref MetadataField f, string requiredRule, bool author=false) pure {
     if (f.status != "selected" || f.conflict || f.invalidEvidence || f.overflow ||
-            f.rule != requiredRule || !f.value.length || !localContext(region.tree, f.node, author)) {
+            f.rule != requiredRule || !f.value.length || !localContext(region.tree, f.node, author) ||
+            facts.nodes[region.sourceNodes[f.node]].has(SemanticNodeFlag.hidden)) {
         outbuf.put("null"); return;
+    }
+    if (author) {
+        auto origin = region.sourceNodes[f.node];
+        // A visible name whose retained text may depend on hidden or
+        // pruned descendants is not independently established here.
+        for (size_t i=origin+1; i<facts.nodes[origin].subtreeEnd; ++i) {
+            if (facts.nodes[i].has(SemanticNodeFlag.hidden) || retained[i] == none) { outbuf.put("null"); return; }
+        }
     }
     outbuf.put(`{"value":`); outbuf.quoted(f.value);
     outbuf.put(`,"rule":`); outbuf.quoted(f.rule);
@@ -406,7 +415,8 @@ package ProjectionEvidence projectRegionEvidenceFromFacts(const ref HtmlTree sou
     size_t blocks;
     foreach (i; region.sourceNodes) {
         auto role = structureRole(source.nodes[i].name);
-        if (!role.length || source.nodes[i].kind != HtmlNodeKind.element) continue;
+        if (!role.length || source.nodes[i].kind != HtmlNodeKind.element ||
+                facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
         if (++blocks > maxProjectedBlocks) return ProjectionEvidence(ProjectionStatus.limitExceeded);
         if (blocks > 1) outbuf.put(",");
         outbuf.put(`{"node":`); outbuf.number(i); outbuf.put(`,"role":`); outbuf.quoted(role);
@@ -415,7 +425,8 @@ package ProjectionEvidence projectRegionEvidenceFromFacts(const ref HtmlTree sou
     outbuf.put(`],"tables":[`);
     size_t tables, anchors;
     foreach (i; region.sourceNodes) {
-        if (source.nodes[i].name != "table" || source.nodes[i].kind != HtmlNodeKind.element) continue;
+        if (source.nodes[i].name != "table" || source.nodes[i].kind != HtmlNodeKind.element ||
+                facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
         if (++tables > maxProjectedTables) return ProjectionEvidence(ProjectionStatus.limitExceeded);
         Grid g;
         if (!grid(source, facts, retained, i, g, anchors)) return ProjectionEvidence(ProjectionStatus.limitExceeded);
@@ -428,14 +439,15 @@ package ProjectionEvidence projectRegionEvidenceFromFacts(const ref HtmlTree sou
         typedArticle(region.tree) && hasScope(region.tree,0) &&
         sourceArticleAuthority(source, facts, region.sourceRoot)) {
         auto meta = extractHtmlMetadata(region.tree);
-        localField(outbuf, region, meta.author, "microdata:author-name", true);
-        outbuf.put(`,"publishedDate":`); localField(outbuf, region, meta.date, "microdata:datePublished");
+        localField(outbuf, region, facts, retained, meta.author, "microdata:author-name", true);
+        outbuf.put(`,"publishedDate":`); localField(outbuf, region, facts, retained, meta.date, "microdata:datePublished");
         outbuf.put(`,"modifiedDate":`);
         // Explicit typed modification time is independently checked by the
         // existing metadata authority helper. Conflicting candidates abstain.
         string value; size_t node = none; bool conflict;
         foreach (i, ref const n; region.tree.nodes) {
-            if (n.name != "time" || attribute(n,"itemprop") != "dateModified" || !localContext(region.tree,i,false)) continue;
+            if (n.name != "time" || attribute(n,"itemprop") != "dateModified" || !localContext(region.tree,i,false) ||
+                facts.nodes[region.sourceNodes[i]].has(SemanticNodeFlag.hidden)) continue;
             auto v = explicitOwnedArticleModificationDate(region.tree,i);
             if (!v.length || (value.length && value != v)) conflict = true;
             else if (!value.length) { value = v; node = i; }
@@ -582,4 +594,28 @@ unittest {
     assert(grids[0]["anchors"].array[0]["text"].str == "First Second Third TailInline");
     assert(grids[1]["status"].str == "ambiguous");
     assert(grids[1]["anchors"].array[0]["declaredRowSpan"].type == JSONType.null_);
+}
+
+unittest {
+    import effects.html_tree : parseHtml, HtmlNode;
+    import std.json : parseJSON;
+    auto parsed = parseHtml(cast(const(ubyte)[])`<article><p>Visible evidence</p><table><tr><td>A</td><td><span hidden>Secret hidden witness</span>B</td></tr></table><table style="display:none"><tr><td>Hidden grid</td></tr></table></article>`);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto root = fixtureRegion(parsed.tree,facts).sourceRoot;
+    // Simulate a legacy retained subtree which includes exact but hidden
+    // source nodes. Identity is valid, but visibility must be rechecked.
+    SemanticRegion r;
+    r.kind = SemanticRegionKind.other; r.compatibilityFallback = true; r.sourceRoot = root;
+    for (size_t i=root; i<facts.nodes[root].subtreeEnd; ++i) {
+        const ref n = parsed.tree.nodes[i];
+        r.tree.nodes ~= HtmlNode(n.kind,i==root?none:n.parentIndex-root,n.name,n.text,n.attributes.dup);
+        r.sourceNodes ~= i;
+    }
+    auto e = projectRegionEvidence(parsed.tree,r);
+    assert(e.status == ProjectionStatus.projected);
+    auto tables = parseJSON(e.json)["tables"].array;
+    assert(tables.length == 1);
+    assert(tables[0]["anchors"].array[1]["text"].str == "B");
+    import std.algorithm.searching : canFind;
+    assert(!e.json.canFind("Secret hidden witness") && !e.json.canFind("Hidden grid"));
 }

@@ -395,7 +395,8 @@ private bool safeCompatibilityRegion(const ref HtmlTree source, const ref Semant
 private string independentArticleHeadline(const ref HtmlTree source, const ref SemanticAnalysis analysis,
         const ref SemanticRegion region) pure {
     auto root = region.sourceRoot;
-    if (!analysis.nodes[root].has(SemanticNodeFlag.article)) return null;
+    if (!analysis.nodes[root].has(SemanticNodeFlag.article) ||
+            classOrId(source.nodes[root], "recommendation")) return null;
     auto parent = source.nodes[root].parentIndex;
     if (parent == size_t.max || (source.nodes[parent].name != "main" &&
             !hasToken(attribute(source.nodes[parent], "role"), "main"))) return null;
@@ -1302,4 +1303,24 @@ unittest {
     assert(multiple.regions.length == 2 && multiple.regions[0].kind == SemanticRegionKind.article &&
         multiple.regions[1].kind == SemanticRegionKind.article);
     assert(!renderSemanticPlainText(multiple.regions[0].tree).canFind("Library renovation"));
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string a1 = "The council held a public meeting to explain the schedule for restoration of the district library and public reading room.";
+    string a2 = "The staff published an independent notice about repairs and opening hours requested by the residents in attendance.";
+    string c1 = "Residents attended a public discussion to examine proposals for road improvements and a school crossing near the library.";
+    string c2 = "A local newspaper announced a future meeting where the engineering team will discuss the construction layout with interested families.";
+    auto parsed = parseHtml(cast(const(ubyte)[])("<main><article><h2>Editorial Library Article</h2><p>" ~ a1 ~
+        "</p><p>" ~ a2 ~ "</p></article><article class='recommendation'><h2>Other site recommendation</h2><p>" ~
+        c1 ~ "</p><p>" ~ c2 ~ "</p><a href='/next'>Read more</a></article></main>"));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.regions.length <= 1); // explicit recommendation is never a second independent article
+    auto standalone = parseHtml(cast(const(ubyte)[])("<article class='recommendation'><h1>Editorial recommendations</h1><p>" ~
+        a1 ~ "</p><p>" ~ a2 ~ "</p></article>"));
+    assert(standalone.isParsed);
+    assert(extractSemanticBlocks(standalone.tree).regions.length == 1); // no global removal
 }

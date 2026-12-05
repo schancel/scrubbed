@@ -23,6 +23,7 @@ republishing, model-training, public corpus or user-content use.
 |---|---|---:|---:|---|
 | Complete forum snapshots | dev | 8 | 2 | 40 visible reply/post owners |
 | Conventional forum supplement | dev | 5 | 1 | 19 visible post owners |
+| Alternate conventional forum supplement | dev | 4 | 1 | 13 visible post owners, only literal dates |
 | Source-backed editorial structure | dev | 13 | 2 | 5 tables, 205 source anchor cells, 5 span anchors |
 | Multilingual articles | dev | 18 | 2 | Arabic 6, Persian 12 |
 | Complete forum snapshots | validation | 13 | 3 | 43 visible reply/post owners |
@@ -107,6 +108,7 @@ labels were added after candidate results became available.
 |---|---|
 | forum dev, corrected | `6c13a13917cc32efa25e2070e9cb1895173bed3634b230d1d1131819857ccd41` |
 | conventional forum dev | `e00074c2327ae7c105753abc1074b82235aab36f7244158c8f6596fdae6fec00` |
+| alternate conventional forum dev | `0a6f650db0bddb1f667ff3df22b9b85c2ded096fd2949360ddcc98f752142fc6` |
 | structure dev | `8c4a9629116ed39778d2055ec346b010e6f262f1741d08feea73cd4bb916a25d` |
 | multilingual dev | `9119c5e2c7466cc7fd42e22680c685632343e58fdb10820c0a01bd61c9baedfa` |
 | forum validation | `a3f42c864b55142d63195a7890c366a64ef8fe5740c639b591277ebabbf2f93e` |

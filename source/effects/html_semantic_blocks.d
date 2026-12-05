@@ -309,9 +309,37 @@ private void pruneArticleWithLegacyPolicy(ref SemanticRegion region, bool preser
     region.sourceNodes = mapping;
 }
 
+/// A conventional editorial wrapper can resolve an otherwise unknown
+/// legacy winner only when it has its own visible headline and multiple
+/// coherent substantive paragraphs, with no nested independent articles.
+private bool conventionalArticleWrapper(const ref HtmlTree source, const ref SemanticAnalysis analysis,
+        size_t root) pure {
+    const ref node = source.nodes[root];
+    if (node.name != "div" && node.name != "section" && node.name != "main") return false;
+    bool marker;
+    foreach (name; ["main-story", "article-body", "article-content", "story-body", "story-content"])
+        marker |= classOrId(node, name);
+    if (!marker || explicitChromeMarker(node)) return false;
+    bool headline;
+    size_t paragraphs;
+    for (size_t i = root + 1; i < analysis.nodes[root].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref n = source.nodes[i];
+        const ref f = analysis.nodes[i];
+        if (f.has(SemanticNodeFlag.hidden) || f.has(SemanticNodeFlag.chrome)) continue;
+        if (f.has(SemanticNodeFlag.article) || f.has(SemanticNodeFlag.articleBody) ||
+                f.has(SemanticNodeFlag.discussion) || f.has(SemanticNodeFlag.reply)) return false;
+        if (n.name == "h1" && f.visibleTextBytes >= 8 && f.linkTextBytes == 0) headline = true;
+        if (n.name == "p" && f.visibleTextBytes >= 40 && f.linkTextBytes <= 0.25 * f.visibleTextBytes)
+            ++paragraphs;
+    }
+    return headline && paragraphs >= 2;
+}
+
 /// Retain the exact proven legacy DOM selection only if no retained visible
 /// text belongs to any recognized discussion/reply scope. This is explicitly
-/// an unclassified compatibility document, not evidence of an article.
+/// an unclassified compatibility document unless independently corroborated
+/// editorial wrapper evidence establishes article identity.
 private bool safeCompatibilityRegion(const ref HtmlTree source, const ref SemanticAnalysis analysis,
         const SemanticRegion[] regions, const bool[] markers, const uint[] replyThread,
         ref SemanticRegion region) pure {
@@ -348,7 +376,15 @@ private bool safeCompatibilityRegion(const ref HtmlTree source, const ref Semant
         region.sourceNodes ~= origin;
         region.tree.observedBytes += nodeObservation(node);
     }
-    return region.tree.nodes.length != 0;
+    if (!region.tree.nodes.length) return false;
+    if (conventionalArticleWrapper(source, analysis, winner.node)) {
+        auto retainedFacts = analyzeSemanticHtml(region.tree);
+        if (retainedFacts.valid && conventionalArticleWrapper(region.tree, retainedFacts, 0)) {
+            region.kind = SemanticRegionKind.article;
+            region.compatibilityFallback = false;
+        }
+    }
+    return true;
 }
 
 private size_t nodeObservation(const ref HtmlNode node) pure {
@@ -1036,4 +1072,29 @@ unittest {
     assert(ordinary.isParsed);
     auto ordinaryResult = extractSemanticBlocks(ordinary.tree);
     foreach (ref const region; ordinaryResult.regions) assert(region.kind != SemanticRegionKind.forum);
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string prose = "The local council reopened the water pumping station after extensive repairs and a public inspection.";
+    auto parsed = parseHtml(cast(const(ubyte)[])("<main><div class='article-content'><h1>Water station opening</h1><p>" ~
+        prose ~ "</p><p>Workers published the monitoring schedule and explained how residents can report new leaks.</p>" ~
+        "</div><section class='comments'><div class='comment' id='reader'><b>Reader</b><p>Will the new timetable be published online for residents?</p>" ~
+        "</div></section></main>"));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.regions.length == 2 && result.regions[0].kind == SemanticRegionKind.article &&
+        result.regions[1].kind == SemanticRegionKind.discussion);
+    assert(!result.regions[0].compatibilityFallback);
+    assert(renderSemanticPlainText(result.regions[0].tree).canFind("Water station opening"));
+    assert(!renderSemanticPlainText(result.regions[0].tree).canFind("Will the new timetable"));
+    auto generic = parseHtml(cast(const(ubyte)[])("<main><div class='content'><h1>Water station opening</h1><p>" ~
+        prose ~ "</p><p>Workers published the monitoring schedule and explained how residents can report new leaks.</p>" ~
+        "</div><section class='comments'><p>Discussion has closed.</p></section></main>"));
+    assert(generic.isParsed);
+    auto genericResult = extractSemanticBlocks(generic.tree);
+    assert(genericResult.regions.length == 1 && genericResult.regions[0].kind == SemanticRegionKind.other &&
+        genericResult.regions[0].compatibilityFallback);
 }

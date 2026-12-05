@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from run_followup_final import article_primary, article_metrics, aggregate_article, block_retention, evaluate_once, paired_article, verify_mixed, admit_final
+from run_followup_final import article_primary, article_metrics, aggregate_article, block_retention, evaluate_once, paired_article, verify_mixed, admit_final, read_sealed_manifest
 from collections import Counter
 
 
@@ -59,6 +59,14 @@ class FollowupFinalTest(unittest.TestCase):
             root=Path(d); frozen={'input_seals':['a','b'],'commits':['x']}
             admit_final(frozen,root)
             with self.assertRaises(FileExistsError):admit_final({**frozen,'different_copy_path':True},root)
+
+    def test_parsed_sealed_manifest_bytes_not_unchecked_reread(self):
+        with TemporaryDirectory() as d:
+            manifest=Path(d)/'manifest'; manifest.write_text('[1]')
+            seal=hashlib.sha256(manifest.read_bytes()).hexdigest()
+            self.assertEqual(read_sealed_manifest(manifest,seal),[1])
+            manifest.write_text('[2]')
+            with self.assertRaises(ValueError):read_sealed_manifest(manifest,seal)
 
     def test_verified_mixed_requires_bytes(self):
         with TemporaryDirectory() as d:

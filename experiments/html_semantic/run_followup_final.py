@@ -57,9 +57,14 @@ def verify_case_bytes(c,root,mixed):
     else:checked_bytes(root,c['gold'],c['reference_sha256'])
 
 
+def read_sealed_manifest(manifest,expected):
+    raw=manifest.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=expected:raise ValueError('sealed manifest mismatch')
+    return json.loads(raw)
+
+
 def verify_mixed(manifest,expected):
-    if sha(manifest)!=expected:raise ValueError('sealed mixed manifest mismatch')
-    rows=json.loads(manifest.read_bytes()); root=manifest.resolve().parent
+    rows=read_sealed_manifest(manifest,expected); root=manifest.resolve().parent
     if not rows or any(r.get('partition')!='final' or r.get('discussion_scope')!='complete-visible-capture' for r in rows):
         raise ValueError('complete sealed final required')
     for r in rows:verify_case_bytes(r,root,True)
@@ -269,9 +274,14 @@ def main():
     ver_after=[verify(real,EXPECTED_ARTICLE_RESERVE),verify_mixed(mixed,EXPECTED_MIXED_RESERVE)]
     if ver!=ver_after:raise ValueError('post-build source verification mismatch')
     (out/'post-build-input-verification.json').write_text(json.dumps(ver_after,indent=2))
+    # Hash the exact bytes we parse into memory; never trust an unchecked
+    # post-verification reread, even within the controlled private cache.
+    campaigns=[('articles',real,False,read_sealed_manifest(real,EXPECTED_ARTICLE_RESERVE)),
+               ('mixed',mixed,True,read_sealed_manifest(mixed,EXPECTED_MIXED_RESERVE))]
+    for _,manifest,is_mixed,cases in campaigns:
+        for case in cases:verify_case_bytes(case,manifest.parent,is_mixed)
     admit_final(frozen)
-    for name,manifest,is_mixed in [('articles',real,False),('mixed',mixed,True)]:
-        cases=json.loads(manifest.read_bytes())
+    for name,manifest,is_mixed,cases in campaigns:
         with (out/(name+'.jsonl')).open('x') as f:
             for row in evaluate_once(cases,manifest.parent,bins,is_mixed):f.write(json.dumps(row)+'\n')
     (out/'SUCCESS.json').write_text(json.dumps({'frozen':frozen,'reports':{p.name:sha(p) for p in out.glob('*.jsonl')}},indent=2))

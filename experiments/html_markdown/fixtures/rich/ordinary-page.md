@@ -1,13 +1,16 @@
 ## Results
 
- **Note:** preliminary figures\. ![Revenue chart](<https://example.test/chart.png>) Revenue by quarter\.
+**Note:** preliminary figures.
 
-- Quarter | Revenue
+![Revenue chart](<https://example.test/chart.png>)
 
-- Q1 | $10
+Revenue by quarter.
 
-- Q2 pending
+| Quarter | Revenue | 
+|---|---|
+| Q1 | $10 | 
+| Q2 pending |  |
 
-Jump to [results](<#results>); do not run\.
+Jump to [results](<#results>); do not run.
 
 blocked image

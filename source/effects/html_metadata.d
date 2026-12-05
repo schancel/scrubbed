@@ -46,6 +46,9 @@ struct HtmlMetadata {
     // Internal provenance only. The standalone metadata-json:v2 encoder
     // deliberately retains its seven frozen keys.
     MetadataField modifiedDate;
+    // Explicit source declarations are separate from the site display name
+    // and inferred language. They are not added to the frozen v2 wire.
+    MetadataField publisherName, declaredLanguage;
 }
 
 private string normalized(string input) pure {
@@ -429,6 +432,161 @@ private bool validUrl(string value) pure {
     return true;
 }
 
+private bool validUrlEscapes(string value) pure {
+    import std.ascii : isHexDigit;
+    for (size_t i = 0; i < value.length; ++i) {
+        if (value[i] != '%') continue;
+        if (value.length - i < 3 || !isHexDigit(value[i + 1]) || !isHexDigit(value[i + 2]))
+            return false;
+        i += 2;
+    }
+    return true;
+}
+
+// The trusted source record is context for resolving an explicit relative
+// link, never itself a canonical URL candidate. Restrict this pure path to
+// same-origin root-relative references; do not infer base directories.
+private string urlOrigin(string url) pure {
+    if (url.length > maxMetadataValueBytes || !validUrl(url) || !validUrlEscapes(url)) return null;
+    auto begin = url[4] == 's' ? 8 : 7;
+    size_t end = begin;
+    while (end < url.length && url[end] != '/' && url[end] != '?' && url[end] != '#') ++end;
+    auto authority = url[begin .. end];
+    auto colon = authority.indexOf(':');
+    auto host = colon < 0 ? authority : authority[0 .. colon];
+    if (host.length > 253) return null;
+    bool allNumeric = true;
+    size_t labels;
+    bool ipv4Valid = true;
+    size_t start;
+    for (size_t i = 0; i <= host.length; ++i) {
+        if (i != host.length && host[i] != '.') continue;
+        auto label = host[start .. i];
+        if (!label.length || label.length > 63 || label[0] == '-' || label[$ - 1] == '-')
+            return null;
+        bool numeric = true;
+        foreach (c; label) numeric &= c >= '0' && c <= '9';
+        allNumeric &= numeric;
+        // A terminal hexadecimal or numeric label can trigger WHATWG
+        // noncanonical IPv4 interpretation; reject rather than reinterpret.
+        if (i == host.length && ((numeric && !allNumeric) ||
+                (label.length >= 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X'))))
+            return null;
+        if (numeric && (label.length > 3 || (label.length > 1 && label[0] == '0') ||
+                to!int(label) > 255)) ipv4Valid = false;
+        ++labels;
+        start = i + 1;
+    }
+    // Do not reinterpret a noncanonical numeric hostname as an IPv4 address.
+    if (allNumeric && (labels != 4 || !ipv4Valid)) return null;
+    return url[0 .. end];
+}
+
+private bool cleanRootPath(string href) pure {
+    if (!href.length || href[0] != '/' || (href.length > 1 && href[1] == '/') ||
+            href.indexOf('#') >= 0) return false;
+    auto question = href.indexOf('?');
+    auto path = question < 0 ? href : href[0 .. question];
+    size_t start = 1;
+    for (size_t i = 1; i <= path.length; ++i) {
+        if (i != path.length && path[i] != '/') continue;
+        auto segment = path[start .. i];
+        if (segment == "." || segment == ".." || segment.indexOf("%2e") >= 0 ||
+                segment.indexOf("%2E") >= 0) return false;
+        start = i + 1;
+    }
+    return true;
+}
+
+private string resolveRootCanonical(string href, string origin,
+        bool baseTrusted) pure {
+    if (!origin.length || !baseTrusted || href.length > maxMetadataValueBytes - origin.length ||
+            !cleanRootPath(href)) return null;
+    auto url = origin ~ href;
+    return validUrl(url) && validUrlEscapes(url) ? url : null;
+}
+
+private string mainEntityPageUrl(JSONValue entry) pure {
+    if (entry.type == JSONType.string) return entry.str;
+    if (!validTypedObject(entry, &graphContainerType, true)) return null;
+    auto id = "@id" in entry.object;
+    auto url = "url" in entry.object;
+    if (id !is null && id.type != JSONType.string) return null;
+    if (url !is null && url.type != JSONType.string) return null;
+    if (id !is null && url !is null && id.str != url.str) return null;
+    return id !is null ? id.str : (url !is null ? url.str : null);
+}
+
+// Explicit mainEntityOfPage may identify the captured document, not an
+// unrelated article or remote entity. Require the exact source locator or
+// its literal query/fragment-free document path; do not guess aliases.
+private bool sourceDocumentUrl(string candidate, string source, string origin) pure {
+    if (!candidate.length || !origin.length || urlOrigin(candidate) != origin ||
+            candidate.indexOf('#') >= 0) return false;
+    if (candidate == source) return true;
+    size_t end;
+    while (end < source.length && source[end] != '?' && source[end] != '#') ++end;
+    return candidate == source[0 .. end];
+}
+
+// A conservative BCP47 syntax validator for declared language tags. No
+// translation of natural-language names or guessing from locale/publisher.
+private string declaredLanguageTag(string raw) pure {
+    auto value = asciiMetadataKey(normalized(raw));
+    if (!value.length || value.length > 128) return null;
+    import std.string : split;
+    auto parts = value.split("-");
+    if (!parts.length) return null;
+    bool letters(string s) pure {
+        if (!s.length) return false;
+        foreach (c; s) if (c < 'a' || c > 'z') return false;
+        return true;
+    }
+    bool digits(string s) pure {
+        if (!s.length) return false;
+        foreach (c; s) if (c < '0' || c > '9') return false;
+        return true;
+    }
+    bool alnum(string s) pure {
+        if (!s.length || s.length > 8) return false;
+        foreach (c; s) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
+        return true;
+    }
+    if (parts[0] == "x") {
+        if (parts.length == 1) return null;
+        foreach (p; parts[1 .. $]) if (!alnum(p)) return null;
+        return value;
+    }
+    if (parts[0].length < 2 || parts[0].length > 3 || !letters(parts[0])) return null;
+    size_t i = 1;
+    foreach (_; 0 .. 3) {
+        if (i >= parts.length || parts[i].length != 3 || !letters(parts[i])) break;
+        ++i;
+    }
+    if (i < parts.length && parts[i].length == 4 && letters(parts[i])) ++i;
+    if (i < parts.length && ((parts[i].length == 2 && letters(parts[i])) ||
+            (parts[i].length == 3 && digits(parts[i])))) ++i;
+    bool[string] variants;
+    while (i < parts.length && alnum(parts[i]) && (parts[i].length >= 5 ||
+            (parts[i].length == 4 && parts[i][0] >= '0' && parts[i][0] <= '9'))) {
+        if (parts[i] in variants) return null;
+        variants[parts[i++]] = true;
+    }
+    bool[string] extensions;
+    while (i < parts.length && parts[i].length == 1 && alnum(parts[i]) && parts[i] != "x") {
+        if (parts[i] in extensions) return null;
+        extensions[parts[i++]] = true;
+        auto start = i;
+        while (i < parts.length && parts[i].length >= 2 && alnum(parts[i])) ++i;
+        if (i == start) return null;
+    }
+    if (i < parts.length && parts[i] == "x") {
+        if (++i == parts.length) return null;
+        while (i < parts.length && alnum(parts[i])) ++i;
+    }
+    return i == parts.length ? value : null;
+}
+
 private void offer(ref MetadataField field, string raw, string rule,
     size_t node, int priority, bool isDate = false, bool isUrl = false,
     bool allowLocalPublicationDate = false) pure {
@@ -453,6 +611,16 @@ private void offerAuthor(ref MetadataField field, string raw, string rule,
         return;
     }
     offer(field, name, rule, node, priority);
+}
+
+private void offerDeclaredLanguage(ref MetadataField field, string raw, string rule,
+        size_t node) pure {
+    auto value = declaredLanguageTag(raw);
+    if (!value.length) {
+        if (raw.length) field.invalidEvidence = true;
+        return;
+    }
+    offer(field, value, rule, node, 0);
 }
 
 private void decide(ref MetadataField field) pure {
@@ -661,13 +829,30 @@ private void offerHeadDateAliases(ref HtmlMetadata result, const ref HtmlTree tr
 /// rather than being restricted to one or the other. The same typed JSON-LD
 /// entries provide lower-priority headline and datePublished evidence. Node ordinals refer to
 /// HtmlTree pre-order.
-HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
+HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUrl = null) pure {
     HtmlMetadata result;
     size_t head = size_t.max;
     foreach (i, node; tree.nodes) if (node.kind == HtmlNodeKind.element && node.name == "head") {
         head = i;
         break;
     }
+    foreach (i, ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element || node.name != "html" || node.parentIndex != size_t.max)
+            continue;
+        offerDeclaredLanguage(result.declaredLanguage, attribute(node, "lang"), "html:lang", i);
+        offerDeclaredLanguage(result.declaredLanguage, attribute(node, "xml:lang"), "html:xml-lang", i);
+        break;
+    }
+    auto origin = urlOrigin(trustedSourceUrl);
+    bool baseTrusted = true;
+    size_t baseCount;
+    if (origin.length && head != size_t.max)
+        foreach (ref const node; tree.nodes[head .. endOf(tree, head)]) {
+            if (node.kind != HtmlNodeKind.element || node.name != "base") continue;
+            auto base = attribute(node, "href");
+            if (!base.length) continue;
+            if (++baseCount > 1 || urlOrigin(base) != origin) baseTrusted = false;
+        }
     if (head != size_t.max) foreach (i, node; tree.nodes[head .. endOf(tree, head)]) {
         i += head;
         if (node.kind != HtmlNodeKind.element) continue;
@@ -678,8 +863,13 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             offer(result.title, title, "title", i, 1);
         } else if (node.name == "link") {
             auto rel = attribute(node, "rel");
-            if (rel == "canonical")
-                offer(result.url, attribute(node, "href"), "link:canonical", i, 0, false, true);
+            if (rel == "canonical") {
+                auto href = attribute(node, "href");
+                auto resolved = resolveRootCanonical(href, origin, baseTrusted);
+                if (resolved.length)
+                    offer(result.url, resolved, "link:canonical:source-origin", i, 0, false, true);
+                else offer(result.url, href, "link:canonical", i, 0, false, true);
+            }
             if (rel == "license")
                 offer(result.rights, attribute(node, "href"), "link:license", i, 0, false, true);
         } else if (node.name == "meta") {
@@ -714,9 +904,14 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             // real pages actually populate it.
             if (property == "og:site_name")
                 offer(result.siteName, content, "og:site_name", i, 0);
-            if (name == "publisher") offer(result.siteName, content, "publisher", i, 1);
-            if (property == "article:publisher")
+            if (name == "publisher") {
+                offer(result.siteName, content, "publisher", i, 1);
+                offerAuthor(result.publisherName, content, "meta:publisher", i, 0);
+            }
+            if (property == "article:publisher") {
                 offer(result.siteName, content, "article:publisher", i, 1);
+                offerAuthor(result.publisherName, content, "meta:article-publisher", i, 0);
+            }
             if (name == "application-name")
                 offer(result.siteName, content, "application-name", i, 2);
             if (name == "twitter:site")
@@ -787,16 +982,28 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
     // "only head evidence is eligible" rule -- not a general body-wide walk
     // for any other field.
     size_t ldJsonBytesScanned;
+    string entityPage;
+    size_t entityNode = size_t.max;
+    MetadataField structuredPublisher, structuredLanguage;
+    size_t headEditorialEntries;
+    bool headJsonComplete = true;
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element) continue;
         if (node.name == "script" && attribute(node, "type") == "application/ld+json") {
+            const inHead = head != size_t.max && node.parentIndex == head;
             auto scriptText = directChildText(tree, i);
             if (scriptText.length == 0) continue;
-            if (ldJsonBytesScanned + scriptText.length > maxAuthorLdJsonAggregateBytes) continue;
+            if (ldJsonBytesScanned + scriptText.length > maxAuthorLdJsonAggregateBytes) {
+                if (inHead) headJsonComplete = false;
+                continue;
+            }
             ldJsonBytesScanned += scriptText.length;
             JSONValue root;
             try root = parseJSON(scriptText, maxAuthorLdJsonParseDepth, JSONOptions.strictParsing);
-            catch (Exception) continue; // invalid JSON syntax: skip this block only
+            catch (Exception) {
+                if (inHead) headJsonComplete = false;
+                continue; // invalid JSON syntax: skip this block only
+            }
             JSONValue[] entries;
             if (root.type == JSONType.array) entries = root.array;
             else if (root.type == JSONType.object) {
@@ -808,6 +1015,26 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             auto idMap = ldJsonIdMap(entries);
             foreach (entry; entries) {
                 if (!isArticleAuthorType(entry)) continue;
+                if (inHead) {
+                    ++headEditorialEntries;
+                    auto entity = "mainEntityOfPage" in entry.object;
+                    if (origin.length && entity !is null) {
+                        auto candidate = mainEntityPageUrl(*entity);
+                        if (sourceDocumentUrl(candidate, trustedSourceUrl, origin)) {
+                            entityPage = candidate;
+                            entityNode = i;
+                        }
+                    }
+                    auto publisher = "publisher" in entry.object;
+                    if (publisher !is null) {
+                        auto value = ldJsonAuthorValue(*publisher, idMap);
+                        if (value.length) offerAuthor(structuredPublisher, value, "ldjson:publisher", i, 0);
+                        else structuredPublisher.invalidEvidence = true;
+                    }
+                    auto language = "inLanguage" in entry.object;
+                    if (language !is null && language.type == JSONType.string)
+                        offerDeclaredLanguage(structuredLanguage, language.str, "ldjson:inLanguage", i);
+                }
                 auto authorField = "author" in entry.object;
                 if (authorField !is null) {
                     auto name = ldJsonAuthorValue(*authorField, idMap);
@@ -846,12 +1073,23 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             descendantText(tree, fnNode) : descendantText(tree, i);
         offerAuthor(result.author, name, fnNode != size_t.max ? "hcard:fn" : "hcard:author", i, 3);
     }
+    if (headJsonComplete && headEditorialEntries == 1) {
+        if (entityPage.length && !result.url.candidates.length && !result.url.invalidEvidence)
+            offer(result.url, entityPage, "ldjson:mainEntityOfPage:source", entityNode, 2, false, true);
+        foreach (ref const candidate; structuredPublisher.candidates)
+            offerAuthor(result.publisherName, candidate.value, candidate.rule, candidate.node, 0);
+        foreach (ref const candidate; structuredLanguage.candidates)
+            offerDeclaredLanguage(result.declaredLanguage, candidate.value, candidate.rule, candidate.node);
+        result.publisherName.invalidEvidence |= structuredPublisher.invalidEvidence;
+        result.declaredLanguage.invalidEvidence |= structuredLanguage.invalidEvidence;
+    }
     offerMicrodataAuthor(result.author, tree);
     offerMicrodataPublicationDate(result.date, tree, head);
     offerHeadDateAliases(result, tree, head);
     decide(result.title); decide(result.author); decide(result.date); decide(result.url);
     decide(result.rights); decide(result.siteName); decide(result.description);
     decide(result.modifiedDate);
+    decide(result.publisherName); decide(result.declaredLanguage);
     reconcileSiteTitle(result, tree);
     return result;
 }
@@ -1605,4 +1843,95 @@ unittest {
     assert(!m.author.value.length);
     m = extractFromHtml(`<meta property="article:author" content="Newsroom Team">`);
     assert(m.author.value == "Newsroom Team");
+}
+
+// Relative canonical links require explicit trusted source context. A source
+// locator alone is not canonical evidence, and foreign/ambiguous bases or
+// duplicate conflicting canonical links abstain.
+unittest {
+    enum source = "https://example.invalid:8443/archive/article?observed=1";
+    import effects.html_tree : parseHtml;
+    HtmlMetadata extract(string html, string url) {
+        auto p = parseHtml(cast(const(ubyte)[])html);
+        assert(p.isParsed);
+        return extractHtmlMetadata(p.tree, url);
+    }
+    enum relative = `<link rel="canonical" href="/published/story?x=1">`;
+    assert(extract(relative, source).url.value == "https://example.invalid:8443/published/story?x=1");
+    assert(!extract(relative, "not-a-source").url.value.length);
+    assert(!extract(relative, "https://name@example.invalid/").url.value.length);
+    assert(!extract(relative, "https://[::1]/").url.value.length);
+    assert(!extract(relative, "https://example.invalid:65536/").url.value.length);
+    assert(!extract(relative, "https://example..invalid/").url.value.length);
+    assert(!extract(relative, "https://-example.invalid/").url.value.length);
+    assert(!extract(relative, "https://999.1.1.1/").url.value.length);
+    assert(!extract(relative, "https://0x7f000001/").url.value.length);
+    assert(!extract(relative, "https://0x7f.0.0.1/").url.value.length);
+    assert(!extract(relative, "https://example.invalid/%zz").url.value.length);
+    assert(extract(relative, "https://192.0.2.1:8443/").url.value ==
+        "https://192.0.2.1:8443/published/story?x=1");
+    assert(!extract(`<p>Unrelated</p>`, source).url.value.length);
+    assert(!extract(`<link rel="canonical" href="//remote.invalid/a">`, source).url.value.length);
+    assert(!extract(`<link rel="canonical" href="/path/../other">`, source).url.value.length);
+    assert(!extract(`<link rel="canonical" href="/path/%2e%2E/other">`, source).url.value.length);
+    assert(!extract(`<link rel="canonical" href="/a#section">`, source).url.value.length);
+    assert(!extract(`<base href="https://remote.invalid/">` ~ relative, source).url.value.length);
+    assert(!extract(`<base href="/directory/">` ~ relative, source).url.value.length);
+    assert(extract(`<base href="https://example.invalid:8443/">` ~ relative, source).url.value ==
+        "https://example.invalid:8443/published/story?x=1");
+    assert(extract(relative ~ `<link rel="canonical" href="/different">`, source).url.status == "ambiguous");
+}
+
+// Structured page identity must identify the trusted captured document,
+// with exactly one editorial entry in admitted head JSON-LD.
+unittest {
+    import effects.html_tree : parseHtml;
+    enum source = "https://example.invalid/story?tracking=1";
+    HtmlMetadata extract(string html) {
+        auto p = parseHtml(cast(const(ubyte)[])html);
+        return extractHtmlMetadata(p.tree, source);
+    }
+    enum trusted = `<script type="application/ld+json">{"@type":"NewsArticle","mainEntityOfPage":{"@type":"WebPage","@id":"https://example.invalid/story"}}</script>`;
+    assert(extract(trusted).url.value == "https://example.invalid/story");
+    foreach (html; [
+        `<script type="application/ld+json">{"@type":"NewsArticle","mainEntityOfPage":"https://example.invalid/other"}</script>`,
+        `<script type="application/ld+json">{"@type":"NewsArticle","mainEntityOfPage":"https://remote.invalid/story"}</script>`,
+        `<script type="application/ld+json">{"@type":"Comment","@graph":[{"@type":"NewsArticle","mainEntityOfPage":"https://example.invalid/story"}]}</script>`,
+        `<script type="application/ld+json">[{"@type":"NewsArticle","mainEntityOfPage":"https://example.invalid/story"},{"@type":"NewsArticle"}]</script>`,
+        `<body>` ~ trusted ~ `</body>`,
+        `<link rel="canonical" href="//remote.invalid/path">` ~ trusted])
+        assert(!extract(html).url.value.length);
+    assert(!extractFromHtml(trusted).url.value.length);
+}
+
+// Publisher and declared language are separate explicit metadata fields.
+unittest {
+    auto m = extractFromHtml(`<html lang="ar-SA"><head><meta property="og:site_name" content="Community Site">` ~
+        `<meta name="publisher" content="Independent Publisher">` ~
+        `<script type="application/ld+json">{"@type":"NewsArticle","inLanguage":"ar-sa",` ~
+        `"publisher":{"@type":"Organization","name":"Independent Publisher"}}</script></head></html>`);
+    assert(m.siteName.value == "Community Site" && m.publisherName.value == "Independent Publisher");
+    assert(m.declaredLanguage.value == "ar-sa" && !m.declaredLanguage.conflict);
+    m = extractFromHtml(`<html lang="en"><head><script type="application/ld+json">{"@type":"NewsArticle","inLanguage":"fr"}</script></head></html>`);
+    assert(!m.declaredLanguage.value.length && m.declaredLanguage.conflict);
+    m = extractFromHtml(`<meta property="article:publisher" content="https://example.invalid/publisher"><meta property="og:locale" content="ar_AR">`);
+    assert(!m.publisherName.value.length && !m.declaredLanguage.value.length);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","inLanguage":"Arabic","publisher":{"@type":"Place","name":"City"}}</script>`);
+    assert(!m.publisherName.value.length && !m.declaredLanguage.value.length);
+    m = extractFromHtml(`<body><script type="application/ld+json">{"@type":"NewsArticle","publisher":"Reader Publisher","inLanguage":"en"}</script></body>`);
+    assert(!m.publisherName.value.length && !m.declaredLanguage.value.length);
+    foreach (tag; ["ar", "zh-Hant-TW", "sr-Latn", "en-US-u-ca-gregory", "x-private"])
+        assert(declaredLanguageTag(tag).length);
+    foreach (tag; ["Arabic", "en_US", "en--US", "en-x", "en-u", "en-07", "en-US-US"])
+        assert(!declaredLanguageTag(tag).length);
+}
+
+unittest {
+    import domain.document : SourceLocator;
+    auto id = DocumentId.from(SourceLocator("fixture:v1", "source", "record"));
+    auto metadata = extractFromHtml(`<html lang="en"><head><title>Title</title><meta name="publisher" content="Example Publisher"></head></html>`);
+    auto wire = serializeHtmlMetadata(id, metadata);
+    metadata.publisherName = MetadataField.init;
+    metadata.declaredLanguage = MetadataField.init;
+    assert(serializeHtmlMetadata(id, metadata) == wire);
 }

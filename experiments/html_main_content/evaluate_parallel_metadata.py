@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 import hashlib
 from datetime import date
 import re
+import random
 import json
 from pathlib import Path
 import subprocess
@@ -78,13 +79,22 @@ def metrics(case, row):
             want = metadata.get("language")
         if field == "publisher_name" and want is None:
             want = metadata.get("publisher")
+        got = row.get(field, "")
+        if field == "author" and isinstance(want, list):
+            if want and all(isinstance(name, str) and name.strip() for name in want):
+                out["author_list_known"] += 1
+                out["author_list_emitted"] += bool(got)
+                out["author_list_exact"] += got == "; ".join(want)
+            continue
         if not isinstance(want, str) or not want.strip():
             continue
-        got = row.get(field, "")
         out[field + "_known"] += 1
         out[field + "_emitted"] += bool(got)
         out[field + "_strict_exact"] += got == want
-        out[field + "_text_normalized_exact"] += normalize_text(got) == normalize_text(want)
+        # HTTP paths, queries and opaque identifiers are case-sensitive;
+        # never treat generic text folding as URL identity equivalence.
+        if field != "canonical_url":
+            out[field + "_text_normalized_exact"] += normalize_text(got) == normalize_text(want)
         if field in DATES:
             normalized = normalized_gold_date(want, case.get("language") or "en")
             out[field + "_semantic_known"] += bool(normalized)
@@ -92,43 +102,110 @@ def metrics(case, row):
     return out
 
 
-def evaluate(manifest, binary):
-    raw = manifest.read_bytes()
-    rows = json.loads(raw)
+def run_probe(binary, paths, batch, source_context=False):
+    try:
+        arguments = [str(binary.resolve())]
+        if source_context:
+            arguments.append("--record-key-urls")
+            for path, case in zip(paths, batch):
+                arguments.extend((str(path), case.get("final_url") or case.get("url") or ""))
+        else:
+            arguments.extend(map(str, paths))
+        result = subprocess.run(arguments, capture_output=True, check=True, timeout=120)
+        predictions = [json.loads(line) for line in result.stdout.splitlines()]
+    except (subprocess.SubprocessError, OSError, ValueError):
+        raise RuntimeError("native metadata probe failed") from None
+    if len(predictions) != len(batch):
+        raise RuntimeError("native metadata probe cardinality mismatch")
+    return predictions
+
+
+def paired_intervals(clusters, repetitions=2000):
+    rng = random.Random(20261205)
+    answer = {}
+    names = set(key for group in clusters.values() for key in group)
+    for name in sorted(names):
+        groups = [g[name] for g in clusters.values() if name in g and g[name][1]]
+        if not groups:
+            continue
+        delta = sum(g[0] for g in groups)
+        denominator = sum(g[1] for g in groups)
+        values = []
+        if len(groups)>1:
+            for _ in range(repetitions):
+                sample = rng.choices(groups, k=len(groups))
+                values.append(sum(g[0] for g in sample)/sum(g[1] for g in sample))
+            values.sort()
+        answer[name] = {"changed_correct": delta,"known": denominator,"domains":len(groups),
+                        "delta":delta/denominator,
+                        "interval95": [values[int(.025*len(values))], values[int(.975*len(values))]] if values else None}
+    return answer
+
+
+def evaluate(manifest, binary, source_context=False, baseline=None):
+    try:
+        raw = manifest.read_bytes()
+        rows = json.loads(raw)
+    except (OSError, ValueError):
+        raise ValueError("invalid metadata manifest") from None
     digest = hashlib.sha256(raw).hexdigest()
     partitions = {c.get("partition") or c.get("split") for c in rows}
     if not partitions <= {"dev", "validation"} and not (
             partitions == {"heldout"} and digest in LEGACY_VALIDATION):
         raise ValueError("only development and validation manifests are admitted")
     totals = defaultdict(Counter)
+    baseline_totals = Counter()
+    clusters = defaultdict(dict)
     for start in range(0, len(rows), 64):
         batch = rows[start:start + 64]
         paths = [manifest.parent / c["path"] for c in batch]
         for path, case in zip(paths, batch):
-            if not case.get("sha256") or hashlib.sha256(path.read_bytes()).hexdigest() != case["sha256"]:
+            try:
+                actual_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                raise ValueError("source unavailable") from None
+            if not case.get("sha256") or actual_digest != case["sha256"]:
                 raise ValueError("source seal mismatch")
-        try:
-            result = subprocess.run([str(binary.resolve()), *map(str, paths)], capture_output=True,
-                                    check=True, timeout=120)
-            predictions = [json.loads(line) for line in result.stdout.splitlines()]
-        except (subprocess.SubprocessError, ValueError):
-            raise RuntimeError("native metadata probe failed") from None
-        if len(predictions) != len(batch):
-            raise RuntimeError("native metadata probe cardinality mismatch")
-        for case, row in zip(batch, predictions):
+        predictions = run_probe(binary, paths, batch, source_context)
+        old = run_probe(baseline, paths, batch) if baseline else []
+        for index,(case, row) in enumerate(zip(batch, predictions)):
             m = metrics(case, row)
             totals["all"].update(m)
             totals["language:" + (case.get("language") or "unknown")].update(m)
             totals["corpus:" + (case.get("corpus") or case.get("dataset") or "unknown")].update(m)
-    return {"manifest_sha256": digest, "groups": totals}
+            if baseline:
+                initial = metrics(case, old[index])
+                baseline_totals.update(initial)
+                domain = case.get("registrable_domain") or "unknown-domain"
+                group = clusters[domain]
+                for metric, value in m.items():
+                    if metric.endswith("_semantic_exact"):
+                        denom = metric.removesuffix("_exact") + "_known"
+                    elif metric.endswith("_strict_exact"):
+                        denom = metric.removesuffix("_strict_exact") + "_known"
+                    elif metric.endswith("_text_normalized_exact"):
+                        denom = metric.removesuffix("_text_normalized_exact") + "_known"
+                    elif metric == "author_list_exact":
+                        denom = "author_list_known"
+                    else:
+                        continue
+                    old_delta,old_count = group.get(metric,(0,0))
+                    group[metric]=(old_delta+value-initial[metric],old_count+m[denom])
+    answer = {"manifest_sha256": digest, "groups": totals}
+    if baseline:
+        answer["baseline"] = baseline_totals
+        answer["paired_domain_cluster"] = paired_intervals(clusters)
+    return answer
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("manifest", type=Path)
     p.add_argument("binary", type=Path)
+    p.add_argument("--record-key-urls", action="store_true", help="explicit trusted capture URL context")
+    p.add_argument("--paired-baseline", type=Path, help="same-input baseline native probe")
     a = p.parse_args()
-    print(json.dumps(evaluate(a.manifest, a.binary), sort_keys=True))
+    print(json.dumps(evaluate(a.manifest, a.binary, a.record_key_urls, a.paired_baseline), sort_keys=True))
 
 
 if __name__ == "__main__":

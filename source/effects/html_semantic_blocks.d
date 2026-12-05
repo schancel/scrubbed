@@ -148,6 +148,22 @@ private bool discussionMarker(const ref HtmlNode node, const ref SemanticAnalysi
         (classOrId(node, "responses") && hasToken(attribute(node, "role"), "region"));
 }
 
+/// Schema.org Article.comment directly identifies an attached discussion
+/// even without a conventional comments container. Nested Comment.comment
+/// scopes remain replies to the first explicit comment, not new documents.
+private bool inlineTypedCommentRoot(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        const bool[] markers, size_t index) pure {
+    const ref node = tree.nodes[index];
+    if (!typedReply(node) || !hasToken(attribute(node, "itemprop"), "comment")) return false;
+    for (size_t p = node.parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        if (markers[p] || typedReply(tree.nodes[p])) return false;
+        const ref fact = analysis.nodes[p];
+        if (fact.has(SemanticNodeFlag.article)) return true;
+        if (itemScope(tree.nodes[p])) return false;
+    }
+    return false;
+}
+
 /// A short direct lead field before an actual prose paragraph is structural
 /// corroboration only within a proven discussion context. Position and
 /// formatting alone never establish author identity.
@@ -204,6 +220,7 @@ private bool linkedForumFeed(const ref HtmlTree tree, const ref SemanticAnalysis
 /// nearest explicitly typed thread. Foreign microdata cannot lend replies.
 private uint threadForReply(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         const bool[] markers, const bool[] replyCandidates, size_t index) pure {
+    if (markers[index] && typedReply(tree.nodes[index])) return cast(uint)index;
     uint thread = noOwner;
     for (size_t p = tree.nodes[index].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
         const ref fact = analysis.nodes[p];
@@ -663,7 +680,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     // makes enclosing marker lookups deterministic and bounded by DOM depth.
     foreach (i, ref const node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden)) continue;
-        markers[i] = discussionMarker(node, analysis, i);
+        markers[i] = discussionMarker(node, analysis, i) || inlineTypedCommentRoot(tree, analysis, markers, i);
         if (!linkedForumFeed(tree, analysis, i)) continue;
         size_t root = i;
         auto p = node.parentIndex;
@@ -1513,4 +1530,32 @@ unittest {
         "<p>The council announced details about proposed repairs following the public meeting with residents.</p><pre></pre></section>" ~
         "<section><h2>Discussion afterwards</h2><p>Officials promised to release the full timetable after preparing documents and collecting testimony.</p></section></main>"));
     assert(emptyCode.isParsed && extractSemanticBlocks(emptyCode.tree).abstained);
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string prose = "The council completed repairs to the station after the inspection and announced the revised timetable for public access.";
+    auto parsed = parseHtml(cast(const(ubyte)[])("<article itemscope itemtype='https://schema.org/NewsArticle'><h1>Station opens</h1><p>" ~ prose ~
+        "</p><div itemprop='comment' itemscope itemtype='https://schema.org/Comment' id='first'>" ~
+        "<span itemprop='author' itemscope itemtype='https://schema.org/Person'><b itemprop='name'>A Reader</b></span>" ~
+        "<time itemprop='datePublished' datetime='2026-01-01'>January 1</time><p>ROOT REPLY I attended the station opening with neighbors.</p>" ~
+        "<div itemprop='comment' itemscope itemtype='https://schema.org/Comment' id='second'>" ~
+        "<span itemprop='author'>B Reader</span><p>NESTED REPLY Thank you for sharing details of the station repairs.</p></div></div></article>"));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.regions.length == 2 && result.regions[1].kind == SemanticRegionKind.discussion);
+    auto replies = result.regions[1].replies;
+    assert(replies.length == 2 && replies[0].author == "A Reader" && replies[1].author == "B Reader");
+    assert(replies[0].timestamp == "2026-01-01" && replies[1].parentReply == 0);
+    assert(!replies[0].body.canFind("NESTED REPLY"));
+    assert(!renderSemanticPlainText(result.regions[0].tree).canFind("ROOT REPLY"));
+    auto unrelated = parseHtml(cast(const(ubyte)[])("<article><p>" ~ prose ~ "</p>" ~
+        "<div itemscope itemtype='https://schema.org/Product'><div itemprop='comment' itemscope itemtype='https://schema.org/Comment'>" ~
+        "<p>FOREIGN COMMENT belongs to a separate product scope and is not attached to this editorial article.</p></div></div></article>"));
+    assert(unrelated.isParsed);
+    auto negative = extractSemanticBlocks(unrelated.tree);
+    assert(negative.regions.length == 1 && negative.regions[0].kind == SemanticRegionKind.article);
+    assert(!renderSemanticPlainText(negative.regions[0].tree).canFind("FOREIGN COMMENT"));
 }

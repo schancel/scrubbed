@@ -685,9 +685,15 @@ private void renderNode(const ref HtmlTree tree, size_t index,
     // point when the option is on) -- this is exactly the graceful
     // plain-paragraph degrade `MarkdownRenderOptions`'s doc comment
     // describes: same blank-line block separation, no fence/`> ` marker.
+    // Explicit sectioning/address flow blocks can hold direct text. Keep
+    // their boundaries when no enclosing inline representation needs a
+    // single label; nested paragraph boundaries are already idempotent.
+    const semanticBlock = name == "address" || name == "section" || name == "article" ||
+        name == "main" || name == "header" || name == "footer" || name == "aside" || name == "nav";
     bool block = heading || name == "p" || name == "div" || name == "li" ||
         name == "table" || name == "pre" || name == "blockquote" ||
-        name == "figure" || name == "figcaption";
+        name == "figure" || name == "figcaption" ||
+        (semanticBlock && !inlineFormattingAncestor(tree, index, options));
     if (block) writer.block();
     if (heading) {
         foreach (_; 0 .. headingDepth) writer.put("#");
@@ -2173,4 +2179,14 @@ unittest {
     auto legacy = renderMarkdown(parsed.tree);
     assert(legacy == "میرود \U0001f469\U0001f4bb Text\n\n`میرود` ![میرود](</ok.png>)\n\nUnsafeAlt\n");
     assert(renderMarkdown(parsed.tree, MarkdownRenderOptions(preserveJoinControls: false)) == legacy);
+}
+
+// Flow section boundaries separate adjacent direct text without inventing
+// Markdown headings or disrupting an enclosing link's inline label.
+unittest {
+    import effects.html_tree : parseHtml;
+    auto parsed = parseHtml(cast(const(ubyte)[])
+        "<article><section>First</section><section>Second</section><address>Contact</address></article>");
+    assert(parsed.isParsed);
+    assert(renderMarkdown(parsed.tree) == "First\n\nSecond\n\nContact\n");
 }

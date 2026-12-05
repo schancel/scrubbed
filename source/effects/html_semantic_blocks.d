@@ -762,6 +762,7 @@ private string linkedArticleCardDestination(const ref HtmlTree tree,
     const ref node = tree.nodes[root];
     const ref facts = analysis.nodes[root];
     if (node.name != "article" || facts.paragraphCount > 1 || !facts.linkTextBytes ||
+            facts.has(SemanticNodeFlag.articleBody) || itemScope(node) ||
             facts.has(SemanticNodeFlag.hidden) || facts.has(SemanticNodeFlag.chrome)) return null;
     string destination;
     for (size_t i = root + 1; i < facts.subtreeEnd; ++i) {
@@ -2252,6 +2253,17 @@ unittest {
     assert(cardPage.isParsed);
     auto result = extractSemanticBlocks(cardPage.tree);
     assert(!result.limitExceeded && result.abstained && !result.discussionEvidence);
+    // A linked short story with supplied ArticleBody or typed editorial
+    // scope is not a proven teaser merely because sibling links repeat.
+    foreach (attributes; [" itemprop='articleBody'", " itemscope itemtype='https://schema.org/NewsArticle'"]) {
+        string explicitArticles = "<main>";
+        foreach (i; 0 .. maxSemanticRegions + 1) explicitArticles ~= "<article" ~ attributes ~
+            "><h2><a href='/article-" ~ to!string(i) ~ "'>Article " ~ to!string(i) ~
+            "</a></h2><p>The council published a substantive short civic announcement and explained the schedule for public consultation.</p></article>";
+        explicitArticles ~= "</main>";
+        auto explicitPage = parseHtml(cast(const(ubyte)[])explicitArticles);
+        assert(explicitPage.isParsed && extractSemanticBlocks(explicitPage.tree).limitExceeded);
+    }
     string independent = "<main>";
     foreach (i; 0 .. maxSemanticRegions + 1) independent ~= "<article><h1><a href='/article-" ~ to!string(i) ~ "'>Article " ~ to!string(i) ~ "</a></h1>" ~
         "<p>The council reviewed public testimony about the proposed repairs and announced a date for consultation.</p>" ~

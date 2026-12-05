@@ -1575,6 +1575,13 @@ private bool explicitlyHidden(const ref HtmlNode node) pure nothrow @nogc {
     return false;
 }
 
+/// Package-internal visibility guard for additive structural recovery.
+/// Share the exact legacy inline-style parser instead of reimplementing
+/// CSS authority or reintroducing hidden source text in a new projection.
+package bool explicitEditorialRecoveryVisibilityBoundary(const ref HtmlNode node) pure {
+    return explicitlyHidden(node) || legacyHiddenMarker(node);
+}
+
 // Only an existing, explicit unrelated chrome ancestor relaxes the
 // hidden-article veto. Text length, decorative-looking prose and a hidden
 // article's own class cannot prove that its unavailable body is unrelated.

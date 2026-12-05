@@ -28,7 +28,8 @@ ALLOWED_STAGES = {"html-main-content-markdown", "html-discussion-split",
                   "html-semantic-split", "html-metadata-annotate",
                   "metadata-article", "metadata-discussion", "html-markdown",
                   "metadata-article-gfm", "metadata-article-spans", "html-markdown-gfm", "html-markdown-spans",
-                  "metadata-discussion-gfm", "metadata-discussion-spans"}
+                  "metadata-discussion-gfm", "metadata-discussion-spans",
+                  "metadata-article-all", "html-markdown-all", "metadata-discussion-all"}
 
 
 def checked(args, **kwargs):

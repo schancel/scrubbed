@@ -34,6 +34,8 @@ def main():
     parser.add_argument("--manifest-hook", type=Path, help="separate ManifestCliHarness binary")
     parser.add_argument("--table-spans", action="store_true",
                         help="run with explicitly enabled GFM headerless and span options")
+    parser.add_argument("--structure-all", action="store_true",
+                        help="also preserve join controls in the opt-in table/body rendering")
     parser.add_argument("--stage", choices=("html-semantic-split", "html-discussion-split"),
                         default="html-discussion-split")
     args = parser.parse_args()
@@ -42,10 +44,15 @@ def main():
     html = HTML
     table_options = []
     config_options = {}
-    if args.table_spans:
+    if args.table_spans or args.structure_all:
         table_options = ["--stage-option", "gfm-headerless-tables=boolean:true",
                          "--stage-option", "gfm-table-spans=boolean:true"]
         config_options = {"gfm-headerless-tables": True, "gfm-table-spans": True}
+        if args.structure_all:
+            table_options += ["--stage-option", "preserve-join-controls=boolean:true"]
+            config_options["preserve-join-controls"] = True
+            html = html.replace("after the meeting.", "after the meeting. می‌روم", 1)
+            html = html.replace("DISCUSSION ROOT reply", "DISCUSSION ROOT می‌روم reply", 1)
         stage += table_options
         table = ("<table><caption>EDITORIAL TIMETABLE</caption><tr><th rowspan='2'>A</th>"
                  "<th>B</th></tr><tr><td>C</td></tr></table>")
@@ -73,9 +80,11 @@ def main():
         assert "EDITORIAL HEADLINE" not in d
         assert "Synthetic Author" in d and "Synthetic Nested" in d
         assert "UNRELATED NAV" not in a + d
-        if args.table_spans:
+        if args.table_spans or args.structure_all:
             assert "|  | C |" in a and "| C |  |" not in a
             assert "EDITORIAL TIMETABLE" in a and "EDITORIAL TIMETABLE" not in d
+        if args.structure_all:
+            assert "می‌روم" in a and "می‌روم" in d
         return {p.relative_to(output): p.read_bytes() for p in files}
 
     with tempfile.TemporaryDirectory(prefix="semantic-cli-authored-") as tmp:

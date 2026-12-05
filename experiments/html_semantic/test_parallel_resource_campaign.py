@@ -69,6 +69,20 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual([(r["workers"], r["reference"], r["paired_ratios"]["p95_ns"]["median"])
                           for r in measured], [(1, "prior", 2.0), (4, "prior", 2.0)])
 
+    def test_ownership_modes_and_cross_stage_value_parity_are_explicit(self):
+        modes = [("old", "abc", "metadata-discussion"), ("fused", "def", "ownership-fused")]
+        validate_modes(modes, [("fused", "old")], 2, 2, 13)
+        fields = ("p50_ns", "p95_ns", "wall_ns", "rss_bytes", "stage_gc_bytes_per_doc",
+                  "docs_per_second_with_verifier")
+        rows = [{ "mode": mode, "workers": workers, "repeat": repeat,
+                  **dict.fromkeys(fields, 1), "cohort_content_sha256": "same",
+                  "cohort_metadata_values_sha256": "old" if mode == "old" else "new"}
+                for mode in ("old", "fused") for workers in (1, 4) for repeat in (0, 1)]
+        measured = list(comparisons(rows, [("fused", "old")]))
+        self.assertTrue(all(row["cohort_content_sha256_equal"] for row in measured))
+        self.assertTrue(all(not row["cohort_metadata_values_sha256_equal"] for row in measured))
+
+
 
 @unittest.skipUnless(os.getenv("SCRUBD_FOLLOWUP_PROBE"), "native probe not supplied")
 class PipelineResourceTests(unittest.TestCase):
@@ -179,6 +193,41 @@ class PipelineResourceTests(unittest.TestCase):
                 self.assertEqual(counter["size_metrics"]["oversized"]["attempts"], 1, stage)
                 self.assertEqual(counter["quarantined"], 1, stage)
 
+
+    @unittest.skipUnless(os.getenv("SCRUBD_ARCH_OWNERSHIP_PROBE") and os.getenv("SCRUBD_ARCH_COUNTED_PROBE"),
+                        "actual ownership and counted probes not supplied")
+    def test_actual_fused_pipeline_single_parse_preserves_payload_values_and_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            article = Path(directory) / "article.html"
+            oversized = Path(directory) / "oversized.html"
+            article.write_text('<html lang="en-US"><head><meta name="publisher" content="Synthetic Gazette">'
+                '<meta name="author" content="Synthetic Reporter"><link rel="canonical" href="/article">'
+                '</head><body><article><h1>Council report</h1><div itemprop="articleBody">'
+                '<p>The local council approved a new street repair schedule after a public meeting. Residents '
+                'can attend a second meeting and review the documents independently.</p><p>The council '
+                'will review comments and prepare a final report. The library will remain open during repairs.</p>'
+                '</div><section class="comments"><div itemscope itemtype="https://schema.org/Comment">'
+                '<span itemprop="author">Reader One</span><p itemprop="text">Our road has the same problem '
+                'and we need a safe crossing for students.</p></div></section></article></body></html>')
+            oversized.write_bytes(b"x" * 1048577)
+            ordinary = Path(os.environ["SCRUBD_ARCH_OWNERSHIP_PROBE"])
+            counted = Path(os.environ["SCRUBD_ARCH_COUNTED_PROBE"])
+            for legacy, fused, expected in (("html-discussion-split", "ownership-default", 1),
+                ("metadata-discussion", "ownership-fused", 2),
+                ("metadata-discussion-source", "ownership-fused-source", 2)):
+                old = run(Mode("old", ordinary, legacy), 1, 2, [article, oversized])
+                new = run(Mode("fused", ordinary, fused), 1, 2, [article, oversized])
+                self.assertGreaterEqual(old["emitted"], 1)
+                self.assertEqual(old["cohort_content_sha256"], new["cohort_content_sha256"], fused)
+                self.assertEqual(old["cohort_metadata_values_sha256"], new["cohort_metadata_values_sha256"], fused)
+                self.assertEqual(old["output_bytes"], new["output_bytes"], fused)
+                old_count = run(Mode("old", counted, legacy, True), 1, 2, [article, oversized])
+                new_count = run(Mode("fused", counted, fused, True), 1, 2, [article, oversized])
+                self.assertEqual(old_count["cohort_output_sha256"], old["cohort_output_sha256"], legacy)
+                self.assertEqual(new_count["cohort_output_sha256"], new["cohort_output_sha256"], fused)
+                self.assertEqual(old_count["stage_native_parse_calls"], expected)
+                self.assertEqual(new_count["stage_native_parse_calls"], 1)
+                self.assertEqual(new_count["quarantined"], 1)
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,8 +36,9 @@ def verified_summaries(report):
         attempts = header["cohort"] * header["cycles"] * key[1]
         if any(r["attempts"] != attempts or r["deterministic_attempts"] != attempts for r in trials):
             raise ValueError("incorrect verified attempt counts")
-        if any(r["cohort_output_sha256"] != summary["cohort_output_sha256"] for r in trials):
-            raise ValueError("summary event digest differs from actual rows")
+        for hash in ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256"):
+            if any(r.get(hash) != summary.get(hash) for r in trials):
+                raise ValueError("summary event digest differs from actual rows")
         # Every numeric metric emitted as a trial median is independently
         # recalculated rather than trusting the report's summaries.
         for field, value in summary.items():
@@ -61,8 +62,9 @@ def verify(ordinary, counted):
         raise ValueError("incomplete summary coverage")
     for key, row in normal.items():
         other = counts[key]
-        if row["cohort_output_sha256"] != other["cohort_output_sha256"]:
-            raise ValueError("instrumentation changed complete event digest")
+        for hash in ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256"):
+            if row.get(hash) != other.get(hash):
+                raise ValueError("instrumentation changed event digest")
         trials = [r for r in counted if "repeat" in r and (r["mode"], r["workers"]) == key]
         parse_counts = {r["stage_native_parse_calls"] for r in trials}
         if (parse_counts != {parse[key]["native_parse_calls"]} or

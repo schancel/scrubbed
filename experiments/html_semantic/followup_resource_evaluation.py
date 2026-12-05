@@ -169,8 +169,10 @@ def benchmark(modes, paths, cycles, repetitions, workers_list):
             for mode in schedule(modes, repeat):
                 row = run(mode, workers, docs, paths)
                 row["repeat"] = repeat
-                previous = outputs.setdefault(mode.name, row["cohort_output_sha256"])
-                if previous != row["cohort_output_sha256"]:
+                keys = ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256")
+                fingerprint = {key: row[key] for key in keys if key in row}
+                previous = outputs.setdefault(mode.name, fingerprint)
+                if previous != fingerprint:
                     raise ValueError("nondeterministic output across trials/workers")
                 results[workers, mode.name].append(row)
                 yield row
@@ -182,7 +184,7 @@ def benchmark(modes, paths, cycles, repetitions, workers_list):
         fields += GC_REQUEST_FIELDS
     for (workers, name), rows in sorted(results.items()):
         yield {"summary": True, "workers": workers, "mode": name,
-               "trials": len(rows), "cohort_output_sha256": outputs[name],
+               "trials": len(rows), **outputs[name],
                "paired_to_legacy": paired_ratios(rows, results[workers, "legacy"])
                    if name != "legacy" and (workers, "legacy") in results else {},
                "size_metrics": {bucket: {k: statistics.median(r["size_metrics"][bucket][k]

@@ -2186,6 +2186,12 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     // signal) need the whitespace-only bytes excluded.
     auto cumulativeVisibleText = new size_t[n];
     auto cumulativeLinkText = new size_t[n];
+    // Ranking's link-density evidence must describe text the shared
+    // retained tree can actually render. Keep raw cumulative counters
+    // unchanged for the public diagnostics and established promotion gates.
+    auto rankText = new size_t[n];
+    auto rankLinkText = new size_t[n];
+    auto rankExcludedHere = new bool[n];
     auto ownDirectText = new size_t[n];
     auto paragraphAccum = new size_t[n];
     auto paragraphCount = new size_t[n];
@@ -2207,11 +2213,12 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 (attributeValue(node, "itemprop") == "articleBody" ||
                     (node.name == "article" && !hasUnrelatedChromeAncestor(tree, i))))
             hiddenArticle = true;
+        rankExcludedHere[i] = node.kind == HtmlNodeKind.element &&
+            (hiddenTag(node.name) || node.name == "nav" || explicitChromeContainer(node) ||
+                confirmedConsentOverlay(consent, i) || inHidden[i]);
         inExplicitChrome[i] = (node.parentIndex != size_t.max &&
-            inExplicitChrome[node.parentIndex]) ||
-            (node.kind == HtmlNodeKind.element &&
-                (hiddenTag(node.name) || explicitChromeContainer(node) || confirmedConsentOverlay(consent, i) ||
-                    siteFooterLandmark(tree, i))) ||
+            inExplicitChrome[node.parentIndex]) || rankExcludedHere[i] ||
+            (node.kind == HtmlNodeKind.element && siteFooterLandmark(tree, i)) ||
             inHidden[i];
     }
 
@@ -2242,11 +2249,11 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         double base = cast(double) ownDirectText[i] + cast(double) paragraphAccum[i] +
             clusterBonus + ownTagWeight + ownKeywordScore;
         double score = base;
-        if (cumulativeText[i] > 0) {
-            double density = cast(double) cumulativeLinkText[i] / cast(double) cumulativeText[i];
+        if (rankText[i] > 0) {
+            double density = cast(double) rankLinkText[i] / cast(double) rankText[i];
             if (density > 1.0) density = 1.0;
             score = base * (1.0 - density);
-        }
+        } else if (cumulativeText[i]) score = 0;
         return MainContentCandidate(i, score, cumulativeText[i], node.name);
     }
 
@@ -2256,6 +2263,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             bool hidden = inHidden[i] || (node.parentIndex != size_t.max &&
                 hiddenTag(tree.nodes[node.parentIndex].name));
             cumulativeText[i] = hidden ? 0 : node.text.length;
+            rankText[i] = cumulativeText[i];
             // A leaf text node's own raw text is known directly here (unlike
             // at an element, where cumulativeText[i] is already an
             // aggregated multi-descendant sum with no single string left to
@@ -2264,7 +2272,14 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             cumulativeVisibleText[i] = (hidden || isWhitespaceOnly(node.text)) ?
                 0 : node.text.length;
         } else {
-            if (node.name == "a") cumulativeLinkText[i] = cumulativeText[i];
+            if (node.name == "a") {
+                cumulativeLinkText[i] = cumulativeText[i];
+                rankLinkText[i] = rankText[i];
+            }
+            if (rankExcludedHere[i]) {
+                rankText[i] = 0;
+                rankLinkText[i] = 0;
+            }
 
             if (!inExplicitChrome[i]) ++elementCandidates;
             auto candidate = candidateFor(i);
@@ -2298,9 +2313,12 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             cumulativeText[p] += cumulativeText[i];
             cumulativeVisibleText[p] += cumulativeVisibleText[i];
             cumulativeLinkText[p] += cumulativeLinkText[i];
+            rankText[p] += rankText[i];
+            rankLinkText[p] += rankLinkText[i];
             if (node.kind == HtmlNodeKind.text)
                 ownDirectText[p] += cumulativeVisibleText[i];
-            else if (node.name == "p" && cumulativeVisibleText[i] >= minParagraphTextBytes) {
+            else if (node.name == "p" && !rankExcludedHere[i] &&
+                    cumulativeVisibleText[i] >= minParagraphTextBytes) {
                 paragraphAccum[p] += cumulativeVisibleText[i];
                 ++paragraphCount[p];
             }
@@ -4764,4 +4782,26 @@ unittest {
     auto result = extractMainContent(parsed.tree, false);
     assert(result.status == MainContentStatus.selected);
     assert(result.text.canFind("EditorialMarker") && !result.text.canFind("MetadataMarker"));
+}
+
+// Explicitly removed comment/sidebar links must not suppress article
+// roots and thereby drop later paragraphs. Real body links remain evidence.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string opening, closing, readerLinks;
+    foreach (_; 0 .. 2) {
+        opening ~= "OpeningMarker first inspection report describes the bridge damage and repairs " ~
+            "proposed by the local council. Engineers measured cracks and consulted residents.";
+        closing ~= "ClosingMarker the council published a timetable and sent notices to nearby " ~
+            "residents. Staff evaluate the work at each milestone.";
+    }
+    foreach (_; 0 .. 60)
+        readerLinks ~= "ReaderLinkMarker more opinions and reactions are available on this page. ";
+    auto page = parseHtml(cast(const(ubyte)[]) ("<article><p>" ~ opening ~ "</p><p>" ~ closing ~
+        "</p><div id='comments'><a href='/comment'>" ~ readerLinks ~ "</a></div></article>"));
+    assert(page.isParsed);
+    auto result = extractMainContent(page.tree, false);
+    assert(result.text.canFind("OpeningMarker") && result.text.canFind("ClosingMarker"));
+    assert(!result.text.canFind("ReaderLinkMarker"));
 }

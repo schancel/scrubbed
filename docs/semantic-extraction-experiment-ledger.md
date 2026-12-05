@@ -385,3 +385,39 @@ Scope-safety review follow-ups:
   experiment load; all other modules passed. Earlier full run 107 modules
   green. Rerun exact frozen candidate on quiet host; do not change unrelated
   PDF source or consider a failed gate green.
+
+## Round 5: real annotated reply bodies and identity scope
+
+Frozen R5 eb80bfe (c688874 on repaired author scope): explicit scoped body
+through presentation wrappers, source-owned author priority and machine
+timestamp, nested/linked reply evidence. Real partial dev 10 pages:
+
+| Measure | R4 | R5 |
+|---|---:|---:|
+| Discussion regions detected | 4/10 | 9/10 |
+| Exact reply bodies | 4/28 | 19/28 |
+| Substantially identified bodies | 11/28 | 24/28 |
+| Explicit author exact | 3/28 | 24/28 |
+| Machine timestamp exact | 3/16 | 15/16 |
+| Known parent exact | 5/19 | 18/19 |
+| Positive nested parent exact | 0/4 | 4/4 |
+| Article visible required | 12/13 | 13/13 |
+| Article forbidden absent | 18/18 | 18/18 |
+| Discussion visible required | 15/29 | 22/29 |
+| Discussion forbidden absent | 6/13 | 13/13 |
+
+Partial body reference is sampled, not whole-thread F1; actual reply records
+36 include unlabelled data, not false positives. These 10 real development
+pages informed the candidate, so not independent generalization evidence.
+R5 independent 952 news and 8 mixed validation **exactly unchanged** quality
+from R2/R3/R4 (.841118 news, .659 article/.236 discussion mixed, 6/12 typed,
+1/4 topology). Third consecutive subthreshold validation round. Significant
+real-dev diagnostic gain does not imply reliable generalization.
+
+Independent review R5 identified two substantive omissions outside explicit
+body: a short strong-text correction and nested candidate marker not
+actually accepted as another reply. These must be retained by final
+owner-aware evidence; repair before freeze. Stage f18a908 records nullable
+bodySource only if retained original source mapping is valid.
+Independent modification-date repair cfc95b4 verified seven authored
+fixtures, unchanged legacy metadata output, 42 modules pass.

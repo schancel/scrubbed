@@ -127,3 +127,35 @@ after process kill following first child publication, terminal and JSONL
 rejection, and V4 pass/incompatible route behavior. `arch-fused-cli.jsonl`
 records exact binary SHA-256, flags and authored checks. This was a local
 compatibility build, not a release or deployment.
+
+## Reproduction contract
+
+For each campaign use the same exact fixed probe and sealed
+development-only manifests. A typical fused pair command:
+
+```sh
+python3 experiments/html_semantic/parallel_resource_campaign.py "$DEV_ARTICLES" \
+  --mixed "$DEV_MIXED" --lexbor "$LEXBOR_STATIC_ARCHIVE" \
+  --mode prior-pipeline c8be4df03e4064805eea87a62df5916d1b2da1fd metadata-discussion \
+  --mode fused 3e62950fdabc0387f3ac49dbe7faeb4a5d7d0da8 ownership-fused \
+  --pair fused prior-pipeline --cap 13 --cycles 1 --repetitions 6 > normal.jsonl
+```
+
+Repeat unchanged with `--counted` to separately instrument allocation
+requests and native parse entry count, then verify:
+
+```sh
+python3 experiments/html_semantic/verify_parallel_resource_campaign.py \
+  normal.jsonl counted.jsonl
+```
+
+The report header pins all revisions, stage aliases, manifest identities,
+exact ordered parser-visible input hash, probe hashes, compiler and binary
+identities. Use the probe source revision from the report for reproduction;
+the initial reference campaign predates the additive cross-stage payload
+digests, and the fused-only campaign predates the additional failed-payload
+digest. All stages still verify the deterministic full emitted-event identity
+and failed status/reason. New campaigns additionally verify the complete
+failed payload bytes and metadata, separately from successful payload value
+parity, so an intentional atomic failure scope change remains independently
+visible rather than hidden by a normalization.

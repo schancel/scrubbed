@@ -141,3 +141,15 @@ Explicit publication-only minute-resolution timezone and space delimiter (WHATWG
 
 ### Chinese corpus breadth
 Located original [DAnIEL v2.1 source](https://github.com/rundimeco/waddle/tree/master/corpora/Corpus_daniel_v2.1) (WADDLE commit be875ce12ad9e23ef68ef7f3b0605db6d06bcdb1), manually annotated news from 2011–2012. Private import 401 paired of 446 listed; after excluding 136 existing-domain pages and one duplicate, dev 204/55 domains, validation 37/12, final 23/4. Full original URL not available in upstream filenames; host derived from filename, explicit null URL, capture year temporal shift. No article text redistributed. Importer provenance/test review pending, final reserve not evaluated.
+
+### Resource scaling and repeatability (8390e89 vs initial 06271ab)
+Three interleaved global validation repetitions, 1,407 documents/4,221 observations each. All 2,814 independent repeat comparisons per version byte-identical canonical output; all timed/status and UTF-8 length checks agree. Parser + selector timing excluding input read/process launch:
+| HTML size | Documents | Initial p50/p95 (us) | Current p50/p95 (us) |
+|---|---:|---:|---:|
+| <64 KiB | 424 | 515/867 | 520/884 |
+| 64 KiB–<1 MiB | 954 | 1642/4885 | 1667/4913 |
+| >=1 MiB | 29 | default limit rejected | default limit rejected |
+| All | 1,407 | 1197/4199 | 1230/4259 |
+Throughput 609.8 -> 601.1 attempts/s, all include existing 35 parse failures per repetition. No throughput estimate for zero-duration limit rejection. Four independently authored synthetic evaluator tests pass.
+
+Large-document opt-in diagnostic: 48 development HTML files >=1 MiB and <=8 MiB; same current code, changed probe parameter only to existing 8 MiB maximum configured cap (no product cap changed). Default all rejected; 8 MiB admits 29 selected, 19 still reject/abstain, macro F1 26.64% (micro F1 11.08%), process p50 22.70 ms/p95 42.15 ms, peak RSS 46.875 MiB. Useful bounded opt-in but >4x memory vs normal benchmark, not a blanket default change. Existing FairGazette draft extractor explicitly sets 1 MiB; no automatic increase recommended.

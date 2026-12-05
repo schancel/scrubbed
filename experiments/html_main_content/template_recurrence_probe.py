@@ -43,13 +43,23 @@ def main():
     p.add_argument("manifests",nargs="+",type=Path)
     a=p.parse_args()
     domains=defaultdict(list)
-    for manifest in a.manifests:
+    seen_html=set(); seen_urls=set(); manifest_hashes=[]
+    stats=Counter()
+    for manifest in sorted(a.manifests):
+        manifest_hashes.append(hashlib.sha256(manifest.read_bytes()).hexdigest())
         rows=json.loads(manifest.read_text())
         if any(c["split"]!="dev" for c in rows): p.error("development only")
         for c in rows:
             domain=c.get("registrable_domain") or c.get("host")
-            if domain: domains[domain].append((manifest.parent,c))
-    stats=Counter()
+            if not domain: continue
+            digest=hashlib.sha256((manifest.parent/c["path"]).read_bytes()).hexdigest()
+            url=c.get("url")
+            if digest in seen_html or (url and url in seen_urls):
+                stats["excluded_duplicate"]+=1
+                continue
+            seen_html.add(digest)
+            if url: seen_urls.add(url)
+            domains[domain].append((manifest.parent,c))
     for domain, pages in domains.items():
         if len(pages)<5: continue
         pages.sort(key=lambda r:r[1]["sha256"] if "sha256" in r[1] else r[1]["path"])
@@ -79,5 +89,5 @@ def main():
                         if flag: stats[rule+":"+label]+=1
                     if repeated and protected: stats["protected_repeat:"+label]+=1
             except (ValueError,html.etree.ParserError): stats["parse_error"]+=1
-    print(json.dumps(dict(sorted(stats.items())),sort_keys=True))
+    print(json.dumps({**stats,"manifest_sha256":sorted(manifest_hashes)},sort_keys=True))
 if __name__=="__main__": main()

@@ -46,7 +46,9 @@ Maps `h1`–`h6`, `p`, `br`, `em`/`i`, `strong`/`b`, `ul`, `ol`, `li`,
 - **Figures and captions** — establish block boundaries around each figure
   and its caption. Inline image syntax (or escaped alt text when images are
   disabled) remains unchanged; captions are separated from neighboring text
-  without synthetic labels or raw HTML.
+  without synthetic labels or raw HTML. When a safe link or preserved inline
+  emphasis wraps a figure, use space-separated inline content so Markdown
+  paragraph boundaries cannot break the enclosing link/emphasis.
 
 ## Tables
 

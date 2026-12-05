@@ -21,9 +21,9 @@ void main(string[] args) {
                 auto result = extractSemanticBlocks(parsed.tree);
                 status = result.limitExceeded ? "limit" : "no_article";
                 foreach (ref region; result.regions) {
-                    if (region.kind != SemanticRegionKind.article) continue;
+                    if (region.kind != SemanticRegionKind.article && !region.compatibilityFallback) continue;
                     text = renderSemanticPlainText(region.tree);
-                    status = "article";
+                    status = region.compatibilityFallback ? "safe_compatibility" : "article";
                     break;
                 }
                 if (result.abstained && !result.limitExceeded && !result.discussionEvidence) {

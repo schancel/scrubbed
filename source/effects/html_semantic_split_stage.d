@@ -1524,8 +1524,11 @@ unittest {
             assert(a[i].kind == EventKind.emitted && b[i].kind == EventKind.emitted);
             assert(a[i].payload.content.copy == b[i].payload.content.copy);
             foreach (key; [StandardMetadataKey.title, StandardMetadataKey.author, StandardMetadataKey.url, StandardMetadataKey.date]) {
-                assert(a[i].payload.metadata.standardValue(key) == b[i].payload.metadata.standardValue(key));
-                assert(a[i].payload.metadata.standardSourceStage(key) == b[i].payload.metadata.standardSourceStage(key));
+                assert(a[i].payload.metadata.hasStandardField(key) == b[i].payload.metadata.hasStandardField(key));
+                if (a[i].payload.metadata.hasStandardField(key)) {
+                    assert(a[i].payload.metadata.standardValue(key) == b[i].payload.metadata.standardValue(key));
+                    assert(a[i].payload.metadata.standardSourceStage(key) == b[i].payload.metadata.standardSourceStage(key));
+                }
             }
             assert(b[i].parentId == root.id && b[i].isChild);
         }

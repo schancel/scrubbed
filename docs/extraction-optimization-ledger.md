@@ -8,3 +8,9 @@ Base: 06271ab. Start: 2026-12-05. Existing benchmark observations are historical
 
 ## Iteration 0
 Existing corpora are private, observed previously at aggregate level. New group-held validation is useful but cannot be called wholly untouched; reserve fresh independently annotated data for final evaluation.
+
+### Partition v1
+9,882 unique HTML digests: development 5,730; validation 1,407; historical holdout groups 2,745. Linked registrable domains, exact normalized reference text and HTML digest are grouped across corpora. Previously observed holdout groups cannot enter tuning. Uses publicsuffix2 2.20191221; publisher aliases/near-duplicate templates and fresh final test still outstanding.
+
+### Iteration 1 — explicit JSON-LD publication evidence
+Candidate 14e0460. WCXB global development partition: exact dates 191/513 -> 212/513, exact titles 374/958 -> 375/958. Validation: dates 49/137 -> 53/137 (+2.92 points), titles 98/265 -> 99/265. Author and snippet scores unchanged. Candidate passed targeted unit tests; independent review and full gate pending. Keep dateModified separate; no inferred publication dates.

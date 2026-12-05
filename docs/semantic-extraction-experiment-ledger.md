@@ -72,3 +72,48 @@ Initial feature implementation 93c160d (pending review): exact 48B/node facts,
 104–40,004 synthetic nodes median feature-only 4–1794us, p95 4–2306us.
 Allocator experiments and pipeline-level comparisons pending. Neither these
 setup measurements nor probes count toward convergence rounds.
+
+## Initial ownership candidate — rejected on development evidence
+
+Candidate 7105248 (integration 7a42ee1), plain projection b8fddef.
+Known article dev 3,797: P .790822, R .867461, F1 .803394.
+Paired delta vs v1.1.0 = -6.605pp, 780 domain clusters, 95% bootstrap
+[-9.591,-4.056]pp. Direct article 1,611; safe legacy compatibility 1,990;
+138 no article, 4 cap, 14 parse failed, 40 abstained.
+Mixed authored dev article F1 .900, discussion F1 zero, 9/18 type matches;
+legacy article .877, discussion .641. Stage integrated independent 32-unit
+module test passed, but missing reply body and low discussion recall were
+material review findings, not an accepted improvement.
+
+Reply body scope repaired in 5ffab25 + stage 054c9e3 (review pending).
+Structured reply body excludes nested replies/author/time, bounded 64KiB;
+aggregate metadata and Markdown remain capped. Revision experiment under way.
+Candidate uses owned DOM selector and legacy pruning provenance seam;
+no validation admission until candidate frozen.
+
+Initial native phase diagnostic (interleaved 3x380 development pages, schema
+5fa7678/e64f50c, excludes stage metadata materialization):
+| Mode | p50 total ms | p95 total ms | median GC bytes | p95 GC bytes |
+|---|---:|---:|---:|---:|
+| legacy Markdown | 1.813 | 7.261 | 862048 | 3682288 |
+| initial semantic | 1.899 | 7.345 | 1033360 | 5483344 |
+| initial + model observation | 1.865 | 7.043 | 1033848 | 5483344 |
+
+Model observation does not influence selection; timing variation is not
+classifier acceleration. Actual semantic analysis increases scratch GC bytes.
+This is not an accepted runtime quality improvement.
+
+## Parallel negative/experimental results
+
+- Classifier cd6e2d7, reviewed exact reproduction of model and 1,045 native
+  validation predictions, reliability-bin boundary repaired c3f4ba2.
+  Mixed authored validation 3/8 primary correct, 3 abstentions. Do not use
+  exclusive page routing; no demonstrated extraction improvement.
+- Template 76124bd, independent review and authored checks pass; hardened
+  integer evidence validation 4f053e7. Real development proxy 2,734 pages,
+  2,526 usable, common k20 cohort 848 proxy content/23 chrome/128 ambiguous:
+  independent context and structural k20 both remove 5 chrome, no content.
+  Recurrence-only wrongly flags 692 reference-overlapping content blocks.
+  Author fixtures preserve 30/30 content and correctly flag 15/15 chrome.
+  Reject profile-assisted removal: no quality benefit, do not confuse
+  token-overlap diagnostic with actual labeled block truth.

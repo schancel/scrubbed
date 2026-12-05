@@ -14,14 +14,18 @@
 /// first because it reads `<head>` evidence and this stage's successful map
 /// fully replaces `content` with the selected body subtree's plain text,
 /// discarding `<head>` entirely; `html-metadata-annotate` returns `content`
-/// completely unmodified, so running it first costs nothing.
+/// completely unmodified. For equal parser settings the explicit
+/// `annotate-source-metadata=true` option can instead combine both operations
+/// in this stage, borrowing one source tree. It commits the same metadata
+/// with a successful map and keeps the original input on quarantine. The
+/// default/preset retain the existing two-stage-compatible behavior.
 ///
 /// Per owner decision (issue #26, v3-stage-registration contract), any
 /// abstention status quarantines the *whole* document, including any
 /// `.metadata` an earlier stage already wrote -- matching quarantine's
 /// existing all-or-nothing semantics elsewhere, rather than a hard
-/// `.reject`. `input.metadata` is otherwise passed through completely
-/// untouched by a successful map, with one additive exception (issue #475):
+/// `.reject`. Without optional source annotation, `input.metadata` passes
+/// through a successful map with one additive exception (issue #475):
 /// see "Comment-section output" below.
 ///
 /// ## Comment-section output (issue #475)
@@ -91,6 +95,7 @@ import content.pieces : Content, ContentPiece;
 import domain.document_metadata : maxExtensionValueBytes;
 import effects.html_main_content : ExtractionMode, extractMainContent,
     HtmlMainContentOutputLimit, MainContentResult, MainContentStatus;
+import effects.html_metadata_annotation : annotateHtmlMetadataFromTree;
 import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
     defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
@@ -107,11 +112,14 @@ private class HtmlMainContentConfiguration : StageConfiguration {
     size_t byteLimit;
     bool includeComments;
     ExtractionMode mode;
-    this(string charset, size_t byteLimit, bool includeComments, ExtractionMode mode) immutable {
+    bool annotateSourceMetadata;
+    this(string charset, size_t byteLimit, bool includeComments, ExtractionMode mode,
+            bool annotateSourceMetadata) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.includeComments = includeComments;
         this.mode = mode;
+        this.annotateSourceMetadata = annotateSourceMetadata;
     }
 }
 
@@ -158,6 +166,12 @@ private StageDecision applyHtmlMainContent(StageDocument input,
         }
         return StageDecision.quarantine(reason);
     }
+    // Match the sequential operation order (including annotation errors),
+    // but keep metadata local until extraction succeeds. A quarantine returns
+    // the original stage input rather than partially committed annotation.
+    auto metadata = input.metadata;
+    if (configured.annotateSourceMetadata)
+        metadata = annotateHtmlMetadataFromTree(metadata, outcome.tree);
     MainContentResult result;
     try result = extractMainContent(outcome.tree, configured.includeComments, configured.mode);
     catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
@@ -168,6 +182,7 @@ private StageDecision applyHtmlMainContent(StageDocument input,
     if (result.status != MainContentStatus.selected &&
             result.status != MainContentStatus.selectedStructuredData)
         return StageDecision.quarantine(result.status.to!string);
+    input.metadata = metadata;
     input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) result.text)]);
     // Issue #475: `input.metadata` (written by any prior stage) otherwise
     // passes through completely untouched -- the one additive exception is
@@ -202,7 +217,8 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
     auto modeName = "extraction-mode" in options;
     auto mode = extractionModeFor(modeName is null ? "standard" : modeName.asText());
     return ConfiguredStageTransform(&applyHtmlMainContent,
-        new immutable HtmlMainContentConfiguration(charset, byteLimit, includeComments, mode));
+        new immutable HtmlMainContentConfiguration(charset, byteLimit, includeComments, mode,
+            booleanOption(options, "annotate-source-metadata", false)));
 }
 
 static this() {
@@ -214,7 +230,8 @@ static this() {
         [OptionDeclaration("charset", OptionType.text),
          OptionDeclaration("max-html-bytes", OptionType.integer),
          OptionDeclaration("include-comments", OptionType.boolean),
-         OptionDeclaration("extraction-mode", OptionType.text)], null, null, &factory,
+         OptionDeclaration("extraction-mode", OptionType.text),
+         OptionDeclaration("annotate-source-metadata", OptionType.boolean)], null, null, &factory,
         FilterPlacement.none, StageCardinality.oneToOne, SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;

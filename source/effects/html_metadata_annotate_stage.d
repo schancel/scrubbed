@@ -51,7 +51,6 @@
 module effects.html_metadata_annotate_stage;
 
 import domain.document_metadata : DocumentMetadata, StandardMetadataKey;
-import effects.html_metadata : MetadataField, extractHtmlMetadata;
 import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
     defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
@@ -63,18 +62,10 @@ import stages.registry : ConfiguredStageTransform, FilterPlacement,
 import std.conv : to;
 import std.exception : enforce;
 
-/// The stage's own static implementation-key literal, used as every written
-/// field's `sourceStage` provenance (#285's flagged minimal option: no
-/// per-job-instance provenance mechanism in this slice).
-enum htmlMetadataAnnotateStageKeyV1 = "html-metadata-annotate";
-
-/// Extension-field keys for the issue #476 additions (see the module doc
-/// comment for why these are extension fields, not standard keys).
-enum htmlMetadataAnnotateSiteNameKeyV1 = "site-name";
-enum htmlMetadataAnnotateDescriptionKeyV1 = "description";
-enum htmlMetadataAnnotateLicenseKeyV1 = "license";
-/// Publication is the standard date; modification remains a distinct extension.
-enum htmlMetadataAnnotateModifiedDateKeyV1 = "modified-date";
+public import effects.html_metadata_annotation : htmlMetadataAnnotateStageKeyV1,
+    htmlMetadataAnnotateSiteNameKeyV1, htmlMetadataAnnotateDescriptionKeyV1,
+    htmlMetadataAnnotateLicenseKeyV1, htmlMetadataAnnotateModifiedDateKeyV1;
+import effects.html_metadata_annotation : annotateHtmlMetadataFromTree;
 
 private class HtmlMetadataAnnotateConfiguration : StageConfiguration {
     string charset;
@@ -83,26 +74,6 @@ private class HtmlMetadataAnnotateConfiguration : StageConfiguration {
         this.charset = charset;
         this.byteLimit = byteLimit;
     }
-}
-
-/// Only a "selected" field is written; every other status (absent, invalid,
-/// ambiguous, overflow) leaves that standard key unset, matching #285's
-/// first-slice "final decided value only" decision.
-private DocumentMetadata annotateSelected(DocumentMetadata metadata,
-        StandardMetadataKey key, const ref MetadataField field) pure {
-    if (field.status != "selected") return metadata;
-    return metadata.withStandardField(key, field.value,
-        htmlMetadataAnnotateStageKeyV1);
-}
-
-/// Same "selected only" decision as `annotateSelected`, for an issue #476
-/// field published as a `document-metadata:v1` extension field instead of a
-/// standard key (see the module doc comment).
-private DocumentMetadata annotateSelectedExtension(DocumentMetadata metadata,
-        string extensionKey, const ref MetadataField field) pure {
-    if (field.status != "selected") return metadata;
-    return metadata.withExtensionField(extensionKey,
-        cast(immutable(ubyte)[]) field.value, htmlMetadataAnnotateStageKeyV1);
 }
 
 private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
@@ -125,21 +96,7 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
         }
         return StageDecision.quarantine(reason);
     }
-    auto extracted = extractHtmlMetadata(outcome.tree);
-    auto metadata = input.metadata;
-    metadata = annotateSelected(metadata, StandardMetadataKey.title, extracted.title);
-    metadata = annotateSelected(metadata, StandardMetadataKey.author, extracted.author);
-    metadata = annotateSelected(metadata, StandardMetadataKey.date, extracted.date);
-    metadata = annotateSelected(metadata, StandardMetadataKey.url, extracted.url);
-    metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotateSiteNameKeyV1,
-        extracted.siteName);
-    metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotateDescriptionKeyV1,
-        extracted.description);
-    metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotateLicenseKeyV1,
-        extracted.rights);
-    metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotateModifiedDateKeyV1,
-        extracted.modifiedDate);
-    input.metadata = metadata;
+    input.metadata = annotateHtmlMetadataFromTree(input.metadata, outcome.tree);
     // `content` is returned completely unmodified.
     return StageDecision.map(input);
 }
@@ -447,4 +404,132 @@ unittest {
     assert(capped.kind == EventKind.emitted);
     assert(capped.payload.metadata.standardValue(StandardMetadataKey.date) == "2024-04-03");
     assert(!hasExtensionKey(capped.payload.metadata, "modified-date"));
+}
+
+// Explicit fused path must reuse the same metadata authority and preserve the
+// extraction route's existing output semantics. Exercise the compiled job,
+// including terminal metadata publication, not a direct helper comparison.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import content.pieces : Content, ContentPiece;
+    import domain.document : Document, OutputName, SourceLocator;
+    import effects.html_main_content_stage;
+    import effects.html_main_content_markdown_stage;
+    import effects.document_metadata_publish_stage;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.exception : enforce;
+    import std.array : replicate;
+
+    auto document = Document(SourceLocator("local-html:v1", "/tmp", "article"),
+        OutputName("article.txt"));
+    auto prior = DocumentMetadata.empty()
+        .withStandardField(StandardMetadataKey.author, "Prior Author", "fixture")
+        .withExtensionField("fixture", cast(immutable(ubyte)[]) "retained", "fixture");
+
+    enum head = `<head><title>Source Title</title>` ~
+        `<meta property="article:published_time" content="2024-04-03">` ~
+        `<meta property="article:modified_time" content="2024-04-06">` ~
+        `<meta property="og:site_name" content="Source Publisher">` ~
+        `<meta name="description" content="Source Description">` ~
+        `<link rel="canonical" href="https://example.invalid/article"></head>`;
+    auto paragraph = "An editorial report explains the civic proposal and its evidence. ".replicate(12);
+    auto selected = head ~ "<body><nav>Home Contact</nav><article><h1>Local news</h1>" ~
+        "<p>" ~ paragraph ~ "</p><p>" ~ paragraph ~ "</p></article></body>";
+    auto structured = head ~ "<nav>Home Contact</nav>" ~
+        `<script type="application/ld+json">{"@type":"HowTo","step":[{"@type":"HowToStep","itemListElement":` ~
+        `{"@type":"HowToDirection","text":"<p>` ~ paragraph ~ `</p>"}}]}</script>`;
+    auto abstention = head ~ "<nav>Home Contact</nav>";
+
+    foreach (stage; ["html-main-content", "html-main-content-markdown"]) {
+        string options = stage == "html-main-content"
+            ? `"charset":"UTF-8","extraction-mode":"recall","include-comments":false`
+            : `"charset":"UTF-8","gfm-headerless-tables":true`;
+        string beginJob = `{"version":3,"stages":[`;
+        string annotate = `{"id":"annotate","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"},"filters":[]},`;
+        string extract = `{"id":"extract","implementation":"` ~ stage ~ `","options":{` ~ options;
+        string endExtract = `},"filters":[]}`;
+        string publish = `,{"id":"publish","implementation":"document-metadata-publish","options":{},"filters":[]}]}`;
+        auto sequentialSpec = parseJobJson(beginJob ~ annotate ~ extract ~ endExtract ~ publish);
+        auto fusedSpec = parseJobJson(beginJob ~ extract ~
+            `,"annotate-source-metadata":true` ~ endExtract ~ publish);
+        auto defaultSpec = parseJobJson(beginJob ~ extract ~ endExtract ~ publish);
+        auto disabledSpec = parseJobJson(beginJob ~ extract ~
+            `,"annotate-source-metadata":false` ~ endExtract ~ publish);
+        auto sequential = compileJob(sequentialSpec);
+        auto fused = compileJob(fusedSpec);
+        auto defaultPlan = compileJob(defaultSpec);
+        auto disabled = compileJob(disabledSpec);
+
+        foreach (html; [selected, structured]) {
+            auto input = StageDocument(document,
+                new Content([ContentPiece.own(cast(const(ubyte)[]) html)]), prior);
+            auto a = runCompiledJob(input, sequential);
+            auto b = runCompiledJob(input, fused);
+            auto c = runCompiledJob(input, defaultPlan);
+            auto d = runCompiledJob(input, disabled);
+            enforce(a.length == 1 && b.length == 1 && c.length == 1 && d.length == 1);
+            enforce(a[0].kind == EventKind.emitted && b[0].kind == EventKind.emitted,
+                "must prove successful selection on both fixtures");
+            enforce(c[0].kind == EventKind.emitted && d[0].kind == EventKind.emitted);
+            enforce(a[0].payload.document.id == b[0].payload.document.id);
+            enforce(a[0].payload.content.copy() == b[0].payload.content.copy());
+            enforce(a[0].payload.content.copy() == c[0].payload.content.copy());
+            enforce(a[0].payload.metadata == b[0].payload.metadata);
+            auto metadata = b[0].payload.metadata;
+            enforce(metadata.standardValue(StandardMetadataKey.title) == "Source Title");
+            enforce(metadata.standardValue(StandardMetadataKey.author) == "Prior Author");
+            enforce(metadata.standardValue(StandardMetadataKey.date) == "2024-04-03");
+            enforce(metadata.standardValue(StandardMetadataKey.url) == "https://example.invalid/article");
+            enforce(extensionValue(metadata, "modified-date") == "2024-04-06");
+            enforce(extensionValue(metadata, "site-name") == "Source Publisher");
+            enforce(extensionValue(metadata, "fixture") == "retained");
+            enforce(a[0].sideOutputs.length == 1 && b[0].sideOutputs.length == 1);
+            enforce(a[0].sideOutputs[0].bytes() == b[0].sideOutputs[0].bytes(),
+                "published metadata bytes including provenance must match exactly");
+            enforce(c[0].payload.metadata == prior && d[0].payload.metadata == prior);
+            enforce(c[0].sideOutputs[0].bytes() == d[0].sideOutputs[0].bytes());
+        }
+
+        // Selector quarantine has the same source bytes/reason. Unlike the
+        // sequential plan, which completed annotation in an earlier stage,
+        // a fused plan's uncommitted metadata never escapes the failed map.
+        auto input = StageDocument(document,
+            new Content([ContentPiece.own(cast(const(ubyte)[]) abstention)]), prior);
+        auto a = runCompiledJob(input, sequential);
+        auto b = runCompiledJob(input, fused);
+        enforce(a.length == 1 && b.length == 1 &&
+            a[0].kind == EventKind.quarantined && b[0].kind == EventKind.quarantined);
+        enforce(a[0].reason == b[0].reason);
+        enforce(a[0].payload.content.copy() == b[0].payload.content.copy());
+        enforce(a[0].payload.metadata.standardValue(StandardMetadataKey.title) == "Source Title");
+        enforce(b[0].payload.metadata == prior);
+        enforce(a[0].sideOutputs.length == 0 && b[0].sideOutputs.length == 0);
+
+        // Annotation happens first in either route: a duplicate selected
+        // field is an error even on a page that would later abstain.
+        import composition.job_executor : CompiledJobFailure;
+        import std.exception : assertThrown;
+        auto collision = StageDocument(document,
+            new Content([ContentPiece.own(cast(const(ubyte)[]) abstention)]),
+            prior.withStandardField(StandardMetadataKey.title, "Already set", "fixture"));
+        assertThrown!CompiledJobFailure(runCompiledJob(collision, sequential));
+        assertThrown!CompiledJobFailure(runCompiledJob(collision, fused));
+
+        // Parser guards fail before either route annotates. Both preserve
+        // the same source content and metadata despite different failing IDs.
+        foreach (bytes; [new ubyte[defaultExtractHtmlBytes + 1],
+                cast(ubyte[]) [0xff, 0xff, 0xff]]) {
+            auto bad = StageDocument(document,
+                new Content([ContentPiece.own(bytes)]), prior);
+            auto x = runCompiledJob(bad, sequential);
+            auto y = runCompiledJob(bad, fused);
+            enforce(x.length == 1 && y.length == 1);
+            enforce(x[0].kind == EventKind.quarantined && y[0].kind == EventKind.quarantined);
+            enforce(x[0].reason == y[0].reason);
+            enforce(x[0].payload.content.copy() == y[0].payload.content.copy());
+            enforce(x[0].payload.metadata == prior && y[0].payload.metadata == prior);
+        }
+    }
 }

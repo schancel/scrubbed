@@ -88,3 +88,18 @@ change. This is a prepared local dependency candidate, not production status.
 | [#653](https://github.com/schancel/scrubbed/pull/653) | `008d19cba08cb42ef4a6b722b5b4aff533e5155b` | Audit explicit metadata recovery and freeze convergence measurement |
 | [#654](https://github.com/schancel/scrubbed/pull/654) | `14ee6107e875a977da9ed15dc73deb57dc652438` | Index consent overlay decisions once per immutable HTML tree |
 | [#655](https://github.com/schancel/scrubbed/pull/655) | `806f4048322520c831135d17389ecf6e5aff7a8d` | Record converged extraction evaluation and release preflight |
+
+## Private-corpus retention and deletion support
+
+The source and reference snapshots remain in the private benchmark caches,
+with per-record paths, source corpus/URL or host, raw HTML SHA-256 and
+available capture-date/revision metadata. When upstream lacks a date or
+original URL, the field remains unknown rather than inferred. For a
+requested removal, locate the URL/host or digest in the original source
+manifests and their dependent partitions, remove the corresponding local
+HTML/reference copies (including original dataset caches/checkouts when
+applicable), and regenerate affected manifests/exclusion inventories. The
+frozen final manifest intentionally ceases to verify if its underlying data
+changes; do not silently replace a removed record or reuse its aggregate as
+a new benchmark result. This process does not require retaining publisher
+content in Git or public reports. No deletion was requested or performed.

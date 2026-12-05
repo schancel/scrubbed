@@ -73,7 +73,8 @@ Child metadata uses extension key `semantic-document-kind` (one of
 `kind`, `sourceRoot` (nullable), `selection` (`semantic` or
 `compatibility-fallback`) and `replies`. Each reply includes
 `sourceRoot`, `parentReply` (nullable zero-based index), `author` and
-`timestamp` (nullable strings; supplied visible evidence only).
+`timestamp` (nullable strings; supplied visible evidence only), plus nullable
+`authorSource` and `timestampSource` source-node ordinal provenance.
 
 Source locator remains unchanged, and existing rights metadata/extension
 fields remain unchanged. Existing pure `domain.source_rights` policy takes

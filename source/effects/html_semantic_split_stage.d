@@ -111,7 +111,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         size_t previousReplyRoot;
         foreach (j, ref reply; region.replies) {
             if ((j && reply.sourceRoot <= previousReplyRoot) ||
-                reply.sourceRoot == size_t.max ||
+                reply.sourceRoot == size_t.max || reply.sourceRoot < region.sourceRoot ||
                 (reply.parentReply != size_t.max && reply.parentReply >= j))
                 return StageDecision.quarantine("semanticInvalidReplyOrder");
             previousReplyRoot = reply.sourceRoot;
@@ -123,7 +123,11 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
             try section.put(`{"sourceRoot":` ~ reply.sourceRoot.to!string ~
                 `,"parentReply":` ~ (reply.parentReply == size_t.max ? "null" :
                     reply.parentReply.to!string) ~ `,"author":` ~ jsonString(reply.author) ~
-                `,"timestamp":` ~ jsonString(reply.timestamp) ~ "}");
+                `,"timestamp":` ~ jsonString(reply.timestamp) ~
+                `,"authorSource":` ~ (reply.authorSource == size_t.max ? "null" :
+                    reply.authorSource.to!string) ~
+                `,"timestampSource":` ~ (reply.timestampSource == size_t.max ? "null" :
+                    reply.timestampSource.to!string) ~ "}");
             catch (UTFException) return StageDecision.quarantine("semanticInvalidReplyEvidence");
         }
         section.put("]}");
@@ -263,6 +267,7 @@ unittest {
     first.sourceRoot = 21;
     first.author = "An \"example\" \\ name\nعربي";
     first.timestamp = "";
+    first.authorSource = 21;
     SemanticReply second;
     second.sourceRoot = 22;
     second.parentReply = 0;
@@ -304,6 +309,7 @@ unittest {
     auto evidence = parseJSON(cast(string) batch.events[1].payload.metadata.structuredSections[0].payload);
     enforce(evidence["kind"].str == "discussion" &&
         evidence["replies"].array[0]["author"].str == first.author &&
+        evidence["replies"].array[0]["authorSource"].integer == 21 &&
         evidence["replies"].array[1]["parentReply"].integer == 0);
     auto replay = run(input, true);
     foreach (i, ref event; replay.events) {

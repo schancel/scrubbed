@@ -10,18 +10,21 @@ import effects.html_semantic_split_stage : semanticSplitKindV1, semanticSplitSec
 import job.json : parseJobJson;
 import stages.contract : StageDocument, EventKind;
 import std.exception : enforce;
-import std.file : read;
+import effects.html_tree : defaultExtractHtmlBytes;
 import std.json : JSONValue, JSONType, parseJSON;
-import std.stdio : writeln;
+import std.stdio : writeln, File;
 
 void main(string[] args) {
     auto spec = parseJobJson(`{"version":3,"stages":[
         {"id":"semantic-v1","implementation":"html-semantic-split","options":{"charset":"UTF-8"},"filters":[]}]}`);
     auto plan = compileJob(spec);
+    auto buffer = new ubyte[defaultExtractHtmlBytes + 1];
     foreach (path; args[1 .. $]) {
         auto document = Document(SourceLocator("offline-semantic-probe:v1", "private-corpus", path),
             OutputName("probe.html"));
-        auto input = StageDocument(document, new Content([ContentPiece.own(cast(const(ubyte)[])read(path))]));
+        auto file = File(path, "rb");
+        auto raw = file.rawRead(buffer);
+        auto input = StageDocument(document, new Content([ContentPiece.own(raw)]));
         auto events = runCompiledJob(input, plan);
         JSONValue result = JSONValue.emptyObject;
         result["status"] = JSONValue("emitted");

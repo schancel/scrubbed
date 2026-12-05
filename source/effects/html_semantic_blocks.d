@@ -415,7 +415,7 @@ private struct ExplicitReplyEvidence {
 /// replies are never evidence for their parent. Ambiguous disjoint body
 /// wrappers do not authorize selectively dropping any of them.
 private ExplicitReplyEvidence explicitReplyEvidence(const ref HtmlTree tree,
-        const ref SemanticAnalysis analysis, size_t root) pure {
+        const ref SemanticAnalysis analysis, size_t root, bool allowShort = false) pure {
     ExplicitReplyEvidence result;
     bool ambiguousBody;
     size_t bodyCandidates;
@@ -435,7 +435,8 @@ private ExplicitReplyEvidence explicitReplyEvidence(const ref HtmlTree tree,
         if (!body && node.name == "p" && node.parentIndex != size_t.max &&
                 classOrId(tree.nodes[node.parentIndex], "comment-body") &&
                 !replyAuthorPriority(tree, analysis, i, root)) body = true;
-        if (body && fact.visibleTextBytes >= 24 && fact.linkTextBytes <= 0.5 * fact.visibleTextBytes) {
+        if (body && fact.visibleTextBytes && (allowShort || fact.visibleTextBytes >= 24) &&
+                fact.linkTextBytes <= 0.5 * fact.visibleTextBytes) {
             result.hasExplicitBody = true;
             if (++bodyCandidates > 64) { ambiguousBody = true; break; }
             if (result.body == semanticNoNode) result.body = cast(uint)i;
@@ -1265,11 +1266,15 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         ref const fact = analysis.nodes[i];
         blocked[i] = (node.parentIndex != size_t.max && blocked[node.parentIndex]) ||
             fact.has(SemanticNodeFlag.hidden) || fact.has(SemanticNodeFlag.chrome);
-        if (blocked[i] || node.kind != HtmlNodeKind.element || fact.visibleTextBytes < 24 ||
-                fact.linkTextBytes > 0.5 * fact.visibleTextBytes) continue;
+        if (blocked[i] || node.kind != HtmlNodeKind.element || !fact.visibleTextBytes) continue;
         bool explicitRoot = explicitReplyRoot(node, analysis, i);
+        bool shortReply = fact.visibleTextBytes < 24;
+        bool linkHeavy = fact.linkTextBytes > 0.5 * fact.visibleTextBytes;
+        if ((shortReply || linkHeavy) && (!discussionOnly || !explicitRoot)) continue;
         if (typedReply(node)) {
-            auto evidence = explicitReplyEvidence(tree, analysis, i);
+            auto evidence = explicitReplyEvidence(tree, analysis, i, discussionOnly);
+            if ((shortReply || linkHeavy) && !evidence.hasExplicitBody &&
+                    (linkHeavy || !fact.paragraphCount)) continue;
             replyBodyRoots[i] = evidence.body;
             replyCandidates[i] = true;
             continue;
@@ -1277,12 +1282,17 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         if (itemScope(node) || (node.name != "article" && node.name != "div" && node.name != "li")) continue;
         if (!fact.has(SemanticNodeFlag.reply) && !attribute(node, "id").length) continue;
         if (explicitRoot) {
-            auto evidence = explicitReplyEvidence(tree, analysis, i);
+            auto evidence = explicitReplyEvidence(tree, analysis, i, discussionOnly);
             if (evidence.hasExplicitBody && evidence.author != semanticNoNode) {
                 replyBodyRoots[i] = evidence.body;
                 replyLeads[i] = evidence.author;
             }
         }
+        // A short or link-heavy conventional root is trusted only with
+        // independently supplied low-link body and author fields. The
+        // author's profile/time/permalink UI can dominate a short reply;
+        // the owned body itself must still be substantive, not a link card.
+        if ((shortReply || linkHeavy) && replyLeads[i] == semanticNoNode) continue;
         if (replyLeads[i] == semanticNoNode) replyLeads[i] = directReplyLead(tree, analysis, i);
         if (replyLeads[i] == semanticNoNode && !fact.has(SemanticNodeFlag.reply)) continue;
         // A conventional wrapper nested inside an already marked reply
@@ -1707,10 +1717,13 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                 (i+1 < region.blocks.length && region.blocks[i+1].score == 2);
             if (adjacent && block.linkBytes <= 0.5 * block.visibleBytes) block.score = 1;
         }
+        bool visibleReplyBody;
+        if (discussionOnly)
+            foreach (ref const reply; region.replies) visibleReplyBody |= reply.body.length != 0;
         bool qualified = region.kind == SemanticRegionKind.article ?
             ownedBytes >= 80 && strongProse >= 40 :
             (region.kind == SemanticRegionKind.forum && ownedBytes >= 80) ||
-                (region.replies.length != 0 && ownedBytes >= 24);
+                (region.replies.length != 0 && (ownedBytes >= 24 || visibleReplyBody));
         if (qualified) result.regions ~= region;
     }
     if (discussionOnly) {
@@ -2702,4 +2715,28 @@ unittest {
     auto ar = extractDiscussionBlocks(ambiguous.tree, af);
     assert(ar.regions.length == 1 && ar.regions[0].replies.length == 3);
     assert(ar.regions[0].replies[2].parentReply == size_t.max);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // Short corrections can be the complete authored reply. A source
+    // Comment type or independently supplied body and author provides
+    // stronger evidence than an arbitrary minimum text length.
+    foreach (page; [
+        `<ol class="comments"><li itemscope itemtype="https://schema.org/Comment"><p itemprop="text">Not true.</p></li></ol>`,
+        `<ol class="comments"><li class="comment" id="fixture"><span class="comment-author">A</span><div class="comment-content">Not true.</div></li></ol>`,
+        `<ol class="comments"><li class="comment" id="fixture"><a class="comment-author" href="/author">A Long Display Name</a>
+            <time datetime="2026-01-01">January 1</time><a class="comment-permalink" href="#fixture">Comment Permalink</a>
+            <div class="comment-content">Not true.</div></li></ol>`
+    ]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])page);
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+        assert(result.regions[0].replies[0].body == "Not true.");
+    }
+    auto form = parseHtml(cast(const(ubyte)[])`<section class="comments"><form>
+        <div class="comment">Name:</div><button>Submit</button></form></section>`);
+    auto ff = analyzeSemanticHtml(form.tree);
+    assert(extractDiscussionBlocks(form.tree, ff).regions.length == 0);
 }

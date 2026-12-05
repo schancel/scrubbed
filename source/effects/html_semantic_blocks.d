@@ -342,7 +342,7 @@ private bool conventionalArticleWrapper(const ref HtmlTree source, const ref Sem
 /// editorial wrapper evidence establishes article identity.
 private bool safeCompatibilityRegion(const ref HtmlTree source, const ref SemanticAnalysis analysis,
         const SemanticRegion[] regions, const bool[] markers, const uint[] replyThread,
-        ref SemanticRegion region) pure {
+        ref SemanticRegion region, size_t ignoredRegion = size_t.max) pure {
     auto winner = extractMainContent(source, false);
     if (winner.status != MainContentStatus.selected || winner.node >= source.nodes.length) return false;
     auto selected = selectedContentTreeWithSourceNodes(source, winner.node);
@@ -354,8 +354,8 @@ private bool safeCompatibilityRegion(const ref HtmlTree source, const ref Semant
         for (size_t p = origin; p != size_t.max; p = source.nodes[p].parentIndex)
             if (markers[p] || replyThread[p] != noOwner) return false;
         // Require complete ownership disjointness, even for empty elements.
-        foreach (ref const previous; regions)
-            if (origin >= previous.sourceRoot &&
+        foreach (index, ref const previous; regions)
+            if (index != ignoredRegion && origin >= previous.sourceRoot &&
                     origin < analysis.nodes[previous.sourceRoot].subtreeEnd)
                 return false;
     }
@@ -814,9 +814,60 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         if (qualified) result.regions ~= region;
     }
     bool hasArticle, hasForum;
-    foreach (ref const region; result.regions) {
+    size_t articleCount, articleIndex;
+    foreach (i, ref const region; result.regions) {
+        if (region.kind == SemanticRegionKind.article) {
+            ++articleCount;
+            articleIndex = i;
+        }
         hasArticle |= region.kind == SemanticRegionKind.article;
         hasForum |= region.kind == SemanticRegionKind.forum;
+    }
+    // If exactly one editorial document is identified, use the mature
+    // legacy winner wherever its *actual retained* provenance is disjoint
+    // from every other semantic document and every discussion marker.
+    // True multi-article pages keep their separate source-ordered owners.
+    if (articleCount == 1 && !hasForum) {
+        SemanticRegion canonical;
+        if (safeCompatibilityRegion(tree, analysis, result.regions, markers, replyThread,
+                canonical, articleIndex)) {
+            ref const original = result.regions[articleIndex];
+            bool withinArticle = canonical.sourceRoot >= original.sourceRoot &&
+                canonical.sourceRoot < analysis.nodes[original.sourceRoot].subtreeEnd;
+            import std.algorithm.searching : canFind;
+            bool containsArticle = original.sourceRoot >= canonical.sourceRoot &&
+                original.sourceRoot < analysis.nodes[canonical.sourceRoot].subtreeEnd &&
+                canonical.sourceNodes.canFind(original.sourceRoot);
+            bool preserveContext = result.regions.length > 1;
+            bool losesExplicitContext;
+            if (preserveContext) {
+                size_t at;
+                foreach (origin; original.sourceNodes) {
+                    const ref node = tree.nodes[origin];
+                    const ref f = analysis.nodes[origin];
+                    if (node.kind != HtmlNodeKind.element || !f.visibleTextBytes ||
+                        !(f.has(SemanticNodeFlag.heading) || f.has(SemanticNodeFlag.byline) ||
+                            f.has(SemanticNodeFlag.timestamp))) continue;
+                    while (at < canonical.sourceNodes.length && canonical.sourceNodes[at] < origin) ++at;
+                    if (at == canonical.sourceNodes.length || canonical.sourceNodes[at] != origin) {
+                        losesExplicitContext = true; break;
+                    }
+                }
+            }
+            if (!losesExplicitContext && (!preserveContext || withinArticle || containsArticle)) {
+                if (withinArticle || containsArticle) {
+                    canonical.kind = SemanticRegionKind.article;
+                    canonical.compatibilityFallback = false;
+                }
+                totalBlocks -= original.blocks.length;
+                if (!deriveBlocks(tree, analysis, canonical, totalBlocks)) return failed(true, discussionEvidence);
+                result.regions[articleIndex] = canonical;
+                // The canonical source root may be narrower or wider, but
+                // never overlaps another owner, and order is restored.
+                import std.algorithm.sorting : sort;
+                sort!((a,b) => a.sourceRoot < b.sourceRoot)(result.regions);
+            }
+        }
     }
     if (discussionEvidence && !hasArticle && !hasForum) {
         SemanticRegion fallback;
@@ -1113,4 +1164,23 @@ unittest {
     auto reply = result.regions[1].replies[0];
     assert(reply.author.length == 0 && reply.authorSource == size_t.max);
     assert(reply.body.canFind("Correction:") && reply.body.canFind("public meeting"));
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<main><article><h1>Council meeting</h1><section><p>The council met to discuss the public infrastructure budget and answer questions from the residents about planned repairs.</p>" ~
+        "<p>Officials announced a detailed timetable for public consultations and shared documents concerning the project with those present.</p></section></article>" ~
+        "<section class='comments'><div itemscope itemtype='https://schema.org/Comment'><p>A reader requested further details regarding the repairs and budget proposal at the meeting.</p></div></section></main>"));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.regions.length == 2);
+    auto seen = new bool[parsed.tree.nodes.length];
+    foreach (ref const region; result.regions) {
+        foreach (origin; region.sourceNodes) { assert(!seen[origin]); seen[origin] = true; }
+    }
+    assert(renderSemanticPlainText(result.regions[0].tree).canFind("Council meeting"));
+    assert(!renderSemanticPlainText(result.regions[0].tree).canFind("A reader requested"));
 }

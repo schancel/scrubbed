@@ -155,3 +155,22 @@ All six known development residual chunks are retained, but 26 independently
 corroborated source chunks appear in uncorroborated ranges. These conservative
 ranges are explicitly not unique editorial claims or proof of conflict.
 The corrected aggregate evidence is `evidence/arch-integrated-b3934a7.json`.
+
+## Final prospective runtime b5747bf (before one-shot holdout)
+
+The stricter protected-route admission was reevaluated on the same 92
+non-final pages using the corrected scorer. Fresh blind validation and
+historical validation aggregate JSONL reports were byte-identical to
+b3934a7 (SHA-256 respectively
+`658e7b8672c80857101db1c51e6026d6d65edb6abbbd3295fd8038696ffe4aa1`
+and `199815b85ebab8b7bf0998b81ec7ff7f2f3a2e66a494eef71174f204de1d2530`).
+Fresh dev report SHA-256
+`a636aeb0341c6df612523b736654602e53b8e16e286c57cdb1d53b61713614c6`.
+The stricter rule abstains on the previous one protected reroute, leaving
+combined editorial development F1 63.381% (prior 56.534%).
+It still retains all six alternate text/residual labels and all nine exact
+source-table grids (591/591 nonempty anchors and 598/598 declared spans).
+No fresh/old validation quality effect was observed. No final extraction
+has occurred. The private final plan SHA-256 is
+`b8c85bd5f94549e045091804ebbd33fd5519cd5142240cd8053a55696e337c84`;
+the exact runtime ref is `b5747bf8f298ab5b91b76bc6f9cd450e0de2ebb6`.

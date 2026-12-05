@@ -82,7 +82,9 @@ document classification or inferred author/date claim) and
 `unclassified-compatibility` for `other`. Each reply includes
 `sourceRoot`, `parentReply` (nullable zero-based index), `author` and
 `timestamp` (nullable strings; supplied visible evidence only), plus nullable
-`authorSource` and `timestampSource` source-node ordinal provenance, and `body` (nullable normalized visible
+`authorSource`, `timestampSource` and `bodySource` source-node ordinal provenance.
+Body source is nullable when no unique explicit retained body root is
+independently evidenced; whole-reply replay remains available. `body` (nullable normalized visible
 reply-owned plain text, excluding nested replies and author/timestamp fields).
 The body field permits independent reply replay without the original HTML;
 Markdown is retained as the primary discussion content.

@@ -64,6 +64,7 @@ void main(string[] args) {
                 }
                 reply["author"] = raw["author"];
                 reply["timestamp"] = raw["timestamp"];
+                reply["bodySource"] = raw["bodySource"];
                 reply["text"] = raw["body"].type == JSONType.null_ ? JSONValue("") : raw["body"];
                 replies ~= reply;
             }

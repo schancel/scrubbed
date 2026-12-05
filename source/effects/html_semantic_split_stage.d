@@ -162,6 +162,19 @@ private string articleEvidenceJson(const ref SemanticRegion region) pure {
         `,"modifiedDate":` ~ localModificationEvidence(region, metadata.modifiedDate) ~ "}";
 }
 
+// Source-node mappings are emitted in original preorder. Verify the
+// optional explicit body root is actually retained by this region, with
+// logarithmic membership work even on maximum-size discussions.
+private bool retainedBodySource(const ref SemanticRegion region, size_t source) pure {
+    size_t lo, hi = region.sourceNodes.length;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (region.sourceNodes[mid] < source) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < region.sourceNodes.length && region.sourceNodes[lo] == source;
+}
+
 /// No partially accepted child list: validate and own everything before
 /// returning the existing split decision. Source metadata is inherited
 /// unchanged, not asserted as metadata independently measured on a child.
@@ -230,6 +243,9 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 (reply.parentReply != size_t.max && reply.parentReply >= j))
                 return StageDecision.quarantine("semanticInvalidReplyOrder");
             previousReplyRoot = reply.sourceRoot;
+            if (reply.bodySource != size_t.max &&
+                (reply.bodySource < reply.sourceRoot || !retainedBodySource(region, reply.bodySource)))
+                return StageDecision.quarantine("semanticInvalidReplyEvidence");
             // Reject oversized evidence rather than record a truncated name
             // or silently remove provenance from a successfully emitted child.
             if (reply.author.length > 512 || reply.timestamp.length > 512 ||
@@ -243,7 +259,9 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 `,"authorSource":` ~ (reply.authorSource == size_t.max ? "null" :
                     reply.authorSource.to!string) ~
                 `,"timestampSource":` ~ (reply.timestampSource == size_t.max ? "null" :
-                    reply.timestampSource.to!string) ~ `,"body":` ~ jsonString(reply.body) ~ "}");
+                    reply.timestampSource.to!string) ~ `,"bodySource":` ~
+                    (reply.bodySource == size_t.max ? "null" : reply.bodySource.to!string) ~
+                    `,"body":` ~ jsonString(reply.body) ~ "}");
             catch (UTFException) return StageDecision.quarantine("semanticInvalidReplyEvidence");
             if (section.data.length > maxStructuredSectionPayloadBytes ||
                 section.data.length > maxSemanticAggregateBytesV1 - aggregate)
@@ -466,6 +484,13 @@ unittest {
     auto invalidReply = run(input, true);
     enforce(invalidReply.events.length == 1 && invalidReply.events[0].reason == "semanticInvalidReplyOrder");
     result.regions[1].replies[1].parentReply = 0;
+    foreach (invalidBody; [cast(size_t)19, cast(size_t)99]) {
+        result.regions[1].replies[1].bodySource = invalidBody;
+        auto invalid = run(input, true);
+        enforce(invalid.events.length == 1 && invalid.events[0].kind == EventKind.quarantined &&
+            invalid.events[0].reason == "semanticInvalidReplyEvidence");
+    }
+    result.regions[1].replies[1].bodySource = size_t.max;
     auto metadataConflict = input;
     metadataConflict.metadata = metadataConflict.metadata.withExtensionField(
         semanticSplitKindV1, cast(immutable(ubyte)[]) "previous", "previous");
@@ -727,6 +752,27 @@ unittest {
         auto changedMeta = parseJSON(cast(string)changedEvents[0].payload.metadata.structuredSections[0].payload);
         enforce(changedMeta["articleEvidence"]["modifiedDate"].type == JSONType.null_);
         enforce(changedMeta["articleEvidence"]["publishedDate"]["value"].str == "2024-04-03");
+    }
+
+    // Exact body provenance is optional and retained by its own region.
+    string explicitBody = "<article><p>The city council met to review the timetable for repairs and discussed access to public buildings with residents.</p></article>" ~
+        "<section id='comments'><div class='comment' id='r'><div class='comment-author'>Reader One says: <b class='fn'>Reader One</b></div>" ~
+        "<div class='comment-content'><p>BODY REPLAY asks about the opening hours and the proposed timetable.</p></div></div></section>";
+    foreach (bool explicitOnly; [true, false]) {
+        auto fixture = explicitOnly ? explicitBody : explicitBody.replace(
+            "<div class='comment-content'>",
+            "<p>OTHER SUBSTANTIVE TEXT gives an independent explanation of the situation.</p><div class='comment-content'>");
+        input.content = new Content([ContentPiece.own(cast(const(ubyte)[])fixture)]);
+        auto bodyEvents = runCompiledJob(input, plan);
+        enforce(bodyEvents.length == 2 && bodyEvents[1].kind == EventKind.emitted);
+        auto bodyMeta = parseJSON(cast(string)bodyEvents[1].payload.metadata.structuredSections[0].payload);
+        auto reply = bodyMeta["replies"].array[0];
+        enforce(reply["body"].str.canFind("BODY REPLAY"));
+        if (explicitOnly) {
+            enforce(reply["bodySource"].type == JSONType.integer);
+            auto source = parseHtml(cast(const(ubyte)[])fixture);
+            enforce(source.isParsed && metadataAttribute(source.tree.nodes[reply["bodySource"].integer], "class") == "comment-content");
+        } else enforce(reply["bodySource"].type == JSONType.null_ && reply["body"].str.canFind("OTHER SUBSTANTIVE TEXT"));
     }
 
     // A bold lead is boundary corroboration, not explicit author evidence.

@@ -503,8 +503,49 @@ private bool modificationTimeContext(const ref HtmlTree tree, size_t node, size_
     return false;
 }
 
-private bool acceptedReplayMetadata(const ref HtmlTree tree,
-        size_t textIndex, const ref SemanticReply reply) pure {
+/// A conventional comment-attribution link can carry a literal posting
+/// date without a machine timestamp. Require a source-local permalink
+/// targeting an ancestor of the same independently owned reply. A link
+/// to a related article or another reply, even in a metadata wrapper,
+/// cannot explain away substantive text.
+private bool sameReplyAttributionPermalink(const ref HtmlTree tree,
+        size_t anchor, size_t replyRoot) pure {
+    const ref node = tree.nodes[anchor];
+    if (node.name != "a") return false;
+    auto container = node.parentIndex;
+    if (container == size_t.max || container == replyRoot) return false;
+    const ref field = tree.nodes[container];
+    if (!classOrId(field, "comment-meta") && !classOrId(field, "comment-metadata") &&
+            !classOrId(field, "commentmetadata") && !classOrId(field, "reply-meta")) return false;
+    auto href = attribute(node, "href");
+    size_t hash = size_t.max;
+    foreach (i, c; href) if (c == '#') hash = i;
+    if (hash == size_t.max || hash + 1 == href.length) return false;
+    auto fragment = href[hash + 1 .. $];
+    for (size_t p = container; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        if (attribute(tree.nodes[p], "id") == fragment) return true;
+        if (p == replyRoot) break;
+    }
+    return false;
+}
+
+/// WordPress-style says text is a separately marked presentation label
+/// only when the containing local author field actually owns our selected
+/// author. Never remove a generic short span or in-body phrasing.
+private bool provenAuthorLabel(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index, const ref SemanticReply reply) pure {
+    const ref node = tree.nodes[index];
+    if (node.name != "span" || !classOrId(node, "says") || reply.authorSource == size_t.max)
+        return false;
+    auto parent = node.parentIndex;
+    return parent != size_t.max && parent != reply.sourceRoot &&
+        classSuffix(tree.nodes[parent], "comment-author") &&
+        reply.authorSource > parent && reply.authorSource < analysis.nodes[parent].subtreeEnd &&
+        (reply.authorSource < index || reply.authorSource >= analysis.nodes[index].subtreeEnd);
+}
+
+private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t textIndex, const ref SemanticReply reply, bool discussionOnly) pure {
     // Modification dates are not the posting timestamp. Preserve their
     // visible source text rather than treating them as selected metadata.
     if (modificationTimeContext(tree, textIndex, reply.sourceRoot)) return false;
@@ -513,6 +554,8 @@ private bool acceptedReplayMetadata(const ref HtmlTree tree,
             p = tree.nodes[p].parentIndex) {
         const ref n = tree.nodes[p];
         if (p == reply.authorSource || p == reply.timestampSource) return true;
+        if (discussionOnly && (sameReplyAttributionPermalink(tree, p, reply.sourceRoot) ||
+                provenAuthorLabel(tree, analysis, p, reply))) return true;
         if (itemScope(n)) return false; // independently typed non-author evidence
         // A native button is explicit UI. Other elements need actual
         // interactive semantics and an explicit action role/marker; a
@@ -1757,7 +1800,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         auto entry = &regions[r].replies[ordinal];
         if (entry.bodySource == size_t.max || (i >= entry.bodySource &&
                 i < analysis.nodes[entry.bodySource].subtreeEnd)) continue;
-        if (!acceptedReplayMetadata(tree, i, *entry)) entry.bodySource = size_t.max;
+        if (!acceptedReplayMetadata(tree, analysis, i, *entry, discussionOnly)) entry.bodySource = size_t.max;
     }
 
     // Reply bodies are separately replayable from the output itself.
@@ -1797,7 +1840,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                     explicitReplyBodyMarker(tree.nodes[p], typedReply(tree.nodes[entry.sourceRoot])) ||
                     pairedReplyField(tree, analysis, p, entry.sourceRoot, "content", "username");
             }
-            if (!authoredContext) metadata = acceptedReplayMetadata(tree, i, entry);
+            if (!authoredContext) metadata = acceptedReplayMetadata(tree, analysis, i, entry, discussionOnly);
         }
         if (!metadata && !bodies[r][reply].append(node.text, block, aggregateReplyBytes))
             return failed(true, discussionEvidence);
@@ -2999,5 +3042,29 @@ unittest {
         assert(replies[1].sourceRoot > replies[0].sourceRoot &&
             replies[2].sourceRoot > replies[1].sourceRoot);
         assert(replies[1].parentReply == (i < 2 ? 0 : size_t.max));
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    // Legacy source date links are adjacent to, not part of, the prose.
+    // The label must be in the same accepted author field; a similarly
+    // named in-body element or foreign permalink must remain visible.
+    enum head = `<section id="comments"><li class="comment" id="r"><article class="comment-body">
+        <footer class="comment-meta"><div class="comment-author"><cite class="fn">Fixture A</cite><span class="says">says:</span></div>
+        <div class="commentmetadata"><a href="#r">January 3, 2026</a></div></footer>
+        <div class="comment-content">The reader verifies the field observation and reports the measured result.</div>`;
+    foreach (i, suffix; ["", `<div class="comment-meta"><a href="#different">A different source's correction.</a></div>`]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])(head ~ suffix ~ "</article></li></section>"));
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+        const ref reply = result.regions[0].replies[0];
+        assert(reply.author == "Fixture A");
+        assert(reply.timestamp.length == 0); // never invent time semantics
+        assert(!reply.body.canFind("January 3") && !reply.body.canFind("says:"));
+        assert(reply.body.canFind("field observation"));
+        if (i) assert(reply.body.canFind("A different source's correction."));
     }
 }

@@ -81,3 +81,16 @@ Aggregate report SHA-256 identities:
 The native binary digests and exact source identity are recorded in private
 freeze evidence. The aggregate artifact contains per-language, type, and input
 size rows; no private source content or source identifiers are in this document.
+
+## Correctness repair replay
+
+After independent review-triggered runtime corrections, the complete four-way
+validation campaign was repeated with discussion-only
+`e67dd2cc1e73732c51f5e59f4b0882c09008638a` and combined
+`9f6af10e1670abe274190664ca6bd3c0a5b9bba2`. Baseline and article-only immutable
+revisions did not change. Both aggregate report files are byte identical to the
+prior campaign (108 article rows, 143 mixed rows), with the same SHA-256 values
+above and same private derived input manifest hash. The new binary hashes
+record the corrected exact native builds; no final rows were extracted. The
+later graph ownership correction also passed a standalone blind mixed replay
+with all aggregate group metrics unchanged.

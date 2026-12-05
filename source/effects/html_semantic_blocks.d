@@ -7,6 +7,7 @@ import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxN
 import effects.html_tree_walk : attribute, asciiEqualIgnoreCase, hiddenTag;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag,
     analyzeSemanticHtml, semanticNoNode;
+import effects.html_main_content : selectedContentTreeWithSourceNodes, extractMainContent, MainContentStatus;
 import std.uni : isWhite, isControl;
 import std.utf : decode, encode, UseReplacementDchar;
 
@@ -187,6 +188,75 @@ private SemanticBlockKind blockKind(const ref HtmlTree tree, const ref SemanticA
 
 private bool genericProseTag(string tag) pure nothrow @nogc {
     return tag == "div" || tag == "section" || tag == "span" || tag == "font" || tag == "td";
+}
+
+/// Derive source-ordered evidence after all ownership and pruning have
+/// completed. Counts describe retained nodes, not raw foreign descendants.
+private bool deriveBlocks(const ref HtmlTree source, const ref SemanticAnalysis analysis,
+        ref SemanticRegion region, ref size_t totalBlocks) pure {
+    const n = region.tree.nodes.length;
+    auto structuralBelow = new bool[n];
+    for (size_t i = n; i-- > 0;) {
+        auto p = region.tree.nodes[i].parentIndex;
+        if (p != size_t.max)
+            structuralBelow[p] |= structuralBelow[i] ||
+                blockKind(source, analysis, region.sourceNodes[i]) != SemanticBlockKind.interstitial;
+    }
+    size_t activeEnd;
+    foreach (i, ref const node; region.tree.nodes) {
+        const origin = region.sourceNodes[i];
+        if (origin >= activeEnd) {
+            auto kind = blockKind(source, analysis, origin);
+            bool create = node.kind == HtmlNodeKind.text || kind != SemanticBlockKind.interstitial;
+            if (!create && genericProseTag(node.name) && !structuralBelow[i] &&
+                    analysis.nodes[origin].ownTextBytes >= 40) {
+                kind = SemanticBlockKind.prose;
+                create = true;
+            }
+            if (create) {
+                if (totalBlocks == maxSemanticBlocks) return false;
+                ++totalBlocks;
+                activeEnd = analysis.nodes[origin].subtreeEnd;
+                region.blocks ~= SemanticBlock(origin, activeEnd, kind);
+            }
+        }
+        if (node.kind == HtmlNodeKind.text && region.blocks.length && origin < activeEnd) {
+            auto block = &region.blocks[$-1];
+            block.visibleBytes += analysis.nodes[origin].visibleTextBytes;
+            if (analysis.nodes[origin].has(SemanticNodeFlag.inLink))
+                block.linkBytes += analysis.nodes[origin].visibleTextBytes;
+        }
+    }
+    return true;
+}
+
+/// Use the proven v1.1 chrome policy inside the already source-owned
+/// article, never against surrounding discussion or independent regions.
+private void pruneArticleWithLegacyPolicy(ref SemanticRegion region, bool preserveContext,
+        size_t preferredOrigin = size_t.max) pure {
+    if (!region.tree.nodes.length) return;
+    size_t root = 0;
+    // When separate contextual documents exist, retain the whole owned
+    // editorial article and leave narrower ordinary-page selection alone.
+    if (!preserveContext) {
+        auto winner = extractMainContent(region.tree, false);
+        if (winner.status == MainContentStatus.selected && winner.node < region.tree.nodes.length)
+            root = winner.node;
+    }
+    if (preferredOrigin != size_t.max) {
+        foreach (i, origin; region.sourceNodes)
+            if (origin == preferredOrigin) { root = i; break; }
+    }
+    auto selected = selectedContentTreeWithSourceNodes(region.tree, root);
+    auto mapping = new size_t[selected.sourceNodes.length];
+    size_t observed;
+    foreach (i, index; selected.sourceNodes) {
+        mapping[i] = region.sourceNodes[index];
+        observed += nodeObservation(selected.tree.nodes[i]);
+    }
+    selected.tree.observedBytes = observed;
+    region.tree = selected.tree;
+    region.sourceNodes = mapping;
 }
 
 private size_t nodeObservation(const ref HtmlNode node) pure {
@@ -399,17 +469,6 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         regions[r].sourceNodes = new size_t[plans[r].count];
     }
 
-    // Compute whether generic wrappers contain stronger structural roots.
-    auto structuralBelow = new bool[n];
-    for (size_t i = n; i-- > 0;) {
-        const p = tree.nodes[i].parentIndex;
-        if (owner[i] != noOwner && p != size_t.max && owner[p] == owner[i])
-            structuralBelow[p] |= structuralBelow[i] ||
-                blockKind(tree, analysis, i) != SemanticBlockKind.interstitial;
-    }
-
-    size_t[maxSemanticRegions] activeEnd;
-    size_t totalBlocks;
     foreach (i, ref const node; tree.nodes) {
         auto r = owner[i];
         if (r == noOwner) continue;
@@ -432,31 +491,6 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
                 regions[r].replies ~= SemanticReply(i,
                     inheritedReply == noOwner ? size_t.max : cast(size_t)inheritedReply);
             }
-        }
-
-        // Structural blocks keep their complete owned subtree. Weak
-        // interstitial text remains within the owner, never across scopes.
-        if (i >= activeEnd[r]) {
-            auto kind = blockKind(tree, analysis, i);
-            bool create = node.kind == HtmlNodeKind.text ||
-                kind != SemanticBlockKind.interstitial;
-            if (!create && genericProseTag(node.name) &&
-                    !structuralBelow[i] && analysis.nodes[i].ownTextBytes >= 40) {
-                kind = SemanticBlockKind.prose;
-                create = true;
-            }
-            if (create) {
-                if (totalBlocks == maxSemanticBlocks) return failed(true, discussionEvidence);
-                ++totalBlocks;
-                activeEnd[r] = analysis.nodes[i].subtreeEnd;
-                regions[r].blocks ~= SemanticBlock(i, activeEnd[r], kind);
-            }
-        }
-        if (node.kind == HtmlNodeKind.text && regions[r].blocks.length && i < activeEnd[r]) {
-            auto block = &regions[r].blocks[$-1];
-            block.visibleBytes += analysis.nodes[i].visibleTextBytes;
-            if (analysis.nodes[i].has(SemanticNodeFlag.inLink))
-                block.linkBytes += analysis.nodes[i].visibleTextBytes;
         }
     }
 
@@ -536,6 +570,28 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     foreach (r; 0 .. count)
         foreach (i, ref reply; regions[r].replies)
             reply.body = bodies[r][i].bytes.idup;
+
+    size_t preferredOrigin = size_t.max;
+    if (!discussionEvidence && count == 1 && regions[0].kind == SemanticRegionKind.article) {
+        auto legacy = extractMainContent(tree, false);
+        if (legacy.status == MainContentStatus.selected && legacy.node < n) {
+            if (owner[legacy.node] != 0) return failed(false, false);
+            auto retained = selectedContentTreeWithSourceNodes(tree, legacy.node);
+            bool entirelyOwned = true;
+            foreach (i, origin; retained.sourceNodes) {
+                if (retained.tree.nodes[i].kind == HtmlNodeKind.text &&
+                        analysis.nodes[origin].visibleTextBytes && owner[origin] != 0) {
+                    entirelyOwned = false; break;
+                }
+            }
+            if (entirelyOwned) preferredOrigin = legacy.node;
+        }
+    }
+    size_t totalBlocks;
+    foreach (ref region; regions) {
+        if (region.kind == SemanticRegionKind.article) pruneArticleWithLegacyPolicy(region, discussionEvidence || count > 1, preferredOrigin);
+        if (!deriveBlocks(tree, analysis, region, totalBlocks)) return failed(true, discussionEvidence);
+    }
 
     SemanticExtraction result;
     result.discussionEvidence = discussionEvidence;
@@ -700,4 +756,32 @@ unittest {
     assert(reply.body.canFind("Saturday") && reply.body.canFind("A quoted observer"));
     assert(reply.body.canFind("می‌روم") && reply.body.canFind("می‌کنم") && reply.body.canFind("👩‍🔬"));
     assert(renderSemanticPlainText(result.regions[1].tree).canFind("می‌روم"));
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<article><h1>Water council meeting</h1><div itemprop='articleBody'><p>" ~
+        "The council assembled to discuss repair of water mains and rebuilding the thoroughfare after flooding.</p>" ~
+        "<p>Residents discussed their proposals and timetable for construction after public consultations.</p></div>" ~
+        "<aside class='widget'><p>UNRELATED SIDEBAR Browse the unrelated informational pages that have no factual connection with this council meeting.</p></aside>" ~
+        "<section class='comments'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<p>A reader attended the meeting and supports the proposed repair timetable.</p></div></section></article>"));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.regions.length == 2);
+    auto region = result.regions[0];
+    auto text = renderSemanticPlainText(region.tree);
+    assert(text.canFind("Water council meeting") && text.canFind("Residents discussed"));
+    assert(!text.canFind("UNRELATED SIDEBAR") && !text.canFind("A reader attended"));
+    foreach (i, source; region.sourceNodes) {
+        assert(region.tree.nodes[i].name == parsed.tree.nodes[source].name);
+        assert(region.tree.nodes[i].text == parsed.tree.nodes[source].text);
+    }
+    foreach (block; region.blocks)
+        foreach (i; block.sourceRoot .. block.sourceEnd)
+            if (parsed.tree.nodes[i].text.canFind("UNRELATED SIDEBAR"))
+                assert(!region.sourceNodes.canFind(i));
 }

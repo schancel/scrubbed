@@ -7,7 +7,7 @@ import domain.document : OutputName;
 import domain.document_metadata : maxStructuredSectionPayloadBytes;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus;
 import effects.html_main_content_markdown : extractMainContentMarkdown;
-import effects.html_markdown : renderMarkdown, HtmlMarkdownOutputLimit, maxMarkdownBytes;
+import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes;
 import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, maxSemanticReplyBodyBytes;
 import effects.html_tree : HtmlTree, HtmlFailureReason, checkedHtmlByteLimit, defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision, StageDeclaration, StageDocument;
@@ -91,7 +91,12 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         foreach (ref node; tree.nodes)
             if (sectioningBlockTag(node.name)) node.name = "div";
         string markdown;
-        try markdown = fallbackMarkdown.length ? fallbackMarkdown : renderMarkdown(tree);
+        try {
+            if (fallbackMarkdown.length) markdown = fallbackMarkdown;
+            else if (region.compatibilityFallback)
+                markdown = renderMarkdownFrom(tree, 0);
+            else markdown = renderMarkdown(tree);
+        }
         catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
         if (!markdown.length)
             return StageDecision.quarantine("semanticEmptyRegion");
@@ -106,7 +111,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         auto section = appender!string;
         section.put(`{"version":"` ~ semanticSplitSectionV1 ~ `","kind":"` ~ kind ~
             `","sourceRoot":` ~ (region.sourceRoot == size_t.max ? "null" : region.sourceRoot.to!string) ~
-            `,"selection":"` ~ (fallbackMarkdown.length ? "compatibility-fallback" : "semantic") ~
+            `,"selection":"` ~ ((fallbackMarkdown.length || region.compatibilityFallback) ? "compatibility-fallback" : "semantic") ~
             `","replies":[`);
         size_t previousReplyRoot;
         foreach (j, ref reply; region.replies) {
@@ -500,6 +505,22 @@ unittest {
     auto fallbackSection = parseJSON(cast(string)fallback[0].payload.metadata.structuredSections[0].payload);
     enforce(fallbackSection["selection"].str == "compatibility-fallback" &&
         fallbackSection["kind"].str == "other");
+    // The content selector can explicitly prove the exact retained legacy
+    // tree disjoint from recognized discussion boundaries. Rendering that
+    // fallback must match legacy's normalization and root renderer.
+    string disjoint = "<main><div class='entry-content'><p>" ~ paragraph.replicate(8) ~
+        "</p><p>Residents monitor progress throughout the spring months.</p></div>" ~
+        "<section class='comments'><p>Discussion is closed here.</p></section></main>";
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) disjoint)]);
+    auto disjointResult = runCompiledJob(input, plan);
+    enforce(disjointResult.length == 1 && disjointResult[0].kind == EventKind.emitted);
+    auto disjointMeta = parseJSON(cast(string)disjointResult[0].payload.metadata.structuredSections[0].payload);
+    enforce(disjointMeta["selection"].str == "compatibility-fallback" &&
+        disjointMeta["kind"].str == "other");
+    auto legacyParsed = parseHtml(cast(const(ubyte)[]) disjoint);
+    auto legacy = extractMainContentMarkdown(legacyParsed.tree);
+    enforce(cast(string)disjointResult[0].payload.content.copy == legacy.markdown);
+    enforce(!legacy.markdown.canFind("Discussion is closed"));
     auto omitSpec = parseJobJson(`{"version":3,"stages":[{"id":"semantic-v1",
         "implementation":"html-semantic-split","options":{"discussion-policy":"omit"},"filters":[]}]}`);
     auto omitPlan = compileJob(omitSpec);

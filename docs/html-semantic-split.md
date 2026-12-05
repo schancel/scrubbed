@@ -63,8 +63,12 @@ be interpreted as a discussion author claim.
 On selector abstention without limit exhaustion or explicit discussion
 evidence, the stage may use the existing conservative main content Markdown
 selector and emit a single `other` child. Its section explicitly marks
-`compatibility-fallback`, not a verified article. No fallback is allowed on
-a selector overflow or detected discussion boundary. A valid legacy
+`compatibility-fallback`, not a verified article. No fallback is allowed on selector overflow. The stage itself never invokes
+legacy fallback following a detected discussion boundary; the semantic selector
+may separately emit an explicitly marked legacy region only when its exact
+source-node provenance proves disjointness from every recognized discussion
+and already emitted region (and hidden nodes are excluded). It uses the same
+root Markdown renderer and section normalization as legacy. A valid legacy
 structured-data fallback carries no DOM root ordinal. If no selector safely
 returns content, the root is quarantined.
 

@@ -54,3 +54,14 @@ b31158f: use sole H1 only when selected ambiguous-free title exactly equals obse
 
 ### Content iteration 2 — visibility (working)
 Development Zyte ties contained duplicate hidden articleBody nodes and separate visible text. Explicit inline display:none pruning hypothesis; rejected indiscriminate hidden attribute pruning after development article regression (streamed DOM suspense). No hidden-content extraction or paywall access. Pending validation and review.
+
+Iteration 4 accepted: PR #623 merged 2382714145888a2c597c7d91317db34ac9e12060; combined full gate passed.
+
+### Iteration 5 — explicitly scoped author microdata
+892b3ac, repair b31a63b excludes item-valued name properties; independent verifier reproduced wrong employer attribution and confirmed repair. Dev author 231/498 -> 235/498; validation 60/121 -> 61/121, no other field/snippet changes. Rejected OGP profile URL reconciliation after no validation gain. PR #624 merged 80f8fd863a4ea38aa345f2a517b74df0e4a3576b; full combined 103-module gate passed.
+
+### Content iteration 2 repaired
+1266b72 + 7762f42. Explicit inline display:none only, no hidden DOM extraction. Broad validation macro F1 56.86 -> 57.12%, recall 55.327 -> 55.301% (small decrease), coverage 1162 -> 1155. Zyte dev F1 92.02 -> 93.68 and two ties resolved; validation unchanged. Independent CSS false-hidden regression repaired by rejecting braces/brackets; hidden structured scripts cannot rescue; marked unrelated chrome can permit separate visible JSON-LD, ambiguous classless hidden article still conservatively abstains. Independent reviews clean; combined gate running. Rejected blanket hidden attribute removal due streamed article DOM loss.
+
+### Additional multilingual evidence
+[ISPRAS Russian annotated news](https://github.com/ispras/news-page-dataset), public research download of 722 pages, private local storage. After excluding missing body labels/overlap: 510 dev, 132 validation, 72 final; domain separation enforced, final untested. Original baseline dev macro F1 81.40%, micro F1 89.36%, 500/510 nonempty. Title exact 256/503, author 34/186; raw Russian date labels are not comparable to ISO outputs (0/499 exact is not a useful date quality estimate); use separate normalized-reference metric in future. Public dataset also lists Arabic, Persian, Somali, Swahili, Urdu, Japanese, Chinese; acquiring these seven annotated files, no live scraping or redistribution.

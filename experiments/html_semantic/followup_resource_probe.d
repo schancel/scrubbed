@@ -9,6 +9,7 @@ import domain.document_metadata : encodeDocumentMetadataV2;
 // Stage registration is module-initializer driven. Import the reference
 // unconditionally, and opt into the experimental stage in candidate builds.
 import effects.html_main_content_markdown_stage;
+import effects.html_metadata_annotate_stage;
 version (FollowupDiscussionStage) import effects.html_semantic_split_stage;
 version (PriorSemanticStage) import effects.html_semantic_split_stage;
 import effects.html_tree : defaultExtractHtmlBytes;
@@ -31,6 +32,9 @@ version (FollowupAllocationProbe) {
         lexborRequests, installLexborCounter;
 }
 
+version (ParallelParseCount)
+    import experiments.html_semantic.parallel_parse_counter : nativeParseCalls;
+
 struct Input {
     immutable(ubyte)[] bytes;
     string key;
@@ -44,6 +48,7 @@ struct Sample {
         GcRequestCounts stageRequests;
         LexborRequestCounts nativeRequests;
     }
+    version (ParallelParseCount) ulong parseCalls;
     long verificationNs;
     ubyte[32] digest;
 }
@@ -54,7 +59,15 @@ struct WorkerResult {
 shared uint ready, go;
 
 private auto planFor(string stage) {
-    auto spec = parseJobJson(`{"version":3,"stages":[{"id":"bench","implementation":"` ~ stage ~
+    // The two aliases are benchmark-only: same V3 job boundary as the
+    // quality probe, including source annotation as an independently timed
+    // stage. All other implementation keys retain the original single stage.
+    string prefix;
+    if (stage == "metadata-article" || stage == "metadata-discussion") {
+        prefix = `{"id":"source-metadata","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"},"filters":[]},`;
+        stage = stage == "metadata-article" ? "html-main-content-markdown" : "html-discussion-split";
+    }
+    auto spec = parseJobJson(`{"version":3,"stages":[` ~ prefix ~ `{"id":"bench","implementation":"` ~ stage ~
         `","options":{"charset":"UTF-8"},"filters":[]}]}`);
     return compileJob(spec);
 }
@@ -72,9 +85,11 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
         auto requestsBefore = gcRequests;
         auto nativeBefore = lexborRequests;
     }
+    version (ParallelParseCount) auto parseBefore = nativeParseCalls;
     timer.start();
     auto events = runCompiledJob(StageDocument(document, content), plan);
     timer.stop();
+    version (ParallelParseCount) result.parseCalls = nativeParseCalls - parseBefore;
     result.elapsedNs = timer.peek.total!"nsecs";
     result.stageGcBytes = GC.allocatedInCurrentThread - stageGcBefore;
     version (FollowupAllocationProbe) {
@@ -189,11 +204,13 @@ void main(string[] args) {
         GcRequestCounts stageRequests;
         LexborRequestCounts nativeRequests;
     }
+    version (ParallelParseCount) ulong parseCalls;
     long stageNs, verificationNs;
     foreach (ref result;results) {
         enforce(result.samples.length==docs,"worker result cardinality mismatch");
         gcBytes += result.gcBytes;
         foreach (ref sample;result.samples) {
+            version (ParallelParseCount) parseCalls += sample.parseCalls;
             latency ~= sample.elapsedNs;
             groupedLatency[sample.sizeBucket] ~= sample.elapsedNs;
             groupedStageGc[sample.sizeBucket] += sample.stageGcBytes;
@@ -254,5 +271,7 @@ void main(string[] args) {
         result["stage_lexbor_free_requests"] = JSONValue(nativeRequests.freeRequests);
         result["stage_lexbor_requested_bytes"] = JSONValue(nativeRequests.requestedBytes);
     }
+    version (ParallelParseCount)
+        result["stage_native_parse_calls"] = JSONValue(parseCalls);
     writeln(JSONValue(result).toString);
 }

@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from followup_resource_evaluation import Mode, run
+from parallel_resource_campaign import comparisons, validate_modes, parse_summaries
+from verify_parallel_resource_campaign import verify, IDENTITY
+
+
+class CampaignTests(unittest.TestCase):
+    def test_mode_labels_and_complete_balanced_rotations(self):
+        modes = [("legacy", "abc", "metadata-article"),
+                 ("previous", "def", "metadata-article"),
+                 ("combined", "ghi", "metadata-discussion")]
+        validate_modes(modes, [("previous", "legacy"), ("combined", "previous")], 4, 6, 20)
+        for repeats in (2, 5, 13):
+            with self.assertRaisesRegex(ValueError, "balanced mode rotations"):
+                validate_modes(modes, [("combined", "legacy")], 4, repeats, 20)
+        with self.assertRaisesRegex(ValueError, "need 2–10 distinct"):
+            validate_modes(modes + modes[:1], [("combined", "legacy")], 4, 4, 20)
+        with self.assertRaisesRegex(ValueError, "existing mode labels"):
+            validate_modes(modes, [("combined", "never-seen")], 4, 3, 20)
+
+    def test_parse_summaries_require_reproducible_counts(self):
+        rows = [{"mode": "prior", "workers": 1, "attempts": 4, "stage_native_parse_calls": 8},
+                {"mode": "prior", "workers": 1, "attempts": 4, "stage_native_parse_calls": 8}]
+        self.assertEqual(list(parse_summaries(rows))[0]["calls_per_attempt"], 2)
+        rows[1]["stage_native_parse_calls"] = 7
+        with self.assertRaisesRegex(ValueError, "nonreproducible"):
+            list(parse_summaries(rows))
+
+    def test_ordinary_count_instrumented_event_parity(self):
+        identity = {key: "same" for key in IDENTITY}
+        identity["revisions"] = {"prior": "abc"}
+        ordinary = [{**identity, "gc_request_instrumented": False}]
+        counted = [{**identity, "gc_request_instrumented": True}]
+        for workers in (1, 4):
+            row = {"mode": "prior", "workers": workers, "summary": True,
+                   "cohort_output_sha256": "same", "attempts": workers * 2,
+                   "emitted": workers * 2, "quarantined": 0, "rejected": 0,
+                   "output_bytes": workers * 20}
+            ordinary.append(row)
+            counted.append({**row, "attempts": workers, "emitted": workers,
+                            "output_bytes": workers * 10})
+            counted.append({"mode": "prior", "workers": workers,
+                            "native_parse_summary": True})
+        self.assertTrue(verify(ordinary, counted)["parity_verified"])
+        counted[1]["cohort_output_sha256"] = "other"
+        with self.assertRaisesRegex(ValueError, "changed complete event digest"):
+            verify(ordinary, counted)
+
+    def test_explicit_matched_reference_is_not_legacy(self):
+        fields = ("p50_ns", "p95_ns", "wall_ns", "rss_bytes", "stage_gc_bytes_per_doc",
+                  "docs_per_second_with_verifier")
+        rows = [{"mode": label, "workers": workers, "repeat": repeat,
+                 **dict.fromkeys(fields, value * repeat)}
+                for label, value in (("legacy", 1), ("prior", 5), ("candidate", 10))
+                for workers in (1, 4) for repeat in (1, 2)]
+        measured = list(comparisons(rows, [("candidate", "prior")]))
+        self.assertEqual([(r["workers"], r["reference"], r["paired_ratios"]["p95_ns"]["median"])
+                          for r in measured], [(1, "prior", 2.0), (4, "prior", 2.0)])
+
+
+@unittest.skipUnless(os.getenv("SCRUBD_FOLLOWUP_PROBE"), "native probe not supplied")
+class PipelineResourceTests(unittest.TestCase):
+    def test_actual_metadata_and_extraction_pipelines(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = Path(directory) / "source.html"
+            raw.write_text('<html><head><meta property="og:title" content="River repairs">'
+                           '<meta name="author" content="Synthetic Reporter"></head><body><article>'
+                           '<h1>City budget released</h1><p>The council voted to fund a new footpath '
+                           'and repair roads. The work will begin after residents are informed.</p>'
+                           '<p>Public funding was approved in Tuesday evening meeting. The municipal council '
+                           'also set aside money for parks and community-center renovations.</p>'
+                           '<p>Residents can ask questions at the next scheduled public meeting. City staff plan '
+                           'to publish regular project updates over the next three months.</p>'
+                           '</article><section class="comments"><h2>Comments</h2>'
+                           '<div class="comment" id="comment-1"><p>Our road is also in need of repairs.</p>'
+                           '</div></section></body></html>')
+            binary = Path(os.environ["SCRUBD_FOLLOWUP_PROBE"])
+            modes = [Mode(label, binary, key) for label, key in (
+                ("raw-article", "html-main-content-markdown"),
+                ("metadata-only", "html-metadata-annotate"),
+                ("annotated-article", "metadata-article"),
+                ("annotated-discussion", "metadata-discussion"))]
+            for mode in modes:
+                single = run(mode, 1, 2, [raw])
+                multi = run(mode, 4, 2, [raw])
+                self.assertEqual(single["cohort_output_sha256"], multi["cohort_output_sha256"])
+                self.assertGreaterEqual(single["emitted"], 2, mode.name)
+                if mode.name == "metadata-only":
+                    self.assertEqual(single["output_bytes"], raw.stat().st_size * 2)
+            single_annotation = run(modes[2], 1, 2, [raw])
+            single_extract = run(modes[0], 1, 2, [raw])
+            # Same visible extraction bytes; complete digest includes source
+            # metadata that was previously outside the timed benchmark.
+            self.assertEqual(single_annotation["output_bytes"], single_extract["output_bytes"])
+            self.assertNotEqual(single_annotation["cohort_output_sha256"],
+                                single_extract["cohort_output_sha256"])
+
+
+    @unittest.skipUnless(os.getenv("SCRUBD_PARALLEL_PARSE_PROBE"), "counted native parse probe not supplied")
+    def test_real_native_boundary_parse_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            article = Path(directory) / "article.html"
+            oversized = Path(directory) / "oversized.html"
+            article.write_text("<article><p>Local officials approved road repairs after public consultation. " * 4 +
+                               "</p></article>")
+            oversized.write_bytes(b"x" * 1048577)
+            ordinary = Path(os.environ["SCRUBD_FOLLOWUP_PROBE"])
+            counted = Path(os.environ["SCRUBD_PARALLEL_PARSE_PROBE"])
+            for stage, expected in (("html-metadata-annotate", 1),
+                                    ("html-main-content-markdown", 1),
+                                    ("html-discussion-split", 1),
+                                    ("metadata-article", 2),
+                                    ("metadata-discussion", 2)):
+                normal = run(Mode("normal", ordinary, stage), 1, 2, [article, oversized])
+                counter = run(Mode("counted", counted, stage, True), 1, 2, [article, oversized])
+                self.assertEqual(counter["cohort_output_sha256"], normal["cohort_output_sha256"], stage)
+                self.assertEqual(counter["stage_native_parse_calls"], expected, stage)
+                self.assertEqual(counter["size_metrics"]["oversized"]["attempts"], 1, stage)
+                self.assertEqual(counter["quarantined"], 1, stage)
+
+
+if __name__ == "__main__":
+    unittest.main()

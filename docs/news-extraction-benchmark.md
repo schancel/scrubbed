@@ -102,7 +102,10 @@ exact-match evaluator. It accepts explicit modern Gregorian (1900–2100) labels
 with Unicode decimal digits, ISO-shaped dates, supported Russian month/dotted
 forms, Japanese Gregorian 年/月/日, English month forms used in Somali,
 Swahili and Urdu labels, and explicit Persian Gregorian month loanwords or
-dual-calendar labels with a separate Gregorian date. Calendar conversion,
+dual-calendar labels with a separate Gregorian date. Arabic Gregorian
+month names, explicit publication labels (including separately named update
+labels), year-first slash dates, and validated optional clocks are also
+supported. Calendar conversion,
 incomplete years, impossible dates and ambiguous slash ordering are excluded
 and counted by reason and language. No source metadata is rewritten and the
 extractor output must itself equal the canonical date. This intentionally

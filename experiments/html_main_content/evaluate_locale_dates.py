@@ -31,6 +31,22 @@ FA_GREGORIAN = {word: i for i, words in enumerate((
     ("ژانویه",), ("فوریه",), ("مارس",), ("آوریل", "اپریل"), ("مه", "می"),
     ("ژوئن", "جون"), ("جولای", "ژوئیه"), ("اوت", "اگست"), ("سپتامبر",),
     ("اکتبر",), ("نوامبر",), ("دسامبر",)), 1) for word in words}
+AR_GREGORIAN = {word: i for i, words in enumerate((
+    ("يناير", "كانون الثاني", "جانفي"),
+    ("فبراير", "شباط", "فيفري"),
+    ("مارس", "آذار", "اذار"),
+    ("أبريل", "ابريل", "نيسان", "أفريل", "افريل"),
+    ("مايو", "أيار", "ايار", "ماي"),
+    ("يونيو", "حزيران", "جوان"),
+    ("يوليو", "تموز", "جويلية"),
+    ("أغسطس", "اغسطس", "آب", "اب", "أوت", "اوت"),
+    ("سبتمبر", "أيلول", "ايلول"),
+    ("أكتوبر", "اكتوبر", "تشرين الأول", "تشرين الاول"),
+    ("نوفمبر", "تشرين الثاني"),
+    ("ديسمبر", "كانون الأول", "كانون الاول")), 1) for word in words}
+AR_WEEKDAY = r"(?:الأحد|الاحد|الاثنين|الإثنين|الأثنين|الثلاثاء|الأربعاء|الاربعاء|الخميس|الجمعة|السبت|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+AR_CLOCK = r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?: ?[صم])?"
+AR_SUFFIX = rf"(?:(?:,? | , | - | \| ){AR_CLOCK})?"
 CLOCK = r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?: [ap]m)?"
 SUFFIX = rf"(?:(?:,? | в | \| | - ){CLOCK})?"
 D = r"([0-9]{1,2})"
@@ -68,6 +84,37 @@ def gold_date(raw, lang):
     match = re.fullmatch(rf"{Y}-{D}-{D}{SUFFIX}", label)
     if match:
         return finish(gregorian(*match.groups()))
+    if lang == "ar":
+        # Explicit publication prefix; do not consume an unrelated date or
+        # infer a missing year. A dual publication/update label identifies
+        # the publication segment itself by its own name.
+        dual = re.fullmatch(r"نشر بتاريخ: ([0-9/]+) \( آخر تحديث: [0-9/]+ الساعة: [0-9:]+ \)", label)
+        if dual:
+            label = dual[1]
+        label = re.sub(r"^(?:تاريخ النشر:|نشر بتاريخ:|نشر) ", "", label)
+        label = re.sub(rf"^{AR_WEEKDAY}[،,]? ", "", label)
+        match = re.fullmatch(rf"{Y}/{D}/{D}{AR_SUFFIX}", label)
+        if match:
+            return finish(gregorian(*match.groups()))
+        match = re.fullmatch(rf"{D} ?([^\W\d_]+(?: [^\W\d_]+)?) {Y}{AR_SUFFIX}", label)
+        if match:
+            d, month, y = match.groups()
+            if month in AR_GREGORIAN:
+                return finish(gregorian(y, AR_GREGORIAN[month], d))
+        # Mixed clock suffixes occur in Arabic labels. Remove only a
+        # validated terminal clock; the remaining date must match exactly.
+        label = re.sub(rf"(?:,? | - | \| ){AR_CLOCK}$", "", label)
+        match = re.fullmatch(rf"{Y}-{D}-{D}", label)
+        if match:
+            return finish(gregorian(*match.groups()))
+        match = re.fullmatch(rf"{D}-{D}-{Y}", label)
+        if match:
+            a, b, y = map(int, match.groups())
+            if a > 12 >= b or a == b:
+                return finish(gregorian(y, b, a))
+            if b > 12 >= a:
+                return finish(gregorian(y, a, b))
+            return None, "ambiguous-numeric"
     # A dual-calendar label contains an independently explicit Gregorian
     # English date after a delimiter. Never convert the other calendar.
     if lang == "fa" and " - " in label:

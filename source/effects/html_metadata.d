@@ -269,12 +269,26 @@ private bool validDate(string value) pure {
         if (value[13] != ':' || value[16] != ':' ||
             to!int(value[11 .. 13]) > 23 || to!int(value[14 .. 16]) > 59 ||
             to!int(value[17 .. 19]) > 59) return false;
-        if (value.length == 20) return value[19] == 'Z';
-        if (value.length != 25 || (value[19] != '+' && value[19] != '-') ||
-            value[22] != ':') return false;
-        foreach (i; [20, 21, 23, 24])
+        size_t zone = 19;
+        // ISO-style timestamps can include fractional seconds. The field
+        // stores a calendar date, so validate but do not convert the fraction.
+        if (value[zone] == '.') {
+            auto start = ++zone;
+            while (zone < value.length && value[zone] >= '0' && value[zone] <= '9')
+                ++zone;
+            if (zone == start || zone == value.length) return false;
+        }
+        if (value.length == zone + 1) return value[zone] == 'Z';
+        if (value[zone] != '+' && value[zone] != '-') return false;
+        // Accept both explicit HH:MM and compact HHMM offsets.
+        auto remaining = value.length - zone;
+        if (remaining != 5 && remaining != 6) return false;
+        auto minute = zone + 3;
+        if (remaining == 6 && value[minute++] != ':') return false;
+        foreach (i; [zone + 1, zone + 2, minute, minute + 1])
             if (value[i] < '0' || value[i] > '9') return false;
-        return to!int(value[20 .. 22]) <= 23 && to!int(value[23 .. 25]) <= 59;
+        return to!int(value[zone + 1 .. zone + 3]) <= 23 &&
+            to!int(value[minute .. minute + 2]) <= 59;
     }
     return true;
 }
@@ -1069,4 +1083,20 @@ unittest {
     assert(metadata.date.value == "2024-04-02" && metadata.date.conflict);
     auto ambiguous = extractFromHtml(`<script type="application/ld+json">[{"@type":"Article","headline":"First","datePublished":"2024-04-03"},{"@type":"Article","headline":"Second","datePublished":"2024-04-04"}]</script>`);
     assert(ambiguous.title.status == "ambiguous" && ambiguous.date.status == "ambiguous");
+}
+
+// Explicit timestamps may carry fractional seconds or a compact numeric
+// offset. Retain the written date without projecting into another timezone.
+unittest {
+    auto metadata = extractFromHtml(`<meta property="article:published_time" content="2024-02-29T23:59:59.125-0800">`);
+    assert(metadata.date.value == "2024-02-29");
+    foreach (v; ["2024-02-29T23:59:59.0Z", "2024-02-29T23:59:59+0130",
+        "2024-02-29T23:59:59.123+01:30", "2024-02-29T23:59:59.123456789Z"])
+        assert(validDate(v), v);
+    foreach (v; ["2023-02-29T23:59:59.0Z", "2024-02-29T25:59:59.0Z",
+        "2024-02-29T23:59:59.Z", "2024-02-29T23:59:59.125",
+        "2024-02-29T23:59:59+0160", "2024-02-29T23:59:59+2400",
+        "2024-02-29T23:59:59+010", "2024-02-29T23:59:59+01:x0",
+        "2024-02-29T23:59:59.125Zx", "2024-02-29T23:59:59+01:00Z"])
+        assert(!validDate(v), v);
 }

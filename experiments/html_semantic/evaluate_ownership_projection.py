@@ -64,7 +64,12 @@ def evidence_metrics(structure, evidence):
     result['table_corresponding'] = len(pairs)
     for gi,oi in pairs:
         g,o = gold[gi],outputs[oi]
-        if o['incomplete']: continue
+        if o['incomplete']:
+            # Corresponding retained text survives independently of the
+            # unknown coordinate system; do not credit any positions.
+            result['cell_corresponding'] += sum((collections.Counter(g['cells'].values()) &
+                collections.Counter(o['observed_text'])).values())
+            continue
         result['cell_corresponding'] += correspondence(g,o)
         result['cell_anchor_exact'] += sum(o['cells'].get(k)==v for k,v in g['cells'].items())
         result['table_shape_exact'] += g['shape']==o['shape']

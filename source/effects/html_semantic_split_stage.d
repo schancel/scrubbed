@@ -9,7 +9,9 @@ import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimi
 import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes, MarkdownRenderOptions;
 import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, maxSemanticReplyBodyBytes;
-import effects.html_semantic_features : analyzeSemanticHtml, SemanticNodeFlag;
+import effects.html_semantic_features : analyzeSemanticHtml, SemanticAnalysis, SemanticNodeFlag;
+import effects.html_document_analysis : parseHtmlDocument;
+import effects.html_metadata_annotate_stage : annotateHtmlMetadataFromTree;
 import effects.html_metadata : extractHtmlMetadata, MetadataField, maxMetadataValueBytes,
     explicitOwnedArticleModificationDate;
 import effects.html_tree_walk : endOf;
@@ -25,6 +27,7 @@ import std.utf : validate, UTFException;
 
 enum semanticSplitStageKeyV1 = "html-semantic-split";
 enum discussionSplitStageKeyV1 = "html-discussion-split";
+enum ownershipSplitStageKeyV1 = "html-ownership-split";
 enum semanticSplitSectionV1 = "semantic-document:v1";
 enum semanticSplitKindV1 = "semantic-document-kind";
 enum size_t maxSemanticChildrenV1 = 16;
@@ -44,6 +47,25 @@ private class SemanticSplitConfiguration : StageConfiguration {
         this.retainDiscussion = retainDiscussion;
         this.discussionOnly = discussionOnly;
         this.renderOptions = renderOptions;
+    }
+}
+
+private class OwnershipSplitConfiguration : StageConfiguration {
+    string charset;
+    size_t byteLimit;
+    MarkdownRenderOptions renderOptions;
+    bool annotateSourceMetadata;
+    bool sourceUrlFromRecordKey;
+    bool includeSourceIdentity;
+    this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
+            bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
+            bool includeSourceIdentity) immutable {
+        this.charset = charset;
+        this.byteLimit = byteLimit;
+        this.renderOptions = renderOptions;
+        this.annotateSourceMetadata = annotateSourceMetadata;
+        this.sourceUrlFromRecordKey = sourceUrlFromRecordKey;
+        this.includeSourceIdentity = includeSourceIdentity;
     }
 }
 
@@ -316,7 +338,8 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
             return StageDecision.quarantine("semanticMetadataConflict");
         }
         child.document.outputName = OutputName(input.document.outputName.text ~
-            (stageKey == discussionSplitStageKeyV1 ? ".discussion-v1-" : ".semantic-v1-") ~
+            (stageKey == ownershipSplitStageKeyV1 ? ".ownership-v1-" :
+             stageKey == discussionSplitStageKeyV1 ? ".discussion-v1-" : ".semantic-v1-") ~
             children.length.to!string ~ "-" ~ kind ~ ".md");
         child.content = new Content([ContentPiece.own(cast(const(ubyte)[]) markdown)]);
         children ~= child;
@@ -333,6 +356,12 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
 private StageDecision independentDiscussionSplit(StageDocument input, const ref HtmlTree source,
         const MarkdownRenderOptions options) pure {
     auto analysis = analyzeSemanticHtml(source);
+    return independentDiscussionSplitWithFacts(input, source, analysis, options, discussionSplitStageKeyV1);
+}
+
+private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
+        const ref HtmlTree source, const ref SemanticAnalysis analysis,
+        const MarkdownRenderOptions options, string stageKey) pure {
     auto result = extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
@@ -397,7 +426,7 @@ private StageDecision independentDiscussionSplit(StageDocument input, const ref 
         }
     }
     result.abstained = !result.regions.length;
-    return splitRegions(input, result, true, markdown, discussionSplitStageKeyV1, options);
+    return splitRegions(input, result, true, markdown, stageKey, options);
 }
 
 private StageDecision applySemanticSplit(StageDocument input,
@@ -448,6 +477,60 @@ private StageDecision applySemanticSplit(StageDocument input,
     return splitRegions(input, regions, configured.retainDiscussion);
 }
 
+/// Explicit experimental path: parse source once, compute shared facts once,
+/// optionally annotate source metadata from the same parse, then use the
+/// mature independent split projection. No legacy registry entry is replaced.
+private StageDecision applyOwnershipSplit(StageDocument input,
+        immutable(StageConfiguration) configuration) pure {
+    auto configured = cast(immutable(OwnershipSplitConfiguration)) configuration;
+    enforce(configured !is null, "invalid ownership split configuration");
+    if (input.content.size > configured.byteLimit)
+        return StageDecision.quarantine("rawLimit");
+    auto document = parseHtmlDocument(input.content.copy(), configured.charset,
+        input.document.source.recordKey, configured.byteLimit);
+    if (!document.isParsed) {
+        auto failure = document.failure;
+        auto reason = failure.reason.to!string;
+        if (failure.reason == HtmlFailureReason.decode) {
+            reason ~= ":" ~ failure.decodeReason.to!string;
+            if (failure.hasOffendingOffset) reason ~= "@" ~ failure.offendingOffset.to!string;
+        }
+        return StageDecision.quarantine(reason);
+    }
+    if (!document.semantic.valid) return StageDecision.quarantine("semanticInvalidTree");
+    if (configured.annotateSourceMetadata)
+        input = annotateHtmlMetadataFromTree(input, document.tree,
+            configured.sourceUrlFromRecordKey, configured.includeSourceIdentity);
+    try return independentDiscussionSplitWithFacts(input, document.tree, document.semantic,
+        configured.renderOptions, ownershipSplitStageKeyV1);
+    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+    catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+}
+
+private ConfiguredStageTransform ownershipFactory(const ref StageOptions options) {
+    auto charset = "charset" in options;
+    auto limit = "max-html-bytes" in options;
+    auto headerless = "gfm-headerless-tables" in options;
+    auto spans = "gfm-table-spans" in options;
+    auto join = "preserve-join-controls" in options;
+    auto annotate = "annotate-source-metadata" in options;
+    auto sourceContext = "source-url-from-record-key" in options;
+    auto sourceIdentity = "include-source-identity" in options;
+    bool annotateSource = annotate !is null && annotate.asBoolean;
+    bool urlContext = sourceContext !is null && sourceContext.asBoolean;
+    bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
+    enforce(annotateSource || (!urlContext && !identity),
+        "source metadata options require annotate-source-metadata");
+    auto renderOptions = MarkdownRenderOptions(
+        gfmHeaderlessTables: headerless !is null && headerless.asBoolean,
+        gfmTableSpans: spans !is null && spans.asBoolean,
+        preserveJoinControls: join !is null && join.asBoolean);
+    return ConfiguredStageTransform(&applyOwnershipSplit,
+        new immutable OwnershipSplitConfiguration(charset is null ? null : charset.asText(),
+            limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
+            renderOptions, annotateSource, urlContext, identity));
+}
+
 private ConfiguredStageTransform factory(const ref StageOptions options) {
     auto charset = "charset" in options;
     auto limit = "max-html-bytes" in options;
@@ -495,6 +578,20 @@ static this() {
          OptionDeclaration("gfm-table-spans", OptionType.boolean),
          OptionDeclaration("preserve-join-controls", OptionType.boolean)],
         null, null, &discussionFactory, FilterPlacement.none, StageCardinality.maySplit,
+        SideOutputCapability.none);
+    registration.requiresRawHtmlInput = true;
+    registration.producesHtmlShape = HtmlOutputShape.nonHtml;
+    registerStage(registration);
+    registration = StageRegistration(StageDeclaration(ownershipSplitStageKeyV1,
+        PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
+        [OptionDeclaration("charset", OptionType.text), OptionDeclaration("max-html-bytes", OptionType.integer),
+         OptionDeclaration("gfm-headerless-tables", OptionType.boolean),
+         OptionDeclaration("gfm-table-spans", OptionType.boolean),
+         OptionDeclaration("preserve-join-controls", OptionType.boolean),
+         OptionDeclaration("annotate-source-metadata", OptionType.boolean),
+         OptionDeclaration("source-url-from-record-key", OptionType.boolean),
+         OptionDeclaration("include-source-identity", OptionType.boolean)],
+        null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;

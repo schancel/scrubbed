@@ -44,9 +44,32 @@ python -m unittest discover -s experiments/html_main_content \
   -p 'test_import_daniel_chinese.py'
 ```
 
-Provide additional exclusion manifests outside the original cache using repeated
-`--existing PATH`. The importer rejects an unpinned or modified source checkout
-and existing output directories. It excludes every registrable domain from
+The `--existing-root` command above creates a **new** corpus from the current
+exclusion inventory. Provide additional exclusion manifests outside the original
+cache using repeated `--existing PATH`. The importer rejects an unpinned or
+modified source checkout and existing output directories.
+
+For an exact replay of this existing corpus, use the original private import
+report rather than rediscovering the live cache:
+
+```sh
+python experiments/html_main_content/import_daniel_chinese.py \
+  "$cache/waddle" "$cache/replayed-import" \
+  --exclusion-report "$original_import/import-report.json"
+```
+
+The frozen mode verifies the original report's source revision, all 24 manifest
+and original-reserve source SHA-256 hashes, row counts, and resulting exclusion
+domain count before importing. It refuses missing/changed sources, duplicate
+entries, or additional exclusions. The original absolute paths and their
+underlying private reference files must still be available and unmodified.
+Keep the report private and preserve it with the original split. If the cache
+has acquired a combined final manifest (including DAnIEL reserve domains),
+live discovery would incorrectly exclude that corpus's own domains on replay.
+Exact frozen replay was verified after `optimization-final-combined-v1` existed:
+all three split manifests remain byte-identical. No final extraction was run.
+
+The importer excludes every registrable domain from
 existing manifest host/domain/URL evidence, exact HTML digests (including
 older newline normalization), and casefolded/whitespace-normalized reference
 digests, including the original final-news reserve source. This does not

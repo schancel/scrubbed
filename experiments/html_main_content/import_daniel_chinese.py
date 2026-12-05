@@ -111,6 +111,60 @@ def load_exclusions(manifests, original_reserve=None):
     return domains, html_hashes, ref_hashes, provenance
 
 
+def load_frozen_exclusions(report_path):
+    """Replay the exact prior exclusion set, never rediscover live manifests.
+
+    Combined final manifests may include DAnIEL reserve domains themselves.
+    Re-scanning the cache after such a combination would exclude our own
+    captures. The original import report is the durable freeze record.
+    """
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    if report.get("dataset") != "DAnIEL-v2.1" or report.get("source_revision") != SOURCE_REVISION:
+        raise ValueError("incompatible DAnIEL exclusion report")
+    entries = report.get("exclusion_manifests")
+    if not isinstance(entries, list) or not entries or len(entries) != report.get("exclude_manifest_count"):
+        raise ValueError("invalid frozen exclusion list")
+    manifests, reserve = [], None
+    expected = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or not {"manifest", "rows", "sha256"} <= entry.keys():
+            raise ValueError("malformed frozen exclusion entry")
+        path = Path(entry["manifest"])
+        if not path.is_absolute():
+            raise ValueError("frozen exclusion paths must be absolute")
+        path = path.resolve()
+        if path in expected:
+            raise ValueError("duplicate frozen exclusion source")
+        # Verify before reading any exclusion data or creating output.
+        if not path.is_file() or file_sha(path) != entry["sha256"]:
+            raise ValueError(f"frozen exclusion source missing or changed: {path}")
+        kind = entry.get("kind")
+        if kind == "original-reserve":
+            if reserve is not None:
+                raise ValueError("multiple original reserves in exclusion report")
+            reserve = path
+        elif kind is None:
+            manifests.append(path)
+        else:
+            raise ValueError("unknown frozen exclusion kind")
+        expected[path] = entry
+
+    exclusions = load_exclusions(manifests, reserve)
+    domains, _, _, observed = exclusions
+    actual = {Path(entry["manifest"]).resolve(): entry for entry in observed}
+    # Regenerated paths are canonical; verify identity fields independently.
+    if set(actual) != set(expected) or any(
+            actual[path]["rows"] != entry["rows"] or
+            actual[path]["sha256"] != entry["sha256"] or
+            actual[path].get("kind") != entry.get("kind")
+            for path, entry in expected.items()):
+        raise ValueError("frozen exclusion identity mismatch")
+    if (sum(entry["rows"] for entry in observed) != report.get("exclude_rows") or
+            len(domains) != report.get("exclude_domain_count")):
+        raise ValueError("frozen exclusion counts changed")
+    return exclusions
+
+
 def domain_partition(domain):
     bucket = int(digest(domain)[:8], 16) % 10
     return "final" if bucket == 0 else "validation" if bucket in (1, 2) else "dev"
@@ -214,7 +268,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("checkout", type=Path, help="clean pinned WADDLE checkout")
     p.add_argument("output", type=Path, help="new private directory outside the repository")
-    p.add_argument("--existing-root", type=Path, required=True)
+    selection = p.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--existing-root", type=Path, help="discover exclusions for a NEW corpus")
+    selection.add_argument("--exclusion-report", type=Path,
+                           help="replay a prior private import-report.json, checking all source hashes")
     p.add_argument("--existing", type=Path, action="append", default=[],
                    help="additional exclusion manifest outside the standard cache root")
     a = p.parse_args()
@@ -222,10 +279,15 @@ def main():
     repo = Path(__file__).resolve().parents[2]
     if output.is_relative_to(repo) or output.is_relative_to(a.checkout.resolve()):
         p.error("private output must be outside both source and Scrubbed checkouts")
-    reserve = a.existing_root / "final-news-2023" / "news_articles.json"
-    report = import_pairs(pinned_corpus(a.checkout), output,
-                          load_exclusions(discover_manifests(a.existing_root) + a.existing,
-                                          reserve if reserve.is_file() else None))
+    if a.exclusion_report:
+        if a.existing:
+            p.error("--existing cannot expand a frozen exclusion report")
+        exclusions = load_frozen_exclusions(a.exclusion_report)
+    else:
+        reserve = a.existing_root / "final-news-2023" / "news_articles.json"
+        exclusions = load_exclusions(discover_manifests(a.existing_root) + a.existing,
+                                     reserve if reserve.is_file() else None)
+    report = import_pairs(pinned_corpus(a.checkout), output, exclusions)
     print(json.dumps({k: v for k, v in report.items() if k != "exclusion_manifests"},
                      ensure_ascii=False, indent=2))
 

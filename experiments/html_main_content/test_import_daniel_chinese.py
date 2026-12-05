@@ -8,7 +8,7 @@ import unittest
 from analyze_daniel_dev import analyze
 from import_daniel_chinese import (
     SOURCE_REVISION, discover_manifests, domain_partition, import_pairs,
-    load_exclusions, reference_hash, reference_text,
+    load_exclusions, load_frozen_exclusions, reference_hash, reference_text,
 )
 
 
@@ -93,6 +93,53 @@ class ImportDanielChineseTests(unittest.TestCase):
             self.assertEqual(first.stat().st_mode & 0o077, 0)
             with self.assertRaises(FileExistsError):
                 import_pairs(source, first, exclusions)
+
+    def test_frozen_exclusions_ignore_later_combined_manifest_and_reject_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / "existing"
+            old = cache / "previous"
+            old.mkdir(parents=True)
+            (old / "gold.txt").write_text("original reference")
+            manifest = old / "manifest.json"
+            manifest.write_text(json.dumps([{
+                "path": "old.html", "gold": "gold.txt", "sha256": "a" * 64,
+                "host": "original.example.com",
+            }]))
+            source = root / "source"
+            (source / "html").mkdir(parents=True)
+            (source / "reference").mkdir()
+            capture = "20120101_news.example.net_" + "b" * 64
+            (source / "html" / capture).write_text("<html>new fixture</html>")
+            (source / "reference" / capture).write_text("<p>fixture reference</p>")
+            (source / "doc_lg.json").write_text(json.dumps({capture: "Chinese"}))
+
+            first = root / "first"
+            report = import_pairs(source, first, load_exclusions(discover_manifests(cache)))
+            self.assertEqual(sum(p["pages"] for p in report["partitions"].values()), 1)
+            # A later combined reserve/manifest references an already-imported
+            # page. Live discovery would wrongly remove its own domain on replay.
+            partition = domain_partition("example.net")
+            row = json.loads((first / (partition + ".json")).read_text())[0]
+            row["path"] = str(first / row["path"])
+            row["gold"] = str(first / row["gold"])
+            combined = cache / "optimization-final-combined-v1"
+            combined.mkdir()
+            (combined / "manifest.json").write_text(json.dumps([row]))
+            live = import_pairs(source, root / "live", load_exclusions(discover_manifests(cache)))
+            self.assertEqual(live["counts"]["existing_domain"], 1)
+
+            frozen_report = first / "import-report.json"
+            replay = root / "replay"
+            replay_report = import_pairs(source, replay, load_frozen_exclusions(frozen_report))
+            self.assertEqual(report, replay_report)
+            for split in ("dev", "validation", "final"):
+                self.assertEqual((first / (split + ".json")).read_bytes(),
+                                 (replay / (split + ".json")).read_bytes())
+            # Same row count, altered bytes: the frozen contract must fail.
+            manifest.write_text(manifest.read_text() + "\n")
+            with self.assertRaisesRegex(ValueError, "missing or changed"):
+                load_frozen_exclusions(frozen_report)
 
     def test_exclusion_manifest_is_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:

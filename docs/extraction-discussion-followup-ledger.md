@@ -43,3 +43,43 @@ Tracker: [#668](https://github.com/schancel/scrubbed/issues/668), linked to #614
 - New article reserve sealed before selection: 607 pages, 31 domains, 11 unused languages; manifest SHA-256 `10b4d258afa7cd74af6efcc40a4d61524a0ceb6fc302f2cb2444c6c8121513b4`. Corpus owner independently byte-verified; no extraction performed. Records excluded: 63 historical-domain, 22 alias, 53 explicit restriction, 3 reference duplicate. Final input remains private with corpus owner.
 - Round A1 provisional: page-level footer root guard; dev +0.5543pp, validation +1.2717pp (84.1269→85.3987%); all 14 changed validation outputs improved. Targeted 7 native modules pass. Final acceptance awaits general-page guard and paired review; do not treat provisional result as released.
 - Discussion provisional stage `html-discussion-split`: existing partial 10-page development annotation reproduced prior discussion quality, 9/10 regions, 24/28 replies, 80.897% partial body F1, 24/28 author, 15/16 timestamp, 4/4 nested topology. Whole-thread and fresh final evidence pending.
+
+### Article lane convergence (reviewed standalone candidate)
+
+| Round | Exact candidate | Evidence | Decision |
+|---|---|---|---|
+| A1 | `cbae731` | dev +0.5543pp; validation +1.2717pp (95% domain-clustered CI +0.0359..+2.9917pp); visible Markdown +1.2706pp; nonarticle validation +0.0718pp | retain |
+| A2 | `84344ee` | authored hidden head-title failure repaired; dev/validation unchanged | retain narrow correctness guard |
+| A3 | `037398e` | typed articleBody tie rescue +0.1317pp dev, 0 val; five changes on one domain | reject |
+| A4 | `c76d261` | chrome-free ranking link density +0.01795pp dev, 0 val; two unittest-module regressions | reject |
+
+Three consecutive subthreshold rounds A2/A3/A4. Independent correctness
+and test-quality reviews of `84344ee3862d6742e554e5ad23b634e78e825b62`
+pass seven native modules, independently reproduce both new regressions
+fail-before/pass-after, and preserve scoped local editorial footers.
+Validation F1 84.1269→85.3987%, micro 87.9741→88.1251%; no negative
+validation subgroup (18). Small development negatives disclosed: Arabic
+-0.123pp, WCXB -0.0111pp. WCXB validation ordered blocks 5542→5549/9448,
+paragraph +4, list +5, no structural decline. Provisional p95 +3.36%,
+throughput -2.2%, deterministic repeats. Preexisting role-list/invalid-role
+footer gaps are not introduced by this candidate and remain follow-up scope.
+Transport commits `f3eb497`, `b1d01bb` preserve both mapping and article tests;
+full combined revision will be reviewed independently again.
+
+### Discussion validation and holdout
+
+Fresh sealed discussion reserve: 8 captures, 4 domains, 3 publisher families,
+7 positives/1 explicit negative, 15 visible posts; manifest SHA-256
+`b254fbb674705b9941d3836fc993d814508d1a71f7a00ee01dcb99d1faa2e83c`.
+Limited static visible captures only, not representative of the live web.
+Independent validation: 15 captures/15 domains/38 replies, 10 form-only
+negatives, SHA-256 `f66d695fd393c2bea25f0975823ee04f95bc131e606815a6701bfd50ca063693`.
+
+| Candidate | Positive regions | Identified replies | Body F1 | Attribution/topology | Decision |
+|---|---:|---:|---:|---|---|
+| `025fa61` | 1/5 | 9/38 | 15.60% | author 0; topology 8/37 | weak baseline; continue |
+| `ece69ab` | 1/5 | 9/38 | unchanged | historical partial 10/10 regions and 28/28 replies | continue |
+| `1347ac1` | 2/5 | 32/38 | 34.92% | author 23/37, topology 31/37 | meaningful independent gain; continue |
+
+All three: 0/10 false positive form-only regions, no known marker contamination.
+Standalone forum and exact reply-body quality remain poor; no acceptance yet.

@@ -14,3 +14,5 @@ Existing corpora are private, observed previously at aggregate level. New group-
 
 ### Iteration 1 — explicit JSON-LD publication evidence
 Candidate 14e0460. WCXB global development partition: exact dates 191/513 -> 212/513, exact titles 374/958 -> 375/958. Validation: dates 49/137 -> 53/137 (+2.92 points), titles 98/265 -> 99/265. Author and snippet scores unchanged. Candidate passed targeted unit tests; independent review and full gate pending. Keep dateModified separate; no inferred publication dates.
+
+Baseline replay of global split: development macro F1 57.30% (5,730 records); Zyte validation macro F1 97.17%, recall 99.97%, precision 94.63% (18 records, small sample). Extend evaluation by corpus and HTML size, plus micro overlap. Prior news holdout remains historical; new final corpus acquisition in progress.

@@ -190,18 +190,56 @@ private bool isEditorialArticleType(string name) pure {
     }
 }
 
-private bool isArticleAuthorType(JSONValue entry) pure {
+// JSON-LD short terms and explicit schema.org IRIs are equivalent here.
+// Foreign or mixed-role type declarations are not editorial authority.
+private string jsonSchemaType(string name) pure {
+    foreach (prefix; ["https://schema.org/", "http://schema.org/"])
+        if (name.length > prefix.length && name[0 .. prefix.length] == prefix)
+            return name[prefix.length .. $];
+    return name;
+}
+
+private bool validBylineType(string name) pure {
+    // Explicit author property plus a case-insensitive known actor term
+    // is evidence; some publishers spell the short type "person".
+    import std.ascii : toLower;
+    import std.algorithm.comparison : equal;
+    import std.algorithm.iteration : map;
+    auto lower = name.map!(c => toLower(c));
+    return lower.equal("person") || lower.equal("organization") ||
+        lower.equal("newsmediaorganization");
+}
+
+private bool validTypedObject(JSONValue entry, bool function(string) pure predicate,
+        bool allowUntyped = false) pure {
     if (entry.type != JSONType.object) return false;
     auto typeField = "@type" in entry.object;
-    if (typeField is null) return false;
+    if (typeField is null) return allowUntyped;
     if (typeField.type == JSONType.string)
-        return isEditorialArticleType(typeField.str);
-    if (typeField.type == JSONType.array) {
-        foreach (entry2; typeField.array)
-            if (entry2.type == JSONType.string &&
-                isEditorialArticleType(entry2.str)) return true;
+        return predicate(jsonSchemaType(typeField.str));
+    if (typeField.type != JSONType.array || !typeField.array.length) return false;
+    foreach (item; typeField.array)
+        if (item.type != JSONType.string || !predicate(jsonSchemaType(item.str))) return false;
+    return true;
+}
+
+private bool isArticleAuthorType(JSONValue entry) pure {
+    if (validTypedObject(entry, &isEditorialArticleType)) return true;
+    if (entry.type != JSONType.object) return false;
+    auto types = "@type" in entry.object;
+    if (types is null || types.type != JSONType.array) return false;
+    bool editorial;
+    foreach (item; types.array) {
+        if (item.type != JSONType.string) return false;
+        auto name = jsonSchemaType(item.str);
+        if (isEditorialArticleType(name)) editorial = true;
+        else if (name != "Thing" && name != "CreativeWork") return false;
     }
-    return false;
+    return editorial;
+}
+
+private bool graphContainerType(string name) pure {
+    return name == "WebPage";
 }
 
 /// `@id` -> `name` for every object in `entries` that carries both a string
@@ -215,9 +253,18 @@ private string[string] ldJsonIdMap(JSONValue[] entries) pure {
         if (entry.type != JSONType.object) continue;
         auto idField = "@id" in entry.object;
         auto nameField = "name" in entry.object;
-        if (idField !is null && idField.type == JSONType.string &&
-            nameField !is null && nameField.type == JSONType.string)
-            map[idField.str] = nameField.str;
+        if (idField is null || idField.type != JSONType.string || !idField.str.length)
+            continue;
+        // Bare references are not definitions. An explicit contradictory
+        // typed definition, invalid name, or conflicting repeated name is
+        // represented by an empty sentinel and can never be resolved.
+        if (nameField is null && validTypedObject(entry, &validBylineType, true)) continue;
+        string candidate;
+        if (validTypedObject(entry, &validBylineType, true) && nameField !is null &&
+                nameField.type == JSONType.string) candidate = normalized(nameField.str);
+        auto existing = idField.str in map;
+        if (existing is null) map[idField.str] = candidate;
+        else if (*existing != candidate) *existing = null;
     }
     return map;
 }
@@ -226,16 +273,23 @@ private string[string] ldJsonIdMap(JSONValue[] entries) pure {
 /// (a direct `name` string, or only an `@id` requiring `idMap` lookup) --
 /// to a display name, or `null` if this entry has no usable name at all.
 private string resolvePersonName(JSONValue entry, const string[string] idMap) pure {
-    if (entry.type == JSONType.string) return entry.str;
-    if (entry.type != JSONType.object) return null;
+    if (entry.type == JSONType.string) return normalized(entry.str);
+    if (!validTypedObject(entry, &validBylineType, true)) return null;
     auto nameField = "name" in entry.object;
-    if (nameField !is null && nameField.type == JSONType.string) return nameField.str;
+    string name;
+    if (nameField !is null) {
+        if (nameField.type != JSONType.string || !(name = normalized(nameField.str)).length)
+            return null;
+    }
     auto idField = "@id" in entry.object;
     if (idField !is null && idField.type == JSONType.string) {
         auto resolved = idField.str in idMap;
-        if (resolved !is null) return *resolved;
+        if (resolved !is null) {
+            if (!(*resolved).length || (name.length && name != *resolved)) return null;
+            return *resolved;
+        }
     }
-    return null;
+    return name;
 }
 
 /// Resolves an `author` field's full value -- a plain string, a single
@@ -251,7 +305,8 @@ private string ldJsonAuthorValue(JSONValue authorField, const string[string] idM
         string[] names;
         foreach (entry; authorField.array) {
             auto name = resolvePersonName(entry, idMap);
-            if (name.length) names ~= name;
+            if (!name.length) return null;
+            names ~= name;
         }
         return names.length ? names.join("; ") : null;
     }
@@ -668,16 +723,19 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             if (root.type == JSONType.array) entries = root.array;
             else if (root.type == JSONType.object) {
                 auto graphField = "@graph" in root.object;
-                entries = (graphField !is null && graphField.type == JSONType.array) ?
-                    graphField.array : [root];
+                entries = (graphField !is null && graphField.type == JSONType.array &&
+                    validTypedObject(root, &graphContainerType, true)) ? graphField.array : [root];
             }
             if (entries.length == 0) continue;
             auto idMap = ldJsonIdMap(entries);
             foreach (entry; entries) {
                 if (!isArticleAuthorType(entry)) continue;
                 auto authorField = "author" in entry.object;
-                if (authorField !is null)
-                    offer(result.author, ldJsonAuthorValue(*authorField, idMap), "ldjson:author", i, 2);
+                if (authorField !is null) {
+                    auto name = ldJsonAuthorValue(*authorField, idMap);
+                    if (!name.length) result.author.invalidEvidence = true;
+                    else offer(result.author, name, "ldjson:author", i, 2);
+                }
                 // Reuse the bounded typed article traversal. Existing explicit
                 // head evidence remains higher priority for each field.
                 auto headline = "headline" in entry.object;
@@ -1405,4 +1463,27 @@ unittest {
     assert(primary.date.value == "2024-04-04");
     auto conflict = extractFromHtml(`<head><meta itemprop="datePublished" content="2024-04-03"><meta itemprop="datePublished" content="2024-04-04"></head>`);
     assert(conflict.date.status == "ambiguous");
+}
+
+// An author reference names exactly the intended schema identity, never
+// whichever conflicting definition happened to be last in the graph.
+unittest {
+    auto m = extractFromHtml(`<script type="application/ld+json">{"@graph":[` ~
+        `{"@type":"NewsArticle","author":{"@id":"#a"}},` ~
+        `{"@type":"Person","@id":"#a","name":"First Person"},` ~
+        `{"@type":"Person","@id":"#a","name":"Other Person"}]}</script>`);
+    assert(m.author.value.length == 0);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle",` ~
+        `"author":[{"@type":"Person","name":"First Person"},{"@id":"#missing"}]}</script>`);
+    assert(m.author.value.length == 0);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle",` ~
+        `"author":{"@type":"Place","name":"Example City"}}</script>`);
+    assert(m.author.value.length == 0);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"Comment","@graph":[` ~
+        `{"@type":"NewsArticle","author":"Reader Name","headline":"Related story",` ~
+        `"datePublished":"2025-01-01"}]}</script>`);
+    assert(m.author.value.length == 0 && m.title.value.length == 0 && m.date.value.length == 0);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":["NewsArticle","Comment"],` ~
+        `"author":"Reader Name","headline":"Reader title"}</script>`);
+    assert(m.author.value.length == 0 && m.title.value.length == 0);
 }

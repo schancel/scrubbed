@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import statistics
 
-from followup_resource_evaluation import sha256file
+from followup_resource_evaluation import sha256file, paired_ratios
 
 IDENTITY = ("cohort", "ordered_input_sha256", "manifest_sha256", "size_counts",
             "revisions", "implementations", "probe_sources_sha256", "lexbor_sha256", "compiler")
@@ -45,6 +45,25 @@ def verified_summaries(report):
             if field not in ("workers", "trials", "summary") and isinstance(value, (int, float)):
                 if value != statistics.median(r[field] for r in trials):
                     raise ValueError("summary median differs from actual rows")
+    explicit_pairs = header.get("pairs")
+    if explicit_pairs is not None:
+        expected_comparisons = {(name, reference, workers)
+                                for name, reference in explicit_pairs for workers in (1, 4)}
+        actual = [row for row in report if row.get("comparison")]
+        if len(actual) != len(expected_comparisons) or {
+            (row["mode"], row["reference"], row["workers"]) for row in actual
+        } != expected_comparisons:
+            raise ValueError("incomplete comparison coverage")
+        for row in actual:
+            workers = row["workers"]
+            target = raw[(row["mode"], workers)]
+            baseline = raw[(row["reference"], workers)]
+            if row["paired_ratios"] != paired_ratios(target, baseline):
+                raise ValueError("comparison ratios differ from actual trials")
+            for field in ("cohort_content_sha256", "cohort_metadata_values_sha256", "cohort_failed_payload_sha256"):
+                if field in target[0] and field in baseline[0] and row.get(f"{field}_equal") != (
+                        target[0][field] == baseline[0][field]):
+                    raise ValueError("comparison payload equality differs from actual trials")
     return summaries
 
 

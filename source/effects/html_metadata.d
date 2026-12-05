@@ -250,9 +250,18 @@ private bool graphContainerType(string name) pure {
 private string personDisplayName(string input) pure {
     auto value = normalized(input);
     if (!value.length || value[0] == '/' || value[0] == '#') return null;
-    foreach (prefix; ["https:", "http:", "mailto:", "urn:", "doi:"])
+    foreach (prefix; ["https:", "http:", "ftp:", "ftps:", "file:", "mailto:", "tel:",
+            "urn:", "doi:", "did:", "data:", "blob:", "ipfs:", "ipns:"])
         if (value.length >= prefix.length && asciiMetadataKey(value[0 .. prefix.length]) == prefix)
             return null;
+    auto schemeEnd = value.indexOf("://");
+    if (schemeEnd > 0) {
+        bool uriScheme = true;
+        foreach (i, c; value[0 .. schemeEnd])
+            uriScheme &= ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')));
+        if (uriScheme) return null;
+    }
     return value;
 }
 
@@ -659,12 +668,13 @@ private void reconcileSiteTitle(ref HtmlMetadata result, const ref HtmlTree tree
         return;
     size_t headingNode = size_t.max;
     foreach (i, node; tree.nodes) {
-        if (node.kind != HtmlNodeKind.element || node.name != "h1") continue;
+        if (node.kind != HtmlNodeKind.element || node.name != "h1" ||
+                foreignMetadataContext(tree, i, false)) continue;
         if (headingNode != size_t.max) return;
         headingNode = i;
     }
     if (headingNode == size_t.max) return;
-    auto heading = normalized(descendantText(tree, headingNode));
+    auto heading = normalized(ownedAuthorText(tree, headingNode));
     if (!heading.length) return;
     foreach (separator; [" | ", " - ", " – ", " — ", ": ", " » ", " :: ", " • "]) {
         if (result.title.value != heading ~ separator ~ result.siteName.value) continue;
@@ -700,16 +710,31 @@ private string schemaItemType(const ref HtmlNode node) pure {
 // Explicit foreign ownership is a veto on document-level editorial
 // attribution even when the nested markup looks exactly like an author or
 // article. Do not let an edited reader byline alter the article metadata.
-private bool foreignMetadataNode(const ref HtmlNode node) pure {
+// An explicit typed non-editorial ancestor vetoes body-level metadata.
+// WebSite, WebPage and Blog may be editorial page shells; the development
+// corpus contains legitimate NewsArticle items inside a WebSite scope.
+private bool editorialMetadataType(const ref HtmlNode node, bool allowActor) pure {
+    auto raw = attribute(node, "itemtype");
+    if (!raw.length) return true;
+    import std.string : split;
+    auto tokens = raw.split();
+    if (!tokens.length) return false;
+    foreach (token; tokens) {
+        auto type = jsonSchemaType(token);
+        if (type == token) return false; // microdata itemtype is an explicit schema URL
+        if (isEditorialArticleType(type) || type == "WebPage" || type == "WebSite" || type == "Blog")
+            continue;
+        if (allowActor && validBylineType(type) &&
+                (hasClassToken(attribute(node, "itemprop"), "author") ||
+                 hasClassToken(attribute(node, "class"), "author"))) continue;
+        return false;
+    }
+    return true;
+}
+
+private bool foreignMetadataNode(const ref HtmlNode node, bool allowActor = true) pure {
     if (node.kind != HtmlNodeKind.element) return false;
-    auto type = attribute(node, "itemtype");
-    foreach (marker; ["https://schema.org/Comment", "http://schema.org/Comment",
-            "https://schema.org/DiscussionForumPosting", "http://schema.org/DiscussionForumPosting",
-            "https://schema.org/SocialMediaPosting", "http://schema.org/SocialMediaPosting",
-            "https://schema.org/UserComments", "http://schema.org/UserComments",
-            "https://schema.org/Review", "http://schema.org/Review",
-            "https://schema.org/Event", "http://schema.org/Event"])
-        if (hasClassToken(type, marker)) return true;
+    if (!editorialMetadataType(node, allowActor)) return true;
     auto property = attribute(node, "itemprop");
     foreach (marker; ["comment", "comments", "reply"])
         if (hasClassToken(property, marker)) return true;
@@ -719,15 +744,20 @@ private bool foreignMetadataNode(const ref HtmlNode node) pure {
     }
     auto cls = attribute(node, "class");
     auto id = attribute(node, "id");
+    // Same exact marker vocabulary as the semantic discussion extractor;
+    // no substring match that would accidentally match no-comments.
     foreach (marker; ["comment", "comments", "comment-list", "comment-reply", "reply",
-            "forum-post", "discussion-thread", "thread-replies"])
+            "comment-item", "comment-entry", "reply-item", "forum", "forum-post", "discussion", "comment-thread",
+            "discussion-thread", "forum-thread", "replies", "thread-replies", "wp-block-comments",
+            "wp-block-comment-template"])
         if (id == marker || hasClassToken(cls, marker)) return true;
-    return false;
+    return (id == "responses" || hasClassToken(cls, "responses")) &&
+        hasClassToken(attribute(node, "role"), "region");
 }
 
-private bool foreignMetadataContext(const ref HtmlTree tree, size_t node) pure {
+private bool foreignMetadataContext(const ref HtmlTree tree, size_t node, bool allowActor = true) pure {
     for (auto p = node; p != size_t.max; p = tree.nodes[p].parentIndex)
-        if (foreignMetadataNode(tree.nodes[p])) return true;
+        if (foreignMetadataNode(tree.nodes[p], allowActor)) return true;
     return false;
 }
 
@@ -790,7 +820,7 @@ private void offerMicrodataPublicationDate(ref MetadataField field, const ref Ht
         if (node.kind != HtmlNodeKind.element ||
             (node.name != "meta" && node.name != "time") ||
             attribute(node, "itemprop") != "datePublished" || hasItemScope(node) ||
-            foreignMetadataContext(tree, i))
+            conflictingDateRoles(node) || foreignMetadataContext(tree, i, false))
             continue;
         auto article = nearestItemScope(tree, i);
         // Explicit document-level head metadata may omit the microdata
@@ -805,6 +835,38 @@ private void offerMicrodataPublicationDate(ref MetadataField field, const ref Ht
             i, 3, true, false, true);
         if (field.overflow) return;
     }
+}
+
+// A single tag declaring both publication and modification roles is
+// contradictory evidence even if its date string is syntactically valid.
+private enum ExplicitDateRole : ubyte { none, publication, modification }
+
+private ExplicitDateRole explicitDateRole(string key) pure {
+    switch (asciiMetadataKey(key)) {
+        case "date": case "datepublished": case "article:published_time": case "pubdate":
+        case "publishdate": case "publicationdate": case "citation_publication_date":
+        case "date-published": case "published_date": case "firstpublishedtime":
+        case "mediator_published_time": return ExplicitDateRole.publication;
+        case "datemodified": case "article:modified_time": case "lastmodifiedtime":
+        case "last-modified": case "modified_date": return ExplicitDateRole.modification;
+        default: return ExplicitDateRole.none;
+    }
+}
+
+private bool conflictingDateRoles(const ref HtmlNode node) pure {
+    bool publication, modification;
+    foreach (attr; ["name", "property"]) {
+        auto role = explicitDateRole(attribute(node, attr));
+        publication |= role == ExplicitDateRole.publication;
+        modification |= role == ExplicitDateRole.modification;
+    }
+    import std.string : split;
+    foreach (property; attribute(node, "itemprop").split()) {
+        auto role = explicitDateRole(property);
+        publication |= role == ExplicitDateRole.publication;
+        modification |= role == ExplicitDateRole.modification;
+    }
+    return publication && modification;
 }
 
 // Explicit, publication-specific head aliases used by interoperable
@@ -826,7 +888,7 @@ private void offerHeadDateAliases(ref HtmlMetadata result, const ref HtmlTree tr
     if (!wantPublished && !wantModified) return;
     foreach (i, ref const node; tree.nodes[head .. endOf(tree, head)]) {
         i += head;
-        if (node.kind != HtmlNodeKind.element || node.name != "meta") continue;
+        if (node.kind != HtmlNodeKind.element || node.name != "meta" || conflictingDateRoles(node)) continue;
         auto name = attribute(node, "name");
         auto property = attribute(node, "property");
         // A meta element declaring conflicting roles is not supplemental
@@ -924,11 +986,16 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
             if (name == "author") offerAuthor(result.author, content, "author", i, 0);
             if (property == "article:author")
                 offerAuthor(result.author, content, "article:author", i, 1);
-            if (property == "article:published_time")
-                offer(result.date, content, "article:published_time", i, 0, true, false, true);
-            if (name == "date") offer(result.date, content, "date", i, 1, true);
-            if (property == "article:modified_time")
-                offer(result.modifiedDate, content, "article:modified_time", i, 0, true);
+            if (conflictingDateRoles(node)) {
+                result.date.invalidEvidence = true;
+                result.modifiedDate.invalidEvidence = true;
+            } else {
+                if (property == "article:published_time")
+                    offer(result.date, content, "article:published_time", i, 0, true, false, true);
+                if (name == "date") offer(result.date, content, "date", i, 1, true);
+                if (property == "article:modified_time")
+                    offer(result.modifiedDate, content, "article:modified_time", i, 0, true);
+            }
             if (property == "og:url")
                 offer(result.url, content, "og:url", i, 1, false, true);
             if (name == "dc.rights") offer(result.rights, content, "dc.rights", i, 1);
@@ -1034,8 +1101,8 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element) continue;
         if (node.name == "script" && attribute(node, "type") == "application/ld+json") {
-            if (foreignMetadataContext(tree, i)) continue;
             const inHead = head != size_t.max && node.parentIndex == head;
+            if (!inHead && foreignMetadataContext(tree, i, false)) continue;
             auto scriptText = directChildText(tree, i);
             if (scriptText.length == 0) continue;
             if (ldJsonBytesScanned + scriptText.length > maxAuthorLdJsonAggregateBytes) {
@@ -2004,4 +2071,36 @@ unittest {
         `<span itemprop="author" itemscope itemtype="https://schema.org/Person"><meta itemprop="name" content="Reader"/></span>` ~
         `<time itemprop="datePublished" datetime="2024-01-02"></time></article></section>`);
     assert(!m.author.value.length && !m.date.value.length);
+}
+
+// Independent review: explicit reader containers, non-editorial typed
+// owners, and contradictory date roles must not perturb article authority.
+unittest {
+    enum reader = `<a rel="author" href="/reader">Reader</a><span class="author">Reader</span>`;
+    foreach (opening; [`<div class="forum-thread">`, `<div class="forum">`, `<div class="wp-block-comments">`,
+            `<div itemscope itemtype="https://schema.org/QAPage">`,
+            `<div itemscope itemtype="https://schema.org/Question">`,
+            `<div itemscope itemtype="https://schema.org/Product">`]) {
+        auto m = extractFromHtml(`<body>` ~ opening ~ reader ~
+            `<script type="application/ld+json">{"@type":"NewsArticle","author":"Reader","headline":"Reader Title","datePublished":"2024-04-01"}</script>` ~
+            `</div></body>`);
+        assert(!m.author.value.length && !m.title.value.length && !m.date.value.length);
+    }
+    enum editorial = `<title>Editorial Headline | Example Site</title><meta property="og:site_name" content="Example Site"><article><h1>Editorial Headline</h1>`;
+    auto base = extractFromHtml(editorial ~ `</article>`);
+    auto changed = extractFromHtml(editorial ~ `<section class="forum-thread"><h1>Reader Topic</h1></section></article>`);
+    assert(base.title.value == "Editorial Headline" && changed.title.value == base.title.value);
+    auto readerOnly = extractFromHtml(`<title>Reader Topic | Example Site</title><meta property="og:site_name" content="Example Site"><div class="forum"><h1>Reader Topic</h1></div>`);
+    assert(readerOnly.title.value == "Reader Topic | Example Site");
+    foreach (html; [
+        `<meta name="datePublished" property="article:modified_time" content="2024-04-01">`,
+        `<meta property="article:published_time" name="dateModified" content="2024-04-01">`,
+        `<meta itemprop="datePublished" property="article:modified_time" content="2024-04-01">`,
+        `<meta itemprop="datePublished dateModified" property="article:published_time" content="2024-04-01">`,
+        `<meta name="date" property="article:modified_time" content="2024-04-01">`]) {
+        auto m = extractFromHtml(html);
+        assert(!m.date.value.length && !m.modifiedDate.value.length);
+    }
+    auto m = extractFromHtml(`<meta name="author" content="ftp://example.invalid/author">`);
+    assert(!m.author.value.length);
 }

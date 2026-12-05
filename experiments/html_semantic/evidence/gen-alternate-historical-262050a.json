@@ -1,0 +1,314 @@
+{
+  "editorial-dev": [
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_corresponding": 6,
+        "alternate_emitted": 6,
+        "alternate_expected": 6,
+        "alternate_false_known_residuals": 26,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 0,
+        "alternate_residual_exact": 6,
+        "alternate_residual_expected": 6,
+        "alternate_text_exact": 6,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 11,
+        "labelled_documents": 11,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_corresponding": 6,
+          "alternate_emitted": 6,
+          "alternate_expected": 6,
+          "alternate_false_known_residuals": 26,
+          "alternate_invalid_ranges": 0,
+          "alternate_payload_exact": 0,
+          "alternate_residual_exact": 6,
+          "alternate_residual_expected": 6,
+          "alternate_text_exact": 6,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 5,
+          "labelled_documents": 5,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": false,
+      "manifest_sha256": "7967529c810fc5f7f028d007eb31d4313a7b0ca681643c57515982167f6c8c8f",
+      "probe_sha256": "0c9bd066f066102eaf8e416ecce2612bce1292e49041c30f6106134277903500"
+    },
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_corresponding": 6,
+        "alternate_emitted": 6,
+        "alternate_expected": 6,
+        "alternate_false_known_residuals": 26,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 0,
+        "alternate_residual_exact": 6,
+        "alternate_residual_expected": 6,
+        "alternate_text_exact": 6,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 11,
+        "labelled_documents": 11,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_corresponding": 6,
+          "alternate_emitted": 6,
+          "alternate_expected": 6,
+          "alternate_false_known_residuals": 26,
+          "alternate_invalid_ranges": 0,
+          "alternate_payload_exact": 0,
+          "alternate_residual_exact": 6,
+          "alternate_residual_expected": 6,
+          "alternate_text_exact": 6,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 5,
+          "labelled_documents": 5,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": true,
+      "manifest_sha256": "7967529c810fc5f7f028d007eb31d4313a7b0ca681643c57515982167f6c8c8f",
+      "probe_sha256": "0c9bd066f066102eaf8e416ecce2612bce1292e49041c30f6106134277903500"
+    }
+  ],
+  "editorial-final-supplement": [
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_emitted": 0,
+        "alternate_expected": 12,
+        "alternate_residual_expected": 99,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 16,
+        "labelled_documents": 16,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 4,
+          "labelled_documents": 4,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 12,
+          "alternate_residual_expected": 99,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": false,
+      "manifest_sha256": "e25a6b15b3d5df16f54caaf01ab294171f9cd5b5017a72387bd13ea601a80acb",
+      "probe_sha256": "0c9bd066f066102eaf8e416ecce2612bce1292e49041c30f6106134277903500"
+    },
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_corresponding": 12,
+        "alternate_emitted": 12,
+        "alternate_expected": 12,
+        "alternate_false_known_residuals": 21,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 12,
+        "alternate_residual_exact": 93,
+        "alternate_residual_expected": 99,
+        "alternate_text_exact": 12,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 12,
+        "documents": 16,
+        "labelled_documents": 16,
+        "plain_records": 6,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 4,
+          "labelled_documents": 4,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_corresponding": 12,
+          "alternate_emitted": 12,
+          "alternate_expected": 12,
+          "alternate_false_known_residuals": 21,
+          "alternate_invalid_ranges": 0,
+          "alternate_payload_exact": 12,
+          "alternate_residual_exact": 93,
+          "alternate_residual_expected": 99,
+          "alternate_text_exact": 12,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 12,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 6,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": true,
+      "manifest_sha256": "e25a6b15b3d5df16f54caaf01ab294171f9cd5b5017a72387bd13ea601a80acb",
+      "probe_sha256": "0c9bd066f066102eaf8e416ecce2612bce1292e49041c30f6106134277903500"
+    }
+  ],
+  "editorial-validation-localnews": [
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_emitted": 0,
+        "alternate_expected": 5,
+        "alternate_residual_expected": 46,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 6,
+        "labelled_documents": 6,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 5,
+          "alternate_residual_expected": 46,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": false,
+      "manifest_sha256": "f93cfdc719e9f74779d011004e11cfafa2f88ff491ae8fac07cba3476ce354d3",
+      "probe_sha256": "0c9bd066f066102eaf8e416ecce2612bce1292e49041c30f6106134277903500"
+    },
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_corresponding": 5,
+        "alternate_emitted": 5,
+        "alternate_expected": 5,
+        "alternate_false_known_residuals": 77,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 5,
+        "alternate_residual_exact": 46,
+        "alternate_residual_expected": 46,
+        "alternate_text_exact": 5,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 5,
+        "documents": 6,
+        "labelled_documents": 6,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_corresponding": 5,
+          "alternate_emitted": 5,
+          "alternate_expected": 5,
+          "alternate_false_known_residuals": 77,
+          "alternate_invalid_ranges": 0,
+          "alternate_payload_exact": 5,
+          "alternate_residual_exact": 46,
+          "alternate_residual_expected": 46,
+          "alternate_text_exact": 5,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 5,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": true,
+      "manifest_sha256": "f93cfdc719e9f74779d011004e11cfafa2f88ff491ae8fac07cba3476ce354d3",
+      "probe_sha256": "0c9bd066f066102eaf8e416ecce2612bce1292e49041c30f6106134277903500"
+    }
+  ]
+}

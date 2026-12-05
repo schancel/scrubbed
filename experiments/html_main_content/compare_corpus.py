@@ -46,7 +46,7 @@ def main():
         import trafilatura
         import sys
         tools.append(("trafilatura",[sys.executable,str(Path(__file__).with_name("trafilatura_probe.py"))]))
-    sums = defaultdict(lambda: [0,0.0,0.0,0.0,0,0.0])
+    sums = defaultdict(lambda: [0,0.0,0.0,0.0,0,0.0,0,0,0])
     status = defaultdict(Counter)
     for start in range(0,len(cases),32):
         batch = cases[start:start+32]
@@ -56,15 +56,24 @@ def main():
             rows, elapsed = probe(command, paths)
             for case, reference, row in zip(batch,gold,rows):
                 quality = score(reference,row["text"])
-                for bucket in ("all", "lang:"+str(case.get("language")), "style:"+str(case.get("style"))):
+                extracted = words(row["text"])
+                overlap = sum((reference & extracted).values())
+                size = (root / case["path"]).stat().st_size
+                size_group = "<64KiB" if size < 65536 else "<1MiB" if size < 1048576 else ">=1MiB"
+                for bucket in ("all", "lang:"+str(case.get("language")), "style:"+str(case.get("style")),
+                               "corpus:"+str(case.get("corpus",case.get("dataset"))),
+                               "size:"+size_group):
                     r = sums[(name,bucket)]
                     r[0]+=1; r[1]+=quality[0]; r[2]+=quality[1]; r[3]+=quality[2]; r[4]+=bool(row["text"])
                     r[5]+=elapsed/len(batch)
+                    r[6]+=overlap; r[7]+=sum(extracted.values()); r[8]+=sum(reference.values())
                 status[name][row["status"]]+=1
     for (name,bucket), r in sorted(sums.items()):
         print(json.dumps({"tool":name,"group":bucket,"split":args.split,"pages":r[0],
                           "precision":r[1]/r[0],"recall":r[2]/r[0],"f1":r[3]/r[0],
                           "nonempty":r[4],"seconds":r[5],
+                          "micro_precision":r[6]/max(1,r[7]),"micro_recall":r[6]/max(1,r[8]),
+                          "micro_f1":2*r[6]/max(1,r[7]+r[8]),
                           **({"statuses":dict(status[name])} if bucket=="all" else {})}))
 if __name__=="__main__":
     main()

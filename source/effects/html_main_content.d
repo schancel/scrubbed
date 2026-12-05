@@ -1216,7 +1216,16 @@ private bool explicitDiscussionScope(const ref HtmlNode node) pure {
 // exception. An unrelated, untyped comments widget inside the forum root
 // still follows the ordinary chrome rule. Hidden/ad/navigation ancestors
 // cannot provide reply evidence. Two linear passes preserve boundedness.
-private enum ubyte replyBlocked = 1, replyContent = 2, replyPath = 4;
+private enum ubyte replyBlocked = 1, replyContent = 2, replyPath = 4,
+    replyRestricted = 8;
+
+private bool independentDiscussionScope(const ref HtmlNode node) pure {
+    if (schemaItem(node, "Comment")) return false;
+    if (node.name == "article") return true;
+    foreach (type; ["Article", "NewsArticle", "BlogPosting", "DiscussionForumPosting", "QAPage"])
+        if (schemaItem(node, type)) return true;
+    return false;
+}
 
 private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t end) pure {
     auto mask = new ubyte[end - root];
@@ -1224,16 +1233,22 @@ private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t
     foreach (i; root + 1 .. end) {
         ref const node = tree.nodes[i];
         const inherited = mask[node.parentIndex - root];
+        const element = node.kind == HtmlNodeKind.element;
         if ((inherited & replyBlocked) ||
-                (node.kind == HtmlNodeKind.element &&
-                    (node.name == "nav" || explicitlyHidden(node) ||
-                        explicitChromeContainer(node, true) || keywordScoreFor(node, true) < 0.0))) {
+                (element && (node.name == "nav" || explicitlyHidden(node) ||
+                    independentDiscussionScope(node) || explicitChromeContainer(node, true) ||
+                    keywordScoreFor(node, true) < 0.0))) {
             mask[i - root] = replyBlocked;
-        } else if (inherited & replyContent) {
-            mask[i - root] = replyContent;
-        } else if (node.kind == HtmlNodeKind.element && schemaItem(node, "Comment")) {
+        } else if (element && schemaItem(node, "Comment")) {
             mask[i - root] = replyContent;
             found = true;
+        } else if ((inherited & replyRestricted) ||
+                (element && explicitChromeContainer(node))) {
+            // A plural comments container earns access only on a path
+            // to an actual typed reply; never inherit reply status here.
+            mask[i - root] = replyRestricted;
+        } else if (inherited & replyContent) {
+            mask[i - root] = replyContent;
         }
     }
     if (!found) return null;
@@ -1245,6 +1260,11 @@ private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t
 
 private bool isDiscussionReplyPath(const ubyte[] mask, size_t offset) pure nothrow @nogc {
     return mask.length && (mask[offset] & (replyContent | replyPath)) != 0;
+}
+
+private bool discussionExcluded(const ubyte[] mask, size_t offset) pure nothrow @nogc {
+    return mask.length && ((mask[offset] & replyBlocked) != 0 ||
+        ((mask[offset] & replyRestricted) != 0 && !isDiscussionReplyPath(mask, offset)));
 }
 
 private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSibling,
@@ -1336,9 +1356,10 @@ private HtmlTree selectedContentTreeWithSiblings(const ref HtmlTree tree, size_t
     auto remap = new size_t[end - root];
     for (size_t i = root; i < end;) {
         ref const node = tree.nodes[i];
-        if (i != root && node.kind == HtmlNodeKind.element &&
+        if (i != root && (discussionExcluded(discussionMask, i - root) ||
+                (node.kind == HtmlNodeKind.element &&
                 excludedFromText(tree, prevSibling, nextSibling, i, mode,
-                    isDiscussionReplyPath(discussionMask, i - root))) {
+                    isDiscussionReplyPath(discussionMask, i - root))))) {
             i = endOf(tree, i);
             continue;
         }
@@ -1751,7 +1772,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         bool retainsWinner = replyMask.length != 0;
         for (size_t i = best.node; retainsWinner && i != discussionRoot;
                 i = tree.nodes[i].parentIndex)
-            if (excludedFromText(tree, prevSibling, nextSibling, i, mode,
+            if (discussionExcluded(replyMask, i - discussionRoot) ||
+                    excludedFromText(tree, prevSibling, nextSibling, i, mode,
                     isDiscussionReplyPath(replyMask, i - discussionRoot)))
                 retainsWinner = false;
         if (retainsWinner) {
@@ -3093,9 +3115,14 @@ unittest {
     foreach (_; 0 .. 16) first ~= "FIRST POST The main discussion question. ";
     foreach (_; 0 .. 10) reply ~= "TYPED REPLY An answer to the question. ";
     auto replies = "<section class='comments'><article itemscope itemtype='https://schema.org/Comment'>" ~
-        "<div class='comment'><p>" ~ reply ~ "</p></div></article></section>";
+        "<div class='comment'><p>" ~ reply ~ "</p></div>" ~
+        "<section class='comments'><p>UNTYPED NESTED WIDGET</p></section></article>" ~
+        "<div>UNTYPED SIBLING</div></section>";
     auto unrelated = "<aside class='comments'><p>UNTYPED WIDGET</p></aside>" ~
-        "<div class='advertisement'><p>ADVERTISEMENT WIDGET</p></div><nav>OUTSIDE NAV</nav>";
+        "<div class='advertisement'><p>ADVERTISEMENT WIDGET</p></div><nav>OUTSIDE NAV</nav>" ~
+        "<article itemscope itemtype='https://schema.org/NewsArticle'><section class='comments'>" ~
+        "<div itemscope itemtype='https://schema.org/Comment'><p>INDEPENDENT COMMENT</p></div>" ~
+        "</section></article>";
     auto forum = "<main><div itemscope itemtype='https://schema.org/DiscussionForumPosting'>" ~
         "<div><p>" ~ first ~ "</p></div>" ~ replies ~ unrelated ~ "</div></main>";
     auto parsed = parseHtml(cast(const(ubyte)[])forum);
@@ -3108,7 +3135,8 @@ unittest {
             assert(result.text.canFind(marker));
             assert(md.markdown.canFind(marker));
         }
-        foreach (marker; ["UNTYPED WIDGET", "ADVERTISEMENT WIDGET", "OUTSIDE NAV"]) {
+        foreach (marker; ["UNTYPED WIDGET", "ADVERTISEMENT WIDGET", "OUTSIDE NAV",
+                "UNTYPED NESTED WIDGET", "UNTYPED SIBLING", "INDEPENDENT COMMENT"]) {
             assert(!result.text.canFind(marker));
             assert(!md.markdown.canFind(marker));
         }

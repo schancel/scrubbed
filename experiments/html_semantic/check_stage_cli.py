@@ -26,12 +26,13 @@ and the proposed change. The local council published the details independently.<
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--manifest-hook", type=Path, help="separate ManifestCliHarness binary")
     args = parser.parse_args()
     binary = str(args.binary.resolve())
     stage = ["--stage", "semantic-v1=html-semantic-split"]
 
-    def invoke(arguments, data=None, success=True):
-        p = subprocess.run([binary, "run", *arguments], input=data,
+    def invoke(arguments, data=None, success=True, executable=binary):
+        p = subprocess.run([executable, "run", *arguments], input=data,
                            capture_output=True, timeout=60)
         if (p.returncode == 0) != success:
             # Never dump private process output if this script is repurposed.
@@ -80,6 +81,33 @@ def main():
         with sqlite3.connect(db) as conn:
             assert conn.execute("SELECT count(*) FROM final_event WHERE state='committed'").fetchone() == (2,)
             assert conn.execute("SELECT count(*) FROM root_state WHERE state='complete'").fetchone() == (1,)
+
+        if args.manifest_hook:
+            # Deterministically interrupt after the first output publication,
+            # before its DB commit and before the second child. The release
+            # binary never contains these harness-only kill checkpoints.
+            import signal
+            hook = str(args.manifest_hook.resolve())
+            interrupted = root / "interrupted"
+            crash_db = root / "crash.db"
+            command = [*base, "--output", str(interrupted), *stage, "--manifest", str(crash_db)]
+            marker = Path(str(crash_db) + ".kill-after-first-publish")
+            marker.touch()
+            stopped = invoke(command, success=False, executable=hook)
+            marker.unlink()
+            assert stopped.returncode == -signal.SIGKILL
+            assert len(list(interrupted.rglob("*.md"))) == 1
+            # Opening the durable ledger resolves pending intents to
+            # uncertain. Until recovery, both event rows remain planned.
+            invoke(command, success=False, executable=hook)
+            with sqlite3.connect(crash_db) as conn:
+                assert conn.execute("SELECT count(*) FROM final_event WHERE state='uncertain'").fetchone() == (1,)
+            invoke([*command, "--manifest-retry"], executable=hook)
+            assert verify_pair(interrupted) == expected
+            with sqlite3.connect(crash_db) as conn:
+                assert conn.execute("SELECT count(*) FROM final_event WHERE state='committed'").fetchone() == (2,)
+                assert conn.execute("SELECT count(*) FROM root_state WHERE state='complete'").fetchone() == (1,)
+            print("semantic manifest crash after first child publication, explicit retry: PASS")
 
         incompatible = root / "terminal"
         invoke([*base, "--output", str(incompatible), *stage,

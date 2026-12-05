@@ -278,3 +278,37 @@ editorial article and ambiguous generic cards, but removes explicit
 recommendation-marked sibling teaser from multi-emission. Exact independent
 review pending. Additional authored dev-only corpus requested independently
 to test new discussion/other layouts, without exposing validation/final cases.
+
+## Round 3: documentation/listing shape and recommendation review repair
+
+Frozen R3 d553d3a4272cdf59c23ad1cf90dadd0deb605743: recommendation repairs
+independently verified, add uniquely corroborated documentation/listing
+landmarks. Development fixed authored 18/18 typed, 12/12 exact ordered;
+raw article .986798, discussion .973625, docs 1.0/listing .943396.
+Secondary visible Markdown metric (raw metrics retained): article .988684,
+discussion .954157, docs/listing 1.0. Independent reviewer found type
+ambiguity in shape-only code-bearing news and account navigation; stage
+metadata now marks `kindEvidence=structural-inference` (e58f739), never
+presents structural classification as an externally verified fact.
+
+Independent R3 952 article, 8 mixed, 1249 nonarticle/unknown validation
+metrics exactly unchanged from R2. First consecutive subthreshold round.
+Listing regression and mixed generalization still actionable.
+
+Independent 17-case development supplement SHA
+9cd79a61900ef978b33e890259a710c803e7b59020ae873942a762e02665fdd3:
+27 expected docs, five languages, separate from original frozen sets.
+R3 baseline on supplement 15/17 nonempty, 18/27 matching, 9/17 ordered;
+article .905180, discussion .347452, docs 1.0/listing 0, topology 4.
+Further structural hypotheses are developed only against dev/supplement,
+not individual validation or final cases.
+
+R2 actual longer 3x1000 attempts/worker executor workload with full lineage,
+output bytes, ordered events, metadata wire and IDs verified (30,000
+attempts total): legacy vs semantic p95 single 3.442→4.213ms (+22.4%),
+four-worker 7.957→9.110ms (+14.5%); peak RSS +1.4%/+0.9%.
+Wall throughput and GC include digest verifier/materialization overhead,
+p95 isolates runCompiledJob. Not within desired +10% latency guard.
+90f2020 lazy cached legacy rank and provenance mapping, exact block-output
+parity on 3826 dev pages, paired batch time -4.7%; integrated executor
+measurement pending. Do not count a narrower microbenchmark as pipeline win.

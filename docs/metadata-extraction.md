@@ -72,8 +72,15 @@ traversal (including arrays and `@graph`). The exact allowlist comprises
 news markup](https://www.schema.org/docs/news.html) and
 [BlogPosting](https://schema.org/BlogPosting). Discussion posts and comments
 are deliberately not eligible; no wildcard or inferred type matching. `dateModified` never supplies the
-publication date. The same candidate cap, normalization, validity and conflict
-semantics apply; no output schema changes.
+publication date. Modification date is considered independently by
+`html-metadata-annotate`: selected `article:modified_time` (priority 0) or
+typed JSON-LD `dateModified` (priority 1) emits a `modified-date` extension
+with the usual stage provenance. It uses the same candidate cap, normalization,
+calendar validity and conflict semantics. Missing, invalid, ambiguous or
+overflow modification evidence adds no extension. It never supplies the
+standard publication `date`. The existing extension count, duplicate-key
+and encoded-size limits remain in force. Standalone `metadata-json:v2` does
+not include this internal field, and its schema and standard date are unchanged.
 
 After standard selection, a title can be reconciled with an independently
 observed single `<h1>` and a selected, non-conflicting site name. The entire

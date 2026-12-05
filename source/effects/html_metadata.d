@@ -452,6 +452,24 @@ private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tr
     }
 }
 
+// Publication date is a separate, explicit property of the nearest
+// editorial article scope. Never use a comment/event date or dateModified.
+private void offerMicrodataPublicationDate(ref MetadataField field, const ref HtmlTree tree) pure {
+    if (field.candidates.length) return;
+    foreach (i, node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element ||
+            (node.name != "meta" && node.name != "time") ||
+            attribute(node, "itemprop") != "datePublished" || hasItemScope(node))
+            continue;
+        auto article = nearestItemScope(tree, i);
+        if (article == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[article])))
+            continue;
+        auto value = attribute(node, node.name == "meta" ? "content" : "datetime");
+        offer(field, value, "microdata:datePublished", i, 3, true);
+        if (field.overflow) return;
+    }
+}
+
 /// Head evidence is eligible for every field except a few narrow,
 /// specifically-scoped exceptions (see the second pass below): a body
 /// `<a rel="license" href>` license link, and three author signals --
@@ -644,6 +662,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
         offer(result.author, name, fnNode != size_t.max ? "hcard:fn" : "hcard:author", i, 3);
     }
     offerMicrodataAuthor(result.author, tree);
+    offerMicrodataPublicationDate(result.date, tree);
     decide(result.title); decide(result.author); decide(result.date); decide(result.url);
     decide(result.rights); decide(result.siteName); decide(result.description);
     decide(result.modifiedDate);
@@ -1281,4 +1300,22 @@ unittest {
     auto after = extractFromHtml(`<head><meta property="article:published_time" content="2024-04-03"><meta property="article:modified_time" content="2024-04-05"></head>`);
     assert(after.modifiedDate.status == "selected");
     assert(serializeHtmlMetadata(id, before) == serializeHtmlMetadata(id, after));
+}
+
+// Explicit date properties in an editorial item are valid publication
+// evidence when no head or JSON-LD publication date is available.
+unittest {
+    auto article = extractFromHtml(`<article itemscope itemtype="https://schema.org/NewsArticle"><meta itemprop="datePublished" content="2024-04-03T12:00:00+03:00"><meta itemprop="dateModified" content="2024-04-04"><div itemscope itemtype="https://schema.org/Comment"><time datetime="2024-04-05" itemprop="datePublished">5 April</time></div></article>`);
+    assert(article.date.value == "2024-04-03");
+    assert(article.date.rule == "microdata:datePublished");
+    auto time = extractFromHtml(`<article itemscope itemtype="http://schema.org/Article"><time itemprop="datePublished" datetime="2024-04-05">Published</time></article>`);
+    assert(time.date.value == "2024-04-05");
+    auto nested = extractFromHtml(`<article itemscope itemtype="https://schema.org/Article"><div itemscope itemtype="https://schema.org/Comment"><meta itemprop="datePublished" content="2024-04-05"></div></article>`);
+    assert(nested.date.status == "absent");
+    auto itemValued = extractFromHtml(`<article itemscope itemtype="https://schema.org/Article"><meta itemscope itemtype="https://schema.org/Event" itemprop="datePublished" content="2024-04-05"></article>`);
+    assert(itemValued.date.status == "absent");
+    auto modifiedOnly = extractFromHtml(`<article itemscope itemtype="https://schema.org/Article"><meta itemprop="dateModified" content="2024-04-05"></article>`);
+    assert(modifiedOnly.date.status == "absent");
+    auto primary = extractFromHtml(`<meta property="article:published_time" content="2024-04-03"><article itemscope itemtype="https://schema.org/Article"><meta itemprop="datePublished" content="2024-04-05"></article>`);
+    assert(primary.date.value == "2024-04-03");
 }

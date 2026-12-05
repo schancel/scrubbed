@@ -83,3 +83,20 @@ negatives, SHA-256 `f66d695fd393c2bea25f0975823ee04f95bc131e606815a6701bfd50ca06
 
 All three: 0/10 false positive form-only regions, no known marker contamination.
 Standalone forum and exact reply-body quality remain poor; no acceptance yet.
+
+### FairGazette downstream contract
+
+Separate branch `experiment/reader-reactions-followup` at
+`40c223e433f6f659bba30fdebe3c4917b3940202` (base `f046e94`).
+`docs/reader-reactions-integration.md` and test-only adapter/native bridge;
+no production schema, transport, routes or deployment. Independent review of
+prior `1932a8a` identified unchanged-comment test coverage, impossible source
+node ordinals, and same-capture operation conflict gaps. Separate verifier
+confirmed; repaired exact tip passed independent re-review. Authored suite
+4/4 including private development audit, worker lib 23 passed/22 ignored.
+Verified immutable v1.1.0 editorial bytes, SHA and native 512-byte MinHash
+match article-only baseline and comment-mutated inputs; candidate discussions
+have distinct ownership/revision. Re-run against frozen combined Scrubbed.
+Dev audit (compatibility, not extraction quality): seven article scopes, 18
+admitted replies, three standalone forums excluded. Production atomicity and
+permissions remain explicit future integration prerequisites.

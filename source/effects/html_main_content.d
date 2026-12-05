@@ -1286,6 +1286,13 @@ private bool hasRoleToken(const ref HtmlNode node, string expected) pure {
     return false;
 }
 
+// Explicit ARIA navigation has the same chrome ownership as <nav>.
+// Do not guess fallback role order or infer roles from CSS classes.
+private bool navigationLandmark(const ref HtmlNode node) pure {
+    return node.name == "nav" ||
+        sameAsciiToken(trimHtmlSpace(attributeValue(node, "role")), "navigation");
+}
+
 // WAI-ARIA maps a page-level footer to contentinfo, but a footer within
 // a native or explicit sectioning region is local to its article/section.
 // A site-wide footer is not a plausible independent article winner; this
@@ -1553,7 +1560,7 @@ private bool hasUnrelatedChromeAncestor(const ref HtmlTree tree, size_t index) p
     for (size_t parent = tree.nodes[index].parentIndex; parent != size_t.max;
             parent = tree.nodes[parent].parentIndex) {
         ref const node = tree.nodes[parent];
-        if (node.name == "nav" || explicitChromeContainer(node)) return true;
+        if (navigationLandmark(node) || explicitChromeContainer(node)) return true;
         foreach (attribute; ["class", "id"]) {
             auto value = attributeValue(node, attribute);
             size_t start;
@@ -1912,7 +1919,7 @@ private bool equivalentRetainedStructure(const ref HtmlTree a, const ref HtmlTre
 private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSibling,
         const size_t[] nextSibling, const ubyte[] consent, size_t index, ExtractionMode mode,
         bool discussionScope = false) pure {
-    if (tree.nodes[index].name == "nav" || explicitlyHidden(tree.nodes[index]) ||
+    if (navigationLandmark(tree.nodes[index]) || explicitlyHidden(tree.nodes[index]) ||
             confirmedConsentOverlay(consent, index) ||
             explicitChromeContainer(tree.nodes[index], discussionScope)) return true;
     double keyword = keywordScoreFor(tree.nodes[index], discussionScope);
@@ -2287,6 +2294,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     auto inExplicitChrome = new bool[n];
     auto inHidden = new bool[n];
     bool hiddenArticle;
+    bool excludedNavigation;
     foreach (i, ref const node; tree.nodes) {
         inHidden[i] = (node.parentIndex != size_t.max && inHidden[node.parentIndex]) ||
             (node.kind == HtmlNodeKind.element && explicitlyHidden(node));
@@ -2294,11 +2302,12 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 (attributeValue(node, "itemprop") == "articleBody" ||
                     (node.name == "article" && !hasUnrelatedChromeAncestor(tree, i))))
             hiddenArticle = true;
+        if (node.kind == HtmlNodeKind.element && navigationLandmark(node)) excludedNavigation = true;
         inExplicitChrome[i] = (node.parentIndex != size_t.max &&
             inExplicitChrome[node.parentIndex]) ||
             (node.kind == HtmlNodeKind.element &&
                 (hiddenTag(node.name) || explicitChromeContainer(node) || confirmedConsentOverlay(consent, i) ||
-                    siteFooterLandmark(tree, i))) ||
+                    siteFooterLandmark(tree, i) || navigationLandmark(node))) ||
             inHidden[i];
     }
 
@@ -2398,7 +2407,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     result.candidates = top[0 .. topCount].dup;
 
     if (topCount == 0)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedNoCandidate, !hiddenArticle, consent);
+        return abstainOrRescue(tree, result, excludedNavigation ?
+            MainContentStatus.abstainedBelowThreshold : MainContentStatus.abstainedNoCandidate, !hiddenArticle, consent);
 
     auto best = top[0];
     auto thresholds = selectionThresholdsFor(mode);
@@ -4876,4 +4886,30 @@ unittest {
     auto result = extractMainContent(parsed.tree, false);
     assert(result.status == MainContentStatus.selected);
     assert(result.text.canFind("EditorialMarker") && !result.text.canFind("MetadataMarker"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import std.algorithm.searching : canFind;
+    string prose, directions;
+    foreach (_; 0 .. 6)
+        prose ~= "The municipal council opened a public garden this week. Volunteers planted fruit trees and restored the footpath. ";
+    foreach (_; 0 .. 20)
+        directions ~= "Unrelated directions for customers who need to find nearby offices and branch locations. ";
+    foreach (markup; [
+        "<nav><p>" ~ directions ~ "</p></nav>",
+        "<div role=' navigation '><p>" ~ directions ~ "</p></div>",
+        "<section role='Navigation'><p>" ~ directions ~ "</p></section>"]) {
+        foreach (source; [
+            "<article><p>" ~ prose ~ "</p></article>" ~ markup,
+            "<article><p>" ~ prose ~ "</p>" ~ markup ~ "</article>"]) {
+            auto parsed = parseHtml(cast(const(ubyte)[])source);
+            assert(parsed.isParsed);
+            auto plain = extractMainContent(parsed.tree);
+            auto md = extractMainContentMarkdown(parsed.tree);
+            assert(plain.text.canFind("municipal council") && !plain.text.canFind("Unrelated directions"));
+            assert(md.markdown.canFind("municipal council") && !md.markdown.canFind("Unrelated directions"));
+        }
+    }
 }

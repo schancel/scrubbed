@@ -1167,6 +1167,14 @@ private bool wrapperExpansionBoundary(const ref HtmlNode node, bool includeArtic
     return false;
 }
 
+// Speculative broader roots must not introduce structural chrome that
+// the ordinary retained-tree filter may keep. A figure is an intentional
+// exception: its image and caption are legitimate editorial structure.
+private bool promotionStructuralBoundary(const ref HtmlNode node) pure {
+    return (tagWeightFor(node.name) < 0.0 && node.name != "figure") ||
+        wrapperExpansionBoundary(node) || nodeHasNegativeKeyword(node);
+}
+
 // Common CMS content-role compounds, matched as complete class/id
 // tokens (ASCII case-folded, hyphen/underscore separators ignored). These
 // designate article prose, unlike generic "main", "content" or "container".
@@ -1556,6 +1564,84 @@ private size_t retainedProseBytes(const ref HtmlTree tree, bool excludeRootText 
         if (text.writer.bytes.length >= minParagraphTextBytes) total += text.writer.bytes.length;
     }
     return total;
+}
+
+// A main landmark alone is not evidence that a page is documentation.
+// Require several retained headed sections and actual code/definition
+// markup; never combine independent article, discussion or widget scopes.
+private struct DocumentationEvidence {
+    size_t headings, paragraphs, pre, code, definitions;
+    bool foreignScope;
+}
+
+private DocumentationEvidence documentationEvidence(const ref HtmlTree tree) pure {
+    import std.uni : isAlpha, isNumber;
+    DocumentationEvidence value;
+    const n = tree.nodes.length;
+    auto hidden = new bool[n];
+    // Only the minimum visible-scalar evidence is needed. Count Unicode
+    // scalars rather than UTF-8 bytes or ASCII letters so corroboration
+    // does not favor a particular writing system.
+    auto visible = new ubyte[n];
+    auto semantic = new bool[n];
+    auto definitions = new ubyte[n];
+    foreach (i, ref const node; tree.nodes) {
+        hidden[i] = node.parentIndex != size_t.max && hidden[node.parentIndex];
+        if (node.kind == HtmlNodeKind.element) {
+            if (node.name == "article" || attributeValue(node, "itemprop") == "articleBody" ||
+                    explicitProseWrapper(node) || promotionStructuralBoundary(node) ||
+                    (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
+                        !schemaItem(node, "ImageObject"))) {
+                value.foreignScope = true;
+                return value;
+            }
+            // The ordinary extractor intentionally retains bare hidden
+            // streaming containers. They nevertheless cannot corroborate
+            // speculative documentation recovery as visible evidence.
+            hidden[i] |= hiddenTag(node.name) || explicitlyHidden(node);
+            foreach (ref const attr; node.attributes)
+                if (attr.name == "hidden" || (attr.name == "aria-hidden" &&
+                        sameAsciiToken(attr.value, "true"))) hidden[i] = true;
+        } else if (!hidden[i]) {
+            size_t at;
+            while (at < node.text.length) {
+                auto c = decode!(UseReplacementDchar.yes)(node.text, at);
+                if (isWhite(c) || isControl(c) || isFormat(c)) continue;
+                if (visible[i] < 2) ++visible[i];
+                semantic[i] |= isAlpha(c) || isNumber(c);
+                if (visible[i] == 2 && semantic[i]) break;
+            }
+        }
+    }
+    // Pre-order parent indices make a reverse bounded aggregation linear.
+    // A definition list needs both an actual nonempty term and description,
+    // not merely a container shell. Empty headings/code add no evidence.
+    for (size_t i = n; i-- > 0;) {
+        if (hidden[i]) continue;
+        ref const node = tree.nodes[i];
+        if (node.kind == HtmlNodeKind.element) {
+            if (semantic[i] && node.name.length == 2 && node.name[0] == 'h' &&
+                    node.name[1] >= '1' && node.name[1] <= '6') ++value.headings;
+            if (semantic[i] && visible[i] >= 2 && node.name == "p") ++value.paragraphs;
+            if (visible[i] >= 2 && node.name == "pre") ++value.pre;
+            if (visible[i] >= 2 && node.name == "code") ++value.code;
+            if (semantic[i] && node.name == "dt") definitions[i] |= 1;
+            if (semantic[i] && node.name == "dd") definitions[i] |= 2;
+            if (node.name == "dl" && definitions[i] == 3) ++value.definitions;
+        }
+        const parent = node.parentIndex;
+        if (parent != size_t.max) {
+            const sum = visible[parent] + visible[i];
+            visible[parent] = cast(ubyte)(sum < 2 ? sum : 2);
+            semantic[parent] |= semantic[i];
+            if (node.name != "dl") definitions[parent] |= definitions[i];
+        }
+    }
+    return value;
+}
+
+private bool mainLandmark(const ref HtmlNode node) pure {
+    return node.name == "main" || attributeValue(node, "role") == "main";
 }
 
 private bool isDiscussionReplyPath(const ubyte[] mask, size_t offset) pure nothrow @nogc {
@@ -2321,9 +2407,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                         // New descendants under structural chrome must
                         // not leak merely because they supplied no evidence.
                         // Figure/caption is editorial structure, not chrome.
-                        const structuralChrome = tagWeightFor(node.name) < 0.0 &&
-                            node.name != "figure";
-                        if (structuralChrome || wrapperExpansionBoundary(node) || nodeHasNegativeKeyword(node) ||
+                        if (promotionStructuralBoundary(node) ||
                                 (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
                                     !schemaItem(node, "ImageObject"))) {
                             unsafeExpansion = true;
@@ -2406,6 +2490,91 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                     } catch (HtmlMainContentOutputLimit) {
                         // A speculative expansion must not invalidate the
                         // already-selected bounded paragraph/subtree.
+                    }
+                }
+            }
+        }
+    }
+
+    // Documentation frequently has independently headed sibling sections
+    // with examples. Recover within one explicit landmark only; a generic
+    // main element, a long list, or links alone cannot trigger promotion.
+    if (!equivalentTie && !semanticWrapperPromoted && mode != ExtractionMode.precision &&
+            explicitBodyCount == 0 && explicitDiscussionCount == 0 && collapsing.writer.bytes.length) {
+        size_t landmark = size_t.max;
+        bool independentWinner;
+        for (size_t i = best.node; i != size_t.max; i = tree.nodes[i].parentIndex) {
+            ref const node = tree.nodes[i];
+            if (node.name == "article" || attributeValue(node, "itemprop") == "articleBody" ||
+                    explicitProseWrapper(node) || startsMicrodataScope(node) ||
+                    wrapperExpansionBoundary(node) || nodeHasNegativeKeyword(node)) {
+                independentWinner = true;
+                break;
+            }
+            if (mainLandmark(node)) { landmark = i; break; }
+        }
+        if (!independentWinner && landmark != size_t.max && landmark != best.node) {
+            size_t landmarks;
+            foreach (i, ref const node; tree.nodes)
+                if (node.kind == HtmlNodeKind.element && mainLandmark(node) && !inExplicitChrome[i])
+                    ++landmarks;
+            if (landmarks == 1) {
+                // Only the highest four plausible ancestors are materialized.
+                // The parent-chain walk itself is bounded by the HTML tree.
+                size_t[4] candidates;
+                size_t count;
+                for (size_t i = tree.nodes[best.node].parentIndex; i != size_t.max;
+                        i = tree.nodes[i].parentIndex) {
+                    ref const node = tree.nodes[i];
+                    if (descendantArticle[i] || tagWeightFor(node.name) < 0.0 ||
+                            nodeHasNegativeKeyword(node) || wrapperExpansionBoundary(node) ||
+                            startsMicrodataScope(node) || explicitProseWrapper(node)) break;
+                    if ((node.name == "div" || node.name == "section" || mainLandmark(node)) &&
+                            cumulativeVisibleText[i] >= cumulativeVisibleText[best.node] + minSelectableTextBytes &&
+                            cumulativeLinkText[i] < 0.2 * cumulativeText[i]) {
+                        if (count == candidates.length) {
+                            foreach (j; 1 .. count) candidates[j - 1] = candidates[j];
+                            --count;
+                        }
+                        candidates[count++] = i;
+                    }
+                    if (i == landmark) break;
+                }
+                if (count) {
+                    auto currentTree = selectedContentTreeWithSiblings(tree, best.node, mode, prevSibling, nextSibling);
+                    const currentEvidence = documentationEvidence(currentTree);
+                    for (; count && !currentEvidence.foreignScope; --count) {
+                        const candidate = candidates[count - 1];
+                        bool retainsWinner = true;
+                        for (size_t i = best.node; i != candidate; i = tree.nodes[i].parentIndex)
+                            if (excludedFromText(tree, prevSibling, nextSibling, i, mode)) {
+                                retainsWinner = false;
+                                break;
+                            }
+                        if (!retainsWinner) continue;
+                        try {
+                            auto body = selectedContentTreeWithSiblings(tree, candidate, mode, prevSibling, nextSibling);
+                            const evidence = documentationEvidence(body);
+                            if (evidence.foreignScope || evidence.headings < 3 ||
+                                    evidence.headings < currentEvidence.headings + 2 || evidence.paragraphs < 2 ||
+                                    (!evidence.pre && !(evidence.definitions && evidence.code >= 3)))
+                                continue;
+                            CollapsingWriter bodyText;
+                            collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
+                            if (bodyText.writer.bytes.length < 1.35 * collapsing.writer.bytes.length ||
+                                    bodyText.writer.bytes.length < collapsing.writer.bytes.length + minSelectableTextBytes)
+                                continue;
+                            import std.algorithm.searching : find;
+                            auto retained = bodyText.writer.bytes.find(collapsing.writer.bytes);
+                            if (!retained.length ||
+                                    retained[collapsing.writer.bytes.length .. $].find(collapsing.writer.bytes).length)
+                                continue;
+                            best = candidateFor(candidate);
+                            collapsing = bodyText;
+                            break;
+                        } catch (HtmlMainContentOutputLimit) {
+                            // Preserve the existing bounded winner.
+                        }
                     }
                 }
             }
@@ -4108,4 +4277,121 @@ unittest {
         consent ~ "\"}</script></div>"));
     assert(structuredChrome.isParsed);
     assert(extractMainContent(structuredChrome.tree, false).text.length == 0);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import std.algorithm.searching : canFind;
+
+    string first, second, third;
+    foreach (_; 0 .. 30) first ~= "FIRST DOC DETAILS. ";
+    foreach (_; 0 .. 10) {
+        second ~= "SECOND DOC DETAILS. ";
+        third ~= "THIRD DOC DETAILS. ";
+    }
+    auto sections = "<section><section><h2>First heading</h2><p>" ~ first ~
+        "</p><pre>code first()</pre></section><section><h2>Second heading</h2><p>" ~ second ~
+        "</p><pre>code second()</pre></section><section><h2>Third heading</h2><p>" ~ third ~
+        "</p><pre>code third()</pre></section></section>";
+    auto parsed = parseHtml(cast(const(ubyte)[])("<main>" ~ sections ~ "<nav>UNRELATED NAV</nav></main>"));
+    assert(parsed.isParsed);
+    foreach (mode; [ExtractionMode.standard, ExtractionMode.recall]) {
+        auto plain = extractMainContent(parsed.tree, false, mode);
+        auto md = extractMainContentMarkdown(parsed.tree, mode: mode);
+        assert(plain.status == MainContentStatus.selected);
+        foreach (marker; ["FIRST DOC", "SECOND DOC", "THIRD DOC", "code second()"]) {
+            assert(plain.text.canFind(marker), "omitted documentation: " ~ marker);
+            assert(md.markdown.canFind(marker), "omitted Markdown documentation: " ~ marker);
+        }
+        assert(!plain.text.canFind("UNRELATED NAV") && !md.markdown.canFind("UNRELATED NAV"));
+    }
+    assert(!extractMainContent(parsed.tree, false, ExtractionMode.precision).text.canFind("SECOND DOC"));
+    auto multiple = parseHtml(cast(const(ubyte)[])("<main>" ~ sections ~ "</main><main>OTHER LANDMARK</main>"));
+    assert(multiple.isParsed);
+    assert(!extractMainContent(multiple.tree, false).text.canFind("SECOND DOC"));
+    auto separate = parseHtml(cast(const(ubyte)[])("<main>" ~ sections ~
+        "<article><p>UNRELATED ARTICLE CARD</p></article>" ~
+        "<div itemscope itemtype='https://schema.org/Product'><p>UNRELATED PRODUCT</p></div></main>"));
+    assert(separate.isParsed);
+    auto isolated = extractMainContent(separate.tree, false);
+    assert(!isolated.text.canFind("UNRELATED ARTICLE") && !isolated.text.canFind("UNRELATED PRODUCT"));
+
+    auto firstSection = "<section><h2>First heading</h2><p>" ~ first ~
+        "</p><pre>code first()</pre></section>";
+    auto additional = "<section><h2>Second heading</h2><p>" ~ second ~
+        "</p><pre>code second()</pre></section><section><h2>Third heading</h2><p>" ~ third ~
+        "</p><pre>code third()</pre></section>";
+    foreach (foreign; ["<div itemscope itemtype='https://schema.org/Product'>",
+            "<div class='article-text'>", "<div role='navigation'>",
+            "<div class='article related'>"]) {
+        auto blocked = parseHtml(cast(const(ubyte)[])("<main><section>" ~ firstSection ~
+            foreign ~ additional ~ "</div></section></main>"));
+        assert(blocked.isParsed);
+        auto result = extractMainContent(blocked.tree, false);
+        assert(result.text.canFind("FIRST DOC"));
+        assert(!result.text.canFind("SECOND DOC"));
+    }
+    // Neutral-class structural chrome can survive the ordinary subtree
+    // filter. It must not become newly visible via documentation promotion.
+    foreach (tag; ["form", "aside", "header", "footer"]) {
+        auto blocked = parseHtml(cast(const(ubyte)[])("<main><section>" ~ firstSection ~
+            additional ~ "<" ~ tag ~ ">UNRELATED STRUCTURAL CHROME</" ~ tag ~
+            "></section></main>"));
+        assert(blocked.isParsed);
+        auto result = extractMainContent(blocked.tree, false);
+        assert(result.text.canFind("FIRST DOC"));
+        assert(!result.text.canFind("UNRELATED STRUCTURAL CHROME"));
+        assert(!extractMainContentMarkdown(blocked.tree).markdown.canFind("UNRELATED STRUCTURAL CHROME"));
+    }
+    auto figure = parseHtml(cast(const(ubyte)[])("<main><section>" ~ firstSection ~
+        additional ~ "<figure><img src='/chart.png' alt='Chart'><figcaption>DOCUMENTATION CAPTION</figcaption></figure></section></main>"));
+    assert(figure.isParsed);
+    auto figResult = extractMainContent(figure.tree, false);
+    assert(figResult.text.canFind("SECOND DOC") && figResult.text.canFind("DOCUMENTATION CAPTION"));
+    assert(extractMainContentMarkdown(figure.tree).markdown.canFind("/chart.png"));
+
+    // Empty or visually unavailable shells must not corroborate an
+    // otherwise generic multi-section page as documentation.
+    auto proseOnly = "<section><h2>First heading</h2><p>" ~ first ~
+        "</p></section><section><h2>Second heading</h2><p>" ~ second ~
+        "</p></section><section><h2>Third heading</h2><p>" ~ third ~ "</p></section>";
+    foreach (shell; ["<pre></pre>", "<pre> \n\t </pre>",
+            "<pre style='display:none'>hidden code()</pre>",
+            "<pre hidden>streaming code()</pre>",
+            "<pre aria-hidden='true'>hidden code()</pre>",
+            "<dl></dl><code></code><code> </code><code> </code>"]) {
+        auto unsupported = parseHtml(cast(const(ubyte)[])("<main><section>" ~
+            proseOnly ~ shell ~ "</section></main>"));
+        assert(unsupported.isParsed);
+        assert(!extractMainContent(unsupported.tree, false).text.canFind("SECOND DOC"));
+    }
+    foreach (shell; ["<h2></h2>", "<h2> \n </h2>",
+            "<h2 style='display:none'>Hidden heading</h2>",
+            "<h2 hidden>Hidden heading</h2>", "<h2>...</h2>"]) {
+        auto unsupported = parseHtml(cast(const(ubyte)[])("<main><section><section>" ~ shell ~
+            "<p>" ~ first ~ "</p><pre>code example()</pre></section><section>" ~ shell ~
+            "<p>" ~ second ~ "</p></section><section>" ~ shell ~ "<p>" ~ third ~
+            "</p></section></section></main>"));
+        assert(unsupported.isParsed);
+        assert(!extractMainContent(unsupported.tree, false).text.canFind("SECOND DOC"));
+    }
+    auto definitions = parseHtml(cast(const(ubyte)[])("<main><section>" ~ proseOnly ~
+        "<dl><dt>Term</dt><dd>Definition</dd></dl><code>alpha()</code>" ~
+        "<code>beta()</code><code>gamma()</code></section></main>"));
+    assert(definitions.isParsed);
+    assert(extractMainContent(definitions.tree, false).text.canFind("SECOND DOC"));
+    auto multilingual = parseHtml(cast(const(ubyte)[])("<main><section>" ~
+        "<section><h2>一</h2><p>" ~ first ~ "</p><pre>[]</pre></section>" ~
+        "<section><h2>ثان</h2><p>" ~ second ~ "</p></section>" ~
+        "<section><h2>三</h2><p>" ~ third ~ "</p></section></section></main>"));
+    assert(multilingual.isParsed);
+    assert(extractMainContent(multilingual.tree, false).text.canFind("SECOND DOC"));
+
+    // Ordinary article recovery remains isolated from a surrounding
+    // documentation-looking landmark; no cross-article expansion.
+    auto article = parseHtml(cast(const(ubyte)[])("<main><article>" ~ sections ~
+        "</article><section><h2>Outside heading</h2><p>UNRELATED OUTSIDE</p><pre>code outside()</pre></section></main>"));
+    assert(article.isParsed);
+    assert(!extractMainContent(article.tree, false).text.canFind("UNRELATED OUTSIDE"));
 }

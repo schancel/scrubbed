@@ -63,8 +63,15 @@ fallbacks below can also appear in the body. Lower priority number wins:
 Matching is exact — attribute name and kind both matter (`property=og:title`
 never matches `name=og:title`), with no permissive token or case matching.
 JSON-LD string values for `headline` and `datePublished` are considered only
-on explicit `Article`/ `NewsArticle` entries in the existing bounded author
-traversal (including arrays and `@graph`). `dateModified` never supplies the
+on explicit editorial article entries in the existing bounded author
+traversal (including arrays and `@graph`). The exact allowlist comprises
+`Article`, `NewsArticle`, `BlogPosting`, `LiveBlogPosting`, `TechArticle`,
+`ScholarlyArticle`, and schema.org news subtypes `ReportageNewsArticle`,
+`AnalysisNewsArticle`, `OpinionNewsArticle`, `ReviewNewsArticle`,
+`BackgroundNewsArticle`, and `AskPublicNewsArticle`. See [schema.org
+news markup](https://www.schema.org/docs/news.html) and
+[BlogPosting](https://schema.org/BlogPosting). Discussion posts and comments
+are deliberately not eligible; no wildcard or inferred type matching. `dateModified` never supplies the
 publication date. The same candidate cap, normalization, validity and conflict
 semantics apply; no output schema changes.
 

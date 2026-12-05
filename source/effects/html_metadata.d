@@ -173,16 +173,30 @@ unittest {
 // for a different field (`author` instead of `keywords`/`about`).
 // ---------------------------------------------------------------------------
 
+// Explicit editorial article subtypes, not an unrestricted CreativeWork
+// match. DiscussionForumPosting and other reply/comment objects are excluded.
+private bool isEditorialArticleType(string name) pure {
+    switch (name) {
+        case "Article": case "NewsArticle": case "BlogPosting":
+        case "LiveBlogPosting": case "TechArticle": case "ScholarlyArticle":
+        case "ReportageNewsArticle": case "AnalysisNewsArticle":
+        case "OpinionNewsArticle": case "ReviewNewsArticle":
+        case "BackgroundNewsArticle": case "AskPublicNewsArticle":
+            return true;
+        default: return false;
+    }
+}
+
 private bool isArticleAuthorType(JSONValue entry) pure {
     if (entry.type != JSONType.object) return false;
     auto typeField = "@type" in entry.object;
     if (typeField is null) return false;
     if (typeField.type == JSONType.string)
-        return typeField.str == "Article" || typeField.str == "NewsArticle";
+        return isEditorialArticleType(typeField.str);
     if (typeField.type == JSONType.array) {
         foreach (entry2; typeField.array)
             if (entry2.type == JSONType.string &&
-                (entry2.str == "Article" || entry2.str == "NewsArticle")) return true;
+                isEditorialArticleType(entry2.str)) return true;
     }
     return false;
 }
@@ -832,13 +846,13 @@ unittest {
     assert(metadata.author.rule == "ldjson:author");
 }
 
-// Fixture: malformed JSON-LD (invalid syntax, and a `BlogPosting` `@type`
+// Fixture: malformed JSON-LD (invalid syntax, and a `Comment` `@type`
 // this slice does not recognize) does not quarantine and does not produce a
 // spurious author candidate.
 unittest {
     auto html = `<html><head>` ~
         `<script type="application/ld+json">{not valid json at all</script>` ~
-        `<script type="application/ld+json">{"@type":"BlogPosting","author":"Nobody"}</script>` ~
+        `<script type="application/ld+json">{"@type":"Comment","author":"Nobody"}</script>` ~
         `</head><body><p>Body text.</p></body></html>`;
     auto metadata = extractFromHtml(html);
     assert(metadata.author.status == "absent");
@@ -1099,4 +1113,19 @@ unittest {
         "2024-02-29T23:59:59+010", "2024-02-29T23:59:59+01:x0",
         "2024-02-29T23:59:59.125Zx", "2024-02-29T23:59:59+01:00Z"])
         assert(!validDate(v), v);
+}
+
+// Explicit editorial schema.org subtypes are article evidence too. Do not
+// generalize from all creative works or discussion replies.
+unittest {
+    auto blog = extractFromHtml(`<script type="application/ld+json">{"@type":"BlogPosting","author":{"@type":"Person","name":"Local Reporter"},"headline":"Council report","datePublished":"2024-04-03"}</script>`);
+    assert(blog.author.value == "Local Reporter");
+    assert(blog.title.value == "Council report");
+    assert(blog.date.value == "2024-04-03");
+    auto news = extractFromHtml(`<script type="application/ld+json">{"@type":["CreativeWork","ReportageNewsArticle"],"author":"City Reporter"}</script>`);
+    assert(news.author.value == "City Reporter");
+    auto unrelated = extractFromHtml(`<script type="application/ld+json">[{"@type":"DiscussionForumPosting","author":"Commenter"},{"@type":"WebPage","author":"Site owner"},{"@type":"NotAnArticle","author":"Unrelated"}]</script>`);
+    assert(unrelated.author.status == "absent");
+    auto preferred = extractFromHtml(`<meta name="author" content="Named Author"><script type="application/ld+json">{"@type":"TechArticle","author":"Other Author"}</script>`);
+    assert(preferred.author.value == "Named Author" && preferred.author.conflict);
 }

@@ -1558,6 +1558,40 @@ private size_t retainedProseBytes(const ref HtmlTree tree, bool excludeRootText 
     return total;
 }
 
+// A main landmark alone is not evidence that a page is documentation.
+// Require several retained headed sections and actual code/definition
+// markup; never combine independent article, discussion or widget scopes.
+private struct DocumentationEvidence {
+    size_t headings, paragraphs, pre, code, definitions;
+    bool foreignScope;
+}
+
+private DocumentationEvidence documentationEvidence(const ref HtmlTree tree) pure {
+    DocumentationEvidence value;
+    foreach (ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element) continue;
+        if (node.name == "article" || attributeValue(node, "itemprop") == "articleBody" ||
+                explicitProseWrapper(node) || nodeHasNegativeKeyword(node) ||
+                wrapperExpansionBoundary(node) ||
+                (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
+                    !schemaItem(node, "ImageObject"))) {
+            value.foreignScope = true;
+            break;
+        }
+        if (node.name.length == 2 && node.name[0] == 'h' &&
+                node.name[1] >= '1' && node.name[1] <= '6') ++value.headings;
+        if (node.name == "p") ++value.paragraphs;
+        if (node.name == "pre") ++value.pre;
+        if (node.name == "code") ++value.code;
+        if (node.name == "dl") ++value.definitions;
+    }
+    return value;
+}
+
+private bool mainLandmark(const ref HtmlNode node) pure {
+    return node.name == "main" || attributeValue(node, "role") == "main";
+}
+
 private bool isDiscussionReplyPath(const ubyte[] mask, size_t offset) pure nothrow @nogc {
     return mask.length && (mask[offset] & (replyContent | replyPath)) != 0;
 }
@@ -2406,6 +2440,91 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                     } catch (HtmlMainContentOutputLimit) {
                         // A speculative expansion must not invalidate the
                         // already-selected bounded paragraph/subtree.
+                    }
+                }
+            }
+        }
+    }
+
+    // Documentation frequently has independently headed sibling sections
+    // with examples. Recover within one explicit landmark only; a generic
+    // main element, a long list, or links alone cannot trigger promotion.
+    if (!equivalentTie && !semanticWrapperPromoted && mode != ExtractionMode.precision &&
+            explicitBodyCount == 0 && explicitDiscussionCount == 0 && collapsing.writer.bytes.length) {
+        size_t landmark = size_t.max;
+        bool independentWinner;
+        for (size_t i = best.node; i != size_t.max; i = tree.nodes[i].parentIndex) {
+            ref const node = tree.nodes[i];
+            if (node.name == "article" || attributeValue(node, "itemprop") == "articleBody" ||
+                    explicitProseWrapper(node) || startsMicrodataScope(node) ||
+                    wrapperExpansionBoundary(node) || nodeHasNegativeKeyword(node)) {
+                independentWinner = true;
+                break;
+            }
+            if (mainLandmark(node)) { landmark = i; break; }
+        }
+        if (!independentWinner && landmark != size_t.max && landmark != best.node) {
+            size_t landmarks;
+            foreach (i, ref const node; tree.nodes)
+                if (node.kind == HtmlNodeKind.element && mainLandmark(node) && !inExplicitChrome[i])
+                    ++landmarks;
+            if (landmarks == 1) {
+                // Only the highest four plausible ancestors are materialized.
+                // The parent-chain walk itself is bounded by the HTML tree.
+                size_t[4] candidates;
+                size_t count;
+                for (size_t i = tree.nodes[best.node].parentIndex; i != size_t.max;
+                        i = tree.nodes[i].parentIndex) {
+                    ref const node = tree.nodes[i];
+                    if (descendantArticle[i] || tagWeightFor(node.name) < 0.0 ||
+                            nodeHasNegativeKeyword(node) || wrapperExpansionBoundary(node) ||
+                            startsMicrodataScope(node) || explicitProseWrapper(node)) break;
+                    if ((node.name == "div" || node.name == "section" || mainLandmark(node)) &&
+                            cumulativeVisibleText[i] >= cumulativeVisibleText[best.node] + minSelectableTextBytes &&
+                            cumulativeLinkText[i] < 0.2 * cumulativeText[i]) {
+                        if (count == candidates.length) {
+                            foreach (j; 1 .. count) candidates[j - 1] = candidates[j];
+                            --count;
+                        }
+                        candidates[count++] = i;
+                    }
+                    if (i == landmark) break;
+                }
+                if (count) {
+                    auto currentTree = selectedContentTreeWithSiblings(tree, best.node, mode, prevSibling, nextSibling);
+                    const currentEvidence = documentationEvidence(currentTree);
+                    for (; count && !currentEvidence.foreignScope; --count) {
+                        const candidate = candidates[count - 1];
+                        bool retainsWinner = true;
+                        for (size_t i = best.node; i != candidate; i = tree.nodes[i].parentIndex)
+                            if (excludedFromText(tree, prevSibling, nextSibling, i, mode)) {
+                                retainsWinner = false;
+                                break;
+                            }
+                        if (!retainsWinner) continue;
+                        try {
+                            auto body = selectedContentTreeWithSiblings(tree, candidate, mode, prevSibling, nextSibling);
+                            const evidence = documentationEvidence(body);
+                            if (evidence.foreignScope || evidence.headings < 3 ||
+                                    evidence.headings < currentEvidence.headings + 2 || evidence.paragraphs < 2 ||
+                                    (!evidence.pre && !(evidence.definitions && evidence.code >= 3)))
+                                continue;
+                            CollapsingWriter bodyText;
+                            collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
+                            if (bodyText.writer.bytes.length < 1.35 * collapsing.writer.bytes.length ||
+                                    bodyText.writer.bytes.length < collapsing.writer.bytes.length + minSelectableTextBytes)
+                                continue;
+                            import std.algorithm.searching : find;
+                            auto retained = bodyText.writer.bytes.find(collapsing.writer.bytes);
+                            if (!retained.length ||
+                                    retained[collapsing.writer.bytes.length .. $].find(collapsing.writer.bytes).length)
+                                continue;
+                            best = candidateFor(candidate);
+                            collapsing = bodyText;
+                            break;
+                        } catch (HtmlMainContentOutputLimit) {
+                            // Preserve the existing bounded winner.
+                        }
                     }
                 }
             }
@@ -4108,4 +4227,65 @@ unittest {
         consent ~ "\"}</script></div>"));
     assert(structuredChrome.isParsed);
     assert(extractMainContent(structuredChrome.tree, false).text.length == 0);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import std.algorithm.searching : canFind;
+
+    string first, second, third;
+    foreach (_; 0 .. 30) first ~= "FIRST DOC DETAILS. ";
+    foreach (_; 0 .. 10) {
+        second ~= "SECOND DOC DETAILS. ";
+        third ~= "THIRD DOC DETAILS. ";
+    }
+    auto sections = "<section><section><h2>First heading</h2><p>" ~ first ~
+        "</p><pre>code first()</pre></section><section><h2>Second heading</h2><p>" ~ second ~
+        "</p><pre>code second()</pre></section><section><h2>Third heading</h2><p>" ~ third ~
+        "</p><pre>code third()</pre></section></section>";
+    auto parsed = parseHtml(cast(const(ubyte)[])("<main>" ~ sections ~ "<nav>UNRELATED NAV</nav></main>"));
+    assert(parsed.isParsed);
+    foreach (mode; [ExtractionMode.standard, ExtractionMode.recall]) {
+        auto plain = extractMainContent(parsed.tree, false, mode);
+        auto md = extractMainContentMarkdown(parsed.tree, mode: mode);
+        assert(plain.status == MainContentStatus.selected);
+        foreach (marker; ["FIRST DOC", "SECOND DOC", "THIRD DOC", "code second()"]) {
+            assert(plain.text.canFind(marker), "omitted documentation: " ~ marker);
+            assert(md.markdown.canFind(marker), "omitted Markdown documentation: " ~ marker);
+        }
+        assert(!plain.text.canFind("UNRELATED NAV") && !md.markdown.canFind("UNRELATED NAV"));
+    }
+    assert(!extractMainContent(parsed.tree, false, ExtractionMode.precision).text.canFind("SECOND DOC"));
+    auto multiple = parseHtml(cast(const(ubyte)[])("<main>" ~ sections ~ "</main><main>OTHER LANDMARK</main>"));
+    assert(multiple.isParsed);
+    assert(!extractMainContent(multiple.tree, false).text.canFind("SECOND DOC"));
+    auto separate = parseHtml(cast(const(ubyte)[])("<main>" ~ sections ~
+        "<article><p>UNRELATED ARTICLE CARD</p></article>" ~
+        "<div itemscope itemtype='https://schema.org/Product'><p>UNRELATED PRODUCT</p></div></main>"));
+    assert(separate.isParsed);
+    auto isolated = extractMainContent(separate.tree, false);
+    assert(!isolated.text.canFind("UNRELATED ARTICLE") && !isolated.text.canFind("UNRELATED PRODUCT"));
+
+    auto firstSection = "<section><h2>First heading</h2><p>" ~ first ~
+        "</p><pre>code first()</pre></section>";
+    auto additional = "<section><h2>Second heading</h2><p>" ~ second ~
+        "</p><pre>code second()</pre></section><section><h2>Third heading</h2><p>" ~ third ~
+        "</p><pre>code third()</pre></section>";
+    foreach (foreign; ["<div itemscope itemtype='https://schema.org/Product'>",
+            "<div class='article-text'>", "<div role='navigation'>",
+            "<div class='article related'>"]) {
+        auto blocked = parseHtml(cast(const(ubyte)[])("<main><section>" ~ firstSection ~
+            foreign ~ additional ~ "</div></section></main>"));
+        assert(blocked.isParsed);
+        auto result = extractMainContent(blocked.tree, false);
+        assert(result.text.canFind("FIRST DOC"));
+        assert(!result.text.canFind("SECOND DOC"));
+    }
+    // Ordinary article recovery remains isolated from a surrounding
+    // documentation-looking landmark; no cross-article expansion.
+    auto article = parseHtml(cast(const(ubyte)[])("<main><article>" ~ sections ~
+        "</article><section><h2>Outside heading</h2><p>UNRELATED OUTSIDE</p><pre>code outside()</pre></section></main>"));
+    assert(article.isParsed);
+    assert(!extractMainContent(article.tree, false).text.canFind("UNRELATED OUTSIDE"));
 }

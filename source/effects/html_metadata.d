@@ -402,11 +402,16 @@ private void reconcileSiteTitle(ref HtmlMetadata result, const ref HtmlTree tree
     }
 }
 
+private bool hasItemScope(const ref HtmlNode node) pure {
+    foreach (a; node.attributes)
+        if (a.name == "itemscope") return true;
+    return false;
+}
+
 private size_t nearestItemScope(const ref HtmlTree tree, size_t nodeIndex) pure {
     size_t parent = tree.nodes[nodeIndex].parentIndex;
     while (parent != size_t.max && parent < nodeIndex) {
-        foreach (a; tree.nodes[parent].attributes)
-            if (a.name == "itemscope") return parent;
+        if (hasItemScope(tree.nodes[parent])) return parent;
         parent = tree.nodes[parent].parentIndex;
     }
     return size_t.max;
@@ -427,7 +432,8 @@ private string schemaItemType(const ref HtmlNode node) pure {
 private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tree) pure {
     if (field.candidates.length) return;
     foreach (i, node; tree.nodes) {
-        if (node.kind != HtmlNodeKind.element || attribute(node, "itemprop") != "name")
+        if (node.kind != HtmlNodeKind.element || attribute(node, "itemprop") != "name" ||
+            hasItemScope(node))
             continue;
         auto author = nearestItemScope(tree, i);
         if (author == size_t.max || attribute(tree.nodes[author], "itemprop") != "author")
@@ -1228,4 +1234,9 @@ unittest {
     assert(nested.author.value == "Writer");
     auto primary = extractFromHtml(`<meta name="author" content="Primary"><article itemscope itemtype="https://schema.org/Article"><span itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">Different</span></span></article>`);
     assert(primary.author.value == "Primary");
+}
+
+unittest {
+    auto itemValuedName = extractFromHtml(`<article itemscope itemtype="https://schema.org/Article"><span itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name" itemscope itemtype="https://schema.org/Organization">Employer name</span></span></article>`);
+    assert(itemValuedName.author.status == "absent");
 }

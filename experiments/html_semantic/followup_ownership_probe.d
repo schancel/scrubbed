@@ -5,7 +5,7 @@ import composition.compiler : compileJob;
 import composition.job_executor : runCompiledJob;
 import content.pieces : Content, ContentPiece;
 import domain.document : Document, SourceLocator, OutputName, DocumentViewOwner;
-import domain.document_metadata : StandardMetadataKey, encodeDocumentMetadataV2;
+import domain.document_metadata : DocumentMetadata, StandardMetadataKey, encodeDocumentMetadataV2;
 import core.memory : GC;
 import effects.html_main_content_markdown_stage;
 version (FollowupDiscussionStage) import effects.html_semantic_split_stage : semanticSplitKindV1;
@@ -23,12 +23,21 @@ import std.json : JSONValue, JSONType, parseJSON;
 import effects.html_tree : HtmlTree, parseHtml;
 import std.stdio : writeln;
 
-private auto planFor(string stage, bool sourceIdentity = false, bool structureAll = false) {
+private auto planFor(string stage, bool sourceIdentity = false, bool structureAll = false,
+        bool fused = false, bool ownershipAll = false) {
     string sourceOptions, extractionOptions;
     if (sourceIdentity) sourceOptions = `,"source-url-from-record-key":true,"include-source-identity":true`;
     if (structureAll) extractionOptions = `,"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true`;
-    auto specification = parseJobJson(`{"version":3,"stages":[
-        {"id":"source-meta","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ sourceOptions ~ `},"filters":[]},
+    bool fusedStage = stage == "html-ownership-split" && (fused || ownershipAll);
+    string metadataPrefix;
+    if (fusedStage) {
+        extractionOptions ~= `,"annotate-source-metadata":true` ~ sourceOptions;
+        if (ownershipAll)
+            extractionOptions ~= `,"owned-editorial":true,"include-alternates":true,"include-region-evidence":true,"include-discussion-graph":true`;
+    } else {
+        metadataPrefix = `{"id":"source-meta","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ sourceOptions ~ `},"filters":[]},`;
+    }
+    auto specification = parseJobJson(`{"version":3,"stages":[` ~ metadataPrefix ~ `
         {"id":"extract","implementation":"` ~ stage ~ `","options":{"charset":"UTF-8"` ~ extractionOptions ~ `},"filters":[]},
         {"id":"native-minhash","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`);
     return compileJob(specification);
@@ -165,15 +174,106 @@ private void verifyEditorialMetadata(const ref StageEvent event, bool sourceIden
     }
 }
 
+// Verify the integrated optional evidence sections through the actual
+// registered stage, using independently authored source roles and indices.
+// These are not pure lane helper calls or count-overlap proxies.
+private JSONValue section(const ref StageEvent event, string wanted) {
+    foreach (entry; event.payload.metadata.structuredSections)
+        if (entry.sectionId == wanted) return parseJSON(cast(string)entry.payload);
+    return JSONValue.init;
+}
+
+private void verifyArchitectureEvidence(Plan)(const ref Document root, const ref Plan stage) {
+    enum first = "The council published detailed plans for road maintenance and reopened the library after the public consultation.";
+    enum second = "Residents can review the maps and proposed schedule at the municipal office before the next independently planned meeting.";
+    enum third = "The annual budget includes independent updates about public transport, local infrastructure and community programs.";
+    string html = `<html><head><title>Public report</title></head><body><article itemscope itemtype="https://schema.org/NewsArticle"><h1>Public report</h1><div itemprop="articleBody"><p>` ~ first ~
+        "</p><p>" ~ second ~ "</p><p>" ~ third ~
+        `</p><table><caption>Public schedule</caption><tr><th rowspan="2">Office</th><th>Hours</th></tr><tr><td>Monday at nine</td></tr></table></div></article>
+        <div class="republish-popup"><textarea>&lt;p&gt;` ~ first ~ `&lt;/p&gt;&lt;p&gt;` ~ second ~
+        `&lt;/p&gt;&lt;p&gt;ALTERNATE UNIQUE CORRECTION retained as supplied evidence.&lt;/p&gt;</textarea></div>
+        <section class="comments"><div id="first" itemscope itemtype="https://schema.org/Comment">
+        <span itemprop="author">Fixture Reader</span><time itemprop="datePublished" datetime="2026-02-01T09:00:00Z">February 1</time>
+        <time itemprop="dateModified" datetime="2026-02-02T09:00:00Z">Edited February 2</time>
+        <p itemprop="text">The original reader explains the timetable and asks about the next meeting.</p>
+        <div id="second" data-parent-id="first" itemscope itemtype="https://schema.org/Comment"><span itemprop="author">Fixture Child</span>
+        <time itemprop="datePublished" datetime="2026-02-03T10:00:00Z">February 3</time>
+        <p itemprop="text">The child answers the question and describes another date <time itemprop="dateModified" datetime="2026-02-04">February 4</time> in the body.</p>
+        </div></div></section></body></html>`;
+    auto events = invoke(root, stage, html);
+    auto editorial = ownedArticle(events), reader = ownedDiscussion(events);
+    enforce(events.length == 2, "alternate evidence caused extra output children");
+    auto text = cast(string)editorial.payload.content.copy;
+    enforce(text.canFind(first) && text.canFind(second) && text.canFind(third) &&
+            !text.canFind("ALTERNATE UNIQUE CORRECTION") && !text.canFind("original reader"),
+            "editorial ownership lost source content or promotes alternate/reader evidence");
+    enforce(signature(editorial).length && signature(reader).length,
+            "all evidence sections left no room for native MinHash");
+    const region = section(editorial, "ownership-region:v1");
+    const discussion = section(reader, "discussion-graph:v1");
+    const alternate = section(editorial, "alternate-representations:v1");
+    enforce(region.type == JSONType.object && discussion.type == JSONType.object &&
+        alternate.type == JSONType.object, "missing additive evidence section");
+    enforce(section(editorial, "discussion-graph:v1").type == JSONType.null_ &&
+        section(reader, "alternate-representations:v1").type == JSONType.null_,
+        "ownership evidence is on the wrong child");
+    auto parsed = parseHtml(cast(const(ubyte)[]) html, "UTF-8");
+    enforce(parsed.isParsed, "authored architecture source did not parse");
+    auto tables = region["tables"].array;
+    enforce(tables.length == 1 && tables[0]["status"].str == "complete",
+        "expected complete authored table source grid");
+    auto tableNode = cast(size_t)tables[0]["tableNode"].integer;
+    enforce(tableNode < parsed.tree.nodes.length && parsed.tree.nodes[tableNode].name == "table",
+        "table source provenance does not identify original table");
+    auto anchors = tables[0]["anchors"].array;
+    enforce(anchors.length == 3 && anchors[0]["text"].str == "Office" &&
+        anchors[0]["effectiveRowSpan"].integer == 2 && anchors[2]["column"].integer == 1 &&
+        anchors[2]["text"].str == "Monday at nine", "incorrect table anchor/span evidence");
+    foreach (a; anchors) {
+        auto node = cast(size_t)a["cellNode"].integer;
+        enforce(inside(parsed.tree,node,tableNode) && (parsed.tree.nodes[node].name == "td" ||
+            parsed.tree.nodes[node].name == "th"), "cell anchor does not belong to table");
+    }
+    auto records = alternate["representations"].array;
+    enforce(records.length == 1 && records[0]["kind"].str == "republishControl" &&
+        records[0]["payload"].str.canFind("ALTERNATE UNIQUE CORRECTION"),
+        "alternate evidence lost original unique residual");
+    auto representation = records[0];
+    auto control = cast(size_t)representation["sourceNode"].integer;
+    enforce(control < parsed.tree.nodes.length && parsed.tree.nodes[control].name == "textarea",
+        "alternate evidence is not mapped to source control");
+    auto vertices = discussion["vertices"].array;
+    enforce(vertices.length == 2 && vertices[0]["sourceId"].str == "first" &&
+        vertices[1]["sourceId"].str == "second" && vertices[1]["parentOrdinal"].integer == 0 &&
+        vertices[1]["parentEvidence"].str == "explicitId", "discussion graph parent authority lost");
+    enforce(vertices[0]["author"]["value"].str == "Fixture Reader" &&
+        vertices[0]["posted"]["value"].str == "2026-02-01T09:00:00Z" &&
+        vertices[0]["modified"]["value"].str == "2026-02-02T09:00:00Z" &&
+        vertices[1]["modified"]["state"].str == "unknown",
+        "discussion graph conflates author/posted/modified or in-body dates");
+    foreach (v; vertices) {
+        auto vroot = cast(size_t)v["sourceRoot"].integer;
+        foreach (name; ["author","posted","modified"])
+            if (v[name]["state"].str == "present")
+                enforce(inside(parsed.tree, cast(size_t)v[name]["sourceNode"].integer, vroot),
+                    "discussion graph evidence outside original reply");
+    }
+}
+
 void main(string[] args) {
     enforce(args.length >= 2 && (args[1] == "html-discussion-split" ||
-        args[1] == "html-semantic-split" || args[1] == "html-main-content-markdown"),
+        args[1] == "html-semantic-split" || args[1] == "html-main-content-markdown" ||
+        args[1] == "html-ownership-split"),
         "specify experiment stage");
     auto flags = args[2 .. $];
-    foreach (flag; flags) enforce(flag == "--source-identity" || flag == "--structure-all", "unknown test option");
+    foreach (flag; flags) enforce(flag == "--source-identity" || flag == "--structure-all" ||
+        flag == "--fused" || flag == "--ownership-all", "unknown test option");
     bool sourceIdentity = flags.canFind("--source-identity");
     bool structureAll = flags.canFind("--structure-all");
-    auto stage = planFor(args[1], sourceIdentity, structureAll);
+    bool ownershipAll = flags.canFind("--ownership-all");
+    bool fused = flags.canFind("--fused") || ownershipAll;
+    enforce(!fused || args[1] == "html-ownership-split", "ownership flags require ownership registration");
+    auto stage = planFor(args[1], sourceIdentity, structureAll, fused, ownershipAll);
     auto legacy = planFor("html-main-content-markdown", sourceIdentity, structureAll);
     auto root = Document(SourceLocator("synthetic", "proof", sourceIdentity ?
         "https://resource.invalid/capture/original.html" : "same-source.html"),
@@ -224,7 +324,7 @@ void main(string[] args) {
     }
     enforce(primaryA.payload.document.id != discussionA.payload.document.id,
         "duplicate child identity");
-    if (args[1] == "html-discussion-split") {
+    if (args[1] == "html-discussion-split" || args[1] == "html-ownership-split") {
         verifyReplyEvidence(discussionA, a, "Reader One", "2025-02-02T13:00:00Z",
             "I commute by bicycle and think a protected route would help students reach class safely.");
         verifyReplyEvidence(discussionB, b, "Reader Two", "2025-02-03T15:00:00Z",
@@ -236,16 +336,22 @@ void main(string[] args) {
     enforce(discussionA.payload.content.copy != discussionB.payload.content.copy &&
         signature(discussionA) != signature(discussionB),
         "discussion mutation did not affect independently owned content");
-    enforce(primaryA.payload.content.copy == base.payload.content.copy &&
-        signature(primaryA) == signature(base),
-        "article differs from comment-free legacy reference");
-    foreach (article; [primaryA, primaryB, base]) verifyEditorialMetadata(article, sourceIdentity, structureAll);
+    auto sameModeBare = ownedArticle(invoke(root, stage, bare));
+    enforce(primaryA.payload.content.copy == sameModeBare.payload.content.copy &&
+        signature(primaryA) == signature(sameModeBare),
+        "article differs from comment-free same-mode reference");
+    if (!ownershipAll)
+        enforce(primaryA.payload.content.copy == base.payload.content.copy &&
+            signature(primaryA) == signature(base),
+            "compatibility article differs from comment-free legacy reference");
+    foreach (article; [primaryA, primaryB, base, sameModeBare]) verifyEditorialMetadata(article, sourceIdentity, structureAll);
 
     // Actual configured extraction transform at the StageDecision boundary:
     // cancellation must expose neither a half split nor the next input.
-    auto configured = stage.stages[1].transform;
-    auto registration = stage.stages[1].declaration;
-    auto declaration = StageDeclaration(stage.stages[1].id, registration.passMode,
+    auto extractionIndex = fused ? 0 : 1;
+    auto configured = stage.stages[extractionIndex].transform;
+    auto registration = stage.stages[extractionIndex].declaration;
+    auto declaration = StageDeclaration(stage.stages[extractionIndex].id, registration.passMode,
         ResourceDeclaration(registration.resources.cpuSlots, registration.resources.memoryBytes,
             registration.resources.exclusiveNames.dup));
     StageTransform transform = (StageDocument input) => configured(input);
@@ -270,6 +376,25 @@ void main(string[] args) {
             batch.events[i].payload.content.copy == completed.events[i].payload.content.copy,
             "prior committed source changed after malformed source");
     }
+    // Annotating and extracting in one atomic stage must not publish a
+    // partial metadata mutation on extraction abstention. The old sequential
+    // pipeline legitimately has a committed earlier annotation before split.
+    if (fused) {
+        auto oldSplit = planFor("html-discussion-split", sourceIdentity, structureAll);
+        string abstaining = "<head><title>Authored metadata</title></head><body></body>";
+        auto initial = DocumentMetadata.empty.withExtensionField("upstream-marker",
+            cast(immutable(ubyte)[])"already-committed", "upstream");
+        auto value = StageDocument(root, new Content([ContentPiece.own(cast(const(ubyte)[])abstaining)]), initial);
+        auto chainedFailure = runCompiledJob(value, oldSplit);
+        auto atomicFailure = runCompiledJob(value, stage);
+        enforce(chainedFailure.length == 1 && atomicFailure.length == 1 &&
+            chainedFailure[0].kind == EventKind.quarantined && atomicFailure[0].kind == EventKind.quarantined &&
+            chainedFailure[0].reason == "semanticAbstained" && atomicFailure[0].reason == chainedFailure[0].reason,
+            "fused extraction abstention changed failure classification");
+        enforce(chainedFailure[0].payload.metadata.standardValue(StandardMetadataKey.title) == "Authored metadata" &&
+            encodeDocumentMetadataV2(root.id, atomicFailure[0].payload.metadata) == encodeDocumentMetadataV2(root.id, initial),
+            "fused stage partially committed its own metadata on abstention");
+    }
     // Close a borrowed input owner and collect scratch storage. The child
     // output and metadata must remain independently readable afterwards.
     auto backing = cast(ubyte[]) a.dup;
@@ -291,12 +416,17 @@ void main(string[] args) {
                 batch.events[i].payload.metadata),
             "child retained invalid borrowed/scratch backing");
     }
-    writeln(JSONValue(["fixture_count":JSONValue(3),"replay":JSONValue(true),
-        "lineage":JSONValue(true),"article_exact_legacy":JSONValue(true),
+    if (ownershipAll) verifyArchitectureEvidence(root, stage);
+    writeln(JSONValue(["fixture_count":JSONValue(3 + (ownershipAll ? 1 : 0)),"replay":JSONValue(true),
+        "lineage":JSONValue(true),"article_exact_legacy_checked":JSONValue(!ownershipAll),
+        "article_exact_same_mode_bare":JSONValue(true),
         "article_exact_mutation":JSONValue(true), "real_minhash":JSONValue(true),
         "discussion_changes":JSONValue(true), "editorial_metadata":JSONValue(true),
         "atomic_cancellation":JSONValue(true), "malformed_next_source":JSONValue(true),
-        "reply_author_timestamp_body_provenance":JSONValue(args[1] == "html-discussion-split"),
+        "reply_author_timestamp_body_provenance":JSONValue(args[1] == "html-discussion-split" || args[1] == "html-ownership-split"),
         "source_identity_optin":JSONValue(sourceIdentity), "structure_optin":JSONValue(structureAll),
+        "fused":JSONValue(fused), "ownership_all":JSONValue(ownershipAll),
+        "atomic_failed_metadata_checked":JSONValue(fused),
+        "integrated_architecture_evidence_checked":JSONValue(ownershipAll),
         "released_source_ownership":JSONValue(true)]).toString);
 }

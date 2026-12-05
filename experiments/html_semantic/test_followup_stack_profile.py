@@ -42,6 +42,25 @@ Total number in stack
         self.assertEqual(result["phase_observations"]["parse_tree"], 7)
         self.assertEqual(result["source_metadata_stage_observations"]["parse_tree"], 4)
 
+    def test_architecture_owner_categories_preserve_deeper_native_parser(self):
+        report = """Call graph:
+    10 Thread_worker
+      10 workerThread
+        10 runCompiledJob
+          5 effects.html_document_analysis.build
+            4 _D7effects9html_tree parseImpl
+          2 effects.html_owned_regions.select
+          1 effects.html_alternate_representations.reconcile
+          1 effects.html_discussion_graph.build
+          1 effects.html_ownership_projection.project
+Total number in stack
+"""
+        result = summarize(report)
+        self.assertEqual(result["phase_observations"], {"parse_tree": 4,
+            "shared_document_analysis": 1, "owned_editorial_regions": 2,
+            "alternate_representation": 1, "discussion_graph": 1,
+            "region_projection": 1})
+
     def test_ignores_nested_recursion_as_allocation_invocations(self):
         report = """Call graph:
     3 Thread_worker

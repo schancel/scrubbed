@@ -69,7 +69,17 @@ def category(path):
         return symbol.startswith(f"_D7effects{len(name)}{name}") or \
             symbol.startswith(f"effects.{name}.")
 
+    architecture_modules = (
+        ("html_document_analysis", "shared_document_analysis"),
+        ("html_owned_regions", "owned_editorial_regions"),
+        ("html_alternate_representations", "alternate_representation"),
+        ("html_discussion_graph", "discussion_graph"),
+        ("html_ownership_projection", "region_projection"),
+    )
     for symbol in reversed(path):
+        for name, label in architecture_modules:
+            if module(symbol, name):
+                return label
         if module(symbol, "html_markdown") or "renderMarkdown" in symbol:
             return "markdown_render"
         if module(symbol, "html_metadata") or symbol.startswith("_D6domain17document_metadata"):

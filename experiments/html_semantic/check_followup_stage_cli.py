@@ -36,9 +36,14 @@ def main():
                         help="run with explicitly enabled GFM headerless and span options")
     parser.add_argument("--structure-all", action="store_true",
                         help="also preserve join controls in the opt-in table/body rendering")
-    parser.add_argument("--stage", choices=("html-semantic-split", "html-discussion-split"),
+    parser.add_argument("--fused", action="store_true", help="enable source metadata in the ownership stage")
+    parser.add_argument("--ownership-all", action="store_true",
+                        help="enable all source-ownership evidence types independently of structure flags")
+    parser.add_argument("--stage", choices=("html-semantic-split", "html-discussion-split", "html-ownership-split"),
                         default="html-discussion-split")
     args = parser.parse_args()
+    if (args.fused or args.ownership_all) and args.stage != "html-ownership-split":
+        parser.error("ownership flags require the ownership stage")
     binary = str(args.binary.resolve())
     stage = ["--stage", "semantic-v1=" + args.stage]
     html = HTML
@@ -58,7 +63,18 @@ def main():
                  "<th>B</th></tr><tr><td>C</td></tr></table>")
         html = html.replace("</p></div>\n<section class=", "</p>" + table + "</div>\n<section class=", 1)
         assert table in html
-    primary_suffix = "-other.md" if args.stage == "html-discussion-split" else "-article.md"
+    if args.fused or args.ownership_all:
+        config_options["annotate-source-metadata"] = True
+    if args.ownership_all:
+        config_options.update({
+            "owned-editorial": True, "include-alternates": True,
+            "include-region-evidence": True, "include-discussion-graph": True})
+    for name in ("annotate-source-metadata", "owned-editorial", "include-alternates",
+                 "include-region-evidence", "include-discussion-graph"):
+        if config_options.get(name):
+            stage += ["--stage-option", name + "=boolean:true"]
+    primary_suffixes = (("-article.md", "-other.md") if args.stage == "html-ownership-split" else
+                        ("-other.md",) if args.stage == "html-discussion-split" else ("-article.md",))
 
     def invoke(arguments, data=None, success=True, executable=binary):
         p = subprocess.run([executable, "run", *arguments], input=data,
@@ -71,10 +87,10 @@ def main():
     def verify_pair(output):
         files = sorted(p for p in output.rglob("*") if p.is_file())
         assert len(files) == 2, "expected exactly two independently emitted files"
-        article = next(p for p in files if p.name.endswith(primary_suffix))
+        article = next(p for p in files if p.name.endswith(primary_suffixes))
         discussion = next(p for p in files if p.name.endswith("-discussion.md"))
         a, d = article.read_text(), discussion.read_text()
-        expected_editorial = "EDITORIAL QUOTATION" if args.stage == "html-discussion-split" else "EDITORIAL HEADLINE"
+        expected_editorial = "EDITORIAL QUOTATION" if args.stage != "html-semantic-split" else "EDITORIAL HEADLINE"
         assert expected_editorial in a and "DISCUSSION ROOT" not in a
         assert "DISCUSSION ROOT" in d and "DISCUSSION NESTED" in d
         assert "EDITORIAL HEADLINE" not in d
@@ -113,7 +129,10 @@ def main():
                     "--stage-option", "discussion-policy=text:omit"], success=False)
             assert not omit.exists()
 
-        if args.stage == "html-discussion-split":
+        if args.stage != "html-semantic-split":
+            # The compatibility projection should match the old selector.
+            # New ownership selection can differ, but must be identical
+            # on the same editorial source with its discussion removed.
             # No discussion produces the same visible Markdown as the
             # currently selected legacy article path; opt-in naming differs.
             clean_source = root / "clean-source"
@@ -127,7 +146,13 @@ def main():
                     "--stage", "legacy=html-main-content-markdown", *table_options])
             recovered = [f.read_bytes() for f in clean.rglob("*") if f.is_file()]
             legacy = [f.read_bytes() for f in clean_base.rglob("*") if f.is_file()]
-            assert len(recovered) == len(legacy) == 1 and recovered == legacy
+            assert len(recovered) == len(legacy) == 1
+            if not args.ownership_all:
+                assert recovered == legacy
+            else:
+                primary = next(body for name, body in expected.items()
+                               if name.name.endswith(primary_suffixes))
+                assert recovered[0] == primary, "comment-free owned editorial differs from mixed editorial"
 
         durable = root / "durable"
         db = root / "manifest.db"

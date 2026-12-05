@@ -1,0 +1,13 @@
+{
+  "runtime": "b5747bf8f298ab5b91b76bc6f9cd450e0de2ebb6",
+  "suite": [
+    "test_parallel_resource_campaign",
+    "test_followup_resource_evaluation",
+    "test_followup_stack_profile"
+  ],
+  "tests": 24,
+  "skipped": 0,
+  "passed": 24,
+  "binary_sha256": "913d0c7ed2ca1dd65cf5659f0e4b986b9b4d0e47d967c66330214c53a3061233",
+  "counted_binary_sha256": "9e207fb28bf81d82194cc8f2d5936db85c4178643a803fff647adfddfe6abb26"
+}

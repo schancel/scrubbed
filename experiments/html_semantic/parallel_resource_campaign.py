@@ -32,7 +32,10 @@ ALLOWED_STAGES = {"html-main-content-markdown", "html-discussion-split",
                   "metadata-article-all", "html-markdown-all", "metadata-discussion-all",
                   "metadata-article-source", "metadata-discussion-source",
                   "metadata-article-source-all", "metadata-discussion-source-all",
-                  "html-main-content-markdown-all", "html-discussion-split-all"}
+                  "html-main-content-markdown-all", "html-discussion-split-all",
+                  "ownership-default", "ownership-fused", "ownership-fused-source", "ownership-fused-source-render",
+                  "ownership-editorial", "ownership-alternates", "ownership-region",
+                  "ownership-discussion", "ownership-all", "ownership-all-source"}
 
 
 def checked(args, **kwargs):
@@ -118,7 +121,10 @@ def comparisons(rows, pairs):
         for workers in (1, 4):
             yield {"comparison": True, "mode": name, "reference": ref,
                    "workers": workers,
-                   "paired_ratios": paired_ratios(raw[workers, name], raw[workers, ref])}
+                   "paired_ratios": paired_ratios(raw[workers, name], raw[workers, ref]),
+                   **{f"{key}_equal": raw[workers, name][0][key] == raw[workers, ref][0][key]
+                      for key in ("cohort_content_sha256", "cohort_metadata_values_sha256", "cohort_failed_payload_sha256")
+                      if key in raw[workers,name][0] and key in raw[workers,ref][0]}}
 
 
 def parse_summaries(rows):

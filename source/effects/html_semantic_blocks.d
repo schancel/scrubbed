@@ -56,6 +56,7 @@ struct SemanticRegion {
     SemanticBlock[] blocks;
     SemanticReply[] replies;
     bool compatibilityFallback; // exact safe legacy selection, not a classified article
+    size_t explicitEditorialOwner = size_t.max; // detached source owner, architecture route only
 }
 
 struct SemanticExtraction {
@@ -1710,6 +1711,122 @@ SemanticExtraction extractDiscussionBlocks(const ref HtmlTree tree,
     return extractOwnedBlocks(tree, analysis, true);
 }
 
+/// Alternate ownership architecture experiment; never changes the
+/// established discussion selector. An explicitly referenced detached
+/// Microdata comment collection is considered only in this route.
+SemanticExtraction extractDiscussionBlocksArchitecture(const ref HtmlTree tree) pure {
+    auto facts=analyzeSemanticHtml(tree);
+    return extractDiscussionBlocksArchitectureFromFacts(tree,facts);
+}
+
+package SemanticExtraction extractDiscussionBlocksArchitectureFromFacts(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis) pure {
+    return extractOwnedBlocks(tree, analysis, true, true);
+}
+
+private struct DetachedCollectionEvidence {
+    uint sourceOwner = semanticNoNode;
+    uint target = semanticNoNode;
+    uint references;
+    uint ids;
+}
+
+/// HTML itemref names additional source property elements. Accept only a
+/// single independently typed editorial owner and unique detached source
+/// ID, whose visible direct children are explicitly typed Comment.comment
+/// properties. Do not infer references from link labels, class names, or
+/// similarity. Unknown surrounding content prevents taking the container.
+private void markDetachedCommentCollections(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, ref bool[] markers, ref uint[] detachedOwners) pure {
+    // Only references actually supplied by a typed eligible source.
+    DetachedCollectionEvidence[string] references;
+    foreach (i, ref const node; tree.nodes) {
+        if (!schemaOnlyType(node,"Article") && !schemaOnlyType(node,"NewsArticle") &&
+                !schemaOnlyType(node,"BlogPosting")) continue;
+        if (analysis.nodes[i].has(SemanticNodeFlag.hidden) || !analysis.nodes[i].visibleTextBytes) continue;
+        bool foreign;
+        for (size_t p=node.parentIndex; p != size_t.max; p=tree.nodes[p].parentIndex)
+            if (markers[p] || typedReply(tree.nodes[p]) || typedDiscussion(tree.nodes[p]) ||
+                    (itemScope(tree.nodes[p]) && !schemaOnlyType(tree.nodes[p],"WebPage"))) {
+                foreign=true;break;
+            }
+        if (foreign) continue;
+        auto refs = attribute(node,"itemref");
+        size_t at;
+        size_t tokens;
+        while (at < refs.length) {
+            while (at < refs.length && tokenSpace(refs[at])) ++at;
+            size_t end=at;
+            while (end < refs.length && !tokenSpace(refs[end])) ++end;
+            if (end==at) break;
+            auto id=refs[at..end];
+            at=end;
+            if (++tokens > 16 || id.length > maxSemanticReplyFieldBytes ||
+                    references.length >= maxSemanticReplies) return;
+            auto claim = id in references;
+            if (claim is null) references[id] = DetachedCollectionEvidence(cast(uint)i, semanticNoNode, 1, 0);
+            else ++claim.references;
+        }
+    }
+    if (!references.length) return;
+    // A duplicate DOM ID anywhere invalidates locality. Also reject any
+    // second itemref reference from any itemscope (including a non-editorial
+    // owner), even if it does not meet the positive source gate above.
+    foreach (i,ref const node; tree.nodes) {
+        foreach (ref const attr; node.attributes) if (attr.name=="id") {
+            auto claim=attr.value in references;
+            if (claim !is null) { claim.target=cast(uint)i; ++claim.ids; }
+        }
+        if (!itemScope(node)) continue;
+        auto refs=attribute(node,"itemref");
+        size_t at;
+        while (at < refs.length) {
+            while (at < refs.length && tokenSpace(refs[at])) ++at;
+            size_t end=at;
+            while (end < refs.length && !tokenSpace(refs[end])) ++end;
+            if (end==at) break;
+            auto claim=refs[at..end] in references;
+            if (claim !is null && claim.sourceOwner!=i) ++claim.references;
+            at=end;
+        }
+    }
+    // Source-order marking is deterministic regardless of AA iteration.
+    foreach (i,ref const node; tree.nodes) {
+        auto claim=attribute(node,"id") in references;
+        if (claim is null || claim.ids!=1 || claim.references!=1 || claim.target!=i) continue;
+        auto source=claim.sourceOwner;
+        const ref fact=analysis.nodes[i];
+        bool directReply=schemaOnlyType(node,"Comment") && tokenEqual(attribute(node,"itemprop"),"comment");
+        if ((i >= source && i < analysis.nodes[source].subtreeEnd) ||
+                (source >= i && source < fact.subtreeEnd) ||
+                fact.has(SemanticNodeFlag.hidden) || fact.has(SemanticNodeFlag.chrome) ||
+                (itemScope(node) && !directReply) ||
+                (node.name!="div" && node.name!="section" && node.name!="ol" && node.name!="ul" &&
+                 !(directReply && (node.name=="li" || node.name=="article")))) continue;
+        bool foreign;
+        for (size_t p=node.parentIndex;p!=size_t.max;p=tree.nodes[p].parentIndex)
+            if (markers[p] || analysis.nodes[p].has(SemanticNodeFlag.article) ||
+                    analysis.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                    (itemScope(tree.nodes[p]) && !schemaOnlyType(tree.nodes[p],"WebPage"))) {
+                foreign=true;break;
+            }
+        if (foreign) continue;
+        if (directReply && fact.visibleTextBytes) { markers[i]=true; detachedOwners[i]=source; continue; }
+        size_t replies;
+        bool qualified=true;
+        for (size_t child=i+1;child<fact.subtreeEnd;child=analysis.nodes[child].subtreeEnd) {
+            const ref cf=analysis.nodes[child];
+            const ref c=tree.nodes[child];
+            if (!cf.visibleTextBytes || cf.has(SemanticNodeFlag.hidden)) continue;
+            if (!schemaOnlyType(c,"Comment") || !tokenEqual(attribute(c,"itemprop"),"comment")) {
+                qualified=false;break;
+            }
+            if (++replies > maxSemanticReplies) { qualified=false;break; }
+        }
+        if (qualified && replies) { markers[i]=true; detachedOwners[i]=source; }
+    }
+}
+
 /// Some nested comment lists place the parent reply body and its reply
 /// list in *siblings* under one list item. This source-supplied nesting
 /// represents the same parent relation as a reply inside its parent's
@@ -1742,7 +1859,7 @@ private size_t nestedSiblingReplyParent(const ref HtmlTree tree,
 }
 
 private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
-        const ref SemanticAnalysis analysis, bool discussionOnly) pure {
+        const ref SemanticAnalysis analysis, bool discussionOnly, bool architecture = false) pure {
     const n = tree.nodes.length;
     if (!analysis.valid || !n || n > maxNodes || analysis.nodes.length != n) return failed(n > maxNodes, false);
     // Validate supplied shared-analysis indexes before using them. The
@@ -1794,6 +1911,13 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         markers[root] = true;
         forumRoots[root] = true;
         if (analysis.nodes[root].visibleTextBytes) discussionEvidence = true;
+    }
+    uint[] detachedOwners;
+    if (architecture) {
+        detachedOwners = new uint[n];
+        detachedOwners[] = semanticNoNode;
+        markDetachedCommentCollections(tree,analysis,markers,detachedOwners);
+        foreach (i, marker; markers) discussionEvidence |= marker && analysis.nodes[i].visibleTextBytes != 0;
     }
     SemanticExtraction landmarkOrUnknown() pure {
         SemanticRegion landmark;
@@ -2039,6 +2163,8 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
     foreach (r; 0 .. count) {
         regions[r].kind = plans[r].kind;
         regions[r].sourceRoot = plans[r].root;
+        if (detachedOwners.length && detachedOwners[plans[r].root] != semanticNoNode)
+            regions[r].explicitEditorialOwner = detachedOwners[plans[r].root];
         regions[r].tree.nodes = new HtmlNode[plans[r].count];
         regions[r].tree.observedBytes = plans[r].observed;
         regions[r].sourceNodes = new size_t[plans[r].count];
@@ -3663,5 +3789,36 @@ unittest {
         auto result = extractDiscussionBlocks(parsed.tree, facts);
         assert(result.regions.length == 1 && result.regions[0].replies.length == 3);
         assert(result.regions[0].replies[1].parentReply == (i < 2 ? 0 : size_t.max));
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum editorial = `<article itemscope itemtype="https://schema.org/NewsArticle" itemref="detached"><p>The council published an editorial report about the new timetable and announced a reference schedule.</p></article>`;
+    enum reply = `<div itemscope itemtype="https://schema.org/Comment" itemprop="comment" id="reader"><span itemprop="author">Fixture Reader</span><p itemprop="text">A separate reader asks a question about hours and consultation dates.</p></div>`;
+    enum detached = `<section id="detached">` ~ reply ~ `</section>`;
+    auto extract(string html, bool candidate) {
+        auto parsed = parseHtml(cast(const(ubyte)[])html);
+        assert(parsed.isParsed);
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        return candidate ? extractDiscussionBlocksArchitectureFromFacts(parsed.tree,facts) :
+            extractDiscussionBlocks(parsed.tree,facts);
+    }
+    auto old=extract(editorial~detached,false);
+    auto newer=extract(editorial~detached,true);
+    assert(old.regions.length==0);
+    assert(newer.regions.length==1 && newer.regions[0].kind==SemanticRegionKind.discussion &&
+        newer.regions[0].replies.length==1 && newer.regions[0].replies[0].author=="Fixture Reader" &&
+        newer.regions[0].explicitEditorialOwner != size_t.max);
+    auto direct=extract(editorial~`<div id="detached" itemscope itemtype="https://schema.org/Comment" itemprop="comment"><span itemprop="author">Fixture Reader</span><p itemprop="text">A directly referenced separate reader asks a question about hours and consultation dates.</p></div>`,true);
+    assert(direct.regions.length==1 && direct.regions[0].replies.length==1);
+    foreach (bad; [editorial~detached~`<div id="detached">Another target</div>`,
+        editorial~detached~`<article itemscope itemtype="https://schema.org/NewsArticle" itemref="detached"><p>Another editorial owner with separate reporting.</p></article>`,
+        editorial~detached~`<div itemscope itemtype="https://schema.org/Product" itemref="detached">Product</div>`,
+        editorial~`<section id="detached"><p>Substantive unrelated editorial prose in the same container.</p>`~reply~`</section>`,
+        editorial~`<div itemscope itemtype="https://schema.org/Product">`~detached~`</div>`,
+        `<article itemscope itemtype="https://schema.org/Product" itemref="detached"><p>Foreign owner content.</p></article>`~detached]) {
+        auto attempt=extract(bad,true);
+        assert(!attempt.regions.length);
     }
 }

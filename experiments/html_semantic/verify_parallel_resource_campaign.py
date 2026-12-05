@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import statistics
 
-from followup_resource_evaluation import sha256file
+from followup_resource_evaluation import sha256file, paired_ratios
 
 IDENTITY = ("cohort", "ordered_input_sha256", "manifest_sha256", "size_counts",
             "revisions", "implementations", "probe_sources_sha256", "lexbor_sha256", "compiler")
@@ -36,14 +36,34 @@ def verified_summaries(report):
         attempts = header["cohort"] * header["cycles"] * key[1]
         if any(r["attempts"] != attempts or r["deterministic_attempts"] != attempts for r in trials):
             raise ValueError("incorrect verified attempt counts")
-        if any(r["cohort_output_sha256"] != summary["cohort_output_sha256"] for r in trials):
-            raise ValueError("summary event digest differs from actual rows")
+        for hash in ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256", "cohort_failed_payload_sha256"):
+            if any(r.get(hash) != summary.get(hash) for r in trials):
+                raise ValueError("summary event digest differs from actual rows")
         # Every numeric metric emitted as a trial median is independently
         # recalculated rather than trusting the report's summaries.
         for field, value in summary.items():
             if field not in ("workers", "trials", "summary") and isinstance(value, (int, float)):
                 if value != statistics.median(r[field] for r in trials):
                     raise ValueError("summary median differs from actual rows")
+    explicit_pairs = header.get("pairs")
+    if explicit_pairs is not None:
+        expected_comparisons = {(name, reference, workers)
+                                for name, reference in explicit_pairs for workers in (1, 4)}
+        actual = [row for row in report if row.get("comparison")]
+        if len(actual) != len(expected_comparisons) or {
+            (row["mode"], row["reference"], row["workers"]) for row in actual
+        } != expected_comparisons:
+            raise ValueError("incomplete comparison coverage")
+        for row in actual:
+            workers = row["workers"]
+            target = raw[(row["mode"], workers)]
+            baseline = raw[(row["reference"], workers)]
+            if row["paired_ratios"] != paired_ratios(target, baseline):
+                raise ValueError("comparison ratios differ from actual trials")
+            for field in ("cohort_content_sha256", "cohort_metadata_values_sha256", "cohort_failed_payload_sha256"):
+                if field in target[0] and field in baseline[0] and row.get(f"{field}_equal") != (
+                        target[0][field] == baseline[0][field]):
+                    raise ValueError("comparison payload equality differs from actual trials")
     return summaries
 
 
@@ -61,8 +81,9 @@ def verify(ordinary, counted):
         raise ValueError("incomplete summary coverage")
     for key, row in normal.items():
         other = counts[key]
-        if row["cohort_output_sha256"] != other["cohort_output_sha256"]:
-            raise ValueError("instrumentation changed complete event digest")
+        for hash in ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256", "cohort_failed_payload_sha256"):
+            if row.get(hash) != other.get(hash):
+                raise ValueError("instrumentation changed event digest")
         trials = [r for r in counted if "repeat" in r and (r["mode"], r["workers"]) == key]
         parse_counts = {r["stage_native_parse_calls"] for r in trials}
         if (parse_counts != {parse[key]["native_parse_calls"]} or

@@ -4,12 +4,18 @@ module effects.html_semantic_split_stage;
 
 import content.pieces : Content, ContentPiece;
 import domain.document : OutputName;
-import domain.document_metadata : maxStructuredSectionPayloadBytes;
-import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus;
+import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructuredSectionsAggregatePayloadBytes;
+import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1;
+import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
+import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts;
+import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, selectedContentTreeWithSourceNodes;
+import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes, MarkdownRenderOptions;
-import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, maxSemanticReplyBodyBytes;
-import effects.html_semantic_features : analyzeSemanticHtml, SemanticNodeFlag;
+import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, extractDiscussionBlocksArchitectureFromFacts, maxSemanticReplyBodyBytes;
+import effects.html_semantic_features : analyzeSemanticHtml, SemanticAnalysis, SemanticNodeFlag;
+import effects.html_document_analysis : parseHtmlDocument;
+import effects.html_metadata_annotate_stage : annotateHtmlMetadataFromTree;
 import effects.html_metadata : extractHtmlMetadata, MetadataField, maxMetadataValueBytes,
     explicitOwnedArticleModificationDate;
 import effects.html_tree_walk : endOf;
@@ -25,6 +31,7 @@ import std.utf : validate, UTFException;
 
 enum semanticSplitStageKeyV1 = "html-semantic-split";
 enum discussionSplitStageKeyV1 = "html-discussion-split";
+enum ownershipSplitStageKeyV1 = "html-ownership-split";
 enum semanticSplitSectionV1 = "semantic-document:v1";
 enum semanticSplitKindV1 = "semantic-document-kind";
 enum size_t maxSemanticChildrenV1 = 16;
@@ -44,6 +51,33 @@ private class SemanticSplitConfiguration : StageConfiguration {
         this.retainDiscussion = retainDiscussion;
         this.discussionOnly = discussionOnly;
         this.renderOptions = renderOptions;
+    }
+}
+
+private class OwnershipSplitConfiguration : StageConfiguration {
+    string charset;
+    size_t byteLimit;
+    MarkdownRenderOptions renderOptions;
+    bool annotateSourceMetadata;
+    bool sourceUrlFromRecordKey;
+    bool includeSourceIdentity;
+    bool includeRegionEvidence;
+    bool includeDiscussionGraph;
+    bool includeAlternates;
+    bool ownedEditorial;
+    this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
+            bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
+            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial) immutable {
+        this.charset = charset;
+        this.byteLimit = byteLimit;
+        this.renderOptions = renderOptions;
+        this.annotateSourceMetadata = annotateSourceMetadata;
+        this.sourceUrlFromRecordKey = sourceUrlFromRecordKey;
+        this.includeSourceIdentity = includeSourceIdentity;
+        this.includeRegionEvidence = includeRegionEvidence;
+        this.includeDiscussionGraph = includeDiscussionGraph;
+        this.includeAlternates = includeAlternates;
+        this.ownedEditorial = ownedEditorial;
     }
 }
 
@@ -203,6 +237,20 @@ private bool retainedReplySource(const ref SemanticRegion region,
     return false;
 }
 
+// Reserve room for the small native similarity-signature section used by
+// downstream consumers. Evidence modes never silently truncate source data.
+private size_t ownershipEvidenceBudget(const ref StageDocument child, size_t aggregate) pure {
+    enum size_t reserve = 1024;
+    size_t used;
+    foreach (ref const section; child.metadata.structuredSections) used += section.payload.length;
+    if (used >= maxStructuredSectionsAggregatePayloadBytes || aggregate >= maxSemanticAggregateBytesV1)
+        return 0;
+    auto metadataAvailable = maxStructuredSectionsAggregatePayloadBytes - used;
+    auto aggregateAvailable = maxSemanticAggregateBytesV1 - aggregate;
+    auto available = metadataAvailable < aggregateAvailable ? metadataAvailable : aggregateAvailable;
+    return available > reserve ? available - reserve : 0;
+}
+
 /// No partially accepted child list: validate and own everything before
 /// returning the existing split decision. Source metadata is inherited
 /// unchanged, not asserted as metadata independently measured on a child.
@@ -210,7 +258,12 @@ private bool retainedReplySource(const ref SemanticRegion region,
 private StageDecision splitRegions(StageDocument input, SemanticExtraction result,
         bool retainDiscussion, string fallbackMarkdown = null,
         string stageKey = semanticSplitStageKeyV1,
-        const MarkdownRenderOptions options = MarkdownRenderOptions.init) pure {
+        const MarkdownRenderOptions options = MarkdownRenderOptions.init,
+        const(HtmlTree)* source = null, const(SemanticAnalysis)* facts = null,
+        bool includeRegionEvidence = false, bool includeDiscussionGraph = false,
+        string alternateEvidence = null, bool protectedAlternateReroute = false,
+        bool* protectedRetentionFailed = null) pure {
+    if (protectedAlternateReroute && protectedRetentionFailed !is null) *protectedRetentionFailed = true;
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
         return StageDecision.quarantine("semanticAbstained");
@@ -221,10 +274,12 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
     size_t replies;
     size_t previousRoot;
     size_t articleCount;
+    bool alternateAttached;
     foreach (ref const region; result.regions)
         if (region.kind == SemanticRegionKind.article) ++articleCount;
     foreach (i, ref region; result.regions) {
-        bool renderLegacy = fallbackMarkdown.length && !region.tree.nodes.length;
+        bool renderLegacy = fallbackMarkdown.length && (!region.tree.nodes.length ||
+            (stageKey == ownershipSplitStageKeyV1 && region.compatibilityFallback && region.kind == SemanticRegionKind.other));
         if ((i && region.sourceRoot <= previousRoot) || (region.sourceRoot == size_t.max && !renderLegacy))
             return StageDecision.quarantine("semanticInvalidOrder");
         previousRoot = region.sourceRoot;
@@ -312,17 +367,107 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                     stageKey)
                 .withStructuredSection(semanticSplitSectionV1, cast(immutable(ubyte)[]) encoded,
                     stageKey);
+            if (includeRegionEvidence) {
+                // Evidence abstention is not editorial abstention. Keep the
+                // primary bytes and mark unavailable/invalid/bounded evidence
+                // explicitly instead of asserting synthetic source ownership.
+                string evidence;
+                if (source is null || facts is null || !region.sourceNodes.length)
+                    evidence = `{"version":"ownership-region:v1","status":"no-source-map"}`;
+                else {
+                    auto projected = projectRegionEvidenceFromFacts(*source, *facts, region);
+                    final switch (projected.status) {
+                        case ProjectionStatus.projected: evidence = projected.json; break;
+                        case ProjectionStatus.invalidSourceMap: evidence = `{"version":"ownership-region:v1","status":"invalid-source-map"}`; break;
+                        case ProjectionStatus.limitExceeded: evidence = `{"version":"ownership-region:v1","status":"limit-exceeded"}`; break;
+                    }
+                }
+                auto budget = ownershipEvidenceBudget(child, aggregate);
+                if (evidence.length > budget)
+                    evidence = `{"version":"ownership-region:v1","status":"limit-exceeded"}`;
+                if (evidence.length > budget) return StageDecision.quarantine("ownershipAggregateLimit");
+                aggregate += evidence.length;
+                child.metadata = child.metadata.withStructuredSection(ownershipRegionSectionV1,
+                    cast(immutable(ubyte)[]) evidence, stageKey);
+            }
+            if (includeDiscussionGraph && discussion) {
+                auto budget = ownershipEvidenceBudget(child, aggregate);
+                string evidence;
+                if (source !is null && facts !is null) {
+                    auto graph = buildDiscussionGraphFromFacts(*source, *facts, region);
+                    if (graph.valid) evidence = encodeDiscussionGraphV1(graph, budget);
+                    else evidence = `{"version":"discussion-graph:v1","status":"invalid-source-map"}`;
+                }
+                if (!evidence.length) evidence = `{"version":"discussion-graph:v1","status":"unavailable-or-limit"}`;
+                if (evidence.length > budget) return StageDecision.quarantine("ownershipAggregateLimit");
+                aggregate += evidence.length;
+                child.metadata = child.metadata.withStructuredSection(discussionGraphSectionV1,
+                    cast(immutable(ubyte)[]) evidence, stageKey);
+            }
+            if (!discussion && !alternateAttached && alternateEvidence.length) {
+                auto budget = ownershipEvidenceBudget(child, aggregate);
+                auto evidence = alternateEvidence;
+                if (evidence.length > budget) {
+                    // If exclusion depended on complete alternate retention,
+                    // fail atomically rather than emit a lossy primary.
+                    if (protectedAlternateReroute) return StageDecision.quarantine("ownershipAlternateRetentionLimit");
+                    evidence = `{"version":1,"status":"limit-exceeded"}`;
+                }
+                if (evidence.length > budget) return StageDecision.quarantine("ownershipAggregateLimit");
+                aggregate += evidence.length;
+                child.metadata = child.metadata.withStructuredSection(alternateRepresentationSectionV1,
+                    cast(immutable(ubyte)[]) evidence, stageKey);
+                alternateAttached = true;
+            }
         } catch (Exception) {
             return StageDecision.quarantine("semanticMetadataConflict");
         }
         child.document.outputName = OutputName(input.document.outputName.text ~
-            (stageKey == discussionSplitStageKeyV1 ? ".discussion-v1-" : ".semantic-v1-") ~
+            (stageKey == ownershipSplitStageKeyV1 ? ".ownership-v1-" :
+             stageKey == discussionSplitStageKeyV1 ? ".discussion-v1-" : ".semantic-v1-") ~
             children.length.to!string ~ "-" ~ kind ~ ".md");
         child.content = new Content([ContentPiece.own(cast(const(ubyte)[]) markdown)]);
         children ~= child;
     }
     if (!children.length) return StageDecision.quarantine("semanticNoRetainedRegions");
+    if (protectedAlternateReroute && !alternateAttached) return StageDecision.quarantine("ownershipAlternateRetentionLimit");
+    if (protectedAlternateReroute && protectedRetentionFailed !is null) *protectedRetentionFailed = false;
     return StageDecision.split(children);
+}
+
+/// A protected control may leave empty wrapper elements in the compatibility
+/// selection. Prune only shells on that record's exact source ancestry, and
+/// only when the shell contains no other children except whitespace and has
+/// no attributes capable of carrying independent source content. This is not
+/// a broad widget or hidden-region exclusion.
+private size_t emptyAlternateShellRoot(const ref HtmlTree source,
+        const ref SemanticAnalysis facts, size_t control, size_t evidenceRoot) pure {
+    import effects.html_tree_walk : white;
+    size_t root = control;
+    for (size_t p = source.nodes[root].parentIndex; p != size_t.max && p >= evidenceRoot;
+            p = source.nodes[root].parentIndex) {
+        const ref n = source.nodes[p];
+        if (n.name != "div" && n.name != "section" && n.name != "label" && n.name != "dialog") break;
+        bool safe = true;
+        foreach (ref const a; n.attributes)
+            if (a.name != "class" && a.name != "id" && a.name != "role" &&
+                    a.name != "aria-hidden" && a.name != "hidden" && a.name != "inert") { safe = false; break; }
+        if (!safe) break;
+        for (size_t child = p + 1; child < facts.nodes[p].subtreeEnd;) {
+            if (source.nodes[child].parentIndex != p) { safe = false; break; }
+            if (child != root) {
+                const ref c = source.nodes[child];
+                if (c.kind != HtmlNodeKind.text) { safe = false; break; }
+                foreach (ch; c.text) if (!white(ch)) { safe = false; break; }
+                if (!safe) break;
+            }
+            child = facts.nodes[child].subtreeEnd;
+        }
+        if (!safe) break;
+        root = p;
+        if (root == evidenceRoot) break;
+    }
+    return root;
 }
 
 /// Apply the mature primary selector on an editorial-only projection.
@@ -333,56 +478,153 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
 private StageDecision independentDiscussionSplit(StageDocument input, const ref HtmlTree source,
         const MarkdownRenderOptions options) pure {
     auto analysis = analyzeSemanticHtml(source);
-    auto result = extractDiscussionBlocks(source, analysis);
+    return independentDiscussionSplitWithFacts(input, source, analysis, options, discussionSplitStageKeyV1);
+}
+
+private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
+        const ref HtmlTree source, const ref SemanticAnalysis analysis,
+        const MarkdownRenderOptions options, string stageKey,
+        immutable(OwnershipSplitConfiguration) ownership = null, bool allowProtectedReroute = true) pure {
+    auto result = ownership !is null && ownership.includeDiscussionGraph ?
+        extractDiscussionBlocksArchitectureFromFacts(source, analysis) : extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
+    string alternateEvidence;
+    bool alternateComplete;
+    AlternateEvidenceResult alternates;
+    if (ownership !is null && ownership.includeAlternates) {
+        // Witness roots are explicit, visible article scopes; an exact text
+        // comparison alone never authorizes editorial ownership or deletion.
+        size_t[] witnessRoots;
+        foreach (i, ref const fact; analysis.nodes) {
+            if (fact.has(SemanticNodeFlag.hidden)) continue;
+            if (!fact.has(SemanticNodeFlag.article) && !fact.has(SemanticNodeFlag.articleBody)) continue;
+            bool nested;
+            for (size_t p = source.nodes[i].parentIndex; p != size_t.max; p = source.nodes[p].parentIndex)
+                if (analysis.nodes[p].has(SemanticNodeFlag.article) || analysis.nodes[p].has(SemanticNodeFlag.articleBody)) { nested = true; break; }
+            if (!nested) witnessRoots ~= i;
+            if (witnessRoots.length > 16) break;
+        }
+        alternates = collectAlternateRepresentationsTrusted(source, analysis, witnessRoots);
+        alternateEvidence = encodeAlternateRepresentationEvidence(alternates);
+        alternateComplete = alternateEvidence.length != 0;
+        if (!alternateComplete)
+            alternateEvidence = alternates.limitExceeded ? `{"version":1,"status":"limit-exceeded"}` :
+                `{"version":1,"status":"unavailable"}`;
+    }
 
-    HtmlTree projection;
-    size_t[] origins;
+    // Exclusion roots are source ordinals of independently established
+    // discussion scopes. A protected alternate may be added only if the
+    // prior selector actually chose that hidden control as its primary.
+    size_t[] exclusions;
     bool hasForum;
-    foreach (ref const region; result.regions) hasForum |= region.kind == SemanticRegionKind.forum;
-    if (result.regions.length) {
-        // Regions are sorted, disjoint source scopes from the same parse.
-        // Remove the full enclosing scope even if its retained discussion
-        // tree pruned UI, to avoid treating that UI as editorial evidence.
+    foreach (ref const region; result.regions) {
+        exclusions ~= region.sourceRoot;
+        hasForum |= region.kind == SemanticRegionKind.forum;
+    }
+    struct SourceProjection {
+        HtmlTree tree;
+        size_t[] origins;
+    }
+    SourceProjection project(scope const size_t[] roots) pure {
+        SourceProjection outp;
         auto remap = new size_t[source.nodes.length];
-        size_t regionAt;
+        size_t at;
         for (size_t i; i < source.nodes.length;) {
-            if (regionAt < result.regions.length && result.regions[regionAt].sourceRoot == i) {
+            if (at < roots.length && roots[at] == i) {
                 i = analysis.nodes[i].subtreeEnd;
-                ++regionAt;
+                ++at;
                 continue;
             }
             auto p = source.nodes[i].parentIndex;
             auto node = HtmlNode(source.nodes[i].kind,
                 p == size_t.max ? size_t.max : remap[p], source.nodes[i].name, source.nodes[i].text,
                 source.nodes[i].attributes.dup);
-            remap[i] = projection.nodes.length;
-            projection.nodes ~= node;
-            origins ~= i;
+            remap[i] = outp.tree.nodes.length;
+            outp.tree.nodes ~= node;
+            outp.origins ~= i;
             ++i;
         }
-        projection.observedBytes = source.observedBytes;
+        outp.tree.observedBytes = source.observedBytes;
+        return outp;
     }
-    auto primary = result.regions.length ? extractMainContentMarkdown(projection, options) :
+    SourceProjection projected;
+    if (exclusions.length) projected = project(exclusions);
+    auto primary = exclusions.length ? extractMainContentMarkdown(projected.tree, options) :
         extractMainContentMarkdown(source, options);
+    size_t origin = primary.node;
+    if (exclusions.length && origin != size_t.max) origin = projected.origins[origin];
+
+    bool protectedAlternateReroute;
+    size_t protectedOwner = size_t.max;
+    if (allowProtectedReroute && ownership !is null && ownership.ownedEditorial && ownership.includeAlternates &&
+            alternates.valid && !alternates.limitExceeded && alternateComplete &&
+            primary.status == MainContentStatus.selected && origin != size_t.max) {
+        // A complete bounded representation must be available before we
+        // remove any control. Reserve ample room for the primary's other
+        // evidence and downstream measurement; otherwise preserve baseline.
+        size_t used;
+        foreach (ref const section; input.metadata.structuredSections) used += section.payload.length;
+        bool carrierBudget = input.metadata.structuredSections.length == 0 &&
+            used + alternateEvidence.length < maxStructuredSectionsAggregatePayloadBytes / 2;
+        if (carrierBudget) foreach (ref const rec; alternates.records) {
+            if (rec.kind != AlternateRepresentationKind.republishControl || !rec.presentationHidden ||
+                    rec.sourceArticleRoot == size_t.max || rec.sourceNode != origin || !rec.payload.length) continue;
+            auto nextRoots = exclusions.dup;
+            auto exclusionRoot = emptyAlternateShellRoot(source, analysis, rec.sourceNode, rec.evidenceRoot);
+            nextRoots ~= exclusionRoot;
+            import std.algorithm.sorting : sort;
+            sort(nextRoots);
+            auto next = project(nextRoots);
+            auto candidate = extractMainContentMarkdown(next.tree, options);
+            if (candidate.status != MainContentStatus.selected || candidate.node >= next.origins.length) break;
+            auto candidateOrigin = next.origins[candidate.node];
+            if (candidateOrigin < rec.sourceArticleRoot ||
+                    candidateOrigin >= analysis.nodes[rec.sourceArticleRoot].subtreeEnd ||
+                    analysis.nodes[candidateOrigin].has(SemanticNodeFlag.hidden)) break;
+            auto candidateMap = selectedContentTreeWithSourceNodes(next.tree, candidate.node);
+            foreach (ref src; candidateMap.sourceNodes) src = next.origins[src];
+            if (!isOwnedEditorialSelectionFromFacts(source, analysis, rec.sourceArticleRoot,
+                    candidateMap.sourceNodes)) break;
+            // Source containment, not similarity, authorizes this change.
+            // The exact raw alternate remains in the separate wire section.
+            projected = next;
+            exclusions = nextRoots;
+            primary = candidate;
+            origin = candidateOrigin;
+            protectedOwner = rec.sourceArticleRoot;
+            protectedAlternateReroute = true;
+            // This section already contains the exact protected source
+            // record. Record the explicit routing decision separately from
+            // its paragraph comparison relation; never imply byte equality.
+            alternateEvidence = alternateEvidence[0 .. $-1] ~
+                `,"routing":{"excludedControl":` ~ rec.sourceNode.to!string ~
+                `,"excludedShellRoot":` ~ exclusionRoot.to!string ~
+                `,"replacementOwnerRoot":` ~ protectedOwner.to!string ~ `}}`;
+            break;
+        }
+    }
+
     string markdown;
-    if (primary.status == MainContentStatus.selected || primary.status == MainContentStatus.selectedStructuredData) {
-        auto origin = primary.node;
-        if (result.regions.length && origin != size_t.max) origin = origins[origin];
+    bool ownedSelected;
+    if (ownership !is null && ownership.ownedEditorial) {
+        auto expanded = selectOwnedEditorialFromFacts(source, analysis, exclusions, options.preserveJoinControls);
+        if (expanded.selected && (!protectedAlternateReroute || expanded.region.sourceRoot == protectedOwner)) {
+            result.regions ~= expanded.region;
+            ownedSelected = true;
+        }
+    }
+    if (!ownedSelected && (primary.status == MainContentStatus.selected || primary.status == MainContentStatus.selectedStructuredData)) {
         // A forum-only page is not an editorial publication. A second
         // genuine editorial scope or independent structured article is
         // needed to label its other selection as a primary document.
         bool editorial = !hasForum;
         if (hasForum && origin != size_t.max)
-            for (auto p = origin; p != size_t.max; p = source.nodes[p].parentIndex)
+            for (size_t p = origin; p != size_t.max; p = source.nodes[p].parentIndex)
                 if (analysis.nodes[p].has(SemanticNodeFlag.articleBody) ||
                         analysis.nodes[p].has(SemanticNodeFlag.article)) { editorial = true; break; }
         if (hasForum && primary.status == MainContentStatus.selectedStructuredData) {
-            // Legacy's broad structured fallback also accepts reviews,
-            // FAQs and recipes. A forum companion may only use explicit
-            // NewsArticle articleBody retained outside the forum scope.
-            primary.markdown = independentNewsArticleMarkdown(projection, options.preserveJoinControls);
+            primary.markdown = independentNewsArticleMarkdown(projected.tree, options.preserveJoinControls);
             editorial = primary.markdown.length != 0;
         }
         if (editorial) {
@@ -390,14 +632,32 @@ private StageDecision independentDiscussionSplit(StageDocument input, const ref 
             region.kind = SemanticRegionKind.other;
             region.sourceRoot = origin;
             region.compatibilityFallback = true;
+            if (ownership !is null && ownership.includeRegionEvidence && primary.node != size_t.max) {
+                auto mapped = exclusions.length ? selectedContentTreeWithSourceNodes(projected.tree, primary.node) :
+                    selectedContentTreeWithSourceNodes(source, primary.node);
+                region.tree = mapped.tree;
+                region.sourceNodes = mapped.sourceNodes;
+                if (exclusions.length)
+                    foreach (ref src; region.sourceNodes) src = projected.origins[src];
+            }
             result.regions ~= region;
-            import std.algorithm.sorting : sort;
-            sort!((a,b) => a.sourceRoot < b.sourceRoot)(result.regions);
             markdown = primary.markdown;
         }
     }
+    import std.algorithm.sorting : sort;
+    sort!((a,b) => a.sourceRoot < b.sourceRoot)(result.regions);
     result.abstained = !result.regions.length;
-    return splitRegions(input, result, true, markdown, discussionSplitStageKeyV1, options);
+    bool protectedRetentionFailed;
+    auto decision = splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
+        ownership !is null && ownership.includeRegionEvidence,
+        ownership !is null && ownership.includeDiscussionGraph, alternateEvidence, protectedAlternateReroute,
+        &protectedRetentionFailed);
+    // No protected primary replacement is committed unless the complete
+    // alternate section and every child fit atomically. Retry the original
+    // source projection once, without excluding the control, if not.
+    if (protectedRetentionFailed)
+        return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey, ownership, false);
+    return decision;
 }
 
 private StageDecision applySemanticSplit(StageDocument input,
@@ -448,6 +708,66 @@ private StageDecision applySemanticSplit(StageDocument input,
     return splitRegions(input, regions, configured.retainDiscussion);
 }
 
+/// Explicit experimental path: parse source once, compute shared facts once,
+/// optionally annotate source metadata from the same parse, then use the
+/// mature independent split projection. No legacy registry entry is replaced.
+private StageDecision applyOwnershipSplit(StageDocument input,
+        immutable(StageConfiguration) configuration) pure {
+    auto configured = cast(immutable(OwnershipSplitConfiguration)) configuration;
+    enforce(configured !is null, "invalid ownership split configuration");
+    if (input.content.size > configured.byteLimit)
+        return StageDecision.quarantine("rawLimit");
+    auto document = parseHtmlDocument(input.content.copy(), configured.charset,
+        input.document.source.recordKey, configured.byteLimit);
+    if (!document.isParsed) {
+        auto failure = document.failure;
+        auto reason = failure.reason.to!string;
+        if (failure.reason == HtmlFailureReason.decode) {
+            reason ~= ":" ~ failure.decodeReason.to!string;
+            if (failure.hasOffendingOffset) reason ~= "@" ~ failure.offendingOffset.to!string;
+        }
+        return StageDecision.quarantine(reason);
+    }
+    if (!document.semantic.valid) return StageDecision.quarantine("semanticInvalidTree");
+    if (configured.annotateSourceMetadata)
+        input = annotateHtmlMetadataFromTree(input, document.tree,
+            configured.sourceUrlFromRecordKey, configured.includeSourceIdentity);
+    try return independentDiscussionSplitWithFacts(input, document.tree, document.semantic,
+        configured.renderOptions, ownershipSplitStageKeyV1, configured);
+    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+    catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+}
+
+private ConfiguredStageTransform ownershipFactory(const ref StageOptions options) {
+    auto charset = "charset" in options;
+    auto limit = "max-html-bytes" in options;
+    auto headerless = "gfm-headerless-tables" in options;
+    auto spans = "gfm-table-spans" in options;
+    auto join = "preserve-join-controls" in options;
+    auto annotate = "annotate-source-metadata" in options;
+    auto sourceContext = "source-url-from-record-key" in options;
+    auto sourceIdentity = "include-source-identity" in options;
+    auto evidence = "include-region-evidence" in options;
+    auto graph = "include-discussion-graph" in options;
+    auto alternates = "include-alternates" in options;
+    auto editorial = "owned-editorial" in options;
+    bool annotateSource = annotate !is null && annotate.asBoolean;
+    bool urlContext = sourceContext !is null && sourceContext.asBoolean;
+    bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
+    enforce(annotateSource || (!urlContext && !identity),
+        "source metadata options require annotate-source-metadata");
+    auto renderOptions = MarkdownRenderOptions(
+        gfmHeaderlessTables: headerless !is null && headerless.asBoolean,
+        gfmTableSpans: spans !is null && spans.asBoolean,
+        preserveJoinControls: join !is null && join.asBoolean);
+    return ConfiguredStageTransform(&applyOwnershipSplit,
+        new immutable OwnershipSplitConfiguration(charset is null ? null : charset.asText(),
+            limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
+            renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
+            graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
+            editorial !is null && editorial.asBoolean));
+}
+
 private ConfiguredStageTransform factory(const ref StageOptions options) {
     auto charset = "charset" in options;
     auto limit = "max-html-bytes" in options;
@@ -495,6 +815,24 @@ static this() {
          OptionDeclaration("gfm-table-spans", OptionType.boolean),
          OptionDeclaration("preserve-join-controls", OptionType.boolean)],
         null, null, &discussionFactory, FilterPlacement.none, StageCardinality.maySplit,
+        SideOutputCapability.none);
+    registration.requiresRawHtmlInput = true;
+    registration.producesHtmlShape = HtmlOutputShape.nonHtml;
+    registerStage(registration);
+    registration = StageRegistration(StageDeclaration(ownershipSplitStageKeyV1,
+        PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
+        [OptionDeclaration("charset", OptionType.text), OptionDeclaration("max-html-bytes", OptionType.integer),
+         OptionDeclaration("gfm-headerless-tables", OptionType.boolean),
+         OptionDeclaration("gfm-table-spans", OptionType.boolean),
+         OptionDeclaration("preserve-join-controls", OptionType.boolean),
+         OptionDeclaration("annotate-source-metadata", OptionType.boolean),
+         OptionDeclaration("source-url-from-record-key", OptionType.boolean),
+         OptionDeclaration("include-source-identity", OptionType.boolean),
+         OptionDeclaration("include-region-evidence", OptionType.boolean),
+         OptionDeclaration("include-discussion-graph", OptionType.boolean),
+         OptionDeclaration("include-alternates", OptionType.boolean),
+         OptionDeclaration("owned-editorial", OptionType.boolean)],
+        null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;
@@ -1358,4 +1696,132 @@ unittest {
     assert(decodeSimilaritySignaturePayload(signature(first[0].payload)).hasKeys);
     assert(signature(first[0].payload) == signature(second[0].payload) && signature(first[0].payload) == signature(clean[0].payload));
     assert(signature(first[1].payload) != signature(second[1].payload));
+}
+
+// Fused source annotation and mature split use the same parse and retain
+// identical article and reader bytes; stage/child lineage remains new and
+// explicit, rather than pretending to be the legacy compiled stage.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import domain.document_metadata : StandardMetadataKey;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.exception : assertThrown;
+    auto priorSpec = parseJobJson(`{"version":3,"stages":[{"id":"metadata","implementation":"html-metadata-annotate","options":{"source-url-from-record-key":true,"include-source-identity":true},"filters":[]},{"id":"reader","implementation":"html-discussion-split","options":{},"filters":[]}]}`);
+    auto fusedSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"annotate-source-metadata":true,"source-url-from-record-key":true,"include-source-identity":true},"filters":[]}]}`);
+    auto illegal = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-source-identity":true},"filters":[]}]}`);
+    assertThrown(compileJob(illegal));
+    auto prior = compileJob(priorSpec), fused = compileJob(fusedSpec);
+    auto root = Document(SourceLocator("synthetic", "fixture", "https://example.invalid/local"), OutputName("page.html"));
+    string article = `<html lang="en"><head><title>Library report</title><link rel="canonical" href="/local"><meta name="author" content="Editorial Writer"></head><body><article><h1>Library report</h1><p>The library announced a revised timetable for its repairs and explained the schedule. The council invited residents to inspect the documents and attend the consultation.</p><p>Officials will publish the decision during the next public meeting and answer questions.</p></article>`;
+    string comments(string body) { return `<section class="comments"><div itemscope itemtype="https://schema.org/Comment"><span itemprop="author">Reader</span><p>` ~ body ~ `</p></div></section>`; }
+    foreach (reader; ["", comments("One reader asked for more information on the timetable."), comments("Another reader raised a different concern about access.")]) {
+        auto html = article ~ reader ~ "</body></html>";
+        auto input = StageDocument(root, new Content([ContentPiece.own(cast(const(ubyte)[]) html)]));
+        auto a = runCompiledJob(input, prior), b = runCompiledJob(input, fused);
+        assert(a.length == b.length && a.length == (reader.length ? 2 : 1));
+        foreach (i; 0 .. a.length) {
+            assert(a[i].kind == EventKind.emitted && b[i].kind == EventKind.emitted);
+            assert(a[i].payload.content.copy == b[i].payload.content.copy);
+            foreach (key; [StandardMetadataKey.title, StandardMetadataKey.author, StandardMetadataKey.url, StandardMetadataKey.date]) {
+                assert(a[i].payload.metadata.hasStandardField(key) == b[i].payload.metadata.hasStandardField(key));
+                if (a[i].payload.metadata.hasStandardField(key)) {
+                    assert(a[i].payload.metadata.standardValue(key) == b[i].payload.metadata.standardValue(key));
+                    assert(a[i].payload.metadata.standardSourceStage(key) == b[i].payload.metadata.standardSourceStage(key));
+                }
+            }
+            assert(b[i].parentId == root.id && b[i].isChild);
+        }
+    }
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.json : parseJSON;
+    auto spec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-region-evidence":true},"filters":[]}]}`);
+    auto plainSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{},"filters":[]}]}`);
+    auto plan = compileJob(spec), plain = compileJob(plainSpec);
+    auto root = Document(SourceLocator("synthetic", "fixture", "ownership-table"), OutputName("page.html"));
+    string article = `<article><h1>Library timetable</h1><p>The library announced a revised timetable for repairs and explained how the schedule will affect residents. The council invited written submissions before the next public meeting.</p><table><tr><th rowspan="2">Office</th><th>Hours</th></tr><tr><td>12:30</td></tr></table><p>Officials will publish the decision in the usual monthly report.</p></article>`;
+    string reader = `<section class="comments"><div itemscope itemtype="https://schema.org/Comment"><span itemprop="author">Reader</span><p>A reader requested more information about the repairs.</p></div></section>`;
+    auto input = StageDocument(root,new Content([ContentPiece.own(cast(const(ubyte)[])(article~reader))]));
+    auto a = runCompiledJob(input, plain), b = runCompiledJob(input, plan);
+    assert(a.length == 2 && b.length == 2);
+    foreach(i;0..a.length) {
+        assert(a[i].kind == EventKind.emitted && b[i].kind == EventKind.emitted);
+        assert(a[i].payload.content.copy == b[i].payload.content.copy);
+    }
+    bool sawGrid, sawReader;
+    foreach(s; b[0].payload.metadata.structuredSections) if(s.sectionId == ownershipRegionSectionV1) {
+        auto evidence = parseJSON(cast(string)s.payload);
+        assert(evidence["ownerRoot"].integer >= 0);
+        auto anchors = evidence["tables"][0]["anchors"].array;
+        assert(anchors.length == 3 && anchors[0]["declaredRowSpan"].integer == 2 && anchors[2]["column"].integer == 1);
+        sawGrid = true;
+    }
+    foreach(s; b[1].payload.metadata.structuredSections) if(s.sectionId == ownershipRegionSectionV1) {
+        auto evidence = parseJSON(cast(string)s.payload);
+        assert(evidence["role"].str == "discussion" && evidence["tables"].array.length == 0);
+        sawReader = true;
+    }
+    assert(sawGrid && sawReader);
+}
+
+// The old selector can choose a large hidden readonly republish control as
+// primary. The new combined flags may replace only that exact winner within
+// a strictly proven article owner and only with full inert payload retention.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.json : parseJSON;
+    import std.algorithm.searching : canFind;
+    string visible = `<h1>Visible editorial title</h1><p>VISIBLEMARKER the local council resumed the bridge replacement project after safety inspectors confirmed that its supporting foundations were intact. Engineers will restore the footpaths and bicycle lanes during construction and notify residents before every temporary closure.</p><p>Local officials consulted municipal records and residents before publishing a detailed timeline for the bridge repairs. The meeting minutes are available and the project manager will announce any schedule changes.</p>`;
+    string raw, escaped;
+    foreach (_; 0..100) {
+        raw ~= "<p>UNIQUEMARKER the source provides separate republishing attribution and additional detail not present in the visible document.</p>";
+        escaped ~= "&lt;p&gt;UNIQUEMARKER the source provides separate republishing attribution and additional detail not present in the visible document.&lt;/p&gt;";
+    }
+    string modal = `<div class="wp-block-fixture-republish-link"><div class="wp-block-fixture-republish-link__modal" role="dialog" aria-hidden="true"><textarea readonly>` ~ escaped ~ `</textarea></div></div>`;
+    auto baselineSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-alternates":true},"filters":[]}]}`);
+    auto candidateSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-alternates":true,"owned-editorial":true},"filters":[]}]}`);
+    auto baseline = compileJob(baselineSpec), candidate = compileJob(candidateSpec);
+    auto root = Document(SourceLocator("synthetic", "fixture", "protected-alternate"), OutputName("page.html"));
+    auto input = StageDocument(root,new Content([ContentPiece.own(cast(const(ubyte)[])("<article>"~visible~modal~"</article>"))]));
+    auto a=runCompiledJob(input,baseline), b=runCompiledJob(input,candidate);
+    assert(a.length==1 && b.length==1 && a[0].kind==EventKind.emitted && b[0].kind==EventKind.emitted);
+    assert((cast(string)a[0].payload.content.copy).canFind("UNIQUEMARKER"));
+    auto actual=cast(string)b[0].payload.content.copy;
+    assert(actual.canFind("VISIBLEMARKER") && !actual.canFind("UNIQUEMARKER"),actual);
+    bool retained;
+    foreach(s;b[0].payload.metadata.structuredSections) if(s.sectionId==alternateRepresentationSectionV1) {
+        auto evidence=parseJSON(cast(string)s.payload);
+        assert(evidence["representations"].array.length==1);
+        assert(evidence["representations"][0]["payload"].str==raw);
+        assert(evidence["routing"]["excludedControl"].integer==evidence["representations"][0]["sourceNode"].integer);
+        retained=true;
+    }
+    assert(retained);
+
+    // A sibling carrying independent text or a shell with an unrecognised
+    // attribute must not be pruned by the alternate's authority.
+    import std.array : replace;
+    foreach (unsafeModal; [modal.replace("</textarea>","</textarea><p>Independent correction beside this control.</p>"),
+            modal.replace("role=\"dialog\"", "role=\"dialog\" data-evidence=\"unclassified\"")]) {
+        auto other = StageDocument(root,new Content([ContentPiece.own(cast(const(ubyte)[])("<article>"~visible~unsafeModal~"</article>"))]));
+        auto previous = runCompiledJob(other,baseline), current = runCompiledJob(other,candidate);
+        assert(previous.length==1 && current.length==1 && previous[0].kind==EventKind.emitted && current[0].kind==EventKind.emitted);
+        assert(previous[0].payload.content.copy == current[0].payload.content.copy);
+        foreach (section; current[0].payload.metadata.structuredSections)
+            if (section.sectionId==alternateRepresentationSectionV1)
+                assert("routing" !in parseJSON(cast(string)section.payload).object);
+    }
 }

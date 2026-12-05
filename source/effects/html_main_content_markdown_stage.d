@@ -38,7 +38,7 @@ import content.pieces : Content, ContentPiece;
 import effects.html_main_content : HtmlMainContentOutputLimit, MainContentStatus;
 import effects.html_main_content_markdown : extractMainContentMarkdown,
     MainContentMarkdownResult;
-import effects.html_markdown : HtmlMarkdownOutputLimit;
+import effects.html_markdown : HtmlMarkdownOutputLimit, MarkdownRenderOptions;
 import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
     defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
@@ -53,9 +53,11 @@ import std.exception : enforce;
 private class HtmlMainContentMarkdownConfiguration : StageConfiguration {
     string charset;
     size_t byteLimit;
-    this(string charset, size_t byteLimit) immutable {
+    bool gfmHeaderlessTables;
+    this(string charset, size_t byteLimit, bool gfmHeaderlessTables) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
+        this.gfmHeaderlessTables = gfmHeaderlessTables;
     }
 }
 
@@ -80,7 +82,8 @@ private StageDecision applyHtmlMainContentMarkdown(StageDocument input,
         return StageDecision.quarantine(reason);
     }
     MainContentMarkdownResult result;
-    try result = extractMainContentMarkdown(outcome.tree);
+    try result = extractMainContentMarkdown(outcome.tree, MarkdownRenderOptions(
+        gfmHeaderlessTables: configured.gfmHeaderlessTables));
     catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
     catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
     // Issue #438: accept both success statuses, matching
@@ -107,8 +110,10 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
     auto configuredLimit = "max-html-bytes" in options;
     auto byteLimit = configuredLimit is null ? defaultExtractHtmlBytes :
         checkedHtmlByteLimit(configuredLimit.asInteger());
+    auto headerless = "gfm-headerless-tables" in options;
+    const gfmHeaderlessTables = headerless !is null && headerless.asBoolean;
     return ConfiguredStageTransform(&applyHtmlMainContentMarkdown,
-        new immutable HtmlMainContentMarkdownConfiguration(charset, byteLimit));
+        new immutable HtmlMainContentMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables));
 }
 
 static this() {
@@ -118,7 +123,8 @@ static this() {
     auto registration = StageRegistration(StageDeclaration("html-main-content-markdown",
         PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
         [OptionDeclaration("charset", OptionType.text),
-         OptionDeclaration("max-html-bytes", OptionType.integer)], null, null, &factory,
+         OptionDeclaration("max-html-bytes", OptionType.integer),
+         OptionDeclaration("gfm-headerless-tables", OptionType.boolean)], null, null, &factory,
         FilterPlacement.none, StageCardinality.oneToOne, SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;
@@ -196,4 +202,43 @@ unittest {
         "recovered JSON-LD content must reach the emitted output");
     enforce(!structuredBytes.canFind("Home") && !structuredBytes.canFind("Contact"),
         "the abstaining <nav> DOM must not leak into structured-data-recovered output");
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.executor : runCompiledStage;
+    import domain.document : Document, OutputName, SourceLocator;
+    import effects.html_markdown_stage;
+    import job.json : parseJobJson, jobIdentity;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : canFind;
+    import std.array : replace;
+    import std.exception : collectException;
+
+    string prose;
+    foreach (_; 0 .. 24) prose ~= "Independent council planning report. ";
+    auto html = "<article><p>" ~ prose ~ "</p><table><tr><td>A</td><td>B</td></tr>" ~
+        "<tr><td>C</td><td>D</td></tr></table></article>";
+    auto document = Document(SourceLocator("local-html:v1", "/tmp", "table.html"),
+        OutputName("table.html.md"));
+    foreach (stageName; ["html-markdown", "html-main-content-markdown"]) {
+        string run(string options) {
+            auto spec = parseJobJson(`{"version":3,"stages":[{"id":"extract","implementation":"` ~
+                stageName ~ `","options":` ~ options ~ `,"filters":[]}]}`);
+            auto plan = compileJob(spec);
+            enforce(plan.identity == jobIdentity(spec), "existing canonical spec identity remains authoritative");
+            auto input = StageDocument(document, new Content([ContentPiece.own(cast(const(ubyte)[])html)]));
+            auto result = runCompiledStage([input], plan.stages[0]);
+            enforce(result.events.length == 1 && result.events[0].kind == EventKind.emitted);
+            return cast(string)result.events[0].payload.content.copy();
+        }
+        const legacy = run("{}");
+        enforce(legacy.canFind("| A | B |") && legacy.canFind("| C | D |"));
+        enforce(!legacy.canFind("|---|---|"));
+        enforce(run(`{"gfm-headerless-tables":false}`) == legacy);
+        const enabled = run(`{"gfm-headerless-tables":true}`);
+        enforce(enabled == legacy.replace("| A | B |", "| | |\n|---|---|\n| A | B |"));
+        enforce(collectException(run(`{"gfm-headerless-tables":"true"}`)) !is null,
+            "option type must be boolean");
+    }
 }

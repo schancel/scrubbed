@@ -391,6 +391,9 @@ struct MarkdownRenderOptions {
     bool lists = true;
     bool quotes = true;
     bool code = true;
+    /// Opt in to syntax-only blank GFM headers for headerless HTML tables.
+    /// Defaults false to preserve the legacy pipe-row output contract.
+    bool gfmHeaderlessTables = false;
 }
 
 private void renderChildren(const ref HtmlTree tree, size_t parent,
@@ -820,6 +823,15 @@ private void renderTable(const ref HtmlTree tree, size_t tableIndex,
         if (rows.length) writer.block();
     }
     bool hasHeader = rows.length && rowHasHeaderCell[0];
+    if (options.gfmHeaderlessTables && !hasHeader && maxCols) {
+        // GFM requires a syntactic header. Empty cells preserve the absence
+        // of source header labels; every real source row remains a data row.
+        writer.put("|");
+        foreach (_; 0 .. maxCols) writer.put(" |");
+        writer.put("\n|");
+        foreach (_; 0 .. maxCols) writer.put("---|");
+        writer.put("\n");
+    }
     foreach (rowIndex, row; rows) {
         writer.put("| ");
         foreach (col; 0 .. maxCols) {
@@ -1885,4 +1897,46 @@ unittest {
         "<strong><figure>Chart<figcaption><p>Figure caption</p></figcaption></figure></strong>");
     assert(emphasis.isParsed);
     assert(renderMarkdown(emphasis.tree) == "**Chart Figure caption**\n");
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    auto parsed = parseHtml(cast(const(ubyte)[])
+        "<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table>");
+    assert(parsed.isParsed);
+    const legacy = "| A | B | \n| C | D |\n";
+    assert(renderMarkdown(parsed.tree) == legacy);
+    assert(renderMarkdown(parsed.tree, MarkdownRenderOptions(gfmHeaderlessTables: false)) == legacy);
+    assert(renderMarkdown(parsed.tree, MarkdownRenderOptions(gfmHeaderlessTables: true)) ==
+        "| | |\n|---|---|\n| A | B | \n| C | D |\n");
+    auto withHeader = parseHtml(cast(const(ubyte)[])
+        "<table><tr><th>A</th><th>B</th></tr><tr><td>C</td><td>D</td></tr></table>");
+    assert(withHeader.isParsed);
+    assert(renderMarkdown(withHeader.tree, MarkdownRenderOptions(gfmHeaderlessTables: true)) ==
+        renderMarkdown(withHeader.tree));
+    assert(renderMarkdown(parsed.tree, MarkdownRenderOptions(tables: false, gfmHeaderlessTables: true)) ==
+        renderMarkdown(parsed.tree, MarkdownRenderOptions(tables: false)));
+    auto ragged = parseHtml(cast(const(ubyte)[])
+        "<table><caption>Data caption</caption><tr><td>A</td></tr><tr><td>B</td><td>C</td></tr></table>");
+    assert(ragged.isParsed);
+    assert(renderMarkdown(ragged.tree, MarkdownRenderOptions(gfmHeaderlessTables: true)) ==
+        "Data caption\n\n| | |\n|---|---|\n| A |  | \n| B | C |\n");
+}
+
+unittest {
+    import effects.html_tree : HtmlNode;
+    import std.exception : assertThrown;
+    auto body = new char[maxMarkdownBytes - 8];
+    body[] = 'x';
+    HtmlTree tree;
+    tree.nodes = [
+        HtmlNode(HtmlNodeKind.element, size_t.max, "table", null),
+        HtmlNode(HtmlNodeKind.element, 0, "tr", null),
+        HtmlNode(HtmlNodeKind.element, 1, "td", null),
+        HtmlNode(HtmlNodeKind.text, 2, null, body.idup),
+    ];
+    assert(renderMarkdown(tree).length <= maxMarkdownBytes);
+    assertThrown!HtmlMarkdownOutputLimit(
+        renderMarkdown(tree, MarkdownRenderOptions(gfmHeaderlessTables: true)));
 }

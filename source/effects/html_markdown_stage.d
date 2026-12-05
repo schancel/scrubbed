@@ -4,7 +4,7 @@ module effects.html_markdown_stage;
 import content.pieces : Content, ContentPiece;
 import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
     defaultExtractHtmlBytes, parseHtml;
-import effects.html_markdown : HtmlMarkdownOutputLimit, renderMarkdown;
+import effects.html_markdown : HtmlMarkdownOutputLimit, renderMarkdown, MarkdownRenderOptions;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
     StageDeclaration, StageDocument;
 import stages.registry : ConfiguredStageTransform, HtmlOutputShape,
@@ -20,9 +20,11 @@ private string failureReason(HtmlFailureReason reason) pure {
 private class HtmlMarkdownConfiguration : StageConfiguration {
     string charset;
     size_t byteLimit;
-    this(string charset, size_t byteLimit) immutable {
+    bool gfmHeaderlessTables;
+    this(string charset, size_t byteLimit, bool gfmHeaderlessTables) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
+        this.gfmHeaderlessTables = gfmHeaderlessTables;
     }
 }
 
@@ -47,7 +49,8 @@ private StageDecision applyHtmlMarkdown(StageDocument input,
         return StageDecision.quarantine(reason);
     }
     string markdown;
-    try markdown = renderMarkdown(outcome.tree);
+    try markdown = renderMarkdown(outcome.tree, MarkdownRenderOptions(
+        gfmHeaderlessTables: configured.gfmHeaderlessTables));
     catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
     input.content = new Content([ContentPiece.own(cast(const(ubyte)[])markdown)]);
     return StageDecision.map(input);
@@ -59,8 +62,10 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
     auto configuredLimit = "max-html-bytes" in options;
     auto byteLimit = configuredLimit is null ? defaultExtractHtmlBytes :
         checkedHtmlByteLimit(configuredLimit.asInteger());
+    auto headerless = "gfm-headerless-tables" in options;
+    const gfmHeaderlessTables = headerless !is null && headerless.asBoolean;
     return ConfiguredStageTransform(&applyHtmlMarkdown,
-        new immutable HtmlMarkdownConfiguration(charset, byteLimit));
+        new immutable HtmlMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables));
 }
 
 static this() {
@@ -70,7 +75,8 @@ static this() {
     auto registration = StageRegistration(StageDeclaration("html-markdown",
         PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
         [OptionDeclaration("charset", OptionType.text),
-         OptionDeclaration("max-html-bytes", OptionType.integer)], null, null, &factory);
+         OptionDeclaration("max-html-bytes", OptionType.integer),
+         OptionDeclaration("gfm-headerless-tables", OptionType.boolean)], null, null, &factory);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;
     registerStage(registration);

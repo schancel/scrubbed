@@ -67,6 +67,7 @@ import effects.html_tree : checkedHtmlByteLimit, defaultExtractHtmlBytes;
 import effects.html_tree_json_stage;
 import effects.html_markdown_stage;
 import effects.html_main_content_markdown_stage;
+import effects.html_semantic_split_stage;
 import effects.extract_formats_stage;
 import stages.contract : EventKind, ResourceDeclaration, StageDeclaration,
     StageDocument, StageEvent, TerminalSideOutput;

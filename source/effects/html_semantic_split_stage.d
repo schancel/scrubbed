@@ -1,0 +1,410 @@
+/// Experimental, explicit-only HTML fanout. The compatibility selectors and
+/// default CLI extraction retain their existing one-to-one semantics.
+module effects.html_semantic_split_stage;
+
+import content.pieces : Content, ContentPiece;
+import domain.document : OutputName;
+import domain.document_metadata : maxStructuredSectionPayloadBytes;
+import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus;
+import effects.html_main_content_markdown : extractMainContentMarkdown;
+import effects.html_markdown : renderMarkdown, HtmlMarkdownOutputLimit, maxMarkdownBytes;
+import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks;
+import effects.html_tree : HtmlTree, HtmlFailureReason, checkedHtmlByteLimit, defaultExtractHtmlBytes, parseHtml;
+import stages.contract : PassMode, ResourceDeclaration, StageDecision, StageDeclaration, StageDocument;
+import stages.registry : ConfiguredStageTransform, FilterPlacement, HtmlOutputShape,
+    OptionDeclaration, OptionType, SideOutputCapability, StageCardinality, StageConfiguration,
+    StageOptions, StageRegistration, registerStage;
+import std.conv : to;
+import std.exception : enforce;
+import std.array : appender;
+import std.utf : validate, UTFException;
+
+enum semanticSplitStageKeyV1 = "html-semantic-split";
+enum semanticSplitSectionV1 = "semantic-document:v1";
+enum semanticSplitKindV1 = "semantic-document-kind";
+enum size_t maxSemanticChildrenV1 = 16;
+enum size_t maxSemanticRepliesV1 = 512;
+enum size_t maxSemanticAggregateBytesV1 = maxMarkdownBytes;
+
+private class SemanticSplitConfiguration : StageConfiguration {
+    string charset;
+    size_t byteLimit;
+    bool retainDiscussion;
+    this(string charset, size_t byteLimit, bool retainDiscussion) immutable {
+        this.charset = charset;
+        this.byteLimit = byteLimit;
+        this.retainDiscussion = retainDiscussion;
+    }
+}
+
+// Canonical, fixed-field-order JSON. Preserve UTF-8 bytes and escape only
+// syntax/control characters; never interpolate unescaped source evidence.
+private string jsonString(string value) pure {
+    if (!value.length) return "null";
+    validate(value);
+    auto outBytes = appender!string;
+    outBytes.put('"');
+    immutable hex = "0123456789abcdef";
+    foreach (ubyte b; cast(const(ubyte)[]) value) {
+        if (b == '"' || b == '\\') {
+            outBytes.put('\\');
+            outBytes.put(cast(char)b);
+        } else if (b < 0x20) {
+            outBytes.put("\\u00");
+            outBytes.put(hex[b >> 4]);
+            outBytes.put(hex[b & 15]);
+        } else outBytes.put(cast(char)b);
+    }
+    outBytes.put('"');
+    return outBytes.data;
+}
+
+/// No partially accepted child list: validate and own everything before
+/// returning the existing split decision. Source metadata is inherited
+/// unchanged, not asserted as metadata independently measured on a child.
+/// The typed section records the source-root ordinal, not a stable HTML ID.
+private StageDecision splitRegions(StageDocument input, SemanticExtraction result,
+        bool retainDiscussion, string fallbackMarkdown = null) pure {
+    if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
+    if (result.abstained || !result.regions.length)
+        return StageDecision.quarantine("semanticAbstained");
+    if (result.regions.length > maxSemanticChildrenV1)
+        return StageDecision.quarantine("semanticChildLimit");
+    StageDocument[] children;
+    size_t aggregate;
+    size_t replies;
+    size_t previousRoot;
+    foreach (i, ref region; result.regions) {
+        if ((i && region.sourceRoot <= previousRoot) || (region.sourceRoot == size_t.max && !fallbackMarkdown.length))
+            return StageDecision.quarantine("semanticInvalidOrder");
+        previousRoot = region.sourceRoot;
+        const discussion = region.kind == SemanticRegionKind.discussion ||
+            region.kind == SemanticRegionKind.forum;
+        if (!retainDiscussion && discussion) continue;
+        if (region.replies.length > maxSemanticRepliesV1 - replies)
+            return StageDecision.quarantine("semanticReplyLimit");
+        replies += region.replies.length;
+        // The selected tree belongs to the region, but the normalization
+        // must not mutate the selector's returned node array or source tree.
+        auto tree = region.tree;
+        tree.nodes = tree.nodes.dup;
+        foreach (ref node; tree.nodes)
+            if (sectioningBlockTag(node.name)) node.name = "div";
+        string markdown;
+        try markdown = fallbackMarkdown.length ? fallbackMarkdown : renderMarkdown(tree);
+        catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+        if (!markdown.length)
+            return StageDecision.quarantine("semanticEmptyRegion");
+        if (markdown.length > maxSemanticAggregateBytesV1 - aggregate)
+            return StageDecision.quarantine("semanticAggregateLimit");
+        aggregate += markdown.length;
+
+        // Use structured metadata rather than the 512-byte extension slot
+        // for thread/reply evidence. Raw author/time values are not logged.
+        // Empty strings and absent parents remain unknown, never inferred.
+        string kind = region.kind.to!string;
+        auto section = appender!string;
+        section.put(`{"version":"` ~ semanticSplitSectionV1 ~ `","kind":"` ~ kind ~
+            `","sourceRoot":` ~ (region.sourceRoot == size_t.max ? "null" : region.sourceRoot.to!string) ~
+            `,"selection":"` ~ (fallbackMarkdown.length ? "compatibility-fallback" : "semantic") ~
+            `","replies":[`);
+        size_t previousReplyRoot;
+        foreach (j, ref reply; region.replies) {
+            if ((j && reply.sourceRoot <= previousReplyRoot) ||
+                reply.sourceRoot == size_t.max ||
+                (reply.parentReply != size_t.max && reply.parentReply >= j))
+                return StageDecision.quarantine("semanticInvalidReplyOrder");
+            previousReplyRoot = reply.sourceRoot;
+            // Reject oversized evidence rather than record a truncated name
+            // or silently remove provenance from a successfully emitted child.
+            if (reply.author.length > 512 || reply.timestamp.length > 512)
+                return StageDecision.quarantine("semanticReplyEvidenceLimit");
+            if (j) section.put(',');
+            try section.put(`{"sourceRoot":` ~ reply.sourceRoot.to!string ~
+                `,"parentReply":` ~ (reply.parentReply == size_t.max ? "null" :
+                    reply.parentReply.to!string) ~ `,"author":` ~ jsonString(reply.author) ~
+                `,"timestamp":` ~ jsonString(reply.timestamp) ~ "}");
+            catch (UTFException) return StageDecision.quarantine("semanticInvalidReplyEvidence");
+        }
+        section.put("]}");
+        string encoded = section.data;
+        if (encoded.length > maxStructuredSectionPayloadBytes ||
+            encoded.length > maxSemanticAggregateBytesV1 - aggregate)
+            return StageDecision.quarantine("semanticAggregateLimit");
+        aggregate += encoded.length;
+        auto child = input;
+        try {
+            child.metadata = input.metadata
+                .withExtensionField(semanticSplitKindV1, cast(immutable(ubyte)[]) kind,
+                    semanticSplitStageKeyV1)
+                .withStructuredSection(semanticSplitSectionV1, cast(immutable(ubyte)[]) encoded,
+                    semanticSplitStageKeyV1);
+        } catch (Exception) {
+            return StageDecision.quarantine("semanticMetadataConflict");
+        }
+        child.document.outputName = OutputName(input.document.outputName.text ~
+            ".semantic-v1-" ~ children.length.to!string ~ "-" ~ kind ~ ".md");
+        child.content = new Content([ContentPiece.own(cast(const(ubyte)[]) markdown)]);
+        children ~= child;
+    }
+    if (!children.length) return StageDecision.quarantine("semanticNoRetainedRegions");
+    return StageDecision.split(children);
+}
+
+private StageDecision applySemanticSplit(StageDocument input,
+        immutable(StageConfiguration) configuration) pure {
+    auto configured = cast(immutable(SemanticSplitConfiguration)) configuration;
+    enforce(configured !is null, "invalid semantic split configuration");
+    if (input.content.size > configured.byteLimit)
+        return StageDecision.quarantine("rawLimit");
+    auto outcome = parseHtml(input.content.copy(), configured.charset,
+        input.document.source.recordKey, configured.byteLimit);
+    if (!outcome.isParsed) {
+        auto failure = outcome.failure;
+        auto reason = failure.reason.to!string;
+        if (failure.reason == HtmlFailureReason.decode) {
+            reason ~= ":" ~ failure.decodeReason.to!string;
+            if (failure.hasOffendingOffset)
+                reason ~= "@" ~ failure.offendingOffset.to!string;
+        }
+        return StageDecision.quarantine(reason);
+    }
+    SemanticExtraction regions;
+    try regions = extractSemanticBlocks(outcome.tree);
+    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+    catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+    // Overflow is not a statement that the page has no semantic content.
+    // Never mask a selector limit, nor fall back into an observed discussion
+    // scope. In particular, a caller's omit policy is not bypassed.
+    if (regions.abstained && !regions.limitExceeded && !regions.discussionEvidence) {
+        try {
+            auto legacy = extractMainContentMarkdown(outcome.tree);
+            if (legacy.status == MainContentStatus.selected ||
+                legacy.status == MainContentStatus.selectedStructuredData) {
+                SemanticRegion region;
+                region.kind = SemanticRegionKind.other;
+                region.sourceRoot = legacy.node;
+                regions = SemanticExtraction.init;
+                regions.regions = [region];
+                return splitRegions(input, regions, configured.retainDiscussion, legacy.markdown);
+            }
+        } catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+        catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+    }
+    return splitRegions(input, regions, configured.retainDiscussion);
+}
+
+private ConfiguredStageTransform factory(const ref StageOptions options) {
+    auto charset = "charset" in options;
+    auto limit = "max-html-bytes" in options;
+    auto policy = "discussion-policy" in options;
+    auto value = policy is null ? "retain" : policy.asText();
+    enforce(value == "retain" || value == "omit",
+        "discussion-policy must be retain or omit");
+    return ConfiguredStageTransform(&applySemanticSplit,
+        new immutable SemanticSplitConfiguration(charset is null ? null : charset.asText(),
+            limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
+            value == "retain"));
+}
+
+static this() {
+    auto registration = StageRegistration(StageDeclaration(semanticSplitStageKeyV1,
+        PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
+        [OptionDeclaration("charset", OptionType.text),
+        OptionDeclaration("max-html-bytes", OptionType.integer),
+        OptionDeclaration("discussion-policy", OptionType.text)],
+        null, null, &factory, FilterPlacement.none, StageCardinality.maySplit,
+        SideOutputCapability.none);
+    registration.requiresRawHtmlInput = true;
+    registration.producesHtmlShape = HtmlOutputShape.nonHtml;
+    registerStage(registration);
+}
+
+unittest {
+    import domain.document : Document, SourceLocator;
+    import domain.document_metadata : StandardMetadataKey;
+    import effects.html_semantic_blocks : SemanticRegion, SemanticReply;
+    import stages.contract : runStage, EventKind;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import domain.source_rights : DerivedArtifactRelation, RightsArtifactId, ProvenanceId, RightsAction, RightsReason, evaluateSourceRights;
+    import std.array : replicate;
+    import std.exception : enforce;
+
+    // The executor/cap/metadata seam is tested independently of changing
+    // selection heuristics. No corpus content, no private discussion.
+    auto document = Document(SourceLocator("synthetic", "source", "record"),
+        OutputName("nested/page.html"));
+    auto input = StageDocument(document, new Content([
+        ContentPiece.own(cast(const(ubyte)[]) "<html></html>")]));
+    input.metadata = input.metadata
+        .withStandardField(StandardMetadataKey.url, "https://example.invalid/page", "source")
+        .withExtensionField("rights", cast(immutable(ubyte)[]) "private-test", "source");
+    import effects.html_tree : HtmlNode, HtmlNodeKind;
+    auto articleTree = HtmlTree([
+        HtmlNode(HtmlNodeKind.element, size_t.max, "article"),
+        HtmlNode(HtmlNodeKind.element, 0, "h1"),
+        HtmlNode(HtmlNodeKind.text, 1, null, "Title"),
+        HtmlNode(HtmlNodeKind.element, 0, "p"),
+        HtmlNode(HtmlNodeKind.text, 3, null, "Editorial only.")], 0);
+    auto discussionTree = HtmlTree([
+        HtmlNode(HtmlNodeKind.element, size_t.max, "section"),
+        HtmlNode(HtmlNodeKind.element, 0, "p"),
+        HtmlNode(HtmlNodeKind.text, 1, null, "Reply only.")], 0);
+    SemanticRegion article;
+    article.kind = SemanticRegionKind.article;
+    article.sourceRoot = 10;
+    article.tree = articleTree;
+    SemanticRegion discussion;
+    discussion.kind = SemanticRegionKind.discussion;
+    discussion.sourceRoot = 20;
+    discussion.tree = discussionTree;
+    SemanticReply first;
+    first.sourceRoot = 21;
+    first.author = "An \"example\" \\ name\nعربي";
+    first.timestamp = "";
+    SemanticReply second;
+    second.sourceRoot = 22;
+    second.parentReply = 0;
+    discussion.replies = [first, second];
+    SemanticExtraction result;
+    result.regions = [article, discussion];
+    auto declaration = StageDeclaration("split-v1", PassMode.singlePass, ResourceDeclaration(1, 4096));
+    auto run = (StageDocument root, bool retain) =>
+        runStage([root], declaration, (StageDocument doc) => splitRegions(doc, result, retain));
+    auto batch = run(input, true);
+    enforce(batch.processed == 1 && batch.events.length == 2);
+    foreach (i, ref event; batch.events) {
+        enforce(event.kind == EventKind.emitted && event.isChild &&
+            event.parentId == document.id && event.childOrdinal == i);
+        enforce(event.payload.document.id == Document.derivedChild(document,
+            declaration.key, i, event.payload.document.outputName).id);
+        enforce(event.payload.document.source.recordKey == "record");
+        enforce(event.payload.metadata.standardValue(StandardMetadataKey.url) ==
+            "https://example.invalid/page");
+        enforce(event.payload.metadata.extensionFields[0].key == "rights");
+        enforce(event.payload.metadata.structuredSections.length == 1);
+    }
+    // The existing rights graph can reach the emitted actual child IDs.
+    // It remains caller-owned; this stage never widens source permissions.
+    DerivedArtifactRelation[] relations;
+    foreach (i, event; batch.events)
+        relations ~= DerivedArtifactRelation(RightsArtifactId.document(event.parentId),
+            RightsArtifactId.document(event.payload.document.id),
+            ProvenanceId.fromCanonicalText("provenance:v1:" ~ (6+i).to!string.replicate(64)));
+    auto unknownRights = evaluateSourceRights(document.id, [], relations);
+    enforce(unknownRights.action == RightsAction.denyUse &&
+        unknownRights.reason == RightsReason.unknownEvidence &&
+        unknownRights.closureComplete && unknownRights.affectedIds.length == 3);
+
+    auto editorial = cast(string) batch.events[0].payload.content.copy;
+    auto thread = cast(string) batch.events[1].payload.content.copy;
+    enforce(editorial.canFind("Editorial only") && !editorial.canFind("Reply only"));
+    enforce(thread.canFind("Reply only") && !thread.canFind("Editorial only"));
+    auto evidence = parseJSON(cast(string) batch.events[1].payload.metadata.structuredSections[0].payload);
+    enforce(evidence["kind"].str == "discussion" &&
+        evidence["replies"].array[0]["author"].str == first.author &&
+        evidence["replies"].array[1]["parentReply"].integer == 0);
+    auto replay = run(input, true);
+    foreach (i, ref event; replay.events) {
+        enforce(event.payload.document.id == batch.events[i].payload.document.id);
+        enforce(event.payload.document.outputName == batch.events[i].payload.document.outputName);
+        enforce(event.payload.content.copy == batch.events[i].payload.content.copy);
+        enforce(event.payload.metadata.structuredSections[0].payload ==
+            batch.events[i].payload.metadata.structuredSections[0].payload);
+    }
+    auto omitted = run(input, false);
+    enforce(omitted.events.length == 1 && omitted.events[0].isChild);
+    enforce(omitted.events[0].payload.document.id == batch.events[0].payload.document.id);
+    // Cancel before a root, or after its entire split, never midway.
+    auto before = runStage([input], declaration,
+        (StageDocument doc) => splitRegions(doc, result, true), () => true);
+    enforce(before.cancelled && before.processed == 0 && !before.events.length);
+    int polls;
+    auto after = runStage([input, input], declaration,
+        (StageDocument doc) => splitRegions(doc, result, true), () => ++polls > 1);
+    enforce(after.cancelled && after.processed == 1 && after.events.length == 2);
+
+    // Reject the whole parent on malformed second child; never emit a
+    // successfully rendered first child alongside an invalid later child.
+    result.regions[1].sourceRoot = result.regions[0].sourceRoot;
+    auto duplicate = run(input, true);
+    enforce(duplicate.events.length == 1 && duplicate.events[0].kind == EventKind.quarantined &&
+        duplicate.events[0].reason == "semanticInvalidOrder");
+    result.regions[1].sourceRoot = 20;
+    result.regions[1].replies[1].parentReply = 1;
+    auto invalidReply = run(input, true);
+    enforce(invalidReply.events.length == 1 && invalidReply.events[0].reason == "semanticInvalidReplyOrder");
+    result.regions[1].replies[1].parentReply = 0;
+    auto metadataConflict = input;
+    metadataConflict.metadata = metadataConflict.metadata.withExtensionField(
+        semanticSplitKindV1, cast(immutable(ubyte)[]) "previous", "previous");
+    auto conflict = run(metadataConflict, true);
+    enforce(conflict.events.length == 1 && conflict.events[0].reason == "semanticMetadataConflict");
+    auto priorReplies = result.regions[1].replies;
+    result.regions[1].replies.length = maxSemanticRepliesV1 + 1;
+    auto replyCap = run(input, true);
+    enforce(replyCap.events.length == 1 && replyCap.events[0].reason == "semanticReplyLimit");
+    result.regions[1].replies = priorReplies;
+    result.limitExceeded = true;
+    auto selectorCap = run(input, true);
+    enforce(selectorCap.events.length == 1 && selectorCap.events[0].reason == "semanticSelectorLimit");
+    result.limitExceeded = false;
+    auto originalRegions = result.regions;
+    result.regions = [discussion];
+    auto omittedOnly = run(input, false);
+    enforce(omittedOnly.events.length == 1 && omittedOnly.events[0].reason == "semanticNoRetainedRegions");
+    result.regions = originalRegions;
+    auto nestedInput = batch.events[0].payload;
+    auto nested = runStage([nestedInput], StageDeclaration("chunk-v1", PassMode.singlePass,
+        ResourceDeclaration(1, 4096)), (StageDocument doc) {
+            auto child = doc;
+            child.document.outputName = OutputName("nested-child.md");
+            return StageDecision.split([child]);
+        });
+    enforce(nested.events.length == 1 && nested.events[0].parentId ==
+        nestedInput.document.id && nested.events[0].payload.document.id ==
+        Document.derivedChild(nestedInput.document, "chunk-v1", 0, OutputName("nested-child.md")).id);
+    result.regions.length = maxSemanticChildrenV1 + 1;
+    auto cap = run(input, true);
+    enforce(cap.events.length == 1 && cap.events[0].reason == "semanticChildLimit");
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.executor : runCompiledStage;
+    import domain.document : Document, SourceLocator;
+    import effects.document_metadata_publish_stage;
+    import effects.html_main_content_markdown_stage;
+    import effects.html_metadata_annotate_stage;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.exception : enforce, assertThrown;
+
+    auto compile(string json) {
+        auto spec = parseJobJson(json);
+        return compileJob(spec);
+    }
+    // The compiler's existing safety rails remain unchanged.
+    enum split = `{"id":"split-v1","implementation":"html-semantic-split","options":{},"filters":[]}`;
+    enum publish = `{"id":"publish","implementation":"document-metadata-publish","options":{},"filters":[]}`;
+    enum legacy = `{"id":"legacy","implementation":"html-main-content-markdown","options":{},"filters":[]}`;
+    auto plan = compile(`{"version":3,"stages":[` ~ split ~ `]}`);
+    enforce(plan.stages[0].cardinality == StageCardinality.maySplit);
+    enforce(plan.stages[0].sideOutputCapability == SideOutputCapability.none);
+    assertThrown(compile(`{"version":3,"stages":[` ~ split ~ "," ~ publish ~ `]}`));
+    assertThrown(compile(`{"version":3,"stages":[` ~ split ~ "," ~ legacy ~ `]}`));
+    assertThrown(compile(`{"version":3,"stages":[` ~ legacy ~ "," ~ split ~ `]}`));
+    assertThrown(compile(`{"version":3,"stages":[
+        {"id":"split-v1","implementation":"html-semantic-split",
+        "options":{"discussion-policy":"unsafe"}, "filters":[]}]}`));
+
+    auto tiny = compile(`{"version":3,"stages":[
+        {"id":"split-v1","implementation":"html-semantic-split",
+        "options":{"max-html-bytes":8}, "filters":[]}]}`);
+    auto input = StageDocument(Document(SourceLocator("synthetic", "source", "record"), OutputName("record.html")),
+        new Content([ContentPiece.own(cast(const(ubyte)[]) "<html><body></body></html>")]));
+    auto capped = runCompiledStage([input], tiny.stages[0]);
+    enforce(capped.events.length == 1 && capped.events[0].kind == EventKind.quarantined &&
+        capped.events[0].reason == "rawLimit");
+}

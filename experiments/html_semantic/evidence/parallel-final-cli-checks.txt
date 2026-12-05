@@ -1,0 +1,11 @@
+html-discussion-split manifest crash after first child publication, explicit retry: PASS
+html-discussion-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused
+html-discussion-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS
+html-semantic-split manifest crash after first child publication, explicit retry: PASS
+html-semantic-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused
+html-semantic-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS
+html-discussion-split manifest crash after first child publication, explicit retry: PASS
+html-discussion-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused
+html-discussion-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS
+html-markdown: explicit span opt-in, unchanged default, boolean validation, visible data and caption: PASS
+html-main-content-markdown: explicit span opt-in, unchanged default, boolean validation, visible data and caption: PASS

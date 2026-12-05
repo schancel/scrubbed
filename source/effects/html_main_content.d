@@ -1286,6 +1286,49 @@ private bool discussionExcluded(const ubyte[] mask, size_t offset) pure nothrow 
         ((mask[offset] & replyRestricted) != 0 && !isDiscussionReplyPath(mask, offset)));
 }
 
+// Equivalence must preserve the retained DOM structure as well as its
+// flattened text. Responsive copies may differ only in presentation
+// classes, but hyperlinks, image references, ordered-list starts and
+// semantic relationships must not be silently discarded by choosing one.
+private bool equivalentRetainedText(string a, string b) pure {
+    if (a == b) return true;
+    size_t i, j;
+    while (i < a.length && j < b.length) {
+        const x = decode!(UseReplacementDchar.yes)(a, i);
+        const y = decode!(UseReplacementDchar.yes)(b, j);
+        if (isWhite(x) && isWhite(y)) {
+            while (i < a.length) {
+                auto next = i;
+                if (!isWhite(decode!(UseReplacementDchar.yes)(a, next))) break;
+                i = next;
+            }
+            while (j < b.length) {
+                auto next = j;
+                if (!isWhite(decode!(UseReplacementDchar.yes)(b, next))) break;
+                j = next;
+            }
+        } else if (x != y) return false;
+    }
+    return i == a.length && j == b.length;
+}
+
+private bool equivalentRetainedStructure(const ref HtmlTree a, const ref HtmlTree b) pure {
+    if (a.nodes.length != b.nodes.length) return false;
+    foreach (i, ref const x; a.nodes) {
+        ref const y = b.nodes[i];
+        if (x.kind != y.kind || x.parentIndex != y.parentIndex || x.name != y.name) return false;
+        if (x.kind == HtmlNodeKind.text && x.text != y.text) {
+            for (size_t p = x.parentIndex; p != size_t.max; p = a.nodes[p].parentIndex)
+                if (a.nodes[p].name == "pre" || a.nodes[p].name == "code") return false;
+            if (!equivalentRetainedText(x.text, y.text)) return false;
+        }
+        foreach (attribute; ["href", "src", "srcset", "alt", "title", "start", "colspan",
+                "rowspan", "cite", "datetime", "lang", "dir", "width", "height"])
+            if (attributeValue(x, attribute) != attributeValue(y, attribute)) return false;
+    }
+    return true;
+}
+
 private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSibling,
         const size_t[] nextSibling, size_t index, ExtractionMode mode,
         bool discussionScope = false) pure {
@@ -1859,6 +1902,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 auto duplicate = selectedContentTreeWithSiblings(tree, candidate.node, mode,
                     prevSibling, nextSibling);
                 collectPlainSubtreeText(duplicate, 0, duplicate.nodes.length, other);
+                if (!equivalentRetainedStructure(content, duplicate)) return unresolvedTie;
             } catch (HtmlMainContentOutputLimit) {
                 return unresolvedTie;
             }
@@ -3374,6 +3418,20 @@ unittest {
         start ~ body ~ copy ~ end));
     assert(structured.isParsed);
     assert(extractMainContent(structured.tree, false).status == MainContentStatus.selectedStructuredData);
+    foreach (markup; ["<img src='/first.png' alt='Photo'>", "<a href='/first'>link</a>"]) {
+        auto otherMarkup = markup == "<img src='/first.png' alt='Photo'>" ?
+            "<img src='/second.png' alt='Photo'>" : "<a href='/second'>link</a>";
+        auto media = parseHtml(cast(const(ubyte)[])(
+            start ~ "<div>" ~ prose ~ markup ~ "</div><div>" ~ prose ~ otherMarkup ~ "</div>" ~ end));
+        assert(media.isParsed);
+        assert(extractMainContent(media.tree, false).status == MainContentStatus.abstainedTie);
+        assert(extractMainContentMarkdown(media.tree).markdown.length == 0);
+        auto sameMedia = parseHtml(cast(const(ubyte)[])(
+            start ~ "<div>" ~ prose ~ markup ~ "</div><div>" ~ prose ~ markup ~ "</div>" ~ end));
+        assert(sameMedia.isParsed);
+        assert(extractMainContent(sameMedia.tree, false).status == MainContentStatus.selected);
+        assert(extractMainContentMarkdown(sameMedia.tree).markdown.canFind("/first"));
+    }
     auto repeatedBody = parseHtml(cast(const(ubyte)[])(
         "<div itemprop='articleBody'>" ~ copy ~ copy ~ "</div>"));
     assert(repeatedBody.isParsed);

@@ -74,3 +74,53 @@ the surrounding forum collection; only source-local evidence. For Q/A,
 are Comment subtypes, while [QAPage](https://schema.org/QAPage) alone may
 describe FAQs. Therefore a later independently measured candidate needs
 source-owned user posts rather than classification from schema type alone.
+
+| Round | Exact SHA | Hypothesis | Prior dev exact /47 | New dev identified /40 | New dev exact /40 | New blind identified /43 | New blind exact /43 | New blind F1 |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| R4 | 2d4fa52 | Exact QAPage mainEntity Question with separately owned starter and Answer posts | 21 | 40 | 0 | 25 | 0 | 68.4844% |
+| R5 (review repair and body metadata) | 386d4fe | source-local explicit positional and interaction-count metadata, tightened R1/R2 and foreign Q/A ancestry | 19 | 40 | 38 | 25 | 18 | 69.0295% |
+| R6 | 2549c2d | independently corroborated conventional forum cards under explicit topic/main | 19 | 40 | 38 | 25 | 18 | 69.0295% |
+| R6 review repair | 3a68dc1 | date ranges, source base/unique fragment, exact unique typed count action and display match | 19 | 40 | 38 | 25 | 18 | 69.0295% |
+| R7 | 807e24a | link-heavy explicit body with independent local author plus unique posting time | 19 | 40 | 38 | pending | pending | pending |
+
+R4 independent gain +51.10pp over baseline, domain/family uncertainty very
+wide [0,+99.3936]pp for three families. 9/13 regions, 25/43 identified,
+all emitted independently body-identified, author/time 25, known parent 9,
+zero observed contamination, wrong present attribution or invalid topology.
+R5 further improves strict exact body 18/43 and new blind structured F1
++0.5451pp from R4, no coverage/metadata regression. Fresh dev macro body F1
+98.99→99.94% and exact 0→38/40, all 40 authors/time and 8 known root ancestry.
+R1/R2 safety review identified substantive data loss for ordinary correction
+text masquerading as auxiliary, including foreign/local permalink labels,
+.says, date fields and numeric rating. R5 replaced broad predicates with
+local source canonical/fragment and explicit lexical grammar; unknown prose
+is retained. Foreign Product/mixed typed Q/A ancestor is rejected. R6 review
+further tightened source-base/duplicate IDs, actual valid calendar/clock
+ranges, and exact unique supported schema interaction action/count/display
+role. Actual stage reproduced fail-before/pass-after for malformed time and
+foreign count. Old dev conservative body exact 19/47 versus unsafe 21/47;
+body F1 98.63/94.81%, still above prior baseline. Do not trade substantive
+body for exact scores.
+
+R6 new independently authored `forums-dev-phpbb` supplemental dev: 5 captures,
+19 replies, separate publisher family, source manifest SHA
+`e00074c2327ae7c105753abc1074b82235aab36f7244158c8f6596fdae6fec00`.
+Prior candidate emitted no structured replies. R6 emits 5 regions /19 posts,
+18 independently identified, body F1 83.12%, 18 matching authors/time and
+5 known starter parents. The one under-threshold match carries all source
+body words but extra profile/UI content. R6 does not improve on either blind
+cohort, so remains provisional and counts as first subthreshold round.
+Conventional ownership requires source-local `postbody` and `postprofile`
+with matching independently provided profile href, body/author/time sibling
+fields, repeated distinct direct posts inside a main/topic-title collection,
+and no independent editorial or foreign typed siblings. Unknown ancestry
+remains unknown. Layout roles, not domain/site identity, are used.
+
+R7 direct explicit source body may consist mostly of a substantive source
+link. Prior dev one such reply missed despite independent body, author
+and posting timestamp. Only a stable exact reply role in an actual
+discussion, explicit body and independently shared author/date attribution
+container authorize high-link recovery. In-body event time and generic
+cards remain negative. Actual dev supplement 30→31/31 identified,
+author/time/known parent all exact; F1 94.81→94.93%, other dev unchanged.
+42 modules and actual registered stage fail-before/pass-after. Blind pending.

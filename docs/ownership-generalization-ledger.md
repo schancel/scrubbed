@@ -67,3 +67,29 @@ protocol is evidence-only; coordinator must gate protected replacement on
 Separate main adoption approved explicit `annotate-source-metadata:true`
 on existing plain and Markdown main-content stages, defaults untouched;
 main has no semantic split, so no experimental stack dependency.
+
+### Explicit option contracts for independent incremental adoption
+Each new option defaults false and requires its existing opt-in predecessor.
+Previous explicit architecture profiles must remain equivalent:
+- `recover-fragmented-editorial` requires `owned-editorial` (A): same
+  explicit owner, no conflict with discussion, preserve the retained primary
+  map/meaningful source evidence; avoid replacing structured-data-only routes.
+- `repair-source-table-headers` requires `owned-editorial` and
+  `include-region-evidence` (C): uniquely referenced native same-table
+  header restoration, exact retained map and unchanged baseline nodes;
+  ambiguous, hidden or foreign data not restored. Evidence-only option
+  must not mutate body.
+- `generalize-alternates` requires `include-alternates` (B):
+  source-declared detached/republication identity, exact inert raw with
+  role/format provenance; only original protected route may ever reroute.
+- `generalize-discussion` requires `include-discussion-graph` (D):
+  previously typed source routes retain priority; conventional regions
+  admitted only when independently demonstrated; ambiguity abstains.
+- `reconcile-source-evidence` requires `annotate-source-metadata` (E):
+  additional explicit metadata witnesses; existing default API unchanged.
+
+The evaluation plan will carry exact prior full-options reference,
+candidate prior-options parity, one option at a time on top of prior full,
+all accepted combined, and legacy where appropriate. Any reference source
+identity/context options must match the candidate's. Rejected flags stay
+absent from the integrated candidate, not silently accepted as no-ops.

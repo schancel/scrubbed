@@ -117,7 +117,40 @@ Actual release CLI/default/opt-in both registered modes, terminal restrictions,
 JSONL/V4, manifest crash and replay, cancellation, malformed next source and
 retained backing ownership checks passed on production-identical `da238f4`.
 No behavioral source change after reviewed production runtime; exact final
-`aa4d4b7` includes authored test-only fixes. Final resource evidence follows.
+`aa4d4b7` includes authored test-only fixes.
+
+## Native resource results
+
+Actual raw-only same-input 99-document balanced campaign against prior draft;
+median trial p95 under variable host load. Full metadata→extraction pipeline
+separately compares 126 development-only documents across ten modes.
+
+| Mode | Single-worker p95 prior→combined | Four-worker p95 prior→combined | Matched p95 ratios 1/4 |
+|---|---:|---:|---:|
+| Raw article default | 4.020→4.261 ms | 32.670→39.250 ms | 1.118×/1.015× |
+| Raw discussion default | 6.215→6.779 ms | 34.751→35.912 ms | .970×/.983× |
+| Metadata→article default | 6.684→8.003 ms | 16.834→21.988 ms | 1.126×/.952× |
+| Metadata→discussion default | 7.822→8.275 ms | 20.137→23.678 ms | 1.018×/1.096× |
+
+Raw all-structure opt-in single p95 7.205ms article, 6.940ms discussion;
+matched option-only ratios 1.691×/1.073× single, .995×/1.111× four.
+Full metadata/source-identity/all-structure option pipeline has matched
+ratios ~1.06–1.08 single and 1.31–1.33 four under substantial contention.
+These are measured costs, not stable service latency estimates. Report matched
+trial medians and ranges as well as absolute tables rather than comparing
+noisy runs across host conditions. See detailed resource report for p50,
+throughput, RSS, per-size slices, actual GC requests/bytes, copy/stack profiles
+and allocation counts. Across all campaigns 322,300 attempts independently
+replay-verified, with ordinary/counted full-event parity in all paired modes.
+
+Instrumented Lexbor native parser entry counts equal across modes: one parse
+per admitted raw stage, two for the existing explicit metadata→extraction
+pipeline. Native allocation request/count/byte parity, full pipeline D GC
+requests +~4.4–4.8%, stage bytes/RSS near parity. Explicit extraction and
+metadata stage fusion would require a separate authority/architecture decision;
+not undertaken. Quality takes precedence over marginal latency gains.
+
+## FairGazette compatibility
 
 FairGazette test-only integration branch
 [`experiment/reader-reactions-parallel`](https://github.com/schancel/fairgazette/tree/experiment/reader-reactions-parallel),

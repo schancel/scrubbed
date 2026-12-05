@@ -5,7 +5,7 @@ module effects.html_semantic_features;
 import effects.html_tree : HtmlTree, HtmlNode, HtmlAttribute, HtmlNodeKind, maxNodes,
     maxDepth, maxObservationBytes, maxAttributesPerNode;
 import effects.html_tree_walk : hiddenTag, white;
-import std.math : log1p;
+import std.math : log1p, isFinite;
 
 enum semanticFeatureSchema = "scrubbed.semantic-dom.v1";
 enum semanticPageFeatureCount = 48;
@@ -56,6 +56,11 @@ struct SemanticAnalysis {
     bool valid;
     SemanticNodeFacts[] nodes;
     SemanticPageVector page = 0;
+
+    /// False for an invalid tree or a deliberately facts-only analysis.
+    bool hasPageVector() const pure nothrow @nogc {
+        return valid && isFinite(page[0]);
+    }
 }
 
 private bool equalAscii(scope const(char)[] a, scope const(char)[] b) pure nothrow @nogc {
@@ -103,7 +108,7 @@ private struct Attributes {
     bool itemscope, hidden, href;
 }
 
-private Attributes attributes(const ref HtmlNode node) pure {
+private Attributes attributes(bool pageFeatures)(const ref HtmlNode node) pure {
     Attributes a;
     foreach (ref const attr; node.attributes) {
         switch (attr.name) {
@@ -117,9 +122,9 @@ private Attributes attributes(const ref HtmlNode node) pure {
         case "aria-hidden": a.hidden |= equalAscii(trimAscii(attr.value), "true"); break;
         case "style": a.hidden |= literalDisplayNone(attr.value); break;
         case "href": a.href = true; break;
-        case "property": a.property = attr.value; break;
-        case "content": a.content = attr.value; break;
-        case "lang": case "xml:lang": a.lang = attr.value; break;
+        case "property": static if (pageFeatures) a.property = attr.value; break;
+        case "content": static if (pageFeatures) a.content = attr.value; break;
+        case "lang": case "xml:lang": static if (pageFeatures) a.lang = attr.value; break;
         default: break;
         }
     }
@@ -198,26 +203,40 @@ private uint textBytes(string text) pure nothrow @nogc {
 /// trees satisfy these invariants already. Exact-sized contiguous allocation,
 /// fixed depth stack, no parent rescans or recursive traversal.
 SemanticAnalysis analyzeSemanticHtml(const ref HtmlTree tree) pure {
+    return analyzeSemanticHtmlImpl!true(tree);
+}
+
+/// Identical node facts and admission bounds, without page-vector work.
+/// Page slots are all non-finite sentinels, not valid zero observations;
+/// classifySemanticPage consequently abstains if accidentally invoked.
+SemanticAnalysis analyzeSemanticHtmlFacts(const ref HtmlTree tree) pure {
+    return analyzeSemanticHtmlImpl!false(tree);
+}
+
+private SemanticAnalysis analyzeSemanticHtmlImpl(bool pageFeatures)(const ref HtmlTree tree) pure {
     SemanticAnalysis analysis;
+    static if (!pageFeatures) analysis.page[] = float.nan;
     const n = tree.nodes.length;
     if (n > maxNodes || tree.observedBytes > maxObservationBytes) return analysis;
     auto nodes = new SemanticNodeFacts[n];
     uint[maxDepth + 1] stack;
     uint stackLength;
-    uint topElements, lastTop;
-    uint repeated, elements, hiddenElements, elementEdges;
-    ulong depthSum;
-    uint largestDepth, largestChildren;
-    uint visibleBytes, linkBytes, articleBytes, discussionBytes;
-    uint paragraphBytes, paragraphs, largestParagraph, largestArticle;
-    uint largestRegion, secondRegion, regions;
+    uint topElements;
+    static if (pageFeatures) {
+        uint lastTop, repeated, elements, hiddenElements, elementEdges;
+        ulong depthSum;
+        uint largestDepth, largestChildren;
+        uint visibleBytes, linkBytes, articleBytes, discussionBytes;
+        uint paragraphBytes, paragraphs, largestParagraph, largestArticle;
+        uint largestRegion, secondRegion, regions;
+        SemanticPageVector page = 0;
+    }
     size_t boundedBytes;
     bool charge(size_t bytes) pure {
         if (bytes > maxObservationBytes - boundedBytes) return false;
         boundedBytes += bytes;
         return true;
     }
-    SemanticPageVector page = 0;
 
     foreach (i, ref const node; tree.nodes) {
         ref f = nodes[i];
@@ -252,29 +271,35 @@ SemanticAnalysis analyzeSemanticHtml(const ref HtmlTree tree) pure {
             if (!f.has(SemanticNodeFlag.hidden)) {
                 f.ownTextBytes = f.visibleTextBytes = textBytes(node.text);
                 if (f.has(SemanticNodeFlag.inLink)) f.linkTextBytes = f.visibleTextBytes;
-                visibleBytes += f.visibleTextBytes;
-                linkBytes += f.linkTextBytes;
-                if (f.nearestArticle != semanticNoNode) articleBytes += f.visibleTextBytes;
-                if (f.nearestDiscussion != semanticNoNode) discussionBytes += f.visibleTextBytes;
+                static if (pageFeatures) {
+                    visibleBytes += f.visibleTextBytes;
+                    linkBytes += f.linkTextBytes;
+                    if (f.nearestArticle != semanticNoNode) articleBytes += f.visibleTextBytes;
+                    if (f.nearestDiscussion != semanticNoNode) discussionBytes += f.visibleTextBytes;
+                }
                 if (node.parentIndex != size_t.max) nodes[node.parentIndex].ownTextBytes += f.ownTextBytes;
             }
             continue;
         }
         if (node.kind != HtmlNodeKind.element) return analysis;
         f.flags |= SemanticNodeFlag.element;
-        ++elements;
-        depthSum += f.depth;
-        if (f.depth > largestDepth) largestDepth = f.depth;
-        const a = attributes(node);
+        static if (pageFeatures) {
+            ++elements;
+            depthSum += f.depth;
+            if (f.depth > largestDepth) largestDepth = f.depth;
+        }
+        const a = attributes!pageFeatures(node);
         const tag = node.name;
         const schemaArticle = schemaType(a, articleTypes);
         const schemaDiscussion = schemaType(a, discussionTypes);
         const schemaReply = schemaType(a, replyTypes);
-        if (schemaArticle) page[42] = 1;
-        if (schemaDiscussion) page[43] = 1;
-        if (tag == "meta" && equalAscii(a.property, "og:type") && equalAscii(trimAscii(a.content), "article"))
-            page[41] = 1;
-        if (tag == "html" && languageTag(a.lang)) page[44] = 1;
+        static if (pageFeatures) {
+            if (schemaArticle) page[42] = 1;
+            if (schemaDiscussion) page[43] = 1;
+            if (tag == "meta" && equalAscii(a.property, "og:type") && equalAscii(trimAscii(a.content), "article"))
+                page[41] = 1;
+            if (tag == "html" && languageTag(a.lang)) page[44] = 1;
+        }
         if (tag == "meta" || tag == "script" || tag == "link") f.flags |= SemanticNodeFlag.metadata;
         if (a.hidden || hiddenTag(tag)) f.flags |= SemanticNodeFlag.hidden;
         if (tag == "a" && a.href) f.flags |= SemanticNodeFlag.inLink;
@@ -307,67 +332,78 @@ SemanticAnalysis analyzeSemanticHtml(const ref HtmlTree tree) pure {
         // Temporarily use siblingCount as last element-child index + 1.
         // One counter per parent, no auxiliary allocation or tag map.
         if (node.parentIndex == size_t.max) {
-            if (lastTop && tree.nodes[lastTop - 1].name == tag) ++repeated;
-            lastTop = cast(uint)(i + 1);
+            static if (pageFeatures) {
+                if (lastTop && tree.nodes[lastTop - 1].name == tag) ++repeated;
+                lastTop = cast(uint)(i + 1);
+            }
             ++topElements;
         } else {
             ref parent = nodes[node.parentIndex];
-            if (parent.siblingCount && tree.nodes[parent.siblingCount - 1].name == tag) ++repeated;
-            parent.siblingCount = cast(uint)(i + 1);
+            static if (pageFeatures) {
+                if (parent.siblingCount && tree.nodes[parent.siblingCount - 1].name == tag) ++repeated;
+                parent.siblingCount = cast(uint)(i + 1);
+                ++elementEdges;
+            }
             ++parent.elementChildCount;
-            ++elementEdges;
         }
         if (f.has(SemanticNodeFlag.hidden)) {
-            ++hiddenElements;
+            static if (pageFeatures) ++hiddenElements;
             continue;
         }
-        if (f.has(SemanticNodeFlag.paragraph)) { f.paragraphCount = 1; ++paragraphs; }
-        if (f.has(SemanticNodeFlag.article)) ++page[14];
-        if (f.has(SemanticNodeFlag.main)) ++page[15];
-        if (f.has(SemanticNodeFlag.articleBody)) ++page[16];
-        if (f.has(SemanticNodeFlag.heading)) ++page[19];
-        if (tag == "h1") ++page[20];
-        if (f.has(SemanticNodeFlag.list)) ++page[21];
-        if (tag == "li") ++page[22];
-        if (f.has(SemanticNodeFlag.quote)) ++page[23];
-        if (f.has(SemanticNodeFlag.code)) ++page[24];
-        if (tag == "pre") ++page[25];
-        if (f.has(SemanticNodeFlag.table)) ++page[26];
-        if (tag == "tr") ++page[27];
-        if (f.has(SemanticNodeFlag.definition)) ++page[28];
-        if (f.has(SemanticNodeFlag.discussion)) ++page[29];
-        if (f.has(SemanticNodeFlag.reply)) ++page[30];
-        if (f.has(SemanticNodeFlag.byline)) ++page[32];
-        if (f.has(SemanticNodeFlag.timestamp)) ++page[33];
-        if (f.has(SemanticNodeFlag.nav)) ++page[34];
-        if (f.has(SemanticNodeFlag.chrome)) ++page[35];
-        if (f.has(SemanticNodeFlag.form)) ++page[36];
-        if (tag == "button" || tag == "input" || tag == "select" || tag == "textarea") ++page[37];
-        if (tag == "a") ++page[39];
-        if (tag == "img") ++page[40];
+        if (f.has(SemanticNodeFlag.paragraph)) {
+            f.paragraphCount = 1;
+            static if (pageFeatures) ++paragraphs;
+        }
+        static if (pageFeatures) {
+            if (f.has(SemanticNodeFlag.article)) ++page[14];
+            if (f.has(SemanticNodeFlag.main)) ++page[15];
+            if (f.has(SemanticNodeFlag.articleBody)) ++page[16];
+            if (f.has(SemanticNodeFlag.heading)) ++page[19];
+            if (tag == "h1") ++page[20];
+            if (f.has(SemanticNodeFlag.list)) ++page[21];
+            if (tag == "li") ++page[22];
+            if (f.has(SemanticNodeFlag.quote)) ++page[23];
+            if (f.has(SemanticNodeFlag.code)) ++page[24];
+            if (tag == "pre") ++page[25];
+            if (f.has(SemanticNodeFlag.table)) ++page[26];
+            if (tag == "tr") ++page[27];
+            if (f.has(SemanticNodeFlag.definition)) ++page[28];
+            if (f.has(SemanticNodeFlag.discussion)) ++page[29];
+            if (f.has(SemanticNodeFlag.reply)) ++page[30];
+            if (f.has(SemanticNodeFlag.byline)) ++page[32];
+            if (f.has(SemanticNodeFlag.timestamp)) ++page[33];
+            if (f.has(SemanticNodeFlag.nav)) ++page[34];
+            if (f.has(SemanticNodeFlag.chrome)) ++page[35];
+            if (f.has(SemanticNodeFlag.form)) ++page[36];
+            if (tag == "button" || tag == "input" || tag == "select" || tag == "textarea") ++page[37];
+            if (tag == "a") ++page[39];
+            if (tag == "img") ++page[40];
+        }
     }
     // Subtree reductions, deepest disjoint substantive region proxies.
     for (size_t i = n; i-- > 0;) {
         ref f = nodes[i];
         const ref node = tree.nodes[i];
-        if (f.elementChildCount > largestChildren) largestChildren = f.elementChildCount;
-        if (f.has(SemanticNodeFlag.paragraph) && !f.has(SemanticNodeFlag.hidden)) {
-            paragraphBytes += f.visibleTextBytes;
-            if (f.visibleTextBytes > largestParagraph) largestParagraph = f.visibleTextBytes;
-        }
-        if ((f.has(SemanticNodeFlag.article) || f.has(SemanticNodeFlag.articleBody)) && f.visibleTextBytes > largestArticle)
-            largestArticle = f.visibleTextBytes;
-        const bool region = !(f.flags & descendantRegion) && !f.has(SemanticNodeFlag.hidden) &&
-            !f.has(SemanticNodeFlag.chrome) && f.paragraphCount >= 2 && f.visibleTextBytes >= 200 &&
-            4UL * f.linkTextBytes <= f.visibleTextBytes &&
-            (f.has(SemanticNodeFlag.article) || f.has(SemanticNodeFlag.articleBody) ||
-             f.has(SemanticNodeFlag.main) || node.name == "div" || node.name == "section" || node.name == "td");
-        if (region) {
-            ++regions;
-            if (f.visibleTextBytes >= largestRegion) {
-                secondRegion = largestRegion;
-                largestRegion = f.visibleTextBytes;
-            } else if (f.visibleTextBytes > secondRegion) secondRegion = f.visibleTextBytes;
+        static if (pageFeatures) {
+            if (f.elementChildCount > largestChildren) largestChildren = f.elementChildCount;
+            if (f.has(SemanticNodeFlag.paragraph) && !f.has(SemanticNodeFlag.hidden)) {
+                paragraphBytes += f.visibleTextBytes;
+                if (f.visibleTextBytes > largestParagraph) largestParagraph = f.visibleTextBytes;
+            }
+            if ((f.has(SemanticNodeFlag.article) || f.has(SemanticNodeFlag.articleBody)) && f.visibleTextBytes > largestArticle)
+                largestArticle = f.visibleTextBytes;
+            const bool region = !(f.flags & descendantRegion) && !f.has(SemanticNodeFlag.hidden) &&
+                !f.has(SemanticNodeFlag.chrome) && f.paragraphCount >= 2 && f.visibleTextBytes >= 200 &&
+                4UL * f.linkTextBytes <= f.visibleTextBytes &&
+                (f.has(SemanticNodeFlag.article) || f.has(SemanticNodeFlag.articleBody) ||
+                 f.has(SemanticNodeFlag.main) || node.name == "div" || node.name == "section" || node.name == "td");
+            if (region) {
+                ++regions;
+                if (f.visibleTextBytes >= largestRegion) {
+                    secondRegion = largestRegion;
+                    largestRegion = f.visibleTextBytes;
+                } else if (f.visibleTextBytes > secondRegion) secondRegion = f.visibleTextBytes;
+            }
         }
         if (node.parentIndex != size_t.max) {
             ref parent = nodes[node.parentIndex];
@@ -375,9 +411,10 @@ SemanticAnalysis analyzeSemanticHtml(const ref HtmlTree tree) pure {
             parent.visibleTextBytes += f.visibleTextBytes;
             parent.linkTextBytes += f.linkTextBytes;
             parent.paragraphCount += f.paragraphCount;
-            if (region || (f.flags & descendantRegion)) parent.flags |= descendantRegion;
+            static if (pageFeatures)
+                if (region || (f.flags & descendantRegion)) parent.flags |= descendantRegion;
         }
-        f.flags &= ~descendantRegion;
+        static if (pageFeatures) f.flags &= ~descendantRegion;
     }
     foreach (i, ref f; nodes) {
         if (!f.has(SemanticNodeFlag.element)) f.siblingCount = 0;
@@ -386,29 +423,31 @@ SemanticAnalysis analyzeSemanticHtml(const ref HtmlTree tree) pure {
             f.siblingCount = (parent == size_t.max ? topElements : nodes[parent].elementChildCount) - 1;
         }
     }
-    page[0] = cast(float)log1p(cast(double)n);
-    page[1] = cast(float)log1p(cast(double)elements);
-    page[2] = cast(float)log1p(cast(double)visibleBytes);
-    page[3] = cast(float)log1p(cast(double)paragraphs);
-    page[4] = cast(float)log1p(cast(double)paragraphBytes);
-    page[5] = cast(float)fraction(paragraphBytes, paragraphs);
-    page[6] = cast(float)fraction(largestParagraph, paragraphBytes);
-    page[7] = cast(float)fraction(linkBytes, visibleBytes);
-    page[8] = cast(float)fraction(visibleBytes, elements);
-    page[9] = largestDepth;
-    page[10] = cast(float)fraction(depthSum, elements);
-    page[11] = cast(float)fraction(elementEdges, elements);
-    page[12] = largestChildren;
-    page[13] = cast(float)fraction(repeated, elements);
-    page[17] = cast(float)fraction(articleBytes, visibleBytes);
-    page[18] = cast(float)fraction(largestArticle, visibleBytes);
-    page[31] = cast(float)fraction(discussionBytes, visibleBytes);
-    page[38] = cast(float)fraction(hiddenElements, elements);
-    page[45] = cast(float)log1p(cast(double)largestRegion);
-    page[46] = cast(float)fraction(secondRegion, largestRegion);
-    page[47] = regions;
+    static if (pageFeatures) {
+        page[0] = cast(float)log1p(cast(double)n);
+        page[1] = cast(float)log1p(cast(double)elements);
+        page[2] = cast(float)log1p(cast(double)visibleBytes);
+        page[3] = cast(float)log1p(cast(double)paragraphs);
+        page[4] = cast(float)log1p(cast(double)paragraphBytes);
+        page[5] = cast(float)fraction(paragraphBytes, paragraphs);
+        page[6] = cast(float)fraction(largestParagraph, paragraphBytes);
+        page[7] = cast(float)fraction(linkBytes, visibleBytes);
+        page[8] = cast(float)fraction(visibleBytes, elements);
+        page[9] = largestDepth;
+        page[10] = cast(float)fraction(depthSum, elements);
+        page[11] = cast(float)fraction(elementEdges, elements);
+        page[12] = largestChildren;
+        page[13] = cast(float)fraction(repeated, elements);
+        page[17] = cast(float)fraction(articleBytes, visibleBytes);
+        page[18] = cast(float)fraction(largestArticle, visibleBytes);
+        page[31] = cast(float)fraction(discussionBytes, visibleBytes);
+        page[38] = cast(float)fraction(hiddenElements, elements);
+        page[45] = cast(float)log1p(cast(double)largestRegion);
+        page[46] = cast(float)fraction(secondRegion, largestRegion);
+        page[47] = regions;
+        analysis.page = page;
+    }
     analysis.nodes = nodes;
-    analysis.page = page;
     analysis.valid = true;
     return analysis;
 }
@@ -526,4 +565,33 @@ unittest {
     oversized.nodes = new HtmlNode[maxNodes + 1];
     assert(!analyzeSemanticHtml(oversized).valid);
     static assert(SemanticNodeFacts.sizeof == 48);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    HtmlTree empty;
+    auto emptyFull = analyzeSemanticHtml(empty), emptyFacts = analyzeSemanticHtmlFacts(empty);
+    assert(emptyFull.valid && emptyFacts.valid && emptyFull.nodes == emptyFacts.nodes);
+    assert(emptyFull.hasPageVector && !emptyFacts.hasPageVector);
+    foreach (markup; [
+        "<html lang='ar'><head><meta property='og:type' content='article'></head>" ~
+            "<main><article><p>محتوى اختبار <a href='/'>رابط</a></p><p>more</p></article>" ~
+            "<section class='comments'><div class='reply'>reply</div></section></main>",
+        "<div><p>malformed<p>more<div hidden>secret</div>",
+        "<nav><p>link <a href='/'>here</a></p></nav><aside class='related'>text</aside>"
+    ]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])markup);
+        assert(parsed.isParsed);
+        auto full = analyzeSemanticHtml(parsed.tree);
+        auto facts = analyzeSemanticHtmlFacts(parsed.tree);
+        assert(full.valid && facts.valid && full.nodes == facts.nodes);
+        assert(full.hasPageVector && !facts.hasPageVector);
+        foreach (v; facts.page) assert(!isFinite(v));
+    }
+    HtmlTree malformed;
+    malformed.nodes = [HtmlNode(HtmlNodeKind.element, 0, "div")];
+    assert(!analyzeSemanticHtml(malformed).valid);
+    auto rejected = analyzeSemanticHtmlFacts(malformed);
+    assert(!rejected.valid && !rejected.hasPageVector && !rejected.nodes.length);
+    foreach (v; rejected.page) assert(!isFinite(v));
 }

@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from evaluate_parallel_metadata import evaluate, metrics, normalized_gold_date, paired_intervals
+from evaluate_parallel_historical_metadata import evaluate, metrics, normalized_gold_date, paired_intervals
 
 
 class TestMetadataMetrics(unittest.TestCase):

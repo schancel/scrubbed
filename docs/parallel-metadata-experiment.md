@@ -36,15 +36,15 @@ Metadata-only native probe preserves parse status, field value/status/rule; it e
 ```sh
 ldc2 -O2 -preview=dip1000 -Isource -i -of=/private/tmp/metadata-probe \
   experiments/html_main_content/parallel_metadata_probe.d /private/path/liblexbor_static.a
-python experiments/html_main_content/evaluate_parallel_metadata.py /private/path/dev-or-validation.json \
+python experiments/html_main_content/evaluate_parallel_historical_metadata.py /private/path/dev-or-validation.json \
   /private/tmp/metadata-probe --paired-baseline /private/tmp/base-probe
 # Enable only if manifest's URL field is the actual trusted record capture URL:
-python experiments/html_main_content/evaluate_parallel_metadata.py /private/path/dev-or-validation.json \
+python experiments/html_main_content/evaluate_parallel_historical_metadata.py /private/path/dev-or-validation.json \
   /private/tmp/metadata-probe --record-key-urls --paired-baseline /private/tmp/base-probe
 ldc2 -O2 -unittest -main -preview=dip1000 -Isource -i -of=/private/tmp/metadata-stage-tests \
   source/effects/html_metadata_annotate_stage.d /private/path/liblexbor_static.a
 /private/tmp/metadata-stage-tests
-PYTHONPATH=experiments/html_main_content python -m unittest test_parallel_metadata
+PYTHONPATH=experiments/html_main_content python -m unittest test_parallel_historical_metadata
 ```
 
 Research: [Schema.org Article](https://schema.org/Article), [Google Article structured data author/publishing guidance](https://developers.google.com/search/docs/appearance/structured-data/article), [OpenGraph protocol](https://ogp.me/), [htmldate's explicit metadata names](https://htmldate.readthedocs.io/en/latest/_modules/htmldate/core.html), [Chinese archival web metadata DA/T 80—2019](https://www.saac.gov.cn/daj/hybz/201912/5e653e193bd747659d78783c8c4c8818/files/a778567bbacd47119ecb115cfe84e9a8.pdf), [Google Scholar citation author/date markup](https://scholar.google.com/intl/en-US/scholar/inclusion.html), [BCP47 language tags](https://www.rfc-editor.org/rfc/rfc5646). Concepts only; no copied algorithm/source or added dependencies. Source survey aggregated private development markup roles and candidate agreement; never published source HTML/labels or named publishers. Build used Lexbor static archive pin, native LDC optimized executable. Existing archived manifest provenance and raw capture hashes checked in evaluator.

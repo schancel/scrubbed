@@ -16,7 +16,9 @@ raw dataset imports). Private snapshots include WebMainBench, its supplement,
 Zyte, WCXB, ISPRAS multilingual news, DAnIEL Chinese and the 2023 news
 article corpus. Languages include Arabic, Persian, Russian, Chinese, Japanese,
 Somali, Swahili and Urdu; some have too few independent domains to form a
-separate validation or final set. Existing dataset labels do not identify all
+separate validation or final set. Geographic locality, liveblog and civic-notice
+labels are not consistently available, so no regional/page-subtype coverage
+claim is inferred from language alone. Existing dataset labels do not identify all
 272 news-2023 languages, so they are grouped as unknown rather than assumed
 English. The new Chinese corpus has 2011–2012 temporal-domain shift. No raw
 publisher HTML or article references are committed.
@@ -42,7 +44,8 @@ truth or exact DOM alignment. Chinese/Japanese scripts use character tokens.
 
 Paired domain-clustered bootstrap: +12.175 pp macro F1, 95% interval
 +1.817 to +28.428 pp. Uneven corpus/domain sizes explain the broad interval;
-Arabic has only five independent final domains despite 154 records. The
+Arabic has only five independent final domains despite 154 records. Of 157
+final domain means, 25 improved, two declined and 130 tied. The
 aspirational 97% precision / 98% recall / 97.5% F1 targets were **not met**.
 
 | Final article group | Pages | Initial F1 | Final F1 | Trafilatura | Readability | rs-trafilatura |
@@ -62,7 +65,9 @@ Failure tradeoff: nonempty coverage 443 -> 503, empty output 82 -> 22,
 zero-overlap nonempty 1 -> 0; low-precision (<10%) nonempty **10 -> 17**.
 The additional low-precision outputs are a real limitation despite the
 major aggregate precision/recall gain: Arabic 1 -> 11, news-2023 5 -> 2,
-Russian 4 unchanged. This was observed only after source freeze, not used to
+Russian 4 unchanged. One domain contributes +11 to low-precision counts;
+these aggregates cannot identify case-level transitions. This was observed
+only after source freeze, not used to
 tune. Further work must use independent new development evidence.
 
 ## Independent validation and page types
@@ -91,7 +96,8 @@ final set) had the following page-style macro F1:
 
 General web performance remains notably behind strong specialized page-type
 approaches for product, collection, service and forums. Collection change is
-a small negative; new high-value improvements require a different
+a small negative; generic validation zero-overlap nonempty 5 -> 7 although
+low-precision nonempty 45 -> 38. New high-value improvements require a different
 ownership-constrained multi-block architecture rather than unchecked root
 promotion.
 
@@ -108,7 +114,9 @@ Untouched final reserve exact normalized raw string labels:
 
 Separate explicitly comparable Gregorian date normalization (reference
 only): Arabic 14 -> 49/115; Russian 29 -> 35/60; news-2023 78 -> 183/270;
-Somali 0/4 unchanged; Chinese no date labels. Unsupported/missing labels
+Somali 0/4 unchanged; Chinese no date labels. Arabic comparable date
+presence 14 -> 65/115, exact 14 -> 49, so 16 additional nonexact outputs
+are a reference-mismatch tradeoff, not proof of invented dates. Unsupported/missing labels
 excluded before matching. Publication and modification dates remain separate;
 the modification-date feature has synthetic explicit-source proof but no
 matching final labels among six cases, so no accuracy gain claimed there.
@@ -116,7 +124,9 @@ matching final labels among six cases, so no accuracy gain claimed there.
 Canonical URL available 416/525 unchanged; exact capture URL match 240/502
 unchanged (not canonical truth). Site name available 425/525 unchanged.
 Declared HTML language available and agrees with gold primary subtag 165/253
-unchanged (not inferred language accuracy). No invented author or publisher.
+unchanged (not inferred language accuracy). Authored explicit-source fixtures
+verify no author/publisher fabrication in those cases; aggregate metrics cannot
+establish absence of errors across the corpus.
 
 On fixed WCXB validation, title 98 -> 110/265, author 57 -> 61/121,
 publication date 49 -> 62/137; required markers 506 -> 552/1175,

@@ -63,6 +63,11 @@ def verify(ordinary, counted):
         other = counts[key]
         if row["cohort_output_sha256"] != other["cohort_output_sha256"]:
             raise ValueError("instrumentation changed complete event digest")
+        trials = [r for r in counted if "repeat" in r and (r["mode"], r["workers"]) == key]
+        parse_counts = {r["stage_native_parse_calls"] for r in trials}
+        if (parse_counts != {parse[key]["native_parse_calls"]} or
+                parse[key]["calls_per_attempt"] != parse[key]["native_parse_calls"] / other["attempts"]):
+            raise ValueError("native parse summary differs from actual rows")
         # Number of cycles may differ, so compare normalized event totals.
         if any(row[k] * other["attempts"] != other[k] * row["attempts"] for k in EVENT_COUNTS):
             raise ValueError("instrumentation changed event counts/bytes")

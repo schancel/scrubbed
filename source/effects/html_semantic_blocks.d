@@ -424,6 +424,34 @@ private bool explicitReplyBodyMarker(const ref HtmlNode node, bool typedRoot) pu
         (classOrId(node, "message") && classOrId(node, "userContent"));
 }
 
+/// A named posting-attribution header and a separate sibling body
+/// provide independent source evidence even when a component names
+/// their common presentation wrapper "content". An arbitrary list
+/// inside a reply is not enough to assign a timestamp.
+private size_t postingTimeContainer(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index, size_t replyRoot) pure {
+    if (!explicitForumPost(tree.nodes[replyRoot]) || tree.nodes[index].name != "time" ||
+            !attribute(tree.nodes[index], "datetime").length) return size_t.max;
+    for (size_t p = tree.nodes[index].parentIndex; p != size_t.max && p != replyRoot;
+            p = tree.nodes[p].parentIndex) {
+        const ref node = tree.nodes[p];
+        if (node.name != "header" && node.name != "div") continue;
+        if (!(classRoleSuffix(node, "message-attribution") || classRoleSuffix(node, "post-attribution") ||
+                classRoleSuffix(node, "reply-attribution"))) continue;
+        auto parent = node.parentIndex;
+        if (parent == size_t.max) return size_t.max;
+        size_t namedBodies;
+        for (size_t i = parent+1; i < analysis.nodes[parent].subtreeEnd;
+                i = analysis.nodes[i].subtreeEnd)
+            if (i != p && !analysis.nodes[i].has(SemanticNodeFlag.hidden) &&
+                    analysis.nodes[i].visibleTextBytes &&
+                    explicitReplyBodyMarker(tree.nodes[i], typedReply(tree.nodes[replyRoot]))) ++namedBodies;
+        if (namedBodies == 1) return p;
+        return size_t.max;
+    }
+    return size_t.max;
+}
+
 private bool explicitAttributionPath(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t index, size_t stop, size_t replyRoot) pure {
     for (size_t p = index; p != size_t.max && p != stop; p = tree.nodes[p].parentIndex) {
@@ -1624,11 +1652,23 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         auto reply = replyAt[i];
         if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.element) continue;
         const ref activeReply = regions[r].replies[reply];
+        bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp);
+        auto postingHeader = discussionOnly && timestamp
+            ? postingTimeContainer(tree, analysis, i, activeReply.sourceRoot) : size_t.max;
         if (activeReply.bodySource != size_t.max && i >= activeReply.bodySource &&
-                i < analysis.nodes[activeReply.bodySource].subtreeEnd) continue;
+                i < analysis.nodes[activeReply.bodySource].subtreeEnd) {
+            // A compound-named presentation wrapper may be provisional
+            // body evidence, yet the independently named posting header
+            // and separate direct body child prove this time's ownership.
+            // Never override a typed or exact conventional body field.
+            const ref tentative = tree.nodes[activeReply.bodySource];
+            if (postingHeader == size_t.max || tree.nodes[postingHeader].parentIndex != activeReply.bodySource ||
+                    hasToken(attribute(tentative, "itemprop"), "text") ||
+                    !classRoleSuffix(tentative, "message-content") || classSuffix(tentative, "message-content"))
+                continue;
+        }
         auto authorPriority = replyAuthorPriority(tree, analysis, i, activeReply.sourceRoot);
         bool author = authorPriority != 0;
-        bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp);
         if (!author && !timestamp) continue;
         // Inline dates and attributions inside substantive prose are
         // evidence about the reply's subject, not the reply's identity.
@@ -1638,6 +1678,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                 p = tree.nodes[p].parentIndex) {
             if (p != metadataReplyRoot && itemScope(tree.nodes[p])) foreignScope = true;
             if (p != metadataReplyRoot && activeReply.bodySource == size_t.max &&
+                    (postingHeader == size_t.max || p > postingHeader) &&
                     (explicitReplyBodyMarker(tree.nodes[p], typedReply(tree.nodes[metadataReplyRoot])) ||
                         pairedReplyField(tree, analysis, p, metadataReplyRoot, "content", "username")))
                 insideUnresolvedBody = true;
@@ -1648,6 +1689,12 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                 bool explicitAttribution = replyAuthorPriority(tree, analysis, p, metadataReplyRoot) ||
                     classSuffix(tree.nodes[p], "comment-meta") || classSuffix(tree.nodes[p], "comment-metadata") ||
                     classSuffix(tree.nodes[p], "reply-meta");
+                // Forum templates often place the literal posting time
+                // in a named attribution list. Require source-provided
+                // time semantics and a verified post owner, not a generic
+                // list of events or dates inside authored content.
+                explicitAttribution |= postingHeader != size_t.max &&
+                    p >= postingHeader && p < analysis.nodes[postingHeader].subtreeEnd;
                 if (!explicitAttribution) { insideProse = true; break; }
             }
         }
@@ -2857,4 +2904,24 @@ unittest {
     auto facts = analyzeSemanticHtml(parsed.tree);
     auto result = extractDiscussionBlocks(parsed.tree, facts);
     assert(result.regions.length == 1 && result.regions[0].replies[0].author == "Fixture A");
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // The explicit machine posting timestamp can be in a source-owned
+    // attribution list; an in-body event date remains substantive prose.
+    enum page = `<section class="forum-thread"><article class="forum-post" id="a">
+        <div class="message-user"><a class="username" href="/u">Fixture A</a></div>
+        <div class="ui_messageContent"><header class="message-attribution">
+        <ul class="message-attribution-main"><li><a href="#a"><time datetime="2026-01-01">January 1</time></a></li></ul>
+        <span>Unclassified header detail</span></header><div class="message-content"><p>The contributor describes the
+        event held <time datetime="2024-04-03">on April 3</time> and its consequences.</p></div></div>
+        </article></section>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])page);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+    assert(result.regions[0].replies[0].timestamp == "2026-01-01");
+    import std.algorithm.searching : canFind;
+    assert(result.regions[0].replies[0].body.canFind("April 3"));
 }

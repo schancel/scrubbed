@@ -95,6 +95,7 @@ def category(path):
 def summarize(report):
     categories = Counter()
     allocation_stack = Counter()
+    copy_stack = Counter()
     for root in parse_callgraph(report):
         for path, count in exclusive_paths(root):
             stack = " ".join(path)
@@ -108,11 +109,16 @@ def summarize(report):
                     "_d_new", "_d_arrayappend", "_d_alloc", "gc_malloc",
                     "gc_qalloc", "gc_realloc", "conservative_gc", "GC4", "malloc", "realloc")):
                 allocation_stack[label] += count
+            if any(marker in stack for marker in (
+                    "copyTo", "Content4copy", "ContentPiece3own", "retainImmutable",
+                    "_d_arraycopy", "memcpy", "memmove", "idup")):
+                copy_stack[label] += count
     if not categories:
         raise ValueError("no samples from worker stage executor")
     return {"stage_stack_observations": sum(categories.values()),
             "phase_observations": dict(sorted(categories.items())),
-            "allocator_stack_observations": dict(sorted(allocation_stack.items()))}
+            "allocator_stack_observations": dict(sorted(allocation_stack.items())),
+            "copy_stack_observations": dict(sorted(copy_stack.items()))}
 
 
 def capture(binary, stage, paths, duration, workers):

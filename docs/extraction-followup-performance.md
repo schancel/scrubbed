@@ -78,8 +78,8 @@ allocations are not covered (process RSS includes all).
 
 `followup_stack_profile.py` samples the same executable at the worker
 executor boundary on Darwin; it reports exclusive stack samples classified
-by actual nested function/module and overlapping allocation-related sample
-counts. It excludes setup and main thread join wait. This is approximate
+by actual nested function/module and overlapping allocation- and copy-related
+sample counts. It excludes setup and main thread join wait. This is approximate
 wall-stack attribution, not exact CPU time. It never treats recursive frames
 as independent work invocations. Raw stack data is temporary/private and
 only totals are published.
@@ -240,3 +240,37 @@ document identity and exact editorial content and native MinHash when source
 comments changed (and compared to a comment-free version). Passed on both
 main and exact article-only candidate `84344ee3862d6742e554e5ad23b634e78e825b62`.
 The discussion ownership probe retains stricter child lineage checks.
+
+## Native CLI fanout/recovery gate
+
+`check_followup_stage_cli.py` adapts the existing authored CLI checker to
+the independent stage; it keeps a separate legacy-semantic mode (with its
+existing omit contract). For the independent discussion stage it asserts a
+substantive editorial marker rather than enforcing the semantic selector's
+heading selection; it additionally compares exact plain-page Markdown to the
+legacy article stage and verifies the unsupported omit option fails closed.
+No private HTML or benchmark rows are used.
+
+From frozen discussion candidate `025fa619592ecd35ac54201c0901028de1bcd45b`,
+build the ordinary CLI and a separate local `ManifestCliHarness` binary:
+
+```sh
+dub build --compiler=ldc2 --build=release
+cp scrubbed /private/tmp/discussion-cli
+dub build --compiler=ldc2 --build=release --d-version=ManifestCliHarness
+cp scrubbed /private/tmp/discussion-cli-manifest
+python3 experiments/html_semantic/check_followup_stage_cli.py /private/tmp/discussion-cli \
+  --stage html-discussion-split --manifest-hook /private/tmp/discussion-cli-manifest
+```
+
+Actual results on that initial frozen commit: split into separately owned
+files without reader/editorial cross-contamination; ordinary overwrite
+refusal; unsupported option refusal; exact no-discussion legacy output;
+manifest replay and root committed state; journal replay; deterministic
+crash after first child publication, ledger uncertainty then explicit retry
+to same files; terminal side-output incompatibility rejected before output;
+unsupported JSONL fanout refused without partial stdout; V4 HTML pass
+preserved unchanged bytes, incompatible raw route refused. All gates
+passed. The same adapted checker in historical `html-semantic-split` mode
+passed the original option/omit, replay, crash, terminal, JSONL and V4
+contracts. Repeat both on the exact combined candidate.

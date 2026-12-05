@@ -39,6 +39,20 @@ Total number in stack
 """
         self.assertEqual(summarize(report)["allocator_stack_observations"], {"parse_tree": 3})
 
+    def test_copy_samples_are_overlapping_not_counted_as_calls(self):
+        report = """Call graph:
+    3 Thread_worker
+      3 workerThread
+        3 runCompiledJob
+          3 extractSemanticBlocks
+            3 Content4copy
+              3 memcpy
+Total number in stack
+"""
+        result = summarize(report)
+        self.assertEqual(result["copy_stack_observations"], {"discussion_select": 3})
+        self.assertEqual(result["phase_observations"], {"discussion_select": 3})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,56 @@
+# Extraction optimization ledger
+Base: 06271ab. Start: 2026-12-05. Existing benchmark observations are historical, not untouched final tests.
+
+## Research hypotheses
+- [Trafilatura extraction overview](https://trafilatura.readthedocs.io/en/latest/extraction-overview.html): independent metadata extraction, primary rule-based path and conditional alternatives using paragraph length/link density. Test explicit publication metadata fallback before adding expensive inference.
+- [Web2Text](https://arxiv.org/abs/1801.02607): adjacent DOM blocks provide correlated evidence. Test deterministic structural aggregation instead of adopting a neural runtime.
+- [Trafilatura evaluation](https://trafilatura.readthedocs.io/en/latest/evaluation.html): compare against robust baseline and multiple benchmark categories, not selected news examples.
+
+## Iteration 0
+Existing corpora are private, observed previously at aggregate level. New group-held validation is useful but cannot be called wholly untouched; reserve fresh independently annotated data for final evaluation.
+
+### Partition v1
+9,882 unique HTML digests: development 5,730; validation 1,407; historical holdout groups 2,745. Linked registrable domains, exact normalized reference text and HTML digest are grouped across corpora. Previously observed holdout groups cannot enter tuning. Uses publicsuffix2 2.20191221; publisher aliases/near-duplicate templates and fresh final test still outstanding.
+
+### Iteration 1 — explicit JSON-LD publication evidence
+Candidate 14e0460. WCXB global development partition: exact dates 191/513 -> 212/513, exact titles 374/958 -> 375/958. Validation: dates 49/137 -> 53/137 (+2.92 points), titles 98/265 -> 99/265. Author and snippet scores unchanged. Candidate passed targeted unit tests; independent review and full gate pending. Keep dateModified separate; no inferred publication dates.
+
+Baseline replay of global split: development macro F1 57.30% (5,730 records); Zyte validation macro F1 97.17%, recall 99.97%, precision 94.63% (18 records, small sample). Extend evaluation by corpus and HTML size, plus micro overlap. Prior news holdout remains historical; new final corpus acquisition in progress.
+
+Iteration 1 accepted: PR #618 merged 3fac819175beb417ef4d63aae258504abdd34499. Full 103-module gate and independent correctness/test review passed.
+
+### Iteration 2 — timestamp syntax
+Candidate 6357168. Explicit fractional seconds / numeric offsets without colon, calendar and timezone bounds retained. Development date matches 212/513 -> 239/513; validation 53/137 -> 57/137 (+2.92 points). Author/title and content-snippet counts unchanged. Rejected separate itemprop time/meta fallback after zero development improvement, without consulting validation. Correctness review clean; full release gate pending.
+
+### Fresh final test reserve
+[Article extraction dataset](https://github.com/AndyTheFactory/article-extraction-dataset), checkout cf3e2959ffc4fde13e0714d2b6d50c2bd220ed3b (Apache-2.0 repo, private HTML/reference storage). 424 source records; after excluding domains, exact HTML and normalized references overlapping existing partitions, 272 records /135 domains reserved. No extraction evaluation performed. Final holdout directory optimization-final-news-v3. Do not tune against this set.
+
+Iteration 2 accepted: PR #619 merged a7d8e72178d67e36b66ab658dde65613f01036ef; independent correctness/test reviews and full forced 103-module gate passed.
+
+### Iteration 3 — explicit editorial subtypes
+Candidate 4f1b806. Global validation authors 57/121 -> 60/121, dates 57/137 -> 59/137, title unchanged 99/265. Development authors 207/498 -> 231/498, dates 239/513 -> 249/513. No snippet changes; both reviews clean, full gate running.
+
+### Content iteration 1 — coherent enclosing article expansion
+Candidate 2898550. Global WCXB article validation F1 76.98% -> 81.69%, recall 78.01% -> 83.90%; Zyte validation unchanged (18 records). Development Zyte F1 90.03% -> 92.02%. Independent verifier reproduced unrelated nested article included by promotion: confirmed blocker, repair pending. Independent performance repeat p95 15.77 -> 26.29 ms; worker's interleaved test 14.10 -> 15.62 ms, so tail cost needs remeasurement/optimization. Do not land uncorrected candidate.
+
+### Structural measurement
+Markdown AST count comparison (markdown-it-py 3.0.0) plus approximate reference-block retention. Development 945 WCXB records with gold Markdown: 36,828/69,550 reference inline blocks matched; heading count overlap 6,078/11,426, tables 90/204, quotes 50/348. Counts are not semantic one-to-one fidelity; no gold image annotations. Candidate measurement in progress.
+
+Further research:
+- [Mozilla Readability source](https://github.com/mozilla/readability): scored paragraph ancestors, sibling aggregation, link-density discount. Our experiment uses semantic article containment rather than copying implementation; independent nested-article boundary must be retained.
+- [Boilerplate detection using shallow text features](https://www.khoury.northeastern.edu/home/vip/teach/IRcourse/6_ML/other_notes/Boilerplate%20Detection%20using%20Shallow%20Text%20Features.pdf): text/link density and neighboring blocks provide signals without language-specific token lists. Candidate guarded by retained prose and link-density evidence.
+- [Resiliparse HTML2Text](https://resiliparse.chatnoir.eu/en/stable/api/extract/html2text.html): independent formatting, comments, metadata and content selection controls; maintain shared tree for plain and Markdown output.
+- [Multilingual evaluation SIGIR 2025](https://doi.org/10.1145/3726302.3730234): performance varies by language and structural complexity; DAnIEL provides a useful Russian/Chinese/Polish/Greek/English future reserve. Current final news reserve is mostly English; do not claim multilingual coverage from it.
+
+Final reserve regenerated from original, non-deduplicated manifests in optimization-final-news-v4; still 272/135 domains and no extraction evaluation. Structural development prototype candidate matched 38,956/69,550 blocks vs 36,828 baseline, but nested-article blocker prevents acceptance pending repair.
+
+Iteration 3 accepted: PR #620 merged a333e1246a79aee3b88884fe70d7e29e62cd21da, independent review and 103 modules passed.
+
+### Content iteration 1 repaired and accepted
+f34c9fa vetoes promotion encompassing independent nested articles, retains safe lower ancestor, reuses original sibling arrays. Independently reproduced prior leak and verified exclusion. Global WCXB article validation F1 81.69% (baseline 76.98%) retained; overall validation F1 55.93 -> 56.86%; no selection coverage change. Interleaved p95 17.21 -> 18.33ms (+6.5%); independent serial p95 15.86 -> 20.94ms (+32%, absolute +5ms), median and RSS essentially unchanged. Meaningful recall benefit justifies measured tail tradeoff; continue optimizing. PR #621 merged 8afdb6843b2d519b8afd71af54ba5fe942b9645a, combined full 103-module gate passed.
+
+### Iteration 4 — corroborated title heading
+b31158f: use sole H1 only when selected ambiguous-free title exactly equals observed H1 + separator + independently selected site name. Preserve evidence/provenance. WCXB development titles 375/958 -> 414/958; validation 99/265 -> 110/265 (+4.15 points). Other fields/snippets unchanged. Both independent reviews clean; combined release gate running.
+
+### Content iteration 2 — visibility (working)
+Development Zyte ties contained duplicate hidden articleBody nodes and separate visible text. Explicit inline display:none pruning hypothesis; rejected indiscriminate hidden attribute pruning after development article regression (streamed DOM suspense). No hidden-content extraction or paywall access. Pending validation and review.

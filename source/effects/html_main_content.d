@@ -1125,11 +1125,30 @@ private bool isHtmlTokenSpace(char c) pure nothrow @nogc {
 }
 
 // An explicit UI/chrome role, form control or separate article role is
-// a boundary for speculative wrapper expansion. This is not a general removal rule:
-// ordinary selected articles keep their pre-existing behavior.
+// a boundary for speculative wrapper expansion. This is not a general removal
+// rule: ordinary selected articles keep their pre-existing behavior.
+// Widget vocabulary follows WAI-ARIA 1.2 §5.3.2, excluding link, tabpanel,
+// grid/gridcell, tree/treeitem/treegrid and other content-bearing roles that
+// can represent legitimate editorial structures. See
+// https://www.w3.org/TR/wai-aria-1.2/#widget_roles
+private immutable string[] wrapperExcludedRoles = [
+    "navigation", "search", "banner", "contentinfo", "complementary", "form",
+    "dialog", "alertdialog", "toolbar", "tooltip", "article",
+    "button", "checkbox", "menuitem", "menuitemcheckbox", "menuitemradio",
+    "option", "progressbar", "radio", "scrollbar", "searchbox", "slider",
+    "spinbutton", "switch", "tab", "textbox", "combobox", "listbox",
+    "menu", "menubar", "radiogroup", "tablist"
+];
+private immutable string[] wrapperExcludedControls = [
+    "select", "option", "optgroup", "textarea", "dialog", "menu", "button",
+    "fieldset", "label", "datalist", "legend", "output", "progress", "meter"
+];
+
 private bool wrapperExpansionBoundary(const ref HtmlNode node, bool includeArticleRole = true) pure {
-    foreach (tag; ["select", "option", "optgroup", "textarea", "dialog", "menu"])
+    foreach (tag; wrapperExcludedControls)
         if (node.name == tag) return true;
+    if (node.name == "input" && !sameAsciiToken(attributeValue(node, "type"), "hidden"))
+        return true;
     auto value = attributeValue(node, "role");
     size_t start;
     while (start < value.length) {
@@ -1137,10 +1156,12 @@ private bool wrapperExpansionBoundary(const ref HtmlNode node, bool includeArtic
         size_t end = start;
         while (end < value.length && !isHtmlTokenSpace(value[end])) ++end;
         auto token = value[start .. end];
-        foreach (role; ["navigation", "menu", "menubar", "menuitem", "search", "banner",
-                "contentinfo", "complementary", "dialog", "alertdialog", "toolbar",
-                "listbox", "combobox", "button", "article"])
+        foreach (role; wrapperExcludedRoles)
             if ((includeArticleRole || role != "article") && sameAsciiToken(token, role)) return true;
+        // ARIA categorizes a focusable separator as a widget; a plain
+        // editorial separator remains legitimate content structure.
+        if (sameAsciiToken(token, "separator") && attributeValue(node, "tabindex").length)
+            return true;
         start = end;
     }
     return false;
@@ -3707,8 +3728,7 @@ unittest {
         assert(!extractMainContentMarkdown(structuralChrome.tree).markdown.canFind("UNRELATED CHROME CONTENT"));
     }
 
-    foreach (role; ["navigation", "menu", "search", "banner", "contentinfo",
-            "complementary", "dialog", "article", "  unknown navigation  ", "\tmenu\nsearch"]) {
+    foreach (role; wrapperExcludedRoles ~ ["  unknown navigation  ", "\tmenu\nsearch"]) {
         auto ariaChrome = parseHtml(cast(const(ubyte)[])(
             "<main><div class='articleMainText'>" ~ body ~
             "<div role='" ~ role ~ "'><p>UNRELATED ROLE CONTENT</p></div></div></main>"));
@@ -3726,9 +3746,26 @@ unittest {
     assert(articleRoleRoot.isParsed);
     assert(extractMainContent(articleRoleRoot.tree, false).text.canFind("SECOND EDITORIAL BLOCK"));
 
+    // Pin the explicit role/control vocabulary without conflating
+    // content-bearing widgets with ordinary editorial structure.
+    bool boundaryFor(HtmlNode node) { return wrapperExpansionBoundary(node); }
+    foreach (tag; wrapperExcludedControls)
+        assert(boundaryFor(HtmlNode(HtmlNodeKind.element, size_t.max, tag, null, null)));
+    assert(boundaryFor(HtmlNode(HtmlNodeKind.element, size_t.max, "input", null, null)));
+    assert(!boundaryFor(HtmlNode(HtmlNodeKind.element, size_t.max, "input", null,
+        [HtmlAttribute("type", "hidden")])));
+    foreach (role; ["grid", "gridcell", "tree", "treeitem", "treegrid", "link", "tabpanel",
+            "paragraph", "notnavigation", "separator"])
+        assert(!boundaryFor(HtmlNode(HtmlNodeKind.element, size_t.max, "div", null,
+            [HtmlAttribute("role", role)])));
+    assert(boundaryFor(HtmlNode(HtmlNodeKind.element, size_t.max, "div", null,
+        [HtmlAttribute("role", "separator"), HtmlAttribute("tabindex", "0")])));
+
     auto controls = parseHtml(cast(const(ubyte)[])(
         "<main><div class='articleMainText'>" ~ body ~
-        "<select><option>UNRELATED OPTION CONTENT</option></select></div></main>"));
+        "<fieldset><label>UNRELATED OPTION CONTENT</label>"
+        ~ "<select><option>UNRELATED OPTION CONTENT</option></select>"
+        ~ "<datalist><option>UNRELATED OPTION CONTENT</option></datalist></fieldset></div></main>"));
     assert(controls.isParsed);
     assert(extractMainContent(controls.tree, false).text.canFind("FIRST EDITORIAL BLOCK"));
     assert(!extractMainContent(controls.tree, false).text.canFind("UNRELATED OPTION CONTENT"));

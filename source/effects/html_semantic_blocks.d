@@ -147,10 +147,10 @@ private bool discussionMarker(const ref HtmlNode node, const ref SemanticAnalysi
         (classOrId(node, "responses") && hasToken(attribute(node, "role"), "region"));
 }
 
-/// A short direct author-like field before an actual prose paragraph is
-/// corroboration only within a proven discussion context. It is not a
-/// generic byline classifier, and never examines hidden or nested replies.
-private uint directReplyAuthor(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+/// A short direct lead field before an actual prose paragraph is structural
+/// corroboration only within a proven discussion context. Position and
+/// formatting alone never establish author identity.
+private uint directReplyLead(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t root) pure {
     uint candidate = semanticNoNode;
     bool prose;
@@ -183,7 +183,7 @@ private bool linkedForumFeed(const ref HtmlTree tree, const ref SemanticAnalysis
         const ref node = tree.nodes[i];
         if (node.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden)) continue;
         if (node.name != "article" || itemScope(node) ||
-                directReplyAuthor(tree, analysis, i) == semanticNoNode || ids.length == maxSemanticReplies)
+                directReplyLead(tree, analysis, i) == semanticNoNode || ids.length == maxSemanticReplies)
             return false;
         auto id = attribute(node, "id"), parent = attribute(node, "data-parent-id");
         if (!id.length || id.length > 512 || parent.length > 512) return false;
@@ -506,8 +506,8 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     auto markers = new bool[n];
     auto forumRoots = new bool[n];
     auto replyCandidates = new bool[n];
-    auto inferredAuthors = new uint[n];
-    inferredAuthors[] = semanticNoNode;
+    auto replyLeads = new uint[n];
+    replyLeads[] = semanticNoNode;
     // Context boundaries precede reply metadata inference. Source order
     // makes enclosing marker lookups deterministic and bounded by DOM depth.
     foreach (i, ref const node; tree.nodes) {
@@ -542,8 +542,8 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         if (typedReply(node)) { replyCandidates[i] = true; continue; }
         if (itemScope(node) || (node.name != "article" && node.name != "div" && node.name != "li")) continue;
         if (!fact.has(SemanticNodeFlag.reply) && !attribute(node, "id").length) continue;
-        inferredAuthors[i] = directReplyAuthor(tree, analysis, i);
-        if (inferredAuthors[i] == semanticNoNode && !fact.has(SemanticNodeFlag.reply)) continue;
+        replyLeads[i] = directReplyLead(tree, analysis, i);
+        if (replyLeads[i] == semanticNoNode && !fact.has(SemanticNodeFlag.reply)) continue;
         // A conventional wrapper nested inside an already marked reply
         // is presentation unless it has distinct visible author/prose or
         // an explicit intervening collection.
@@ -554,7 +554,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
             if ((analysis.nodes[p].has(SemanticNodeFlag.article) ||
                     analysis.nodes[p].has(SemanticNodeFlag.articleBody)) && !collection) break;
         }
-        if (nested && (inferredAuthors[i] == semanticNoNode || !fact.has(SemanticNodeFlag.reply))) continue;
+        if (nested && (replyLeads[i] == semanticNoNode || !fact.has(SemanticNodeFlag.reply))) continue;
         replyCandidates[i] = true;
     }
     foreach (i, ref const node; tree.nodes) {
@@ -563,7 +563,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         if (thread == noOwner) continue;
         replyThread[i] = thread;
         ++replyCounts[thread];
-        if (typedReply(node) || inferredAuthors[i] != semanticNoNode) ++strongReplyCounts[thread];
+        if (typedReply(node) || replyLeads[i] != semanticNoNode) ++strongReplyCounts[thread];
     }
 
     auto owner = new uint[n];
@@ -699,8 +699,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         auto r = owner[i];
         auto reply = replyAt[i];
         if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.element) continue;
-        bool author = analysis.nodes[i].has(SemanticNodeFlag.byline) ||
-            inferredAuthors[regions[r].replies[reply].sourceRoot] == i;
+        bool author = analysis.nodes[i].has(SemanticNodeFlag.byline);
         bool timestamp = analysis.nodes[i].has(SemanticNodeFlag.timestamp);
         if (!author && !timestamp) continue;
         // Inline dates and attributions inside substantive prose are
@@ -1026,9 +1025,9 @@ unittest {
     import std.algorithm.searching : canFind;
     string prose = "Residents shared a detailed schedule of library repairs and explained their proposal during the meeting.";
     auto parsed = parseHtml(cast(const(ubyte)[])("<article itemscope itemtype='https://schema.org/NewsArticle'><p>EDITORIAL " ~ prose ~ "</p>" ~
-        "<section id='responses' role='region'><h2>Reader discussion</h2><div id='reader1'><strong>Reader One</strong>" ~
+        "<section id='responses' role='region'><h2>Reader discussion</h2><div id='reader1'><strong class='byline'>Reader One</strong>" ~
         "<time datetime='2026-12-05'>Today</time><p>ROOT REPLY " ~ prose ~ "</p>" ~
-        "<div id='reader2' class='reply'><b>Reader Two</b><p>NESTED REPLY " ~ prose ~ "</p></div></div>" ~
+        "<div id='reader2' class='reply'><b itemprop='author'>Reader Two</b><p>NESTED REPLY " ~ prose ~ "</p></div></div>" ~
         "<article itemscope itemtype='https://schema.org/NewsArticle'><p>UNRELATED NEWS " ~ prose ~ "</p></article>" ~
         "</section></article>"));
     assert(parsed.isParsed);
@@ -1056,7 +1055,7 @@ unittest {
     string prose = "The library will reopen after the meeting and volunteers will help move the books back onto the repaired shelves.";
     string before = "<main><h1>Library opening</h1><div role='feed'><article id='p1'><span>Reader One</span><p>" ~
         prose ~ "</p></article><article id='p2'";
-    string after = "><span>Reader Two</span><blockquote>Thank you for the update.</blockquote><p>" ~ prose ~
+    string after = "><span class='byline'>Reader Two</span><blockquote>Thank you for the update.</blockquote><p>" ~ prose ~
         "</p></article></div><form><button>LOG IN TO REPLY</button></form></main>";
     auto parsed = parseHtml(cast(const(ubyte)[])(before ~ " data-parent-id='p1'" ~ after));
     assert(parsed.isParsed);
@@ -1097,4 +1096,21 @@ unittest {
     auto genericResult = extractSemanticBlocks(generic.tree);
     assert(genericResult.regions.length == 1 && genericResult.regions[0].kind == SemanticRegionKind.other &&
         genericResult.regions[0].compatibilityFallback);
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<article><p>The council convened to announce the library reopening schedule and details of public maintenance works.</p>" ~
+        "<section id='comments'><div id='r1' class='comment'><strong>Correction:</strong>" ~
+        "<p>The public meeting happened on Friday rather than Thursday, according to the council's announcement.</p>" ~
+        "</div></section></article>"));
+    assert(parsed.isParsed);
+    auto result = extractSemanticBlocks(parsed.tree);
+    assert(result.regions.length == 2 && result.regions[1].replies.length == 1);
+    auto reply = result.regions[1].replies[0];
+    assert(reply.author.length == 0 && reply.authorSource == size_t.max);
+    assert(reply.body.canFind("Correction:") && reply.body.canFind("public meeting"));
 }

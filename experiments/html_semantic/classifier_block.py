@@ -28,26 +28,30 @@ def norm(text):
 def labels(record, blocks):
     required=defaultdict(set)
     forbidden_sets=[]
+    contradictory=set()
     for doc in record["documents"]:
         kind=doc["type"]
         target=kind if kind in ("article","discussion") else "other"
-        for t in doc["required"]:
-            required[norm(t)].add(target)
-        forbidden_sets.append({norm(t) for t in doc["forbidden"]})
+        positives={norm(t) for t in doc["required"]}
+        negatives={norm(t) for t in doc["forbidden"]}
+        contradictory.update(positives & negatives)
+        for t in positives:
+            required[t].add(target)
+        forbidden_sets.append(negatives)
     forbidden=set.intersection(*forbidden_sets) if forbidden_sets else set()
     text=[norm(x["text"]) for x in blocks]
     counts=Counter(text)
     y=np.full(len(text),-1)
     matched=set()
     for i,t in enumerate(text):
-        if counts[t]!=1:
+        if counts[t]!=1 or t in contradictory:
             continue
         if len(required.get(t,()))==1:
             y[i]=CLASSES.index(next(iter(required[t])))
             matched.add(t)
         elif t not in required and t in forbidden:
             y[i]=CLASSES.index("chrome")
-    return y, sum(len(k)==1 for k in required.values()), len(matched)
+    return y, sum(len(k)==1 and t not in contradictory for t,k in required.items()), len(matched)
 
 def features(blocks, contextual):
     x=np.asarray([b["features"] for b in blocks],dtype=float).reshape(-1,DIM)

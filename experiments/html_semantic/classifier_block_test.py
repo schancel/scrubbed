@@ -14,6 +14,12 @@ class BlockExperimentTests(unittest.TestCase):
         np.testing.assert_array_equal(y,[0,1,3,-1,-1,-1,-1])
         self.assertEqual((total,matched),(2,2))
 
+    def test_contradictory_labels_are_unknown(self):
+        record={"documents":[{"type":"article","required":["same"],"forbidden":["same"]}]}
+        y,total,matched=labels(record,[block("same")])
+        np.testing.assert_array_equal(y,[-1])
+        self.assertEqual((total,matched),(0,0))
+
     def test_context_respects_owner(self):
         x=features([block("a",1),block("b",2),block("c",2)],True)
         self.assertEqual(x[0,25],0)

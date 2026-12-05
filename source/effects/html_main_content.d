@@ -1654,14 +1654,12 @@ private bool legacyProseContainer(string name) pure nothrow @nogc {
 }
 
 private bool legacyProseCoherent(const ref HtmlTree tree, size_t retainedBytes) pure {
-    auto seenParent = new bool[tree.nodes.length];
-    size_t proseBytes, blocks;
-    string[32] runs;
+    size_t[32] owners;
+    CollapsingWriter[32] prose;
+    size_t ownerCount;
     foreach (ref const node; tree.nodes) {
-        if (node.kind != HtmlNodeKind.text || node.parentIndex == size_t.max ||
-                node.text.length < minParagraphTextBytes) continue;
-        auto parent = tree.nodes[node.parentIndex].name;
-        if (parent != "p" && !legacyProseContainer(parent)) continue;
+        if (node.kind != HtmlNodeKind.text || node.parentIndex == size_t.max) continue;
+        size_t owner = size_t.max;
         bool excluded;
         for (size_t j = node.parentIndex; j != size_t.max; j = tree.nodes[j].parentIndex) {
             auto name = tree.nodes[j].name;
@@ -1671,21 +1669,39 @@ private bool legacyProseCoherent(const ref HtmlTree tree, size_t retainedBytes) 
                 excluded = true;
                 break;
             }
+            // Inline font/span/emphasis within a paragraph belongs to
+            // the paragraph's complete visible prose, not a second block.
+            if (name == "p" || (owner == size_t.max && legacyProseContainer(name)))
+                owner = j;
         }
-        if (excluded) continue;
-        CollapsingWriter text;
-        text.feed(node.text);
-        if (text.writer.bytes.length < minParagraphTextBytes) continue;
-        proseBytes += text.writer.bytes.length;
-        if (!seenParent[node.parentIndex]) {
-            if (blocks == runs.length) return false;
-            foreach (run; runs[0 .. blocks])
-                if (run == text.writer.bytes) return false;  // repeated copy, not independent evidence
-            runs[blocks++] = text.writer.bytes.idup;
-            seenParent[node.parentIndex] = true;
+        if (excluded || owner == size_t.max) continue;
+        size_t position;
+        while (position < ownerCount && owners[position] != owner) ++position;
+        if (position == ownerCount) {
+            if (ownerCount == owners.length) return false;
+            owners[ownerCount++] = owner;
         }
+        prose[position].feed(node.text);
+    }
+    size_t proseBytes, blocks;
+    foreach (i; 0 .. ownerCount) {
+        const bytes = prose[i].writer.bytes;
+        if (bytes.length < minParagraphTextBytes) continue;
+        foreach (j; 0 .. i)
+            if (bytes == prose[j].writer.bytes) return false;
+        proseBytes += bytes.length;
+        ++blocks;
     }
     return blocks >= 2 && proseBytes >= 0.7 * retainedBytes;
+}
+
+private bool legacyForeignScope(const ref HtmlNode node) pure {
+    if (!startsMicrodataScope(node)) return false;
+    // An ordinary editorial microdata ancestor can describe the article
+    // containing this cell; Product/Person/etc cannot lend prose evidence.
+    foreach (type; editorialSchemaTypes)
+        if (schemaItem(node, type)) return false;
+    return true;
 }
 
 // Optional recovery is deliberately stricter than ordinary visibility
@@ -2300,7 +2316,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 bool chromeAncestor;
                 for (size_t i = candidate.node; i != size_t.max; i = tree.nodes[i].parentIndex)
                     if (tree.nodes[i].name == "a" || wrapperExpansionBoundary(tree.nodes[i], false) ||
-                            legacyHiddenMarker(tree.nodes[i])) {
+                            legacyHiddenMarker(tree.nodes[i]) || legacyForeignScope(tree.nodes[i])) {
                         chromeAncestor = true;
                         break;
                     }
@@ -4552,7 +4568,16 @@ unittest {
     assert(md.markdown.canFind("FIRST LEGACY PARAGRAPH"));
     assert(md.markdown.canFind("NEXT LEGACY PARAGRAPH"));
     assert(extractMainContent(parsed.tree, false, ExtractionMode.precision).text.length == 0);
+    auto distinctFormatting = parseHtml(cast(const(ubyte)[])(
+        "<table><tr><td><p>" ~ first ~ "</p><p>" ~ second[0 .. $ - 11] ~
+        "<em>" ~ second[$ - 11 .. $] ~ "</em></p></td></tr></table>"));
+    assert(distinctFormatting.isParsed);
+    assert(extractMainContent(distinctFormatting.tree, false).text.canFind("NEXT LEGACY PARAGRAPH"));
+
     foreach (markup; [
+            "<div itemscope itemtype='https://schema.org/Product'><table><tr><td>" ~ prose ~ "</td></tr></table></div>",
+            "<table><tr><td><p>" ~ first ~ "</p><p>" ~ first[0 .. $ - 11] ~
+                "<em>" ~ first[$ - 11 .. $] ~ "</em></p></td></tr></table>",
             "<table><tr><td class='related'>" ~ prose ~ "</td></tr></table>",
             "<table><tr><td><p>" ~ first ~ "</p><p>" ~ first ~ "</p></td></tr></table>",
             "<div role='navigation'>" ~ prose ~ "</div>",

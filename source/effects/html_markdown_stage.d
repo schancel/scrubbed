@@ -22,11 +22,14 @@ private class HtmlMarkdownConfiguration : StageConfiguration {
     size_t byteLimit;
     bool gfmHeaderlessTables;
     bool gfmTableSpans;
-    this(string charset, size_t byteLimit, bool gfmHeaderlessTables, bool gfmTableSpans) immutable {
+    bool preserveJoinControls;
+    this(string charset, size_t byteLimit, bool gfmHeaderlessTables, bool gfmTableSpans,
+            bool preserveJoinControls) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.gfmHeaderlessTables = gfmHeaderlessTables;
         this.gfmTableSpans = gfmTableSpans;
+        this.preserveJoinControls = preserveJoinControls;
     }
 }
 
@@ -53,7 +56,8 @@ private StageDecision applyHtmlMarkdown(StageDocument input,
     string markdown;
     try markdown = renderMarkdown(outcome.tree, MarkdownRenderOptions(
         gfmHeaderlessTables: configured.gfmHeaderlessTables,
-        gfmTableSpans: configured.gfmTableSpans));
+        gfmTableSpans: configured.gfmTableSpans,
+        preserveJoinControls: configured.preserveJoinControls));
     catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
     input.content = new Content([ContentPiece.own(cast(const(ubyte)[])markdown)]);
     return StageDecision.map(input);
@@ -69,8 +73,11 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
     const gfmHeaderlessTables = headerless !is null && headerless.asBoolean;
     auto spans = "gfm-table-spans" in options;
     const gfmTableSpans = spans !is null && spans.asBoolean;
+    auto joinControls = "preserve-join-controls" in options;
+    const preserveJoinControls = joinControls !is null && joinControls.asBoolean;
     return ConfiguredStageTransform(&applyHtmlMarkdown,
-        new immutable HtmlMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables, gfmTableSpans));
+        new immutable HtmlMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables, gfmTableSpans,
+            preserveJoinControls));
 }
 
 static this() {
@@ -82,7 +89,8 @@ static this() {
         [OptionDeclaration("charset", OptionType.text),
          OptionDeclaration("max-html-bytes", OptionType.integer),
          OptionDeclaration("gfm-headerless-tables", OptionType.boolean),
-         OptionDeclaration("gfm-table-spans", OptionType.boolean)], null, null, &factory);
+         OptionDeclaration("gfm-table-spans", OptionType.boolean),
+         OptionDeclaration("preserve-join-controls", OptionType.boolean)], null, null, &factory);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;
     registerStage(registration);

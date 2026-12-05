@@ -1,0 +1,141 @@
+// Independently authored, actual V3 stage + native MinHash compatibility.
+module experiments.html_semantic.followup_ownership_probe;
+
+import composition.compiler : compileJob;
+import composition.job_executor : runCompiledJob;
+import content.pieces : Content, ContentPiece;
+import domain.document : Document, SourceLocator, OutputName;
+import domain.document_metadata : DocumentMetadata, StandardMetadataKey;
+import effects.html_main_content_markdown_stage;
+import effects.html_semantic_split_stage : semanticSplitKindV1;
+import effects.html_metadata_annotate_stage;
+import effects.similarity_signature_annotate_stage : similaritySignatureSectionIdV1,
+    decodeSimilaritySignaturePayload;
+import job.json : parseJobJson;
+import stages.contract : StageDocument, StageEvent, EventKind;
+import std.exception : enforce;
+import std.json : JSONValue;
+import std.stdio : writeln;
+
+private auto planFor(string stage) {
+    auto specification = parseJobJson(`{"version":3,"stages":[
+        {"id":"source-meta","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"},"filters":[]},
+        {"id":"extract","implementation":"` ~ stage ~ `","options":{"charset":"UTF-8"},"filters":[]},
+        {"id":"native-minhash","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`);
+    return compileJob(specification);
+}
+
+private string fixture(string body, bool attach) {
+    auto editorial = `<html><head><title>Council publishes transport report</title>
+        <meta name="author" content="Staff Reporter">
+        <meta property="article:published_time" content="2025-02-01">
+        </head><body><main><article><h1>Council publishes transport report</h1>
+        <div itemprop="articleBody">
+        <p>The council released its annual transportation spending report on Tuesday.
+        Residents can submit feedback until the end of the month. The report includes
+        a separate section describing proposals for footpaths and cycle routes.</p>
+        <p>Local library staff will hold a public information meeting next week.
+        The meeting will explain how the council chooses projects and reviews feedback.</p>
+        </div>`;
+    auto thread = attach ? (`<section class="comments"><h2>Reader comments</h2>
+        <div itemscope itemtype="https://schema.org/Comment"><span itemprop="author">Reader One</span>
+        <time itemprop="datePublished" datetime="2025-02-02T13:00:00Z">February 2</time>
+        <p itemprop="text">` ~ body ~ `</p></div></section>`) : "";
+    return editorial ~ thread ~ "</article></main></body></html>";
+}
+
+private auto invoke(Plan)(const ref Document root, const ref Plan plan, string source) {
+    auto events = runCompiledJob(StageDocument(root,
+        new Content([ContentPiece.own(cast(const(ubyte)[]) source)])),plan);
+    enforce(events.length > 0, "empty executor event array");
+    foreach (event; events) {
+        enforce(event.kind == EventKind.emitted && event.sideOutputs.length == 0,
+            "authored page did not produce normal events");
+    }
+    return events;
+}
+
+private string kind(const ref StageEvent event) {
+    foreach (field; event.payload.metadata.extensionFields)
+        if (field.key == semanticSplitKindV1) return cast(string)field.value;
+    return "";
+}
+private immutable(ubyte)[] signature(const ref StageEvent event) {
+    foreach (section; event.payload.metadata.structuredSections)
+        if (section.sectionId == similaritySignatureSectionIdV1) {
+            enforce(decodeSimilaritySignaturePayload(section.payload).hasKeys,
+                "native MinHash did not emit real keys");
+            return section.payload;
+        }
+    throw new Exception("native MinHash payload missing");
+}
+private StageEvent ownedArticle(StageEvent[] events) {
+    StageEvent[] articles;
+    foreach (event; events) {
+        auto role = kind(event);
+        if (role == "article" || role == "other" || (!role.length && events.length == 1))
+            articles ~= event;
+    }
+    enforce(articles.length == 1, "did not find exactly one primary article");
+    return articles[0];
+}
+private StageEvent ownedDiscussion(StageEvent[] events) {
+    StageEvent[] discussions;
+    foreach (event; events)
+        if (kind(event) == "discussion" || kind(event) == "forum")
+            discussions ~= event;
+    enforce(discussions.length == 1, "did not find exactly one discussion");
+    return discussions[0];
+}
+
+void main(string[] args) {
+    enforce(args.length == 2 && (args[1] == "html-discussion-split" ||
+        args[1] == "html-semantic-split"), "specify experiment stage");
+    auto stage = planFor(args[1]);
+    auto legacy = planFor("html-main-content-markdown");
+    auto root = Document(SourceLocator("synthetic", "proof", "same-source.html"),
+        OutputName("same-source.html"));
+    auto a = fixture("I commute by bicycle and think a protected route would help students reach class safely.", true);
+    auto b = fixture("I usually take the bus, and weekend frequency would improve trips to the library.", true);
+    auto bare = fixture("", false);
+
+    auto base = ownedArticle(invoke(root,legacy,bare));
+    auto first = invoke(root,stage,a);
+    auto second = invoke(root,stage,b);
+    auto replay = invoke(root,stage,a);
+    auto primaryA = ownedArticle(first), primaryB = ownedArticle(second);
+    auto discussionA = ownedDiscussion(first), discussionB = ownedDiscussion(second);
+    enforce(first.length == 2 && second.length == 2 && replay.length == 2,
+        "unexpected child cardinality");
+    foreach (i; 0 .. first.length) {
+        enforce(first[i].isChild && second[i].isChild &&
+            first[i].parentId == root.id && second[i].parentId == root.id &&
+            first[i].childOrdinal == i && second[i].childOrdinal == i &&
+            first[i].payload.document.id == second[i].payload.document.id,
+            "unstable child identity or lineage");
+        enforce(first[i].payload.document.id == replay[i].payload.document.id &&
+            first[i].payload.content.copy == replay[i].payload.content.copy && signature(first[i]) == signature(replay[i]),
+            "nondeterministic replay");
+    }
+    enforce(primaryA.payload.document.id != discussionA.payload.document.id,
+        "duplicate child identity");
+    enforce(primaryA.payload.content.copy == primaryB.payload.content.copy &&
+        signature(primaryA) == signature(primaryB),
+        "reader mutation changed editorial content or native MinHash");
+    enforce(discussionA.payload.content.copy != discussionB.payload.content.copy &&
+        signature(discussionA) != signature(discussionB),
+        "discussion mutation did not affect independently owned content");
+    enforce(primaryA.payload.content.copy == base.payload.content.copy &&
+        signature(primaryA) == signature(base),
+        "article differs from comment-free legacy reference");
+    foreach (article; [primaryA, primaryB]) {
+        enforce(article.payload.metadata.standardValue(StandardMetadataKey.author) == "Staff Reporter" &&
+            article.payload.metadata.standardValue(StandardMetadataKey.title) == "Council publishes transport report" &&
+            article.payload.metadata.standardValue(StandardMetadataKey.date) == "2025-02-01",
+            "editorial metadata not retained");
+    }
+    writeln(JSONValue(["fixture_count":JSONValue(3),"replay":JSONValue(true),
+        "lineage":JSONValue(true),"article_exact_legacy":JSONValue(true),
+        "article_exact_mutation":JSONValue(true), "real_minhash":JSONValue(true),
+        "discussion_changes":JSONValue(true), "editorial_metadata":JSONValue(true)]).toString);
+}

@@ -440,3 +440,47 @@ targeted modules passed. Owner-completeness repair c5c811a composed without
 skip wrappers as 3564532; pending independent final review. Fix is
 conservative: exact real bodies may decrease because preserving substantive
 outside-body claims takes priority over optimizing a partial benchmark.
+
+## Convergence: stop heuristic expansion
+
+Safety and bounded listing follow-ups after R5: c5c811a / 8d41430 preserve
+all meaningful final-owner text outside candidate replay bodies unless it
+belongs to the exact accepted author/time field or independently evidenced
+interactive action. No arbitrary metadata-header sibling omission. Source
+provenance guard dfae6b3 validates nearest retained reply for body, author
+and timestamp, including sibling/nested rejection. Repeated linked teaser
+mask 613ae1e recovers one of two dev cap failures; explicit ArticleBody or
+typed itemscope root exempted after independent review. Genuine >16 editorial
+regions still meet hard cap. It does not solve every listing or pre-existing
+nested teaser selection. 9fb2ca0 independently reviewed exact 42 targeted
+modules passed; no unresolved material safety/correctness finding for
+experimental contract. No-skip restoration independently recompiled and
+all-field digest parity 8,928 dev.
+
+Final pre-freeze quality check (runtime content 8b83ca5; test-only
+9fb2ca0):
+- 952 known-news validation F1 .841118 vs legacy .841269 (unchanged).
+- 8 mixed validation still 6/12 typed, article .659, discussion .236,
+  topology 1/4 (unchanged).
+- 2201 general validation actual Markdown .672806→.674197 (+.139pp,
+  domain cluster interval [-.225,+.471]pp); listing regression remains:
+  listing delta -.031229 in unit fraction = -3.123pp, unchanged.
+- Original authored dev 18/18 types,12/12 ordered; supplement 24/27 types,
+  14/17 ordered, 10/11 topology,19/20 explicit authors.
+- Real partial dev 9/10 discussions,24/28 identified,24/28 authors,15/16
+  timestamps,18/19 parent,4/4 nested; strict replay exact body 3/28,
+  mean partial body F1 .808974 (R4 .37295). Ambiguous attribution/header
+  text is retained rather than dropped for exact-match scores. This is
+  deliberate preservation, not a claim of exact body fidelity.
+- Material remaining evidence gaps: independent authored mixed
+  generalization, insufficient real full-thread gold, listing recall,
+  ambiguous forum grouping, and latency overhead. A larger
+  independently annotated contextual-region dataset and architecture
+  for learned ownership may be needed; further small heuristic search
+  did not generalize. Do not tune against sealed final.
+
+R3, R4, R5 three consecutive subthreshold independent validation rounds;
+pre-freeze safety/listing fixes did not move primary metric. Treat this as
+the bounded experiment's convergence/architecture boundary. Candidate is
+research-only unless the frozen final evidence and resource gate justify
+a separate opt-in decision; default remains v1.1.0. No release authorized.

@@ -2232,7 +2232,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         inExplicitChrome[i] = (node.parentIndex != size_t.max &&
             inExplicitChrome[node.parentIndex]) ||
             (node.kind == HtmlNodeKind.element &&
-                (explicitChromeContainer(node) || confirmedConsentOverlay(consent, i) ||
+                (hiddenTag(node.name) || explicitChromeContainer(node) || confirmedConsentOverlay(consent, i) ||
                     siteFooterLandmark(tree, i))) ||
             inHidden[i];
     }
@@ -4790,4 +4790,25 @@ unittest {
         "</p></footer></article>"));
     assert(local.isParsed);
     assert(extractMainContent(local.tree, false).text.canFind("BridgeMarker"));
+}
+
+// Head metadata and non-visible template descendants cannot independently
+// win the primary DOM extraction. Metadata parsing and explicit structured
+// fallback remain separate paths; this is only a root-ownership fence.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string article = "EditorialMarker the local council resumed the bridge replacement project " ~
+        "after safety inspectors confirmed that its supporting foundations were intact. " ~
+        "Engineers will restore the footpaths and bicycle lanes during construction and " ~
+        "notify residents before every temporary closure.";
+    string metadata;
+    foreach (_; 0 .. 8)
+        metadata ~= "MetadataMarker publication title and description are not the independent editorial body. ";
+    auto parsed = parseHtml(cast(const(ubyte)[]) ("<html><head><title>" ~ metadata ~
+        "</title></head><body><article><p>" ~ article ~ "</p></article></body></html>"));
+    assert(parsed.isParsed);
+    auto result = extractMainContent(parsed.tree, false);
+    assert(result.status == MainContentStatus.selected);
+    assert(result.text.canFind("EditorialMarker") && !result.text.canFind("MetadataMarker"));
 }

@@ -81,6 +81,12 @@ private auto planFor(string stage) {
         case "metadata-discussion-source-all":
             stage = "html-discussion-split";
             break;
+        case "html-main-content-markdown-all":
+            stage = "html-main-content-markdown";
+            break;
+        case "html-discussion-split-all":
+            stage = "html-discussion-split";
+            break;
         case "html-markdown-gfm":
         case "html-markdown-spans":
         case "html-markdown-all":

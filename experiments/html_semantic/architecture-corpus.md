@@ -1,0 +1,80 @@
+# Fresh ownership-architecture benchmark protocol
+
+Source and reference data reside in the coordinator's private cache and are
+never committed. Admission uses the SHA-256 of the exact manifest bytes; every
+HTML and gold artifact is independently hashed. Development and validation
+are separate publisher families. The final set was sealed before candidate
+selection; no extraction output informed its labels. No final extraction has
+occurred at this checkpoint.
+
+| Partition | Editorial pages | Complete captured threads | Total pages | Families |
+|---|---:|---:|---:|---:|
+| Development | 11 | 16 | 27 | 4 |
+| Blind validation | 13 | 9 | 22 | 4 |
+| Untouched final | 17 | 9 | 26 | 5 |
+
+The fresh editorial cohorts include investigative news, official statistics,
+local news and independent nonprofit news. Discussion cohorts include separate
+Discourse families and a development-only phpBB family. A full captured thread
+means all source-visible posts in the admitted HTML, not later, deleted, or
+dynamic posts. Development has 65 posts, validation 33, final 29. Gold distinguishes
+source body, source-known author, posted time, separate modified time, known
+parent, unknown values, and complete-vs-partial capture. The explicit modified
+labels were derived from source-only annotation after original manifests; the
+superseding manifests preserve the same HTML and reference hashes.
+
+Editorial gold uses explicit source body containers, preserving paragraphs,
+headings, tables, quotations and captions. Structural grid gold counts exact
+anchors separately from text correspondence; incomplete grids cannot claim
+exact positions. Alternate gold describes publicly offered republish controls
+separately from editorial body. The source payload, source role and normalized
+residual paragraphs are evidence, not permission to merge alternate content
+into primary editorial output. The development alternate cohort has six
+explicit controls; fresh blind validation has five and an explicit negative in
+the local newsroom cohort. Final gold includes twelve explicit controls.
+
+Source acquisition used ordinary public pages and checked published site terms,
+robots and license policy. All raw captures, URLs, source terms, robots,
+capture dates and exact hashes stay private with deletion support. No paywall
+or access-control circumvention. Disallowed republish/login endpoints were
+not accessed. An early discovery pass selected two unrelated off-site links;
+they were discarded before admission and the selector was corrected to
+same-site destinations. No content was published or supplied to candidate
+workers from blind cohorts. The fresh multilingual sample remains limited;
+historical non-final multilingual reserves provide additional validation,
+but this campaign cannot establish fresh Arabic, Persian, Russian or Chinese
+generalization. Historical final reserves must not be reused.
+
+## Fresh manifest seals
+
+| Role | Seal |
+|---|---|
+| Editorial development | 7967529c810fc5f7f028d007eb31d4313a7b0ca681643c57515982167f6c8c8f |
+| Forum development with modified labels | 7687fc40cce5d4b4a7093d701c7d937ad21001bf27306e9051677d0e6285f938 |
+| Forum development supplement | 82fb6871c077d3c8c2ec8da7c7421fb07e62be444e6a204bda55cf7276babb67 |
+| Editorial blind validation | 7dbf8fc28572f7c1546b9173aa37bcefaa6bd38512959b774339945a0919e3f1 |
+| Editorial blind validation supplement | c23c13b0a4ac78590c9af4afb7f9988d98ca0088bbdb41a9958bd274bd1eba9e |
+| Editorial local-news blind validation | f93cfdc719e9f74779d011004e11cfafa2f88ff491ae8fac07cba3476ce354d3 |
+| Forum blind validation with modified labels | 67a60ac7a9a3fd5259c20d5510a71bef2c5f83d339601fee60c8f1b0d3d8bac5 |
+| Editorial final | 3982635f1ab0bbb759fbed1ccf44f64748fcee0939732d1ee9ca717a65f2c477 |
+| Editorial final supplement | e25a6b15b3d5df16f54caaf01ab294171f9cd5b5017a72387bd13ea601a80acb |
+| Forum final with modified labels | 2b226bb7ac8677c56e2b10bcadf62947d46dcf8add6d6564f26d760eb65e8be9 |
+
+## Independent intermediate decisions
+
+- Region R3: fresh statistical and local-news validation showed no selection
+  and no text score movement; local-news macro P/R/F1 94.514/98.162/96.296%.
+- Alternate R3: no emitted control on five known local-news explicit controls;
+  not sufficient evidence for generalization.
+- Graph metadata candidate: source-observed modified time 33/33, exact on
+  31 identified bodies, zero incorrect present values. Baseline/candidate
+  discussion macro F1 91.938/91.947%. Exact bodies 12/33, parent 8/9, author
+  and posted time 31/33; no new body/author/time regressions.
+- Projection c97c808: source selected-node evidence gives 17/17 corresponding
+  tables and 1024/1078 corresponding nonempty cells; outputs 18 tables/1046
+  cells, compared to current GFM 36/2092. All selected grids incomplete
+  (positions unknown); diagnostic whole-tree projection is explicitly not a
+  selected-output completeness claim. Aggregate evidence JSON is stored here.
+
+All measurements use actual native candidate probes, not human inspection of
+candidate outputs. Per-record source-bearing evidence is never published.

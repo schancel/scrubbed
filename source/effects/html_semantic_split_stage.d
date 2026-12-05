@@ -1810,4 +1810,18 @@ unittest {
         retained=true;
     }
     assert(retained);
+
+    // A sibling carrying independent text or a shell with an unrecognised
+    // attribute must not be pruned by the alternate's authority.
+    import std.array : replace;
+    foreach (unsafeModal; [modal.replace("</textarea>","</textarea><p>Independent correction beside this control.</p>"),
+            modal.replace("role=\"dialog\"", "role=\"dialog\" data-evidence=\"unclassified\"")]) {
+        auto other = StageDocument(root,new Content([ContentPiece.own(cast(const(ubyte)[])("<article>"~visible~unsafeModal~"</article>"))]));
+        auto previous = runCompiledJob(other,baseline), current = runCompiledJob(other,candidate);
+        assert(previous.length==1 && current.length==1 && previous[0].kind==EventKind.emitted && current[0].kind==EventKind.emitted);
+        assert(previous[0].payload.content.copy == current[0].payload.content.copy);
+        foreach (section; current[0].payload.metadata.structuredSections)
+            if (section.sectionId==alternateRepresentationSectionV1)
+                assert("routing" !in parseJSON(cast(string)section.payload).object);
+    }
 }

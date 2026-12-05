@@ -373,3 +373,121 @@ to every future root-detector family. Reject rather than jeopardize recall
 or broaden review scope. No classifier, arena or runtime rewrite proposed.
 Further work would need a genuinely shared/fused traversal (not a duplicate
 standalone detector) and fresh independent evidence.
+
+## Final corrected exact-runtime resource ablation
+
+The independent-review corrected runtime revisions measured here:
+
+| Mode | Exact runtime | Stage |
+|---|---|---|
+| Legacy | `9781f210c10af8adc7ce6fde159676425d81dae3` | html-main-content-markdown |
+| Article | `84344ee3862d6742e554e5ad23b634e78e825b62` | html-main-content-markdown |
+| Discussion | `55941e137ea32cd8eff1e4b57eafa3628effc9bd` | html-discussion-split |
+| Combined | `ddee73b14a59c09fbdea030ca51ee798b559fdb0` | html-discussion-split |
+
+Same 99 private prior-development inputs and manifest identities; no final
+reserve accessed. Ordinary 8 balanced repeats, 4 complete cycles per worker;
+counted 4 balanced repeats, 2 cycles per worker. All 63,360 ordinary and
+15,840 separately counted timed attempts individually replay checked. All
+ordinary/counting event digests match for each mode and worker count. Raw
+aggregate-only trial rows (input/output/binary digests and counts, no corpus
+paths, text or individual records) are retained in:
+
+- `experiments/html_semantic/evidence/followup-resource-normal.jsonl`, SHA-256 `1dc909c9e44a30691cac5c5337855ca108b9c05e9135b9c7aedfc145eb3aa16b`.
+- `experiments/html_semantic/evidence/followup-resource-counted.jsonl`, SHA-256 `252f94acd16315fa210dc1228ae89a1c443f0a03bddcc2429b98f5cbb54a1b56`.
+
+| Mode | Workers | p50 ms | p95 ms | docs/s incl verifier | peak RSS MiB | stage GC bytes/attempt |
+|---|---:|---:|---:|---:|---:|---:|
+| legacy | 1 | 0.258 | 4.184 | 672 | 107.4 | 2,302,647 |
+| article | 1 | 0.262 | 4.113 | 705 | 109.2 | 2,302,170 |
+| discussion | 1 | 0.303 | 6.363 | 571 | 109.2 | 2,443,892 |
+| combined | 1 | 0.317 | 5.951 | 558 | 108.8 | 2,442,303 |
+| legacy | 4 | 0.594 | 10.392 | 1211 | 146.7 | 2,413,902 |
+| article | 4 | 0.526 | 9.281 | 1229 | 141.3 | 2,425,024 |
+| discussion | 4 | 0.730 | 11.538 | 1161 | 148.9 | 2,564,602 |
+| combined | 4 | 0.733 | 12.649 | 1083 | 144.2 | 2,555,922 |
+
+Matched same-repetition relative metrics (median; observed min–max;
+ratios below 1 for latency/RSS are reductions):
+
+| Mode | Workers | p95 ratio | wall ratio | throughput ratio | RSS ratio |
+|---|---:|---:|---:|---:|---:|
+| article | 1 | 0.98 (0.82–1.44) | 1.00 (0.89–1.13) | 1.00 (0.88–1.13) | 1.01 (0.98–1.04) |
+| discussion | 1 | 1.39 (1.22–1.80) | 1.17 (1.10–1.38) | 0.86 (0.73–0.91) | 1.01 (0.97–1.03) |
+| combined | 1 | 1.40 (1.29–2.15) | 1.25 (1.08–1.79) | 0.80 (0.56–0.92) | 1.01 (0.98–1.03) |
+| article | 4 | 0.96 (0.70–2.15) | 0.99 (0.77–1.43) | 1.01 (0.70–1.30) | 0.96 (0.81–1.07) |
+| discussion | 4 | 1.18 (0.79–1.62) | 1.08 (0.82–1.45) | 0.92 (0.69–1.22) | 1.03 (0.95–1.08) |
+| combined | 4 | 1.20 (0.99–1.65) | 1.11 (1.00–1.49) | 0.90 (0.67–1.00) | 0.98 (0.93–1.11) |
+
+Input-size stratification (p95 ms, trial medians; large input is an
+intentional raw-limit guard bucket, not successful large-document extraction):
+
+| Mode | Workers | <64KiB | 64KiB–1MiB | >1MiB guard |
+|---|---:|---:|---:|---:|
+| legacy | 1 | 1.827 | 13.616 | 0.004 |
+| article | 1 | 1.944 | 13.599 | 0.004 |
+| discussion | 1 | 2.240 | 16.637 | 0.004 |
+| combined | 1 | 2.232 | 17.365 | 0.004 |
+| legacy | 4 | 4.642 | 30.891 | 0.029 |
+| article | 4 | 4.261 | 28.604 | 0.022 |
+| discussion | 4 | 4.649 | 29.680 | 0.017 |
+| combined | 4 | 5.486 | 32.170 | 0.020 |
+
+Event shape per ordinary single-worker (396 input attempts in each trial;
+split mode can emit more than one event per input):
+
+| Mode | emits | quarantines | rejects | total output bytes |
+|---|---:|---:|---:|---:|
+| legacy | 280 | 116 | 0 | 1,884,384 |
+| article | 280 | 116 | 0 | 1,879,512 |
+| discussion | 376 | 104 | 0 | 2,036,692 |
+| combined | 376 | 104 | 0 | 2,031,820 |
+
+Actual allocated-request counts are from separately instrumented native/GC
+builds with exact output digest parity, not inferred from sampled stacks.
+D GC allocation/extend methods count requests, not live objects; Lexbor
+requested bytes include realloc request sizes.
+
+| Mode | Workers | GC alloc req/attempt | GC extend req/attempt | Lexbor alloc req/attempt | Lexbor req bytes/attempt |
+|---|---:|---:|---:|---:|---:|
+| legacy | 1 | 2,899.2 | 37.96 | 128.525 | 1,191,556 |
+| article | 1 | 2,898.2 | 37.89 | 128.525 | 1,191,556 |
+| discussion | 1 | 3,090.0 | 54.20 | 128.525 | 1,191,556 |
+| combined | 1 | 3,089.0 | 54.16 | 128.525 | 1,191,556 |
+| legacy | 4 | 2,900.4 | 33.06 | 128.525 | 1,191,556 |
+| article | 4 | 2,899.4 | 32.58 | 128.525 | 1,191,556 |
+| discussion | 4 | 3,091.4 | 48.55 | 128.525 | 1,191,556 |
+| combined | 4 | 3,090.3 | 49.11 | 128.525 | 1,191,556 |
+
+Median ordinary process-wide GC activity (full timed loop, including
+verification/setup per attempt; not stage-only pause attribution):
+
+| Mode | Workers | GC cycles | GC pause ms | summed verifier wall spans ns |
+|---|---:|---:|---:|---:|
+| legacy | 1 | 19.0 | 4.881 | 2,018,800 |
+| article | 1 | 19.0 | 4.911 | 1,964,200 |
+| discussion | 1 | 20.0 | 4.824 | 5,900,700 |
+| combined | 1 | 20.0 | 4.304 | 5,592,650 |
+| legacy | 4 | 81.5 | 59.137 | 23,514,350 |
+| article | 4 | 84.0 | 54.438 | 29,310,200 |
+| discussion | 4 | 81.0 | 55.227 | 50,707,500 |
+| combined | 4 | 84.0 | 61.317 | 56,926,750 |
+
+Interpretation: article-only has no attributable resource regression in
+matched trials. The combined explicit discussion capability adds ~6% stage
+allocated GC bytes and ~6.5% GC allocation requests; native Lexbor alloc,
+realloc, free request counts and requested bytes are identical across all four
+modes. Source inspection confirms exactly one parse and legacy editorial
+selection in the independent path, with an additional shared structural
+analysis, discussion ownership selection, and projection/remapping only
+where a thread is recovered. Native parse is not repeated; the experimental
+semantic article ranker is not adopted. The remaining overhead is additional
+D ownership/selection/metadata work, not another parser.
+
+Combined ordinary p95 increases from 4.184 to 5.951 ms at one worker and
+10.392 to 12.649 ms at four, matched p95 ratios 1.40x and 1.20x. Both are
+review triggers. These absolute additions (~1.77/2.26 ms), measured extra
+throughput cost, and substantial independent discussion capability should
+be traded explicitly; keep the stage opt-in and the ordinary legacy path
+unchanged. Do not imply discussion extraction is free. The additional
+preflight and earlier facts-only experiments did not earn integration.

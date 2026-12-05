@@ -23,12 +23,21 @@ import std.json : JSONValue, JSONType, parseJSON;
 import effects.html_tree : HtmlTree, parseHtml;
 import std.stdio : writeln;
 
-private auto planFor(string stage, bool sourceIdentity = false, bool structureAll = false) {
+private auto planFor(string stage, bool sourceIdentity = false, bool structureAll = false,
+        bool fused = false, bool ownershipAll = false) {
     string sourceOptions, extractionOptions;
     if (sourceIdentity) sourceOptions = `,"source-url-from-record-key":true,"include-source-identity":true`;
     if (structureAll) extractionOptions = `,"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true`;
-    auto specification = parseJobJson(`{"version":3,"stages":[
-        {"id":"source-meta","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ sourceOptions ~ `},"filters":[]},
+    bool fusedStage = stage == "html-ownership-split" && (fused || ownershipAll);
+    string metadataPrefix;
+    if (fusedStage) {
+        extractionOptions ~= `,"annotate-source-metadata":true` ~ sourceOptions;
+        if (ownershipAll)
+            extractionOptions ~= `,"owned-editorial":true,"include-alternates":true,"include-region-evidence":true,"include-discussion-graph":true`;
+    } else {
+        metadataPrefix = `{"id":"source-meta","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ sourceOptions ~ `},"filters":[]},`;
+    }
+    auto specification = parseJobJson(`{"version":3,"stages":[` ~ metadataPrefix ~ `
         {"id":"extract","implementation":"` ~ stage ~ `","options":{"charset":"UTF-8"` ~ extractionOptions ~ `},"filters":[]},
         {"id":"native-minhash","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`);
     return compileJob(specification);
@@ -167,13 +176,18 @@ private void verifyEditorialMetadata(const ref StageEvent event, bool sourceIden
 
 void main(string[] args) {
     enforce(args.length >= 2 && (args[1] == "html-discussion-split" ||
-        args[1] == "html-semantic-split" || args[1] == "html-main-content-markdown"),
+        args[1] == "html-semantic-split" || args[1] == "html-main-content-markdown" ||
+        args[1] == "html-ownership-split"),
         "specify experiment stage");
     auto flags = args[2 .. $];
-    foreach (flag; flags) enforce(flag == "--source-identity" || flag == "--structure-all", "unknown test option");
+    foreach (flag; flags) enforce(flag == "--source-identity" || flag == "--structure-all" ||
+        flag == "--fused" || flag == "--ownership-all", "unknown test option");
     bool sourceIdentity = flags.canFind("--source-identity");
     bool structureAll = flags.canFind("--structure-all");
-    auto stage = planFor(args[1], sourceIdentity, structureAll);
+    bool ownershipAll = flags.canFind("--ownership-all");
+    bool fused = flags.canFind("--fused") || ownershipAll;
+    enforce(!fused || args[1] == "html-ownership-split", "ownership flags require ownership registration");
+    auto stage = planFor(args[1], sourceIdentity, structureAll, fused, ownershipAll);
     auto legacy = planFor("html-main-content-markdown", sourceIdentity, structureAll);
     auto root = Document(SourceLocator("synthetic", "proof", sourceIdentity ?
         "https://resource.invalid/capture/original.html" : "same-source.html"),
@@ -224,7 +238,7 @@ void main(string[] args) {
     }
     enforce(primaryA.payload.document.id != discussionA.payload.document.id,
         "duplicate child identity");
-    if (args[1] == "html-discussion-split") {
+    if (args[1] == "html-discussion-split" || args[1] == "html-ownership-split") {
         verifyReplyEvidence(discussionA, a, "Reader One", "2025-02-02T13:00:00Z",
             "I commute by bicycle and think a protected route would help students reach class safely.");
         verifyReplyEvidence(discussionB, b, "Reader Two", "2025-02-03T15:00:00Z",
@@ -236,16 +250,22 @@ void main(string[] args) {
     enforce(discussionA.payload.content.copy != discussionB.payload.content.copy &&
         signature(discussionA) != signature(discussionB),
         "discussion mutation did not affect independently owned content");
-    enforce(primaryA.payload.content.copy == base.payload.content.copy &&
-        signature(primaryA) == signature(base),
-        "article differs from comment-free legacy reference");
-    foreach (article; [primaryA, primaryB, base]) verifyEditorialMetadata(article, sourceIdentity, structureAll);
+    auto sameModeBare = ownedArticle(invoke(root, stage, bare));
+    enforce(primaryA.payload.content.copy == sameModeBare.payload.content.copy &&
+        signature(primaryA) == signature(sameModeBare),
+        "article differs from comment-free same-mode reference");
+    if (!ownershipAll)
+        enforce(primaryA.payload.content.copy == base.payload.content.copy &&
+            signature(primaryA) == signature(base),
+            "compatibility article differs from comment-free legacy reference");
+    foreach (article; [primaryA, primaryB, base, sameModeBare]) verifyEditorialMetadata(article, sourceIdentity, structureAll);
 
     // Actual configured extraction transform at the StageDecision boundary:
     // cancellation must expose neither a half split nor the next input.
-    auto configured = stage.stages[1].transform;
-    auto registration = stage.stages[1].declaration;
-    auto declaration = StageDeclaration(stage.stages[1].id, registration.passMode,
+    auto extractionIndex = fused ? 0 : 1;
+    auto configured = stage.stages[extractionIndex].transform;
+    auto registration = stage.stages[extractionIndex].declaration;
+    auto declaration = StageDeclaration(stage.stages[extractionIndex].id, registration.passMode,
         ResourceDeclaration(registration.resources.cpuSlots, registration.resources.memoryBytes,
             registration.resources.exclusiveNames.dup));
     StageTransform transform = (StageDocument input) => configured(input);
@@ -292,11 +312,13 @@ void main(string[] args) {
             "child retained invalid borrowed/scratch backing");
     }
     writeln(JSONValue(["fixture_count":JSONValue(3),"replay":JSONValue(true),
-        "lineage":JSONValue(true),"article_exact_legacy":JSONValue(true),
+        "lineage":JSONValue(true),"article_exact_legacy_checked":JSONValue(!ownershipAll),
+        "article_exact_same_mode_bare":JSONValue(true),
         "article_exact_mutation":JSONValue(true), "real_minhash":JSONValue(true),
         "discussion_changes":JSONValue(true), "editorial_metadata":JSONValue(true),
         "atomic_cancellation":JSONValue(true), "malformed_next_source":JSONValue(true),
-        "reply_author_timestamp_body_provenance":JSONValue(args[1] == "html-discussion-split"),
+        "reply_author_timestamp_body_provenance":JSONValue(args[1] == "html-discussion-split" || args[1] == "html-ownership-split"),
         "source_identity_optin":JSONValue(sourceIdentity), "structure_optin":JSONValue(structureAll),
+        "fused":JSONValue(fused), "ownership_all":JSONValue(ownershipAll),
         "released_source_ownership":JSONValue(true)]).toString);
 }

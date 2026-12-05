@@ -6,7 +6,7 @@ import content.pieces : Content, ContentPiece;
 import domain.document : OutputName;
 import domain.document_metadata : maxStructuredSectionPayloadBytes;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, selectedContentTreeWithSourceNodes;
-import effects.html_ownership_projection : projectRegionEvidence, ProjectionStatus, ownershipRegionSectionV1;
+import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes, MarkdownRenderOptions;
 import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, maxSemanticReplyBodyBytes;
@@ -348,7 +348,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 if (source is null || facts is null || !region.sourceNodes.length)
                     evidence = `{"version":"ownership-region:v1","status":"no-source-map"}`;
                 else {
-                    auto projected = projectRegionEvidence(*source, *facts, region);
+                    auto projected = projectRegionEvidenceFromFacts(*source, *facts, region);
                     final switch (projected.status) {
                         case ProjectionStatus.projected: evidence = projected.json; break;
                         case ProjectionStatus.invalidSourceMap: evidence = `{"version":"ownership-region:v1","status":"invalid-source-map"}`; break;

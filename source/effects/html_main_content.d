@@ -2412,6 +2412,52 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         // recovery is additive for otherwise unresolved DOM score ties.
         if (unresolvedTie.status == MainContentStatus.selectedStructuredData)
             return unresolvedTie;
+        // A typed Article can expose both an introductory preview and its
+        // authoritative articleBody as equal-score siblings. Only the
+        // unique directly owned, tied body can resolve this otherwise empty
+        // result; unrelated roots and independent scopes remain ambiguous.
+        if (explicitBodyCount == 1 && explicitBody.score == best.score &&
+                explicitBody.textLength >= thresholds.minTextBytes &&
+                explicitBody.textLength <= maxTieTextBytes &&
+                cumulativeLinkText[explicitBody.node] < 0.15 * cumulativeText[explicitBody.node] &&
+                !hasNegativeTagAncestor(tree, explicitBody.node) &&
+                !hasNegativeKeywordContext(tree, explicitBody.node)) {
+            const owner = tree.nodes[explicitBody.node].parentIndex;
+            if (owner != size_t.max && (schemaItem(tree.nodes[owner], "Article") ||
+                    schemaItem(tree.nodes[owner], "NewsArticle"))) {
+                bool sameOwner = true;
+                foreach (candidate; top[0 .. topCount]) {
+                    if (candidate.score != best.score) break;
+                    if (candidate.node == explicitBody.node) continue;
+                    const node = tree.nodes[candidate.node];
+                    if (node.parentIndex != owner || explicitEditorialScope(node) ||
+                            startsMicrodataScope(node)) {
+                        sameOwner = false;
+                        break;
+                    }
+                }
+                if (sameOwner) {
+                    try {
+                        auto body = selectedContentTree(tree, explicitBody.node, mode);
+                        if (legacyScopeSafe(body)) {
+                            CollapsingWriter bodyText;
+                            collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
+                            const bytes = bodyText.writer.bytes.length;
+                            if (bytes >= thresholds.minTextBytes &&
+                                    retainedProseBytes(body) >= 0.7 * bytes) {
+                                result.status = MainContentStatus.selected;
+                                result.node = explicitBody.node;
+                                result.score = explicitBody.score;
+                                result.text = bodyText.writer.bytes.idup;
+                                return result;
+                            }
+                        }
+                    } catch (HtmlMainContentOutputLimit) {
+                        // Respect the existing bounded fallback.
+                    }
+                }
+            }
+        }
         equivalentTie = true;
     }
 
@@ -4764,4 +4810,29 @@ unittest {
     auto result = extractMainContent(parsed.tree, false);
     assert(result.status == MainContentStatus.selected);
     assert(result.text.canFind("EditorialMarker") && !result.text.canFind("MetadataMarker"));
+}
+
+// A directly owned schema.org articleBody beats an equal-score introductory
+// sibling only when both belong to one typed Article. Independent stories
+// and untyped page containers do not earn this tie-break.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string prose, intro;
+    foreach (_; 0 .. 8) {
+        prose ~= "BodyMarker residents measured the rising river. ";
+        intro ~= "LeadMarker neighbors watched the falling lake. ";
+    }
+    assert(prose.length == intro.length);
+    string siblings = "<div><p>" ~ intro ~ "</p><p>" ~ intro ~
+        "</p></div><div itemprop='articleBody'><p>" ~ prose ~ "</p><p>" ~ prose ~ "</p></div>";
+    auto owned = parseHtml(cast(const(ubyte)[]) ("<div itemscope itemtype='https://schema.org/Article'>" ~
+        siblings ~ "</div>"));
+    assert(owned.isParsed);
+    auto result = extractMainContent(owned.tree, false);
+    assert(result.status == MainContentStatus.selected);
+    assert(result.text.canFind("BodyMarker") && !result.text.canFind("LeadMarker"));
+    auto untyped = parseHtml(cast(const(ubyte)[]) ("<div>" ~ siblings ~ "</div>"));
+    assert(untyped.isParsed);
+    assert(extractMainContent(untyped.tree, false).status == MainContentStatus.abstainedTie);
 }

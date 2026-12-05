@@ -683,12 +683,16 @@ unittest {
     // complete Markdown document; do not invent an HTML/chunk hierarchy.
     import domain.structured_chunks : ChunkMetadata, StructuredSpan, SpanKind, chunkStructured;
     import effects.chunk_jsonl : encodeChunkJsonl, decodeChunkJsonl;
-    import crypto.sha256 : sha256Of;
+    import domain.shard_format : ShardDocument;
     import std.digest : toHexString, LetterCase;
     foreach (ref event; events) {
         auto bytes = event.payload.content.copy;
         auto markdown = cast(string) bytes;
-        auto revision = toHexString!(LetterCase.lower)(sha256Of(bytes)).idup;
+        // Reuse the existing content-revision digest API. The SHA facade
+        // caller inventory is intentionally frozen; this is test-only.
+        auto shard = ShardDocument(event.payload.document.source,
+            event.payload.document.outputName, bytes);
+        auto revision = toHexString!(LetterCase.lower)(shard.contentDigest()).idup;
         auto chunks = chunkStructured(event.payload.document.id, revision, markdown,
             [StructuredSpan(SpanKind.paragraph, 0, markdown.length, [0])],
             ChunkMetadata.init, 64);

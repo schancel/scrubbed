@@ -1331,7 +1331,8 @@ unittest {
     import job.json : parseJobJson;
     import stages.contract : EventKind;
     import std.algorithm.searching : canFind;
-    auto plan = compileJob(parseJobJson(`{"version":3,"stages":[{"id":"reader","implementation":"html-discussion-split","options":{"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true},"filters":[]},{"id":"measure","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`));
+    auto spec = parseJobJson(`{"version":3,"stages":[{"id":"reader","implementation":"html-discussion-split","options":{"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true},"filters":[]},{"id":"measure","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`);
+    auto plan = compileJob(spec);
     auto doc = Document(SourceLocator("synthetic", "fixture", "structure-reader"), OutputName("structure.html"));
     string article = `<article><h1>Local library timetable</h1><p>The library announced a revised schedule for repairs. The council reviewed the report and announced a consultation period. Residents may examine the published documents.</p>` ~
         "<p>Persian word می\u200cرود appears in editorial reporting with context.</p>" ~

@@ -40,6 +40,7 @@ struct AlternateEvidence {
     string payload; // verbatim parser-observed control value / articleBody string; inert
     AlternateTextSpan[] paragraphSpans; // unmatched and matched spans, never deletion directives
     bool projectionIncomplete; // opaque/unparsed markup or uncovered text
+    bool presentationHidden; // explicitly identified alternate UI, never visible witness
 }
 
 struct AlternateEvidenceResult {
@@ -72,7 +73,31 @@ private bool hasAttribute(const ref HtmlNode n, string name) pure {
     return false;
 }
 
+/// A block namespace whose explicit full role is republish-link. Do not
+/// match arbitrary substrings/negated class names or use a site/domain.
+private string republishBlockNamespace(const ref HtmlNode n) pure {
+    import std.algorithm.searching : startsWith, endsWith;
+    auto classes = attribute(n,"class");
+    size_t i;
+    while (i < classes.length) {
+        while (i < classes.length && asciiWhite(classes[i])) ++i;
+        size_t e = i;
+        while (e < classes.length && !asciiWhite(classes[e])) ++e;
+        const value = classes[i .. e];
+        if (value.startsWith("wp-block-") && value.endsWith("-republish-link") &&
+                value.length > "wp-block--republish-link".length && value.length < 96) {
+            bool valid = true;
+            foreach (c; value["wp-block-".length .. $ - "-republish-link".length])
+                if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) valid = false;
+            if (valid) return value;
+        }
+        i = e;
+    }
+    return null;
+}
+
 private bool republishRole(const ref HtmlNode n) pure {
+    if (republishBlockNamespace(n).length) return true;
     foreach (name; ["republish", "republish-popup", "republish-article", "republish-content",
             "republish-dialog", "republish-code", "republish-text", "article-republish"])
         if (marker(n, name) || asciiEqualIgnoreCase(attribute(n, "name"), name)) return true;
@@ -117,13 +142,13 @@ private bool foreignScope(const ref HtmlNode n) pure {
     return !seen;
 }
 
-private bool foreignNode(const ref HtmlNode n) pure {
+private bool foreignNode(const ref HtmlNode n, bool permittedDialog = false) pure {
     if (n.kind != HtmlNodeKind.element || n.name == "html" || n.name == "body") return false;
     if (foreignScope(n)) return true;
     foreach (name; ["nav","aside","footer","header","button","pre","code","select","template","style"])
         if (n.name == name) return true;
     foreach (role; ["navigation","complementary","contentinfo","banner","dialog"])
-        if (asciiEqualIgnoreCase(attribute(n, "role"), role)) return true;
+        if (asciiEqualIgnoreCase(attribute(n, "role"), role) && !(permittedDialog && role == "dialog")) return true;
     foreach (name; ["comment","comments","commentlist","wp-block-comments","discussion",
             "comment-thread","discussion-thread","forum-thread","forum","replies","reply",
             "messageList","message-list","recommendations","related","sidebar","ads","ad",
@@ -194,6 +219,42 @@ private size_t roleRoot(const ref HtmlTree tree, size_t at) pure {
         if (republishRole(n)) { role = p; break; }
     }
     return role;
+}
+
+/// A declared, non-visible republish dialog may contain source-provided
+/// alternate content; presentation visibility is distinct from source-data
+/// availability. A hidden ordinary/editorial/foreign subtree is never
+/// admitted by this route. Require explicit matching widget namespace AND
+/// a source-owned article outside the widget.
+private bool republishSourcePath(const ref HtmlTree tree, const ref SemanticAnalysis a,
+        size_t at, size_t role, out bool presentationHidden) pure {
+    if (ownedPath(tree,a,at)) return true;
+    auto ns = republishBlockNamespace(tree.nodes[role]);
+    if (!ns.length) return false;
+    bool passedRole, modal, articleOwner;
+    size_t depth;
+    for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        if (p >= tree.nodes.length || ++depth > maxDepth+1) return false;
+        const ref n = tree.nodes[p];
+        bool inWidget = !passedRole;
+        bool ownModal = inWidget && token(attribute(n,"class"),ns ~ "__modal") &&
+            asciiEqualIgnoreCase(attribute(n,"role"),"dialog");
+        if (ownModal) modal = true;
+        if (foreignNode(n,ownModal) || a.nodes[p].has(SemanticNodeFlag.discussion) ||
+                a.nodes[p].has(SemanticNodeFlag.reply) || a.nodes[p].has(SemanticNodeFlag.nav))
+            return false;
+        if (explicitHidden(n)) {
+            if (!ownModal) return false;
+            presentationHidden = true;
+        }
+        if (!inWidget && (a.nodes[p].has(SemanticNodeFlag.article) ||
+                a.nodes[p].has(SemanticNodeFlag.articleBody))) articleOwner = true;
+        if (p == role) passedRole = true;
+        if (n.name != "html" && n.name != "body" && a.nodes[p].has(SemanticNodeFlag.chrome))
+            return false;
+        if (n.parentIndex != size_t.max && n.parentIndex >= p) return false;
+    }
+    return passedRole && modal && articleOwner;
 }
 
 /// Normalize whitespace only, without case folding, Unicode format control
@@ -560,7 +621,7 @@ AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree sourc
     if (editorialRoots.length > maxAlternateEditorialRoots) { result.limitExceeded = true; return result; }
     result.valid = true;
     size_t total, jsonScanned;
-    bool add(AlternateRepresentationKind kind, size_t node, size_t role, size_t ordinal, string raw) pure {
+    bool add(AlternateRepresentationKind kind, size_t node, size_t role, size_t ordinal, string raw, bool presentationHidden = false) pure {
         if (!raw.length) return true;
         if (raw.length > maxAlternatePayloadBytes || raw.length > maxAlternateAggregateBytes-total ||
                 result.records.length >= maxAlternateRepresentations) return false;
@@ -568,7 +629,7 @@ AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree sourc
         total += raw.length;
         AlternateEvidence rec;
         rec.kind = kind; rec.sourceNode = node; rec.evidenceRoot = role;
-        rec.objectOrdinal = ordinal; rec.payload = raw.idup;
+        rec.objectOrdinal = ordinal; rec.payload = raw.idup; rec.presentationHidden = presentationHidden;
         comparePayload(rec,source,analysis,editorialRoots);
         result.records ~= rec;
         return true;
@@ -578,9 +639,10 @@ AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree sourc
         const end = analysis.nodes[at].subtreeEnd;
         if (end <= at || end > source.nodes.length) { result = AlternateEvidenceResult.init; return result; }
         if (n.name == "textarea") {
-            if (!ownedPath(source,analysis,at)) continue;
             auto role = roleRoot(source,at);
             if (role == size_t.max) continue;
+            bool presentationHidden;
+            if (!republishSourcePath(source,analysis,at,role,presentationHidden)) continue;
             auto raw = appender!string;
             bool plain = true;
             for (size_t j = at+1; j < end; ++j) {
@@ -594,7 +656,7 @@ AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree sourc
             if (!plain) continue;
             import std.algorithm.searching : canFind;
             if (!raw.data.canFind('<') || !raw.data.canFind('>')) continue; // no serialized representation claim
-            if (!add(AlternateRepresentationKind.republishControl,at,role,0,raw.data)) {
+            if (!add(AlternateRepresentationKind.republishControl,at,role,0,raw.data,presentationHidden)) {
                 result.limitExceeded = true; result.records = null; return result;
             }
         } else {
@@ -660,6 +722,7 @@ string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult r
         b.put(",\"relation\":"); b.put(quoted(to!string(r.relation)));
         b.put(",\"comparedRoot\":"); b.put(r.comparedRoot == size_t.max ? "null" : to!string(r.comparedRoot));
         b.put(",\"projectionIncomplete\":"); b.put(r.projectionIncomplete ? "true" : "false");
+        b.put(",\"presentationHidden\":"); b.put(r.presentationHidden ? "true" : "false");
         b.put(",\"payload\":"); b.put(quoted(r.payload));
         b.put(",\"paragraphSpans\":[");
         foreach (j, ref const p; r.paragraphSpans) {
@@ -774,4 +837,30 @@ unittest {
     auto a = analyzeSemanticHtml(p.tree);
     auto result = collectAlternateRepresentations(p.tree,a,cast(size_t[])[]);
     assert(result.valid && result.limitExceeded && !result.records.length && !encodeAlternateRepresentationEvidence(result).length);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum para = "<p>Owned article first paragraph.</p><p>Owned article second paragraph.</p>";
+    enum serialized = "&lt;p&gt;Owned article first paragraph.&lt;/p&gt;&lt;p&gt;Owned article second paragraph.&lt;/p&gt;&lt;p&gt;Unique attribution.&lt;/p&gt;";
+    enum ns = "wp-block-example-republish-link";
+    auto run(string prefix, string suffix, string modalClass = ns ~ "__modal") {
+        auto html = prefix ~ "<div class='" ~ ns ~ "'><div class='" ~ modalClass ~
+            "' role='dialog' aria-hidden='true'><label><textarea>" ~ serialized ~
+            "</textarea></label></div></div>" ~ suffix;
+        auto p = parseHtml(cast(const(ubyte)[])html);
+        assert(p.isParsed);
+        auto a = analyzeSemanticHtml(p.tree);
+        size_t[] roots;
+        foreach (i, ref const n; p.tree.nodes) if (n.name == "article") roots ~= i;
+        return collectAlternateRepresentations(p.tree,a,roots);
+    }
+    auto r = run("<article>" ~ para,"</article>");
+    assert(r.records.length == 1 && r.records[0].presentationHidden &&
+        r.records[0].relation == AlternateRelation.partialParagraphText);
+    assert(r.records[0].paragraphSpans[$-1].witnessNode == size_t.max);
+    assert(run(para,"").records.length == 0);
+    assert(run("<article>" ~ para ~ "<section class='comments'>","</section></article>").records.length == 0);
+    assert(run("<article>" ~ para ~ "<div hidden>","</div></article>").records.length == 0);
+    assert(run("<article>" ~ para,"</article>","other-modal").records.length == 0);
 }

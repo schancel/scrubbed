@@ -14,3 +14,5 @@ Base `c8be4df03e4064805eea87a62df5916d1b2da1fd` (#671, unmerged). Legacy referen
 | coordinator | integration stage registration, final review | additive fused metadata/ownership split, exact default/reference paths |
 
 All lanes isolated at /tmp/scrubd-arch-<lane>; shared contract negotiated before edits. Source authority independent of role/classification; unknown remains unknown. Alternate text stays separate from article fingerprints. Each meaningful round measured before selection; preserve rejected trials. Prior final cohorts consumed; no final case reuse. See goal file for full specification.
+
+Tracker [#672](https://github.com/schancel/scrubbed/issues/672). Initial fused runtime `bc2bc68`, shared analysis/helper `c043545`, test seam `3e62950`; existing paths untouched except reuse of exact same from-tree metadata helper. Analysis micro-ablation 60 dev inputs, 360 attempts/path, native calls 576→288, exact metadata/facts parity, D GC bytes -46.2%. Actual registered stage resource ablation pending.

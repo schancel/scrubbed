@@ -634,92 +634,24 @@ string explicitOwnedArticleModificationDate(const ref HtmlTree tree, size_t i) p
 // to the nearest Person/Organization item, which is itself an author of the
 // nearest editorial Article item. Nested comments and employer items cannot
 // supply a name for the enclosing article author.
-// Explicitly typed body fields must belong to a top-level editorial item,
-// optionally inside a WebPage container, not an embedded Comment or quote.
-private bool ownedEditorialItem(const ref HtmlTree tree, size_t articleNode) pure {
-    if (articleNode == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[articleNode]))) return false;
-    for (auto parent = nearestItemScope(tree, articleNode); parent != size_t.max;
-            parent = nearestItemScope(tree, parent))
-        if (schemaItemType(tree.nodes[parent]) != "WebPage") return false;
-    return true;
-}
-
 private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tree) pure {
     if (field.candidates.length) return;
-    struct Byline {
-        size_t article;
-        size_t source;
-        string[] names;
-        bool invalid;
+    foreach (i, node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element || attribute(node, "itemprop") != "name" ||
+            hasItemScope(node))
+            continue;
+        auto author = nearestItemScope(tree, i);
+        if (author == size_t.max || attribute(tree.nodes[author], "itemprop") != "author")
+            continue;
+        auto authorType = schemaItemType(tree.nodes[author]);
+        if (authorType != "Person" && authorType != "Organization") continue;
+        auto article = nearestItemScope(tree, author);
+        if (article == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[article])))
+            continue;
+        auto name = node.name == "meta" ? attribute(node, "content") : descendantText(tree, i);
+        offerAuthor(field, name, "microdata:author-name", i, 5);
+        if (field.overflow) return;
     }
-    Byline[] bylines;
-    size_t[size_t] byArticle;
-    foreach (i, ref const node; tree.nodes) {
-        if (node.kind != HtmlNodeKind.element || !hasItemScope(node) ||
-                attribute(node, "itemprop") != "author") continue;
-        auto article = nearestItemScope(tree, i);
-        if (!ownedEditorialItem(tree, article)) continue;
-        auto index = article in byArticle;
-        if (index is null) {
-            if (bylines.length == maxMetadataCandidates) { field.overflow = true; return; }
-            byArticle[article] = bylines.length;
-            bylines ~= Byline(article, i);
-            index = article in byArticle;
-        }
-        auto byline = &bylines[*index];
-        if (!validBylineType(schemaItemType(node))) { byline.invalid = true; continue; }
-        string name;
-        foreach (j, ref const candidate; tree.nodes[i + 1 .. endOf(tree, i)]) {
-            j += i + 1;
-            if (candidate.kind != HtmlNodeKind.element || hasItemScope(candidate) ||
-                    attribute(candidate, "itemprop") != "name" || nearestItemScope(tree, j) != i)
-                continue;
-            auto value = personDisplayName(candidate.name == "meta" ?
-                attribute(candidate, "content") : descendantText(tree, j));
-            if (!value.length || (name.length && name != value)) { byline.invalid = true; break; }
-            if (!name.length && !byline.names.length) byline.source = j;
-            name = value;
-        }
-        if (!name.length) { byline.invalid = true; continue; }
-        if (byline.names.length == maxMetadataCandidates) { field.overflow = true; return; }
-        byline.names ~= name;
-    }
-    bool incomplete;
-    foreach (ref const byline; bylines) incomplete |= byline.invalid || !byline.names.length;
-    if (incomplete) {
-        // No resolvable name was historically absent evidence; an otherwise
-        // tempting partial list is invalid, never a complete byline.
-        foreach (ref const byline; bylines)
-            if (byline.names.length) field.invalidEvidence = true;
-        return;
-    }
-    foreach (ref const byline; bylines) {
-        auto names = byline.names.join("; ");
-        if (names.length > maxMetadataValueBytes) { field.overflow = true; return; }
-        offerAuthor(field, names, "microdata:author-name", byline.source, 5);
-    }
-}
-
-// Citation metadata declares one actual author per repeated tag. Retain the
-// source order; do not guess how to split or reorder an individual name.
-private void offerCitationAuthors(ref MetadataField field, const ref HtmlTree tree,
-        size_t head) pure {
-    if (head == size_t.max || field.candidates.length || field.overflow) return;
-    string[] names;
-    size_t source = size_t.max;
-    foreach (i, ref const node; tree.nodes[head .. endOf(tree, head)]) {
-        i += head;
-        if (node.kind != HtmlNodeKind.element || node.name != "meta" ||
-                asciiMetadataKey(attribute(node, "name")) != "citation_author") continue;
-        auto value = personDisplayName(attribute(node, "content"));
-        if (!value.length) { field.invalidEvidence = true; return; }
-        if (names.length == maxMetadataCandidates) { field.overflow = true; return; }
-        if (source == size_t.max) source = i;
-        names ~= value;
-    }
-    auto byline = names.join("; ");
-    if (byline.length > maxMetadataValueBytes) { field.overflow = true; return; }
-    if (names.length) offerAuthor(field, byline, "citation:authors", source, 6);
 }
 
 // Publication date is a separate, explicit property of the nearest
@@ -1000,7 +932,6 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
         offerAuthor(result.author, name, fnNode != size_t.max ? "hcard:fn" : "hcard:author", i, 3);
     }
     offerMicrodataAuthor(result.author, tree);
-    offerCitationAuthors(result.author, tree, head);
     offerMicrodataPublicationDate(result.date, tree, head);
     offerHeadDateAliases(result, tree, head);
     decide(result.title); decide(result.author); decide(result.date); decide(result.url);
@@ -1779,23 +1710,4 @@ unittest {
     assert(!m.author.value.length);
     m = extractFromHtml(`<meta property="article:author" content="Newsroom Team">`);
     assert(m.author.value == "Newsroom Team");
-}
-
-// Multiple author items under one typed article are an ordered byline,
-// not competing candidates. Incomplete or foreign scopes do not supply
-// a misleading partial list.
-unittest {
-    enum open = `<article itemscope itemtype="https://schema.org/NewsArticle">`;
-    enum first = `<span itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">First Reporter</span></span>`;
-    enum second = `<span itemprop="author" itemscope itemtype="https://schema.org/Organization"><meta itemprop="name" content="News Team"></span>`;
-    auto m = extractFromHtml(open ~ first ~ second ~ `</article>`);
-    assert(m.author.value == "First Reporter; News Team");
-    m = extractFromHtml(open ~ first ~ `<span itemprop="author" itemscope itemtype="https://schema.org/Person"><a href="/person">Link</a></span></article>`);
-    assert(!m.author.value.length);
-    m = extractFromHtml(`<div itemscope itemtype="https://schema.org/Comment">` ~ open ~ first ~ `</article></div>`);
-    assert(!m.author.value.length);
-    m = extractFromHtml(`<meta name="citation_author" content="First Reporter"><meta name="citation_author" content="Second Reporter">`);
-    assert(m.author.value == "First Reporter; Second Reporter");
-    m = extractFromHtml(`<meta name="citation_author" content="First Reporter"><meta name="citation_author" content="">`);
-    assert(!m.author.value.length);
 }

@@ -787,6 +787,16 @@ private string structuredDataFallbackText(const ref HtmlTree tree) pure {
     foreach (i, ref node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element || node.name != "script") continue;
         if (attributeValue(node, "type") != structuredDataScriptType) continue;
+        // A structured copy inside an explicitly inline-hidden container
+        // is not an alternate way to obtain unavailable DOM content.
+        bool hiddenAncestor;
+        for (size_t parent = node.parentIndex; parent != size_t.max;
+                parent = tree.nodes[parent].parentIndex)
+            if (explicitlyHidden(tree.nodes[parent])) {
+                hiddenAncestor = true;
+                break;
+            }
+        if (hiddenAncestor) continue;
         auto scriptText = scriptOwnText(tree, i);
         if (scriptText.length == 0) continue;
         if (aggregateBytesScanned + scriptText.length > maxStructuredDataAggregateBytes) continue;
@@ -814,8 +824,9 @@ private string structuredDataFallbackText(const ref HtmlTree tree) pure {
 // `HtmlMainContentOutputLimit` (via `CollapsingWriter`'s shared `Writer`),
 // exactly as the ordinary selected path already can.
 private MainContentResult abstainOrRescue(const ref HtmlTree tree,
-        MainContentResult result, MainContentStatus reason) pure {
-    auto rescued = structuredDataFallbackText(tree);
+        MainContentResult result, MainContentStatus reason,
+        bool permitStructuredRescue = true) pure {
+    auto rescued = permitStructuredRescue ? structuredDataFallbackText(tree) : "";
     if (rescued.length >= minSelectableTextBytes) {
         result.status = MainContentStatus.selectedStructuredData;
         result.text = rescued;
@@ -1091,9 +1102,92 @@ private bool isHtmlTokenSpace(char c) pure nothrow @nogc {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
 }
 
+// Inline styling is not a full CSS cascade. Recognize only unambiguous
+// literal display:none declarations. Quoted/function/escaped values or
+// conflicting display declarations leave visibility unknown rather than
+// accidentally stripping visible editorial content.
+private bool sameAsciiToken(string value, string token) pure nothrow @nogc {
+    if (value.length != token.length) return false;
+    foreach (i, c; value) if (!asciiFoldEq(c, token[i])) return false;
+    return true;
+}
+
+private string trimHtmlSpace(string value) pure nothrow @nogc {
+    while (value.length && isHtmlTokenSpace(value[0])) value = value[1 .. $];
+    while (value.length && isHtmlTokenSpace(value[$ - 1])) value = value[0 .. $ - 1];
+    return value;
+}
+
+private bool inlineDisplayNone(string style) pure nothrow @nogc {
+    // Avoid interpreting declaration delimiters embedded inside CSS values.
+    foreach (i, c; style)
+        if (c == '"' || c == '\'' || c == '\\' || c == '(' || c == ')' ||
+                c == '{' || c == '}' || c == '[' || c == ']' ||
+                (c == '/' && i + 1 < style.length && style[i + 1] == '*'))
+            return false;
+    bool found;
+    for (size_t start; start < style.length;) {
+        size_t end = start;
+        while (end < style.length && style[end] != ';') ++end;
+        auto declaration = style[start .. end];
+        start = end < style.length ? end + 1 : end;
+        size_t colon;
+        while (colon < declaration.length && declaration[colon] != ':') ++colon;
+        if (colon == declaration.length ||
+                !sameAsciiToken(trimHtmlSpace(declaration[0 .. colon]), "display"))
+            continue;
+        auto value = trimHtmlSpace(declaration[colon + 1 .. $]);
+        size_t important;
+        while (important < value.length && value[important] != '!') ++important;
+        if (important < value.length &&
+                !sameAsciiToken(trimHtmlSpace(value[important + 1 .. $]), "important"))
+            return false;
+        if (!sameAsciiToken(trimHtmlSpace(value[0 .. important]), "none"))
+            return false;
+        found = true;
+    }
+    return found;
+}
+
+private bool explicitlyHidden(const ref HtmlNode node) pure nothrow @nogc {
+    // A bare hidden attribute can mark a server-rendered streaming suspense
+    // container that is meant to move into the visible DOM. Do not infer
+    // its final visibility without resolving that framework's rendering.
+    foreach (ref attr; node.attributes) {
+        if (attr.name == "style" && inlineDisplayNone(attr.value)) return true;
+    }
+    return false;
+}
+
+// Only an existing, explicit unrelated chrome ancestor relaxes the
+// hidden-article veto. Text length, decorative-looking prose and a hidden
+// article's own class cannot prove that its unavailable body is unrelated.
+private bool hasUnrelatedChromeAncestor(const ref HtmlTree tree, size_t index) pure {
+    for (size_t parent = tree.nodes[index].parentIndex; parent != size_t.max;
+            parent = tree.nodes[parent].parentIndex) {
+        ref const node = tree.nodes[parent];
+        if (node.name == "nav" || explicitChromeContainer(node)) return true;
+        foreach (attribute; ["class", "id"]) {
+            auto value = attributeValue(node, attribute);
+            size_t start;
+            while (start < value.length) {
+                while (start < value.length && isHtmlTokenSpace(value[start])) ++start;
+                size_t end = start;
+                while (end < value.length && !isHtmlTokenSpace(value[end])) ++end;
+                if (sameAsciiToken(value[start .. end], "related") &&
+                        keywordScoreFor(node) < 0.0)
+                    return true;
+                start = end;
+            }
+        }
+    }
+    return false;
+}
+
 private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSibling,
         const size_t[] nextSibling, size_t index, ExtractionMode mode) pure {
-    if (tree.nodes[index].name == "nav" || explicitChromeContainer(tree.nodes[index])) return true;
+    if (tree.nodes[index].name == "nav" || explicitlyHidden(tree.nodes[index]) ||
+            explicitChromeContainer(tree.nodes[index])) return true;
     double keyword = keywordScoreFor(tree.nodes[index]);
     if (keyword < 0.0) return true;
     if (keyword > 0.0) return false;
@@ -1431,10 +1525,19 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     // A selected root must not originate within an explicit chrome subtree.
     // Pre-order parent propagation avoids a separate ancestor walk per node.
     auto inExplicitChrome = new bool[n];
+    auto inHidden = new bool[n];
+    bool hiddenArticle;
     foreach (i, ref const node; tree.nodes) {
+        inHidden[i] = (node.parentIndex != size_t.max && inHidden[node.parentIndex]) ||
+            (node.kind == HtmlNodeKind.element && explicitlyHidden(node));
+        if (inHidden[i] && node.kind == HtmlNodeKind.element &&
+                (attributeValue(node, "itemprop") == "articleBody" ||
+                    (node.name == "article" && !hasUnrelatedChromeAncestor(tree, i))))
+            hiddenArticle = true;
         inExplicitChrome[i] = (node.parentIndex != size_t.max &&
             inExplicitChrome[node.parentIndex]) ||
-            (node.kind == HtmlNodeKind.element && explicitChromeContainer(node));
+            (node.kind == HtmlNodeKind.element && explicitChromeContainer(node)) ||
+            inHidden[i];
     }
 
     MainContentCandidate[maxMainContentCandidates] top;
@@ -1473,8 +1576,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     for (size_t i = n; i-- > 0;) {
         ref const node = tree.nodes[i];
         if (node.kind == HtmlNodeKind.text) {
-            bool hidden = node.parentIndex != size_t.max &&
-                hiddenTag(tree.nodes[node.parentIndex].name);
+            bool hidden = inHidden[i] || (node.parentIndex != size_t.max &&
+                hiddenTag(tree.nodes[node.parentIndex].name));
             cumulativeText[i] = hidden ? 0 : node.text.length;
             // A leaf text node's own raw text is known directly here (unlike
             // at an element, where cumulativeText[i] is already an
@@ -1507,7 +1610,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             if (descendantProse.length) {
                 if (node.name != "article")
                     descendantProse[p] += descendantProse[i];
-                descendantArticle[p] |= descendantArticle[i] || node.name == "article";
+                descendantArticle[p] |= !inHidden[i] &&
+                    (descendantArticle[i] || node.name == "article");
             }
             cumulativeText[p] += cumulativeText[i];
             cumulativeVisibleText[p] += cumulativeVisibleText[i];
@@ -1525,14 +1629,14 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     result.candidates = top[0 .. topCount].dup;
 
     if (topCount == 0)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedNoCandidate);
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedNoCandidate, !hiddenArticle);
 
     auto best = top[0];
     auto thresholds = selectionThresholdsFor(mode);
     if (best.textLength < thresholds.minTextBytes || best.score < thresholds.minScore)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold);
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
     if (topCount >= 2 && top[1].score == best.score)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedTie);
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle);
 
     // A unique enclosing schema.org articleBody is a stronger structural
     // signal than the winning direct-paragraph score. Require actual
@@ -1614,7 +1718,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     }
 
     if (collapsing.writer.bytes.length == 0)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold);
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
     result.status = MainContentStatus.selected;
     result.node = best.node;
     result.score = best.score;
@@ -2781,4 +2885,93 @@ unittest {
             }
         }
     }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import effects.html_markdown : MarkdownRenderOptions;
+    import std.algorithm.searching : canFind;
+
+    assert(inlineDisplayNone(" DISPLAY : None ; "));
+    assert(inlineDisplayNone("color:gray; display: none ! IMPORTANT; margin:0"));
+    assert(!inlineDisplayNone("display:none; display:block"));
+    assert(!inlineDisplayNone("display:block; display:none"));
+    assert(!inlineDisplayNone("content:'display:none'"));
+    assert(!inlineDisplayNone("color:var(--something);display:none"));
+    assert(!inlineDisplayNone("display:none /* comment */;display:block"));
+    assert(!inlineDisplayNone("--foo:{color:red;display:none;};color:black"));
+    assert(!inlineDisplayNone("--foo:[color:red;display:none;];color:black"));
+
+    string hiddenText, visibleText;
+    foreach (_; 0 .. 25) hiddenText ~= "HIDDEN DUPLICATE ARTICLE BODY. ";
+    foreach (_; 0 .. 14) visibleText ~= "VISIBLE EDITORIAL PARAGRAPH. ";
+    auto copy = "<div style='display:none'><div itemprop='articleBody'>" ~
+        hiddenText ~ "</div></div>";
+    auto html = "<main>" ~ copy ~ copy ~ "<article><p>" ~ visibleText ~
+        "</p><p>VISIBLE FOLLOWUP " ~ visibleText ~ "</p>" ~
+        "<div style='DISPLAY : none !important'><p>HIDDEN NESTED " ~
+        hiddenText ~ "</p></div><p style='display:none;display:block'>VISIBLE OVERRIDE</p>" ~
+        "</article></main>";
+    auto parsed = parseHtml(cast(const(ubyte)[])html);
+    assert(parsed.isParsed);
+    foreach (mode; [ExtractionMode.standard, ExtractionMode.precision, ExtractionMode.recall]) {
+        auto plain = extractMainContent(parsed.tree, false, mode);
+        auto md = extractMainContentMarkdown(parsed.tree, MarkdownRenderOptions.init, mode);
+        assert(plain.status == MainContentStatus.selected);
+        assert(plain.text.canFind("VISIBLE EDITORIAL PARAGRAPH"));
+        assert(plain.text.canFind("VISIBLE OVERRIDE"));
+        assert(md.markdown.canFind("VISIBLE OVERRIDE"));
+        assert(!plain.text.canFind("HIDDEN DUPLICATE ARTICLE BODY"));
+        assert(!plain.text.canFind("HIDDEN NESTED"));
+        assert(!md.markdown.canFind("HIDDEN DUPLICATE ARTICLE BODY"));
+        assert(!md.markdown.canFind("HIDDEN NESTED"));
+    }
+
+    auto streamed = parseHtml(cast(const(ubyte)[])(
+        "<div hidden id='S:0'><article><p>" ~ visibleText ~
+        "</p></article></div>"));
+    assert(streamed.isParsed);
+    assert(extractMainContent(streamed.tree, false).text.canFind("VISIBLE EDITORIAL"));
+
+    // Do not turn a hidden semantic article with no visible candidate into a
+    // successful structured-data extraction via an alternate representation.
+    auto hiddenOnly = parseHtml(cast(const(ubyte)[])(
+        "<script type='application/ld+json'>{\"@type\":\"NewsArticle\",\"articleBody\":\"" ~
+        hiddenText ~ "\"}</script>" ~ copy));
+    assert(hiddenOnly.isParsed);
+    auto abstained = extractMainContent(hiddenOnly.tree, false);
+    assert(abstained.status != MainContentStatus.selected);
+    assert(abstained.status != MainContentStatus.selectedStructuredData);
+    assert(abstained.text.length == 0);
+
+    auto ld = "<script type='application/ld+json'>{\"@type\":\"NewsArticle\",\"articleBody\":\"" ~
+        visibleText ~ "\"}</script>";
+    // A short hidden article may be an unavailable teaser, so classless
+    // cases remain fail-closed. Relax only proven unrelated chrome.
+    auto ambiguous = parseHtml(cast(const(ubyte)[])(
+        ld ~ "<article style='display:none'>Short hidden article</article>"));
+    assert(ambiguous.isParsed);
+    assert(extractMainContent(ambiguous.tree, false).text.length == 0);
+    auto related = parseHtml(cast(const(ubyte)[])(
+        ld ~ "<div class='related'><article style='display:none'>" ~
+        hiddenText ~ "</article></div>"));
+    assert(related.isParsed);
+    auto recovered = extractMainContent(related.tree, false);
+    assert(recovered.status == MainContentStatus.selectedStructuredData);
+    assert(recovered.text.canFind("VISIBLE EDITORIAL"));
+    auto hiddenExplicit = parseHtml(cast(const(ubyte)[])(
+        ld ~ "<div class='related'>" ~ copy ~ "</div>"));
+    assert(hiddenExplicit.isParsed);
+    assert(extractMainContent(hiddenExplicit.tree, false).text.length == 0);
+
+    auto hiddenScript = parseHtml(cast(const(ubyte)[])(
+        "<div style='display:none'>" ~ ld ~ "</div>"));
+    assert(hiddenScript.isParsed);
+    assert(extractMainContent(hiddenScript.tree, false).text.length == 0);
+    auto cssCustom = parseHtml(cast(const(ubyte)[])(
+        "<main><article style='--foo:{color:red;display:none;};color:black'><p>" ~
+        visibleText ~ "</p></article></main>"));
+    assert(cssCustom.isParsed);
+    assert(extractMainContent(cssCustom.tree, false).text.canFind("VISIBLE EDITORIAL"));
 }

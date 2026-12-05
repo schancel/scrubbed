@@ -312,3 +312,31 @@ Aggregate artifacts:
   `arch-final-resource-tests.json`
 - `arch-prospective-ownership.jsonl` (pre-review integrated native proof,
   superseded by the exact b574 native result)
+
+### Actual wall-stack attribution
+
+Ten-second one-worker sample runs on the same 105 development documents
+use the exact ordinary b574 V3 executor. These are approximate wall-stack
+observations, not precise time or allocation-request measurements.
+
+| Mode | stage stack observations | parser/tree | legacy selector | alternate | owned editorial | region projection | discussion graph |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| metadata-discussion | 8,189 | 4,716 (57.6%) | 1,072 (13.1%) | — | — | — | — |
+| ownership-fused | 8,065 | 3,319 (41.2%) | 1,500 (18.6%) | — | — | — | — |
+| ownership-alternates | 8,028 | 3,126 (38.9%) | 1,394 (17.4%) | 538 (6.7%) | — | — | — |
+| ownership-all | 7,806 | 2,245 (28.8%) | 2,155 (27.6%) | 370 (4.7%) | 62 (0.8%) | 60 (0.8%) | 117 (1.5%) |
+| ownership-all-source | 8,022 | 2,339 (29.2%) | 2,065 (25.7%) | 413 (5.1%) | 59 (0.7%) | 76 (0.9%) | 119 (1.5%) |
+
+A dash means no attributed frame, not necessarily zero elapsed work;
+compiler inlining and deepest matching owning module limit attribution.
+The count-instrumented native parse counter independently establishes
+that eliminating the second parse is real. The largest surviving single
+category in the full core sample is legacy selection or parser/tree, not
+all architectural features combined. The aggregate profile artifact also
+records allocator/copy stack observations, useful for locating costly work
+without treating samples as allocation invocations. No raw stack paths
+or private content are published. Further resource optimization should
+focus on shared traversal and avoiding repeated candidate selection work,
+not deleting required ownership evidence solely to improve p95.
+
+Artifact: `arch-final-profiles.json`.

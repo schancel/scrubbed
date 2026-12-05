@@ -73,6 +73,8 @@ enum htmlMetadataAnnotateStageKeyV1 = "html-metadata-annotate";
 enum htmlMetadataAnnotateSiteNameKeyV1 = "site-name";
 enum htmlMetadataAnnotateDescriptionKeyV1 = "description";
 enum htmlMetadataAnnotateLicenseKeyV1 = "license";
+/// Publication is the standard date; modification remains a distinct extension.
+enum htmlMetadataAnnotateModifiedDateKeyV1 = "modified-date";
 
 private class HtmlMetadataAnnotateConfiguration : StageConfiguration {
     string charset;
@@ -135,6 +137,8 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
         extracted.description);
     metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotateLicenseKeyV1,
         extracted.rights);
+    metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotateModifiedDateKeyV1,
+        extracted.modifiedDate);
     input.metadata = metadata;
     // `content` is returned completely unmodified.
     return StageDecision.map(input);
@@ -404,4 +408,43 @@ unittest {
     assert(decoded.structuredSectionCount == 1);
     assert(decoded.structuredSections[0].sectionId == "topical-tags");
     assert(decoded.structuredSections[0].sourceStage == "topical-tags-extract");
+}
+
+// Modification date is an independent optional extension, never a
+// replacement for the standard publication date.
+unittest {
+    import domain.document_metadata : encodeDocumentMetadataV1, decodeDocumentMetadataV1;
+    import stages.contract : EventKind;
+
+    auto html = `<meta property="article:published_time" content="2024-04-03"><meta property="article:modified_time" content="2024-04-05"><script type="application/ld+json">{"@type":"NewsArticle","dateModified":"2024-04-04"}</script>`;
+    auto event = runHtmlMetadataAnnotate(html);
+    assert(event.kind == EventKind.emitted);
+    assert(cast(string) event.payload.content.copy() == html);
+    auto metadata = event.payload.metadata;
+    assert(metadata.standardValue(StandardMetadataKey.date) == "2024-04-03");
+    assert(extensionValue(metadata, "modified-date") == "2024-04-05");
+    assert(metadata.extensionFieldCount == 1);
+    auto id = event.payload.document.id;
+    auto encoded = encodeDocumentMetadataV1(id, metadata);
+    auto decoded = decodeDocumentMetadataV1(id, encoded);
+    assert(decoded.standardValue(StandardMetadataKey.date) == "2024-04-03");
+    assert(extensionValue(decoded, "modified-date") == "2024-04-05");
+    assert(decoded.extensionFields[0].sourceStage == "html-metadata-annotate");
+    assert(encodeDocumentMetadataV1(id, decoded) == encoded);
+
+    auto modifiedOnly = runHtmlMetadataAnnotate(`<script type="application/ld+json">{"@type":"Article","dateModified":"2024-04-05"}</script>`);
+    assert(!modifiedOnly.payload.metadata.hasStandardField(StandardMetadataKey.date));
+    assert(extensionValue(modifiedOnly.payload.metadata, "modified-date") == "2024-04-05");
+    auto absent = runHtmlMetadataAnnotate(`<meta property="article:published_time" content="2024-04-03">`);
+    assert(absent.payload.metadata.extensionFieldCount == 0);
+    auto ambiguity = runHtmlMetadataAnnotate(`<meta property="article:modified_time" content="2024-04-05"><meta property="article:modified_time" content="2024-04-06">`);
+    assert(!hasExtensionKey(ambiguity.payload.metadata, "modified-date"));
+    import effects.html_metadata : maxMetadataCandidates;
+    string many = `<meta property="article:published_time" content="2024-04-03">`;
+    foreach (_; 0 .. maxMetadataCandidates + 1)
+        many ~= `<meta property="article:modified_time" content="2024-04-05">`;
+    auto capped = runHtmlMetadataAnnotate(many);
+    assert(capped.kind == EventKind.emitted);
+    assert(capped.payload.metadata.standardValue(StandardMetadataKey.date) == "2024-04-03");
+    assert(!hasExtensionKey(capped.payload.metadata, "modified-date"));
 }

@@ -43,6 +43,9 @@ struct MetadataField {
 
 struct HtmlMetadata {
     MetadataField title, author, date, url, rights, siteName, description;
+    // Internal provenance only. The standalone metadata-json:v2 encoder
+    // deliberately retains its seven frozen keys.
+    MetadataField modifiedDate;
 }
 
 private string normalized(string input) pure {
@@ -490,6 +493,8 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             if (property == "article:published_time")
                 offer(result.date, content, "article:published_time", i, 0, true);
             if (name == "date") offer(result.date, content, "date", i, 1, true);
+            if (property == "article:modified_time")
+                offer(result.modifiedDate, content, "article:modified_time", i, 0, true);
             if (property == "og:url")
                 offer(result.url, content, "og:url", i, 1, false, true);
             if (name == "dc.rights") offer(result.rights, content, "dc.rights", i, 1);
@@ -614,6 +619,9 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
                 auto published = "datePublished" in entry.object;
                 if (published !is null && published.type == JSONType.string)
                     offer(result.date, published.str, "ldjson:datePublished", i, 2, true);
+                auto modified = "dateModified" in entry.object;
+                if (modified !is null && modified.type == JSONType.string)
+                    offer(result.modifiedDate, modified.str, "ldjson:dateModified", i, 1, true);
             }
             continue;
         }
@@ -638,6 +646,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
     offerMicrodataAuthor(result.author, tree);
     decide(result.title); decide(result.author); decide(result.date); decide(result.url);
     decide(result.rights); decide(result.siteName); decide(result.description);
+    decide(result.modifiedDate);
     reconcileSiteTitle(result, tree);
     return result;
 }
@@ -1239,4 +1248,37 @@ unittest {
 unittest {
     auto itemValuedName = extractFromHtml(`<article itemscope itemtype="https://schema.org/Article"><span itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name" itemscope itemtype="https://schema.org/Organization">Employer name</span></span></article>`);
     assert(itemValuedName.author.status == "absent");
+}
+
+unittest {
+    auto modified = extractFromHtml(`<meta property="article:published_time" content="2024-04-03"><meta property="article:modified_time" content="2024-04-05T11:03:01Z"><script type="application/ld+json">{"@type":"Article","dateModified":"2024-04-04"}</script>`);
+    assert(modified.date.value == "2024-04-03");
+    assert(modified.modifiedDate.value == "2024-04-05");
+    assert(modified.modifiedDate.rule == "article:modified_time");
+    assert(modified.modifiedDate.conflict);
+    auto modifiedOnly = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","dateModified":"2024-04-05"}</script>`);
+    assert(modifiedOnly.date.status == "absent");
+    assert(modifiedOnly.modifiedDate.value == "2024-04-05");
+    assert(modifiedOnly.modifiedDate.rule == "ldjson:dateModified");
+    auto unrelated = extractFromHtml(`<script type="application/ld+json">{"@type":"Comment","dateModified":"2024-04-05"}</script>`);
+    assert(unrelated.modifiedDate.status == "absent");
+    auto invalid = extractFromHtml(`<meta property="article:modified_time" content="2023-02-29">`);
+    assert(invalid.modifiedDate.status == "invalid");
+    string many = `<meta property="article:published_time" content="2024-04-03">`;
+    foreach (_; 0 .. maxMetadataCandidates + 1)
+        many ~= `<meta property="article:modified_time" content="2024-04-05">`;
+    auto capped = extractFromHtml(many);
+    assert(capped.modifiedDate.status == "overflow");
+    assert(capped.modifiedDate.candidates.length == maxMetadataCandidates);
+    assert(capped.date.value == "2024-04-03");
+}
+
+// The internal field must not leak into the frozen standalone v2 schema.
+unittest {
+    import domain.document : SourceLocator;
+    auto id = DocumentId.from(SourceLocator("fixture:v1", "/tmp", "record"));
+    auto before = extractFromHtml(`<head><meta property="article:published_time" content="2024-04-03"></head>`);
+    auto after = extractFromHtml(`<head><meta property="article:published_time" content="2024-04-03"><meta property="article:modified_time" content="2024-04-05"></head>`);
+    assert(after.modifiedDate.status == "selected");
+    assert(serializeHtmlMetadata(id, before) == serializeHtmlMetadata(id, after));
 }

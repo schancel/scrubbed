@@ -34,7 +34,9 @@ def audit(cases,root,tools,repetitions):
                     same=signatures[key]==digest
                     for group in groups(path.stat().st_size):
                         totals[(name,group)].append(t["elapsed_us"])
-                        outcomes[(name,group)]["deterministic"]+=same
+                        if repeat:
+                            outcomes[(name,group)]["deterministic"]+=same
+                        outcomes[(name,group)]["bytes_agree"]+=len(row["text"].encode("utf-8"))==t["output_bytes"]
                         outcomes[(name,group)]["status_agrees"]+=row["status"]==t["status"]
                         outcomes[(name,group)]["parse_failed"]+=t["status"]=="parse_failed"
     for (name,group),values in sorted(totals.items()):
@@ -43,6 +45,7 @@ def audit(cases,root,tools,repetitions):
                "p50_us":statistics.median(values),"p95_us":sorted(values)[math.ceil(.95*n)-1],
                "docs_per_second":n*1e6/max(1,sum(values)),
                "identical_repeats":counts["deterministic"],
+               "repeat_comparisons":n-n//repetitions,"bytes_agree":counts["bytes_agree"],
                "status_agrees":counts["status_agrees"],"parse_failed":counts["parse_failed"]}
 
 def main():

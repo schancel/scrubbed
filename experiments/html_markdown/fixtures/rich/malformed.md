@@ -1,10 +1,11 @@
-- Key | Value
+| Key | Value | 
+|---|---|
+| Alpha | One | 
+| Two |  |
 
-- Alpha | One
+![Broken image](</broken.png>)
 
-- Two
-
- ![Broken image](</broken.png>) Broken caption
+Broken caption
 
 Loose box
 

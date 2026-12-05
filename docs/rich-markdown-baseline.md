@@ -1,8 +1,17 @@
 # Rich HTML-to-Markdown behavior baseline
 
-This document records the current `HtmlTree`-to-Markdown behavior. It is an
-evidence slice, not a proposed rich-Markdown format. The converter, parser,
-main-content boundary, caps, and emitted Markdown bytes are unchanged.
+This document records the authored whole-tree `HtmlTree`-to-Markdown
+behavior with all seven fidelity options explicitly enabled (formatting,
+links, images, tables, lists, quotes and code). It is a regression pin, not a
+proposed format or a main-content selection test. The original pin from
+#241 predated intentional renderer changes; the checker and goldens were
+refreshed against revision `812f3ec` without altering production code.
+
+The reviewed byte changes are attributable to #491 (headered GFM tables,
+caption handling and padded cells), #559 (whitespace cleanup), #599
+(ordinary periods stay literal) and #635 (figure/caption block boundaries).
+The fixtures contain authored synthetic data only. The MathML fixture and
+all parser/output cap checks are unchanged.
 
 The authored fixtures are deliberately Wikipedia-like and ordinary-page
 examples rather than downloaded pages, so their exact `.md` files pin the
@@ -22,9 +31,9 @@ output without importing third-party page content:
 
 | Structure | Current exact behavior | Information retained | Gap or abstention |
 | --- | --- | --- | --- |
-| Rectangular tables | Every `tr` is a separate `- ` bullet; direct cells are joined by a pipe separator. Header and data cells render alike. | Cell visible text and row source order. | No rectangular grid, alignment, header identity, or GFM delimiter row. |
-| Merged/non-rectangular tables | `rowspan` and `colspan` are ignored; rows may have different field counts. | Visible text in each parser-repaired row. | Span relationships and a trustworthy rectangular interpretation are lost. |
-| Figure/caption | `figure` and `figcaption` are unknown wrappers, so visible children are emitted in order without a figure boundary. | Image Markdown, caption text, and safe caption links. | Caption role and image/caption association are lost. |
+| Rectangular tables | Whole-tree rich mode writes padded pipe rows; a first row containing a `th` supplies a GFM delimiter row. With `tables=false`, retain the established linear `- cell \| cell` fallback. | Cell visible text, source row order and first-row header evidence. | No alignment; headerless handling is outside these four fixtures. |
+| Merged/non-rectangular tables | `rowspan` and `colspan` are ignored; rows are padded to the largest observed field count, not expanded from spans. | Visible text in each parser-repaired row. | Span relationships and a trustworthy merged-cell interpretation are lost. |
+| Figure/caption | Ordinary figures and captions have separate block boundaries; figures inside active link/emphasis contexts use an inline fallback to keep valid Markdown. | Image Markdown, caption text, safe caption links and source order. | No machine-readable caption-role or image/caption association is emitted. |
 | Image attributes | A safe `src` plus escaped `alt` becomes `![alt](<src>)`. An unsafe or absent source emits alt text only. | Safe source and alt text. | Width, height, `srcset`, loading/referrer attributes, title, file identity, and provenance are dropped. |
 | IDs and fragments | Every `id` is dropped. A safe `href="#id"` is emitted unchanged. | Fragment spelling on source links. | No target anchor is emitted, so an otherwise preserved fragment can dangle. |
 | Citation-like markup | `sup` and citation spans unwrap; a safe fragment link remains an ordinary link; a references `ol` remains an ordinary numbered list. | Label text, reference text, source order, and safe fragment destination. | Citation identity, backlink/target semantics, and source/reference association are lost. |
@@ -34,9 +43,10 @@ output without importing third-party page content:
 | Oversized structure/input | The depth fixture abstains with `depthLimit`; a raw input of `maxRawBytes + 1` abstains with `rawLimit`. | Typed failure reason only. | No partial Markdown or structural fallback is returned. |
 | Oversized Markdown | Escaping a synthetic owned text node past 4 MiB throws `HtmlMarkdownOutputLimit`. | No partial output. | There is no truncated Markdown fallback. |
 
-Exact goldens also pin leading whitespace currently produced by unwrapped
-unknown wrappers. That whitespace is observed behavior, not a recommended
-future representation.
+Exact goldens also pin literal prose periods and the current whitespace
+around blocks. Renderer-emitted terminal spaces on table rows are intentional
+fixture bytes (a local `.gitattributes` preserves their distinction from
+accidental trailing whitespace errors). Do not trim the goldens.
 
 ## Evidence
 
@@ -51,33 +61,36 @@ expected typed failure for excessive nesting. It additionally checks:
 - caller input can be overwritten after parsing without changing the owned
   tree's output;
 - raw-input cap+1 and escaped-output cap+1 fail without partial Markdown;
-  and
 - rich attributes and box/ID roles remain absent rather than silently
-  gaining semantics.
+  gaining semantics;
+- headered tables, padded cells, and figure caption boundaries match their
+  intentionally changed authored outputs; and
+- the explicitly disabled-table mode still retains cells in linear rows.
 
 Run it from the repository root after DUB has built the native Lexbor
 library:
 
 ```sh
-ldc2 -O3 -release -Isource \
+ldc2 -O3 -release -Isource -i \
   -of=.dub/rich-structure-baseline \
   experiments/html_markdown/rich_structure_baseline.d \
-  source/effects/html_markdown.d source/effects/html_tree.d \
-  source/effects/lexbor_ffi.d source/text/decoding.d \
   .dub/lexbor/liblexbor_static.a
 .dub/rich-structure-baseline
 ```
 
-## Decisions still owned by @schancel
+This checker is manually invoked; no current release or CI configuration
+references it. The D unit-test gate separately covers the production
+renderer.
 
-The evidence does not select among these representation and fallback
-choices. Before production work, the owner should answer each question with
-exact emitted syntax and bounds:
+## Remaining representation limits
 
-1. For a rectangular table, should output use a GFM pipe table, bounded raw
-   HTML, or the existing linear row form? What is the exact fallback when a
-   cell contains blocks, a row is ragged, or row/column/cell counts exceed
-   their bounds?
+The headered table, linear table fallback, and figure block choices have
+already shipped. The authored fixtures do not make a new compatibility or
+format policy. Additional structure or metadata support requires its own
+production design and tests.
+
+1. For tables, what additional semantic information (alignment, spans,
+   header scope) is needed beyond the current padded rows?
 2. For `rowspan`/`colspan`, should a bounded raw HTML table preserve the
    spans, should cells be expanded/duplicated into a grid, or should the
    table explicitly fall back to linear rows? Which malformed span values
@@ -92,10 +105,9 @@ exact emitted syntax and bounds:
    selected math syntax, or reduced to authored alternative text? Define
    inline/display handling plus byte, depth, node,
    and attribute bounds and the exact over-bound fallback.
-5. Should a figure use ordinary image Markdown plus a separately marked
-   caption, bounded raw `<figure>`, or another exact syntax? Where do width,
-   height, selected source/`srcset`, title, original URL, and capture
-   provenance live, and which are omitted when untrusted or over-bound?
+5. Beyond the current image-and-caption blocks, where should width, height,
+   selected source/`srcset`, title, original URL, and capture provenance live,
+   and which should be omitted when untrusted or over-bound?
 6. Should source IDs become raw `<a id="...">` anchors, an explicitly
    chosen Markdown attribute syntax, or a deterministic rewritten
    identifier? How are collisions and unsafe IDs handled, and must local
@@ -105,6 +117,5 @@ exact emitted syntax and bounds:
    to duplicate labels, missing targets, backlinks, nested markup, and
    citations beyond the configured bound?
 
-Rollback for this slice is deletion of this document, the checker, and the
-`fixtures/rich` directory. No production compatibility or migration promise
-is created by these baselines.
+Rollback of this maintenance change is a test/document-only revert. No
+production compatibility or migration promise is created by these baselines.

@@ -1,0 +1,2 @@
+# Exact renderer goldens intentionally include row-terminal spaces.
+*.md whitespace=-blank-at-eol

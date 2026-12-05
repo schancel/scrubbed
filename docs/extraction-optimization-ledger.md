@@ -114,3 +114,18 @@ Candidate 8d4a4b0 corrected separators but reviewer reproduced invalid blank lin
 
 ### Failure and publisher metrics
 New compare_corpus aggregate fields distinguish raw empty output, token-empty reference, nonempty output with zero reference-token overlap and nonempty output with precision below 10%; latter two exclude empty references. Optional private per-domain report, disabled by default. Independent synthetic tests pass. Initial vs c416b25 global validation: nonempty 1162 -> 1169, empty output 245 -> 238; low-precision nonempty 45 -> 37; zero-overlap nonempty 5 -> 7 (failure-class investigation underway); empty reference 4 in both. Token overlap only approximates irrelevant-content failure and cannot establish semantic relevance.
+
+### Metadata iteration 8 — explicit local publication timestamp
+ae0edd9 and evaluator 7c63bab. Validated explicit local datetime calendar day without timezone conversion; generic date and modification-date validators unchanged. Arabic dev 255 -> 378/1132, validation 106 -> 107/158; Russian validation 23 -> 31/111, WCXB validation 59 -> 61/137. No other metadata counts changed. Arabic title reconciliation alternative improved dev only (50/1694) but no validation gain, rejected. Independent reviews and 103-module forced gate passed; PR #637 merged cb0d1aed8d2d9913b695513e972919cc27e3e6b0.
+
+### Multilingual comparator replay
+Same independent validation partitions and pinned offline adapters; initial 06271ab vs 812f3ec, macro F1 (%). No final reserve used.
+
+| Corpus | Pages | Initial | Current | Trafilatura 2.2.0 | Readability 0.6.0 |
+|---|---:|---:|---:|---:|---:|
+| Arabic | 286 | 94.50 | 94.76 | 95.64 | 87.04 |
+| Chinese | 250 | 64.48 | 72.48 | 77.16 | 92.19 |
+| Russian | 132 | 78.73 | 79.27 | 83.70 | 78.97 |
+| Other multilingual | 91 | 85.27 | 85.27 | 78.34 | 82.91 |
+
+Chinese development contains only five registrable domains, with strong dev quality but much weaker validation. Seek an independently sourced additional development corpus, not validation-specific tuning. Arabic current precision 96.29%, recall 94.16%; Chinese precision 71.73%, recall 74.13%; Russian precision 77.35%, recall 83.26%; other multilingual precision 86.54%, recall 89.84%. These are not final holdout outcomes.

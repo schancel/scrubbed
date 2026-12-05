@@ -1,21 +1,22 @@
 # Ada Lovelace
 
- English mathematician
+English mathematician
 
-- Ada Lovelace
+| Ada Lovelace |  | 
+|---|---|
+| Born | 10 December 1815 | 
+| Known for | Analytical Engine notes |
 
-- Born | 10 December 1815
+![Portrait of Ada](</images/ada.jpg>)
 
-- Known for | Analytical Engine notes
+1840 portrait by [Alfred Edward Chalon](</wiki/Alfred_Edward_Chalon>).
 
- ![Portrait of Ada](</images/ada.jpg>) 1840 portrait by [Alfred Edward Chalon](</wiki/Alfred_Edward_Chalon>)\.
+She described an algorithm.[\[1\]](<#cite_note-1>)
 
-She described an algorithm\.[\[1\]](<#cite_note-1>)
+For the programming language, see [Ada](</wiki/Ada_(programming_language)>).
 
-For the programming language, see [Ada](</wiki/Ada_(programming_language)>)\.
-
-1. Citation title\.
+1. Citation title.
 
 Navigation template
 
- ![integral from zero to one](</math/integral.svg>)
+![integral from zero to one](</math/integral.svg>)

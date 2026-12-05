@@ -229,5 +229,19 @@ class PipelineResourceTests(unittest.TestCase):
                 self.assertEqual(new_count["stage_native_parse_calls"], 1)
                 self.assertEqual(new_count["quarantined"], 1)
 
+            # The sequential pipeline can retain an earlier committed title
+            # annotation on extraction abstention; the fused stage must not
+            # publish it. Replays include each failed payload digest exactly.
+            abstaining = Path(directory) / "abstaining.html"
+            abstaining.write_text("<head><title>Authored metadata</title></head><body></body>")
+            old = run(Mode("old-abstain", ordinary, "metadata-discussion"), 1, 2, [abstaining])
+            fused = run(Mode("fused-abstain", ordinary, "ownership-fused"), 1, 2, [abstaining])
+            self.assertEqual(old["quarantined"], fused["quarantined"])
+            self.assertEqual(fused["quarantined"], 2)
+            self.assertEqual(old["cohort_content_sha256"], fused["cohort_content_sha256"])
+            self.assertNotEqual(old["cohort_failed_payload_sha256"], fused["cohort_failed_payload_sha256"])
+            fused_count = run(Mode("fused-abstain", counted, "ownership-fused", True), 1, 2, [abstaining])
+            self.assertEqual(fused_count["cohort_failed_payload_sha256"], fused["cohort_failed_payload_sha256"])
+
 if __name__ == "__main__":
     unittest.main()

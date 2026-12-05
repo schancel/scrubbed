@@ -8,9 +8,9 @@ import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructure
 import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
 import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts;
-import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, selectedContentTreeWithSourceNodes;
+import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, SelectedContentWithSourceNodes;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
-import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
+import effects.html_main_content_markdown : extractMainContentMarkdown, extractMainContentMarkdownWithSourceNodes, independentNewsArticleMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes, MarkdownRenderOptions;
 import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, extractDiscussionBlocksArchitectureFromFacts, maxSemanticReplyBodyBytes;
 import effects.html_semantic_features : analyzeSemanticHtml, SemanticAnalysis, SemanticNodeFlag;
@@ -550,8 +550,11 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     }
     SourceProjection projected;
     if (exclusions.length) projected = project(exclusions);
-    auto primary = exclusions.length ? extractMainContentMarkdown(projected.tree, options) :
-        extractMainContentMarkdown(source, options);
+    const ref primaryTree = exclusions.length ? projected.tree : source;
+    SelectedContentWithSourceNodes primaryMap;
+    immutable wantSourceMap = ownership !is null && ownership.includeRegionEvidence;
+    auto primary = wantSourceMap ? extractMainContentMarkdownWithSourceNodes(primaryTree, options, primaryMap) :
+        extractMainContentMarkdown(primaryTree, options);
     size_t origin = primary.node;
     if (exclusions.length && origin != size_t.max) origin = projected.origins[origin];
 
@@ -576,13 +579,13 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             import std.algorithm.sorting : sort;
             sort(nextRoots);
             auto next = project(nextRoots);
-            auto candidate = extractMainContentMarkdown(next.tree, options);
+            SelectedContentWithSourceNodes candidateMap;
+            auto candidate = extractMainContentMarkdownWithSourceNodes(next.tree, options, candidateMap);
             if (candidate.status != MainContentStatus.selected || candidate.node >= next.origins.length) break;
             auto candidateOrigin = next.origins[candidate.node];
             if (candidateOrigin < rec.sourceArticleRoot ||
                     candidateOrigin >= analysis.nodes[rec.sourceArticleRoot].subtreeEnd ||
                     analysis.nodes[candidateOrigin].has(SemanticNodeFlag.hidden)) break;
-            auto candidateMap = selectedContentTreeWithSourceNodes(next.tree, candidate.node);
             foreach (ref src; candidateMap.sourceNodes) src = next.origins[src];
             if (!isOwnedEditorialSelectionFromFacts(source, analysis, rec.sourceArticleRoot,
                     candidateMap.sourceNodes)) break;
@@ -591,6 +594,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             projected = next;
             exclusions = nextRoots;
             primary = candidate;
+            primaryMap = candidateMap; // Ordinals have already been mapped to source.
             origin = candidateOrigin;
             protectedOwner = rec.sourceArticleRoot;
             protectedAlternateReroute = true;
@@ -632,12 +636,10 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             region.kind = SemanticRegionKind.other;
             region.sourceRoot = origin;
             region.compatibilityFallback = true;
-            if (ownership !is null && ownership.includeRegionEvidence && primary.node != size_t.max) {
-                auto mapped = exclusions.length ? selectedContentTreeWithSourceNodes(projected.tree, primary.node) :
-                    selectedContentTreeWithSourceNodes(source, primary.node);
-                region.tree = mapped.tree;
-                region.sourceNodes = mapped.sourceNodes;
-                if (exclusions.length)
+            if (wantSourceMap && primary.node != size_t.max) {
+                region.tree = primaryMap.tree;
+                region.sourceNodes = primaryMap.sourceNodes;
+                if (!protectedAlternateReroute && exclusions.length)
                     foreach (ref src; region.sourceNodes) src = projected.origins[src];
             }
             result.regions ~= region;

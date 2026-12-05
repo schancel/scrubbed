@@ -1278,8 +1278,12 @@ unittest {
     enum unrelated = `{"@type":"DiscussionForumPosting","articleBody":"FOREIGN FORUM ` ~ article ~ `"}`;
     enum conflicting = `{"@type":["NewsArticle","Comment"],"articleBody":"FOREIGN CONFLICT ` ~ article ~ `"}`;
     enum foreignEntity = `{"@type":"Comment","mainEntity":` ~ typed ~ "}";
+    enum foreignGraph = `{"@type":"Comment","@graph":[` ~ typed ~ "]}";
+    enum forumGraph = `{"@type":"DiscussionForumPosting","@graph":[` ~ typed ~ "]}";
+    enum mixedGraph = `{"@type":["WebPage","Comment"],"@graph":[` ~ typed ~ "]}";
     foreach (ld; [typed, `{"@graph":[` ~ typed ~ "," ~ faq ~ "," ~ howto ~ "]}",
-            `{"@type":"WebPage","mainEntity":` ~ typed ~ "}"]) {
+            `{"@type":"WebPage","mainEntity":` ~ typed ~ "}",
+            `{"@type":"WebPage","@graph":[` ~ typed ~ "]}"]) {
         auto events = run(ld);
         assert(events.length == 2 && events[0].kind == EventKind.emitted && events[1].kind == EventKind.emitted);
         auto legacy = extractMainContentMarkdown(parseHtml(cast(const(ubyte)[])(head(typed) ~ "</body></html>")).tree);
@@ -1294,7 +1298,7 @@ unittest {
                 assert(evidence["sourceRoot"].type == JSONType.null_);
             }
     }
-    foreach (ld; [faq, howto, unrelated, conflicting, foreignEntity]) {
+    foreach (ld; [faq, howto, unrelated, conflicting, foreignEntity, foreignGraph, forumGraph, mixedGraph]) {
         auto events = run(ld);
         assert(events.length == 1 && events[0].kind == EventKind.emitted);
         assert(!(cast(string)events[0].payload.content.copy).canFind("FOREIGN"));

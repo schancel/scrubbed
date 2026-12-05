@@ -15,7 +15,7 @@ enum ownedEditorialVersion = "scrubbed.owned-editorial.v1";
 enum size_t maxOwnedEditorialFragments = 64;
 private enum none = size_t.max;
 
-enum OwnedRegionRole : ubyte { editorialText, supportingFigure, supportingTable, editorialBody }
+enum OwnedRegionRole : ubyte { editorialText, supportingFigure, supportingTable, editorialBody, supportingHeading, supportingList, supportingQuote, supportingDefinition, supportingCode }
 struct OwnedRegionDescriptor {
     size_t sourceRoot;
     size_t sourceEnd; // enclosing range; actual retained nodes are region.sourceNodes
@@ -31,7 +31,7 @@ struct OwnedEditorialProjection {
     OwnedRegionDescriptor[] descriptors;
 }
 
-enum OwnedEditorialPolicy : ubyte { supporting, adjacentProse, explicitBodies }
+enum OwnedEditorialPolicy : ubyte { supporting, adjacentProse, explicitBodies, figureAlt, anchoredSection, emptyFigure, siblingSections, mainLandmark }
 
 private bool equalAscii(string a, string b) pure nothrow @nogc {
     if (a.length != b.length) return false;
@@ -171,7 +171,7 @@ private OwnedEditorialProjection selectWorking(const ref HtmlTree source,
     auto winner = extractMainContent(working, false, ExtractionMode.standard, preserveJoinControls);
     if (winner.status != MainContentStatus.selected || winner.node >= working.nodes.length) { result.reason="legacy-no-dom"; return result; }
     size_t baselineRoot = origin(winner.node);
-    size_t owner = none;
+    size_t owner = none, landmark = none;
     // Establish the owner by source role, not by matching a class substring
     // or expanding until a score gets larger. Distinct nested articles and
     // foreign typed ancestors above a native article are ambiguous.
@@ -181,6 +181,15 @@ private OwnedEditorialProjection selectWorking(const ref HtmlTree source,
             owner = p;
             if (blockedPathNode(source, facts, p, p)) { result.reason="blocked-owner"; return result; }
         } else if (blockedPathNode(source, facts, p, p) || scopePresent(source.nodes[p])) { result.reason="blocked-owner-ancestry"; return result; }
+        else if (source.nodes[p].name == "main" || attribute(source.nodes[p],"role") == "main")
+            landmark = landmark == none ? p : none;
+    }
+    bool mainOwner;
+    if (owner == none && policy == OwnedEditorialPolicy.mainLandmark && landmark != none) {
+        size_t visibleMain;
+        foreach(i,ref const node; source.nodes) if (!facts.nodes[i].has(SemanticNodeFlag.hidden) &&
+                (node.name=="main" || attribute(node,"role")=="main")) ++visibleMain;
+        if (visibleMain==1) { owner=landmark; mainOwner=true; }
     }
     if (owner == none || owner == baselineRoot) { result.reason=owner==none?"no-owner":"already-owner"; return result; }
     const size_t ownerEnd = facts.nodes[owner].subtreeEnd;
@@ -230,14 +239,68 @@ private OwnedEditorialProjection selectWorking(const ref HtmlTree source,
         return rows >= 2 && headerOrCaption;
     }
     bool qualifiedFigure(size_t root) pure {
-        bool caption, image;
+        bool caption, image, alt;
+        size_t images;
         for (size_t j = root + 1; j < facts.nodes[root].subtreeEnd; ++j) {
             if (!safe[j]) continue;
             const ref node = source.nodes[j];
             caption |= node.name == "figcaption" && facts.nodes[j].visibleTextBytes > 0;
             image |= node.name == "img" && attribute(node, "src").length != 0;
+            images += node.name == "img" && attribute(node, "src").length != 0;
+            alt |= node.name == "img" && attribute(node, "alt").length > 0;
         }
-        return caption && image;
+        return image && (caption || (policy == OwnedEditorialPolicy.figureAlt && alt) ||
+            (policy == OwnedEditorialPolicy.emptyFigure && images == 1 && !alt && facts.nodes[root].visibleTextBytes == 0));
+    }
+    size_t section = none;
+    if (policy == OwnedEditorialPolicy.anchoredSection || policy == OwnedEditorialPolicy.siblingSections ||
+            policy == OwnedEditorialPolicy.mainLandmark) {
+        // A native section enclosing an already-selected substantive body
+        // is an independently source-declared local context. Broader
+        // article ownership alone does not identify every sibling's role.
+        for (size_t p = baselineRoot; p != owner; p = source.nodes[p].parentIndex)
+            if (source.nodes[p].name == "section") { section = p; break; }
+        if (section == baselineRoot && policy != OwnedEditorialPolicy.siblingSections) section = none;
+    }
+    bool withinSection(size_t node) pure {
+        return section != none && node >= section && node < facts.nodes[section].subtreeEnd;
+    }
+    struct ScopeStats { uint bytes, links, paragraphs; bool heading; }
+    ScopeStats scopeStats(size_t root) pure {
+        ScopeStats counts;
+        foreach(k; root .. facts.nodes[root].subtreeEnd) if (safe[k]) {
+            const ref f = facts.nodes[k];
+            if (source.nodes[k].kind == HtmlNodeKind.text) {
+                counts.bytes += f.visibleTextBytes;
+                if (f.has(SemanticNodeFlag.inLink)) counts.links += f.visibleTextBytes;
+            } else {
+                counts.paragraphs += f.has(SemanticNodeFlag.paragraph);
+                counts.heading |= f.has(SemanticNodeFlag.heading);
+            }
+        }
+        return counts;
+    }
+    auto siblingScope = new bool[n];
+    if (policy == OwnedEditorialPolicy.siblingSections && section != none) {
+        const parent = source.nodes[section].parentIndex;
+        const auto baseBytes = scopeStats(section).bytes;
+        if (parent != none) {
+            for (size_t j = parent + 1; j < facts.nodes[parent].subtreeEnd;
+                    j = facts.nodes[j].subtreeEnd) {
+                const ref node = source.nodes[j];
+                const ref fact = facts.nodes[j];
+                // Candidate siblings must be actual source section elements
+                // under the same owner. A score never establishes ownership.
+                // Require a distinctly more substantial independently
+                // structured body, not a linked teaser or a header-only card.
+                if (j == section || !safe[j] || node.name != "section") continue;
+                auto stats = scopeStats(j);
+                if (stats.paragraphs < 3 || stats.bytes < 120 ||
+                        stats.bytes * 4 < baseBytes * 5 ||
+                        stats.links * 5 > stats.bytes) continue;
+                if (stats.heading) siblingScope[j .. fact.subtreeEnd] = true;
+            }
+        }
     }
     bool additional;
     for (size_t i = owner + 1; i < ownerEnd; ++i) {
@@ -249,13 +312,27 @@ private OwnedEditorialProjection selectWorking(const ref HtmlTree source,
         bool include;
         if (node.name == "figure" && qualifiedFigure(i)) { role = OwnedRegionRole.supportingFigure; include = true; }
         else if (node.name == "table" && qualifiedTable(i)) { role = OwnedRegionRole.supportingTable; include = true; }
-        else if (policy != OwnedEditorialPolicy.supporting && node.name == "p" &&
+        else if ((policy == OwnedEditorialPolicy.adjacentProse || policy == OwnedEditorialPolicy.explicitBodies) && node.name == "p" &&
                 node.parentIndex == source.nodes[baselineRoot].parentIndex && fact.visibleTextBytes >= 80 &&
                 fact.linkTextBytes * 5 <= fact.visibleTextBytes) {
             role = OwnedRegionRole.editorialBody; include = true;
         } else if (policy == OwnedEditorialPolicy.explicitBodies && token(attribute(node,"itemprop"),"articlebody") &&
                 fact.paragraphCount && fact.visibleTextBytes >= 80 && fact.linkTextBytes * 5 <= fact.visibleTextBytes) {
             role = OwnedRegionRole.editorialBody; include = true;
+        }
+        if (!include && (withinSection(i) || siblingScope[i]) &&
+                fact.visibleTextBytes > 0) {
+            // Roles are independent of authority: the local native section
+            // supplies ownership context, role tags describe the projection.
+            if (node.name == "p" && fact.linkTextBytes * 3 <= fact.visibleTextBytes) {
+                role = OwnedRegionRole.editorialBody; include = true;
+            } else if (fact.has(SemanticNodeFlag.heading) && fact.linkTextBytes == 0) {
+                role = OwnedRegionRole.supportingHeading; include = true;
+            } else if ((node.name == "ul" || node.name == "ol") && fact.linkTextBytes * 3 <= fact.visibleTextBytes) {
+                role = OwnedRegionRole.supportingList; include = true;
+            } else if (node.name == "blockquote") { role = OwnedRegionRole.supportingQuote; include = true; }
+            else if (node.name == "dl") { role = OwnedRegionRole.supportingDefinition; include = true; }
+            else if (node.name == "pre") { role = OwnedRegionRole.supportingCode; include = true; }
         }
         if (!include) continue;
         const end = fact.subtreeEnd;
@@ -293,7 +370,7 @@ private OwnedEditorialProjection selectWorking(const ref HtmlTree source,
         foreach (ref const attr; node.attributes)
             result.region.tree.observedBytes += HtmlAttribute.sizeof + attr.name.length + attr.value.length;
     }
-    result.region.kind = SemanticRegionKind.article;
+    result.region.kind = mainOwner ? SemanticRegionKind.other : SemanticRegionKind.article;
     result.region.sourceRoot = owner;
     result.selected = true;
     return result;
@@ -364,4 +441,37 @@ unittest {
         auto f = analyzeSemanticHtml(foreign.tree);
         assert(!selectOwnedEditorial(foreign.tree, f).selected);
     }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_semantic_features : analyzeSemanticHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import effects.html_markdown : renderMarkdownFrom;
+    import std.algorithm.searching : canFind;
+    enum p = "Residents discussed the municipal project during a public council meeting last week. The independent report contains contextual details about the schedule, costs and consultation period. Local officials published the timetable after receiving community feedback. ";
+    enum body = `<div class="article-content"><p>` ~ p ~ p ~ p ~ p ~ `</p><p>` ~ p ~ p ~ `</p></div>`;
+    string first = `<article><section><div><p>PRECEDING local marker.</p></div>` ~ body ~
+        `<div><h2>What changed</h2><p>FOLLOWING local marker.</p></div></section>`;
+    enum separate = `<section><h2>Separate additional publication</h2><p>Other independent section.</p></section></article>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])(first ~ separate));
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto prior = extractMainContentMarkdown(parsed.tree).markdown;
+    assert(!prior.canFind("PRECEDING") && !prior.canFind("FOLLOWING"));
+    auto selected = selectOwnedEditorialVariant(parsed.tree, facts, null, false, OwnedEditorialPolicy.anchoredSection);
+    assert(selected.selected);
+    auto render = renderMarkdownFrom(selected.region.tree,0);
+    assert(render.canFind("PRECEDING") && render.canFind("FOLLOWING") && render.canFind("What changed"));
+    assert(!render.canFind("Separate additional"));
+    foreach(d;selected.descriptors) assert(d.ownerRoot == selected.region.sourceRoot);
+
+    // A figure with no caption and explicitly empty alt retains an image
+    // reference without adding invented text when this experimental variant
+    // is selected. It is a separate measured policy, not a default change.
+    auto imageOnly = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~
+        `<figure><img src="https://example.invalid/photo.png" alt=""></figure></article>`));
+    auto imageFacts = analyzeSemanticHtml(imageOnly.tree);
+    assert(!selectOwnedEditorial(imageOnly.tree,imageFacts).selected);
+    auto imageResult = selectOwnedEditorialVariant(imageOnly.tree,imageFacts,null,false,OwnedEditorialPolicy.emptyFigure);
+    assert(imageResult.selected && renderMarkdownFrom(imageResult.region.tree,0).canFind("https://example.invalid/photo.png"));
 }

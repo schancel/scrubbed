@@ -15,8 +15,8 @@ void main(string[] args) {
     enforce(args.length >= 3, "expected policy and private paths");
     auto mode = args[1];
     bool baseline = mode == "baseline";
-    enforce(baseline || mode == "supporting" || mode == "adjacent" || mode == "explicit", "unknown policy");
-    auto policy = mode == "explicit" ? OwnedEditorialPolicy.explicitBodies : mode == "adjacent" ?
+    enforce(baseline || mode == "supporting" || mode == "adjacent" || mode == "explicit" || mode == "figure-alt" || mode == "section" || mode == "empty-figure" || mode == "siblings" || mode == "main", "unknown policy");
+    auto policy = mode == "empty-figure" ? OwnedEditorialPolicy.emptyFigure : mode == "siblings" ? OwnedEditorialPolicy.siblingSections : mode == "main" ? OwnedEditorialPolicy.mainLandmark : mode == "figure-alt" ? OwnedEditorialPolicy.figureAlt : mode == "section" ? OwnedEditorialPolicy.anchoredSection : mode == "explicit" ? OwnedEditorialPolicy.explicitBodies : mode == "adjacent" ?
         OwnedEditorialPolicy.adjacentProse : OwnedEditorialPolicy.supporting;
     auto buffer = new ubyte[defaultExtractHtmlBytes + 1];
     foreach (path; args[2 .. $]) {

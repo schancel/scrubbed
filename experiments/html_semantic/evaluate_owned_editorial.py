@@ -6,8 +6,9 @@ from pathlib import Path
 from run_followup_final import verify_case_bytes, article_metrics, aggregate_article, paired_article, buckets
 from evaluate_complete_threads import private_probe
 from evaluate_structural_alignment import metrics as structural_metrics
+from run_parallel_final import structures as source_structures
 
-POLICIES = ('baseline', 'supporting', 'adjacent', 'explicit')
+POLICIES = ('baseline', 'supporting', 'adjacent', 'explicit','figure-alt','section','empty-figure','siblings','main')
 
 def evaluate(manifest, partition, binary, policies=POLICIES):
     root = manifest.parent.resolve()
@@ -15,7 +16,7 @@ def evaluate(manifest, partition, binary, policies=POLICIES):
     cases = json.loads(raw)
     if partition not in ('dev','validation') or not cases or any(c.get('partition') != partition for c in cases):
         raise ValueError('unadmitted partition')
-    cases = [c for c in cases if c.get('gold') and c.get('page_type') == 'article']
+    cases = [c for c in cases if c.get('gold') and c.get('page_type') in ('article','statistical-release','civic','civic-notice','liveblog')]
     if not cases: raise ValueError('no article labels')
     groups = defaultdict(lambda: defaultdict(list)); structures = defaultdict(Counter); changes = Counter(); attempts = Counter()
     for start in range(0, len(cases), 32):
@@ -33,8 +34,8 @@ def evaluate(manifest, partition, binary, policies=POLICIES):
                 changes[policy] += row.get('text') != base.get('text')
                 attempts[policy] += bool(row.get('selected'))
                 for g in buckets(c,root): groups[policy][g].append((family,m))
-                if c.get('structure') is not None:
-                    structures[policy].update(structural_metrics([c['structure']],row.get('text','')))
+                if source_structures(c):
+                    structures[policy].update(structural_metrics(source_structures(c),row.get('text','')))
     for policy in policies:
         for g,rows in sorted(groups[policy].items()):
             if g == 'all':

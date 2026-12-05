@@ -515,3 +515,74 @@ unittest {
     enforce(malformed.length == 1 && malformed[0].kind == EventKind.quarantined);
 
 }
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import domain.document_metadata : DocumentMetadata, StandardMetadataKey;
+    import effects.html_metadata_annotate_stage : htmlMetadataAnnotateStageKeyV1,
+        htmlMetadataAnnotateLicenseKeyV1;
+    import effects.similarity_signature_annotate_stage : similaritySignatureSectionIdV1,
+        decodeSimilaritySignaturePayload;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.exception : enforce;
+
+    auto spec = parseJobJson(`{"version":3,"stages":[
+        {"id":"source-meta","implementation":"html-metadata-annotate","options":{},"filters":[]},
+        {"id":"semantic-v1","implementation":"html-semantic-split","options":{},"filters":[]},
+        {"id":"child-signature","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`);
+    auto plan = compileJob(spec);
+    auto root = Document(SourceLocator("synthetic", "fixture", "same-source.html"),
+        OutputName("same-source.html"));
+    auto run(string comment) {
+        string html = `<html><head><title>Original Editorial Title</title>
+        <meta name="author" content="Editorial Byline">
+        <meta property="article:published_time" content="2024-04-03">
+        <link rel="license" href="https://creativecommons.org/licenses/by/4.0/">
+        </head><body><article><h1>Original Editorial Title</h1><div itemprop="articleBody">
+        <p>The original council report independently records witnesses, documents and testimony
+        about public works. A separately published response explains the process in detail.</p></div>
+        <section class="comments"><div itemscope itemtype="https://schema.org/Comment">
+        <span itemprop="author">Comment Author</span><p>` ~ comment ~ "</p></div></section></article></body></html>";
+        return runCompiledJob(StageDocument(root, new Content([ContentPiece.own(cast(const(ubyte)[])html)])), plan);
+    }
+    auto first = run("A resident supports the revised library hours and asks about access.");
+    auto second = run("Another reader disagrees entirely, discussing a new bus timetable and service.");
+    enforce(first.length == 2 && second.length == 2);
+    foreach (i; 0 .. 2) {
+        enforce(first[i].kind == EventKind.emitted && second[i].kind == EventKind.emitted &&
+            first[i].parentId == root.id && second[i].parentId == root.id &&
+            first[i].payload.document.id == second[i].payload.document.id);
+        foreach (metadata; [first[i].payload.metadata, second[i].payload.metadata]) {
+            enforce(metadata.standardValue(StandardMetadataKey.title) == "Original Editorial Title" &&
+                metadata.standardValue(StandardMetadataKey.author) == "Editorial Byline" &&
+                metadata.standardValue(StandardMetadataKey.date) == "2024-04-03");
+            foreach (key; [StandardMetadataKey.title, StandardMetadataKey.author, StandardMetadataKey.date])
+                enforce(metadata.standardSourceStage(key) == htmlMetadataAnnotateStageKeyV1);
+            bool hasLicense;
+            foreach (entry; metadata.extensionFields)
+                if (entry.key == htmlMetadataAnnotateLicenseKeyV1)
+                    hasLicense = cast(string)entry.value == "https://creativecommons.org/licenses/by/4.0/" &&
+                        entry.sourceStage == htmlMetadataAnnotateStageKeyV1;
+            enforce(hasLicense);
+        }
+    }
+    immutable(ubyte)[] signature(const ref DocumentMetadata metadata) {
+        foreach (section; metadata.structuredSections)
+            if (section.sectionId == similaritySignatureSectionIdV1)
+                return section.payload;
+        throw new Exception("missing child signature");
+    }
+    // Same root identity and editorial region, different attached comment:
+    // compare actual bytes and canonical MinHash lane payload, not a proxy.
+    enforce(first[0].payload.content.copy == second[0].payload.content.copy);
+    auto articleSignature = signature(first[0].payload.metadata);
+    enforce(articleSignature == signature(second[0].payload.metadata));
+    enforce(decodeSimilaritySignaturePayload(articleSignature).hasKeys);
+    enforce(first[1].payload.content.copy != second[1].payload.content.copy);
+    auto discussionSignature = signature(first[1].payload.metadata);
+    enforce(decodeSimilaritySignaturePayload(discussionSignature).hasKeys &&
+        discussionSignature != signature(second[1].payload.metadata));
+}

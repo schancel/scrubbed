@@ -5,6 +5,7 @@ from collections import defaultdict
 import json
 from pathlib import Path
 import random
+from statistics import quantiles
 from compare_corpus import probe, score, words
 
 def main():
@@ -18,6 +19,7 @@ def main():
     if not 100<=a.replicates<=10000: p.error("replicates must be 100..10000")
     root=a.manifest.resolve().parent
     cases=[c for c in json.loads(a.manifest.read_text()) if c["split"]==a.split]
+    if not cases: p.error("selected split is empty")
     groups=defaultdict(lambda:defaultdict(list))
     for start in range(0,len(cases),32):
         batch=cases[start:start+32]
@@ -39,8 +41,11 @@ def main():
         for _ in range(a.replicates):
             drawn=rng.choices(blocks,k=len(blocks))
             samples.append(sum(x[0] for x in drawn)/sum(x[1] for x in drawn))
-        samples.sort()
+        interval=None
+        if len(blocks)>1:
+            q=quantiles(samples,n=40,method="inclusive")
+            interval=[q[0],q[-1]]
         print(json.dumps({"group":name,"pages":n,"domains":len(blocks),
                           "delta_macro_f1":mean,
-                          "cluster_bootstrap_95":[samples[int(.025*len(samples))],samples[int(.975*len(samples))-1]]}))
+                          "cluster_bootstrap_95":interval}))
 if __name__=="__main__":main()

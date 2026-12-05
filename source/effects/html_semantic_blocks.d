@@ -231,16 +231,25 @@ private size_t scopedAuthorNameRoot(const ref HtmlTree tree, const ref SemanticA
         size_t root) pure {
     if (!permittedAuthorScope(tree.nodes[root])) return size_t.max;
     bool foreignScope;
+    bool microformatCard = classOrId(tree.nodes[root], "h-card");
     size_t nameRoot = size_t.max;
     for (size_t i = root + 1; i < analysis.nodes[root].subtreeEnd; ++i) {
         const ref node = tree.nodes[i];
         const ref fact = analysis.nodes[i];
         if (fact.has(SemanticNodeFlag.hidden)) { i = fact.subtreeEnd - 1; continue; }
-        if (itemScope(node)) { foreignScope = true; i = fact.subtreeEnd - 1; continue; }
-        if (!hasToken(attribute(node, "itemprop"), "name") || !fact.visibleTextBytes) continue;
+        if (itemScope(node) || (microformatCard && classOrId(node, "h-card"))) {
+            foreignScope = true; i = fact.subtreeEnd - 1; continue;
+        }
+        if (microformatCard && (classOrId(node, "p-org") || classOrId(node, "p-job-title") ||
+                classOrId(node, "p-note") || classOrId(node, "p-role"))) foreignScope = true;
+        if ((!hasToken(attribute(node, "itemprop"), "name") &&
+                !(microformatCard && classOrId(node, "p-name"))) || !fact.visibleTextBytes) continue;
         // A name wrapper containing another identity is ambiguous.
         foreach (child; i + 1 .. cast(size_t)fact.subtreeEnd)
-            if (itemScope(tree.nodes[child])) return size_t.max;
+            if (itemScope(tree.nodes[child]) || (microformatCard &&
+                    (classOrId(tree.nodes[child], "h-card") || classOrId(tree.nodes[child], "p-org") ||
+                    classOrId(tree.nodes[child], "p-job-title") || classOrId(tree.nodes[child], "p-note") ||
+                    classOrId(tree.nodes[child], "p-role")))) return size_t.max;
         if (nameRoot != size_t.max) return size_t.max;
         nameRoot = i;
         i = fact.subtreeEnd - 1;
@@ -291,6 +300,11 @@ private ubyte replyAuthorPriority(const ref HtmlTree tree, const ref SemanticAna
     if (!permittedAuthorScope(node)) return 0;
     if (hasToken(attribute(node, "rel"), "author") || classSuffix(node, "comment-author-name") ||
             classSuffix(node, "reply-author-name") || classSuffix(node, "forum-post-author")) return 4;
+    // An h-card explicitly labelled as the current reply's author is
+    // source-supplied identity evidence. A bare profile URL or arbitrary
+    // h-card is not a name; resolve the owned name separately.
+    if (explicitReplyRoot(tree.nodes[replyRoot], analysis, replyRoot) && classOrId(node, "h-card") &&
+            (classOrId(node, "p-author") || classOrId(node, "u-author"))) return 4;
     if (explicitForumPost(tree.nodes[replyRoot]) && node.name == "a" && classOrId(node, "username")) return 4;
     if (pairedReplyField(tree, analysis, index, replyRoot, "username", "content")) return 3;
     if (explicitForumPost(tree.nodes[replyRoot])) {
@@ -2739,4 +2753,26 @@ unittest {
         <div class="comment">Name:</div><button>Submit</button></form></section>`);
     auto ff = analyzeSemanticHtml(form.tree);
     assert(extractDiscussionBlocks(form.tree, ff).regions.length == 0);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // Microformat h-card only supplies an author if the enclosing field
+    // explicitly marks it as author, and its p-name outranks other typed
+    // information such as an employer. A byline's date/control text
+    // cannot be concatenated into that person name.
+    enum page = `<section class="comments">
+        <div class="comment" id="a"><div class="byline"><a class="u-author h-card" href="/a">Fixture A</a>
+        <time datetime="2026-01-01">January 1</time></div>
+        <div class="comment-content">The first contributor describes a measured result.</div></div>
+        <div class="comment" id="b"><div class="byline"><span class="p-author h-card">
+        <span class="p-name">Fixture B</span><span class="p-org">Different Employer</span></span></div>
+        <div class="comment-content">The second contributor asks for the data.</div></div>
+        </section>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])page);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies.length == 2);
+    assert(result.regions[0].replies[0].author == "Fixture A");
+    assert(result.regions[0].replies[1].author == "Fixture B");
 }

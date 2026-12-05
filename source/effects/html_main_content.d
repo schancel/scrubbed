@@ -1162,7 +1162,11 @@ HtmlTree selectedContentTree(const ref HtmlTree tree, size_t root,
     auto prevSibling = new size_t[n];
     auto nextSibling = new size_t[n];
     linkSiblings(tree, prevSibling, nextSibling);
+    return selectedContentTreeWithSiblings(tree, root, mode, prevSibling, nextSibling);
+}
 
+private HtmlTree selectedContentTreeWithSiblings(const ref HtmlTree tree, size_t root,
+        ExtractionMode mode, const size_t[] prevSibling, const size_t[] nextSibling) pure {
     HtmlTree result;
     result.observedBytes = tree.observedBytes;
     const end = endOf(tree, root);
@@ -1421,6 +1425,9 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     auto paragraphCount = new size_t[n];
     // Evidence of separated prose blocks for conservative body recovery.
     auto descendantProse = mode == ExtractionMode.precision ? null : new size_t[n];
+    // A larger root containing a second semantic article can expose a
+    // separate story even if that story contributes no prose evidence.
+    auto descendantArticle = mode == ExtractionMode.precision ? null : new bool[n];
     // A selected root must not originate within an explicit chrome subtree.
     // Pre-order parent propagation avoids a separate ancestor walk per node.
     auto inExplicitChrome = new bool[n];
@@ -1497,8 +1504,11 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 cumulativeVisibleText[i] - cumulativeLinkText[i] : 0;
         if (node.parentIndex != size_t.max) {
             auto p = node.parentIndex;
-            if (descendantProse.length && node.name != "article")
-                descendantProse[p] += descendantProse[i];
+            if (descendantProse.length) {
+                if (node.name != "article")
+                    descendantProse[p] += descendantProse[i];
+                descendantArticle[p] |= descendantArticle[i] || node.name == "article";
+            }
             cumulativeText[p] += cumulativeText[i];
             cumulativeVisibleText[p] += cumulativeVisibleText[i];
             cumulativeLinkText[p] += cumulativeLinkText[i];
@@ -1527,8 +1537,13 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     // A unique enclosing schema.org articleBody is a stronger structural
     // signal than the winning direct-paragraph score. Require actual
     // retained text, not just unfiltered bytes, before using that signal.
+    // The normal selection and speculative body candidates share the same
+    // original-tree siblings; avoid rebuilding the arrays for each candidate.
+    auto prevSibling = new size_t[n];
+    auto nextSibling = new size_t[n];
+    linkSiblings(tree, prevSibling, nextSibling);
     CollapsingWriter collapsing;
-    auto content = selectedContentTree(tree, best.node, mode);
+    auto content = selectedContentTreeWithSiblings(tree, best.node, mode, prevSibling, nextSibling);
     collectPlainSubtreeText(content, 0, content.nodes.length, collapsing);
     const bodyRoot = explicitBody.node;
     if (mode != ExtractionMode.precision && explicitBodyCount == 1 &&
@@ -1536,7 +1551,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             cumulativeVisibleText[bodyRoot] > 1.25 * cumulativeVisibleText[best.node] &&
             cumulativeLinkText[bodyRoot] < 0.2 * cumulativeText[bodyRoot]) {
         CollapsingWriter bodyText;
-        auto body = selectedContentTree(tree, bodyRoot, mode);
+        auto body = selectedContentTreeWithSiblings(tree, bodyRoot, mode, prevSibling, nextSibling);
         collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
         if (bodyText.writer.bytes.length >= thresholds.minTextBytes &&
                 bodyText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length) {
@@ -1558,7 +1573,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                     i != size_t.max && i >= articleRoot; i = tree.nodes[i].parentIndex) {
                 // Do not cross a negatively scored ancestor whose subtree
                 // could be pruned by the shared retained-tree filter.
-                if (tagWeightFor(tree.nodes[i].name) < 0.0 ||
+                if (descendantArticle[i] || tagWeightFor(tree.nodes[i].name) < 0.0 ||
                         keywordScoreFor(tree.nodes[i]) < 0.0)
                     break;
                 const extra = cumulativeVisibleText[i] - cumulativeVisibleText[best.node];
@@ -1574,9 +1589,6 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 // A root that wins independently is exempt from the normal
                 // subtree filter. Verify it remains present when it becomes
                 // a descendant, including the mode-specific sandwich rule.
-                auto prevSibling = new size_t[n];
-                auto nextSibling = new size_t[n];
-                linkSiblings(tree, prevSibling, nextSibling);
                 bool retainsWinner = true;
                 for (size_t i = best.node; i != promoted; i = tree.nodes[i].parentIndex)
                     if (excludedFromText(tree, prevSibling, nextSibling, i, mode)) {
@@ -1585,7 +1597,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                     }
                 if (retainsWinner) {
                     try {
-                        auto body = selectedContentTree(tree, promoted, mode);
+                        auto body = selectedContentTreeWithSiblings(tree, promoted, mode, prevSibling, nextSibling);
                         CollapsingWriter bodyText;
                         collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
                         if (bodyText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length) {
@@ -2731,4 +2743,42 @@ unittest {
     assert(precise.status == MainContentStatus.selected);
     assert(precise.text.canFind("FIRST SECTION"));
     assert(!precise.text.canFind("SECOND SECTION"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import effects.html_markdown : MarkdownRenderOptions;
+    import std.algorithm.searching : canFind;
+
+    // A nested, unrelated article must not enter the selected tree merely
+    // because adjoining legitimate paragraphs satisfy the expansion rule.
+    string first, second, third;
+    foreach (_; 0 .. 12) first ~= "The council discussed its transport plan. ";
+    foreach (_; 0 .. 7) second ~= "The regional council will publish its plans. ";
+    foreach (_; 0 .. 7) third ~= "Residents will review the project. ";
+    auto blocks = "<div><p>FIRST " ~ first ~ "</p></div><div><p>SECOND " ~
+        second ~ "</p></div><div><p>THIRD " ~ third ~ "</p></div>";
+    auto unrelated = "<article><p>UNRELATED NESTED ARTICLE: a separate item " ~
+        "about the weather.</p></article>";
+    foreach (nestedInsideWrapper; [true, false]) {
+        auto html = "<main><article><div>" ~ blocks ~
+            (nestedInsideWrapper ? unrelated ~ "</div>" : "</div>" ~ unrelated) ~
+            "</article></main>";
+        auto parsed = parseHtml(cast(const(ubyte)[])html);
+        assert(parsed.isParsed);
+        foreach (mode; [ExtractionMode.standard, ExtractionMode.recall]) {
+            auto plain = extractMainContent(parsed.tree, false, mode);
+            auto markdown = extractMainContentMarkdown(parsed.tree, MarkdownRenderOptions.init, mode);
+            assert(plain.status == MainContentStatus.selected);
+            assert(plain.text.canFind("FIRST"));
+            assert(markdown.markdown.canFind("FIRST"));
+            assert(!plain.text.canFind("UNRELATED NESTED ARTICLE"));
+            assert(!markdown.markdown.canFind("UNRELATED NESTED ARTICLE"));
+            if (!nestedInsideWrapper) {
+                assert(plain.text.canFind("SECOND") && plain.text.canFind("THIRD"));
+                assert(markdown.markdown.canFind("SECOND") && markdown.markdown.canFind("THIRD"));
+            }
+        }
+    }
 }

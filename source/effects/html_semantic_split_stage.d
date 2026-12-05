@@ -1327,7 +1327,7 @@ unittest {
     import composition.compiler : compileJob;
     import composition.job_executor : runCompiledJob;
     import domain.document : Document, SourceLocator;
-    import effects.similarity_signature_annotate_stage : similaritySignatureSectionIdV1;
+    import effects.similarity_signature_annotate_stage : similaritySignatureSectionIdV1, decodeSimilaritySignaturePayload;
     import job.json : parseJobJson;
     import stages.contract : EventKind;
     import std.algorithm.searching : canFind;
@@ -1336,7 +1336,7 @@ unittest {
     auto doc = Document(SourceLocator("synthetic", "fixture", "structure-reader"), OutputName("structure.html"));
     string article = `<article><h1>Local library timetable</h1><p>The library announced a revised schedule for repairs. The council reviewed the report and announced a consultation period. Residents may examine the published documents.</p>` ~
         "<p>Persian word می\u200cرود appears in editorial reporting with context.</p>" ~
-        `<table><tr><th colspan="2">Schedule</th></tr><tr><td>Route A</td><td>12:30</td></tr></table></article>`;
+        `<table><tr><th rowspan="2">Office</th><th>Hours</th></tr><tr><td>12:30</td></tr></table><table><tr><td>Route A</td><td>16:00</td></tr></table></article>`;
     string reader(string body) { return `<section class="comments"><div itemscope itemtype="https://schema.org/Comment"><span itemprop="author">Fixture Reader</span><p>` ~ body ~ "</p></div></section>"; }
     auto run(string html) { return runCompiledJob(StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[])html)])), plan); }
     auto first = run(article ~ reader("A reader said می\u200cرود and asked a question about hours."));
@@ -1348,13 +1348,14 @@ unittest {
     auto expected = extractMainContentMarkdown(html.tree, MarkdownRenderOptions(gfmHeaderlessTables:true,gfmTableSpans:true,preserveJoinControls:true));
     auto actual = cast(string)first[0].payload.content.copy;
     assert(actual == expected.markdown && first[0].payload.content.copy == clean[0].payload.content.copy && first[0].payload.content.copy == second[0].payload.content.copy);
-    assert(actual.canFind("می\u200cرود") && actual.canFind("| Route A | 12:30 |"));
+    assert(actual.canFind("می\u200cرود") && actual.canFind("|  | 12:30 |") && actual.canFind("| Route A | 16:00 |") && actual.canFind("|  |  |\n| --- | --- |"));
     assert((cast(string)first[1].payload.content.copy).canFind("می\u200cرود"));
     auto signature(StageDocument d) {
         foreach (section; d.metadata.structuredSections)
             if (section.sectionId == similaritySignatureSectionIdV1) return section.payload;
         assert(0);
     }
+    assert(decodeSimilaritySignaturePayload(signature(first[0].payload)).hasKeys);
     assert(signature(first[0].payload) == signature(second[0].payload) && signature(first[0].payload) == signature(clean[0].payload));
     assert(signature(first[1].payload) != signature(second[1].payload));
 }

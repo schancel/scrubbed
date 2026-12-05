@@ -124,3 +124,52 @@ container authorize high-link recovery. In-body event time and generic
 cards remain negative. Actual dev supplement 30→31/31 identified,
 author/time/known parent all exact; F1 94.81→94.93%, other dev unchanged.
 42 modules and actual registered stage fail-before/pass-after. Blind pending.
+
+R7 blind exact grouped parity to R6/R6c. The link-heavy recovery prototype
+solves a real dev missing reply without false author/date on this sample,
+but does not demonstrate independent validation gain, and remains isolated.
+Proactive topology correctness repair `fb361fc` (ported to retained branch
+`8f393b1`) separately corrects a prior baseline defect: a DOM-contained
+reply with contradictory explicit parent ID previously retained inferred
+DOM parent. Now any malformed/unresolved/self/forward/conflicting explicit
+evidence abstains regardless of whether structural parent came from an
+enclosing reply or sibling list. Actual registered probe fail-before/pass-
+after, 42 native modules and all dev and blind aggregate parity.
+
+R8 alternate source role prototype `42a41a4`: independently labeled SMF
+development-only four captures/13 replies (separate family; manifest
+`0a6f650db0bddb1f667ff3df22b9b85c2ded096fd2949360ddcc98f752142fc6`).
+An explicit moderation form may contain actual posts rather than a
+comment-entry form; independently visible repeated post_wrapper with
+poster author, post-area body and distinct source body IDs produces
+4/4 regions and 12/13 identified replies (13 emitted), 70.25% body F1,
+12 known author matches, all four known root-parent matches, no
+invented machine timestamps (source literal date remains unknown).
+42 native modules pass, actual registered stage fail-before/pass-after.
+Both blind cohorts exactly unchanged (fresh 25/43, exact18, 69.0295%,
+9/13; historical 33/38, exact0, 46.4371%). R6/R7/R8 therefore constitute
+three substantive consecutive nonmaterial independently evaluated
+rounds; no high-value bounded source-specific hypothesis remains without
+a broader independently representative real forum corpus. Stop quality
+experiments; retain evidence and rejected prototypes rather than tune on
+blind/final cases.
+
+## Selection and rejected prototype branch
+
+Entire prototype branch `experiment/parallel-discussion` exact
+`42a41a4fca8730acf21070e96138ce85ad958b9a` preserves R2 numeric paired
+auxiliary, R6 conventional forum collection, R7 link-heavy reply, and R8
+moderation source role experiments. Their development gains are real but
+did not improve either independent validation cohort. They are not
+included in the selected runtime. This is a scoped negative adoption
+decision, not a claim those source layouts are unsupported in principle.
+
+Retained branch `experiment/parallel-discussion-retained` ports only the
+independently measured typed forum starter, Q/A source ownership, explicit
+typed body metadata corrections, narrow actual local date/label boundary,
+and review/ancestry guards. R2 generic paired-field suppression was
+removed in `b0e77ac` because no independent gain supports it, with an
+authored preservation regression retained. The retained exact
+runtime `b0e77ac889c4133df1f8b3ecf4471350f4a8f9bb` passes 42 native
+modules; final independent blinded remeasurement and actual stage
+ownership/MinHash tests pending. No final case or holdout output accessed.

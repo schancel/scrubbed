@@ -236,7 +236,7 @@ private bool republishSourcePath(const ref HtmlTree tree, const ref SemanticAnal
         size_t at, size_t role, out bool presentationHidden) pure {
     if (ownedPath(tree,a,at)) return true;
     auto ns = republishBlockNamespace(tree.nodes[role]);
-    if (!ns.length) return false;
+    if (!ns.length || !hasAttribute(tree.nodes[at],"readonly")) return false;
     bool passedRole, modal, articleOwner;
     size_t depth;
     for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
@@ -250,7 +250,8 @@ private bool republishSourcePath(const ref HtmlTree tree, const ref SemanticAnal
                 a.nodes[p].has(SemanticNodeFlag.reply) || a.nodes[p].has(SemanticNodeFlag.nav))
             return false;
         if (explicitHidden(n)) {
-            if (!ownModal) return false;
+            if (!ownModal || !asciiEqualIgnoreCase(attribute(n,"aria-hidden"),"true") ||
+                    hasAttribute(n,"hidden") || hasAttribute(n,"inert") || styleHidden(attribute(n,"style"))) return false;
             presentationHidden = true;
         }
         if (!inWidget && (a.nodes[p].has(SemanticNodeFlag.article) ||
@@ -405,8 +406,8 @@ private Projection paragraphProjection(string payload) pure {
             } else outp.incomplete = true;
             // Do not parse fake paragraph markup inside opaque raw-text
             // script/style/template content as candidate prose.
-            if (!closing && (asciiEqualIgnoreCase(name,"script") || asciiEqualIgnoreCase(name,"style") ||
-                    asciiEqualIgnoreCase(name,"template"))) {
+            if (!closing && asciiEqualIgnoreCase(name,"template")) break; // nested template semantics are opaque
+            if (!closing && (asciiEqualIgnoreCase(name,"script") || asciiEqualIgnoreCase(name,"style"))) {
                 size_t e = p;
                 while (e < payload.length) {
                     if (payload[e] == '<' && e + name.length + 2 < payload.length &&
@@ -462,7 +463,8 @@ private bool witnessPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
         // Distinct nested article roots cannot be borrowed from an enclosing
         // root to corroborate a representation. An articleBody within the
         // same explicitly selected article remains a dependent region.
-        if (a.nodes[p].has(SemanticNodeFlag.article)) return false;
+        if (a.nodes[p].has(SemanticNodeFlag.article) || tree.nodes[p].name == "article" ||
+                asciiEqualIgnoreCase(attribute(tree.nodes[p],"role"),"article")) return false;
     }
     return false;
 }
@@ -638,11 +640,34 @@ private bool duplicateKeys(string raw) pure {
     return scopes.length != 0;
 }
 
+private bool compatibleFacts(const ref HtmlTree source, const ref SemanticAnalysis analysis) pure {
+    const n = source.nodes.length;
+    if (!analysis.valid || analysis.nodes.length != n || n > maxNodes) return false;
+    size_t[maxDepth+1] stack;
+    size_t depth;
+    foreach (i, ref const node; source.nodes) {
+        while (depth && stack[depth-1] >= n) return false;
+        while (depth && analysis.nodes[stack[depth-1]].subtreeEnd == i) --depth;
+        const parent = depth ? stack[depth-1] : size_t.max;
+        if (node.parentIndex != parent || analysis.nodes[i].subtreeEnd <= i ||
+                analysis.nodes[i].subtreeEnd > n) return false;
+        if (depth && analysis.nodes[i].subtreeEnd > analysis.nodes[parent].subtreeEnd) return false;
+        if (depth && source.nodes[parent].kind != HtmlNodeKind.element) return false;
+        if (node.kind == HtmlNodeKind.text) {
+            if (analysis.nodes[i].subtreeEnd != i+1 || !analysis.nodes[i].has(SemanticNodeFlag.text))
+                return false;
+        } else if (!analysis.nodes[i].has(SemanticNodeFlag.element)) return false;
+        if (depth >= stack.length) return false;
+        stack[depth++] = i;
+    }
+    while (depth && analysis.nodes[stack[depth-1]].subtreeEnd == n) --depth;
+    return depth == 0;
+}
+
 AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree source,
         const ref SemanticAnalysis analysis, scope const size_t[] editorialRoots) pure {
     AlternateEvidenceResult result;
-    if (!analysis.valid || analysis.nodes.length != source.nodes.length || source.nodes.length > maxNodes)
-        return result;
+    if (!compatibleFacts(source,analysis)) return result;
     if (editorialRoots.length > maxAlternateEditorialRoots) { result.limitExceeded = true; return result; }
     result.valid = true;
     size_t total, jsonScanned;
@@ -889,9 +914,9 @@ unittest {
     enum para = "<p>Owned article first paragraph.</p><p>Owned article second paragraph.</p>";
     enum serialized = "&lt;p&gt;Owned article first paragraph.&lt;/p&gt;&lt;p&gt;Owned article second paragraph.&lt;/p&gt;&lt;p&gt;Unique attribution.&lt;/p&gt;";
     enum ns = "wp-block-example-republish-link";
-    auto run(string prefix, string suffix, string modalClass = ns ~ "__modal") {
+    auto run(string prefix, string suffix, string modalClass = ns ~ "__modal", bool readOnly = true) {
         auto html = prefix ~ "<div class='" ~ ns ~ "'><div class='" ~ modalClass ~
-            "' role='dialog' aria-hidden='true'><label><textarea>" ~ serialized ~
+            "' role='dialog' aria-hidden='true'><label><textarea" ~ (readOnly ? " readonly" : "") ~ ">" ~ serialized ~
             "</textarea></label></div></div>" ~ suffix;
         auto p = parseHtml(cast(const(ubyte)[])html);
         assert(p.isParsed);
@@ -908,4 +933,15 @@ unittest {
     assert(run("<article>" ~ para ~ "<section class='comments'>","</section></article>").records.length == 0);
     assert(run("<article>" ~ para ~ "<div hidden>","</div></article>").records.length == 0);
     assert(run("<article>" ~ para,"</article>","other-modal").records.length == 0);
+    assert(run("<article>" ~ para,"</article>",ns ~ "__modal",false).records.length == 0);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    auto p = parseHtml(cast(const(ubyte)[]) "<article><p>first</p></article>");
+    assert(p.isParsed);
+    auto a = analyzeSemanticHtml(p.tree);
+    assert(compatibleFacts(p.tree,a));
+    a.nodes[0].subtreeEnd = 0;
+    assert(!collectAlternateRepresentations(p.tree,a,cast(size_t[])[]).valid);
 }

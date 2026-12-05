@@ -90,3 +90,21 @@ exactly. Both fused modes passed this explicit native test.
 Artifacts `arch-fused-normal.jsonl`, `arch-fused-counted.jsonl`,
 `arch-fused-parity.json`, `arch-fused-ownership.jsonl` preserve aggregate
 trial and authored proof reports, exact runtime/probe/binary identities.
+
+Count-instrumented allocation evidence (single worker median, normalized
+per attempted document) confirms the same native parser work is not merely
+moved elsewhere:
+
+| Mode | Lexbor allocation requests | Lexbor requested bytes | D GC allocation requests | Stage GC allocated bytes |
+|---|---:|---:|---:|---:|
+| prior raw discussion | 132.77 | 1,218,456 | 3,044.78 | 2,825,204 |
+| ownership raw | 132.77 | 1,218,456 | 3,044.77 | 2,835,391 |
+| prior metadata→discussion | 265.54 | 2,436,913 | 5,803.37 | 3,183,302 |
+| ownership fused | 132.77 | 1,218,456 | 3,295.40 | 2,836,087 |
+| prior source identity pipeline | 265.54 | 2,436,913 | 5,810.47 | 3,183,603 |
+| ownership fused source identity | 132.77 | 1,218,456 | 3,302.51 | 2,855,638 |
+
+The fused mode halves native parse entries and native requested bytes; GC
+request counts fall about 43% and stage GC allocated bytes about 11%. Native
+allocation and parse counter behavior is identical across worker scaling.
+The counted build is not used for ordinary latency comparison.

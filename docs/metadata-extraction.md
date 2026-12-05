@@ -75,11 +75,23 @@ are deliberately not eligible; no wildcard or inferred type matching. `dateModif
 publication date. The same candidate cap, normalization, validity and conflict
 semantics apply; no output schema changes.
 
+After standard selection, a title can be reconciled with an independently
+observed single `<h1>` and a selected, non-conflicting site name. The entire
+selected title must equal the normalized heading, a recognized separator,
+and the exact site name. The observed heading is appended as a candidate
+with priority -1 and rule `h1:site-title-confirmed`; original title evidence
+and conflict provenance are retained. Multiple headings, an ambiguous title,
+conflicting site metadata, or a meaningful unmatched subtitle do not
+trigger this rule. This conservative evidence-based selection is inspired by
+[Readability’s heading/separator logic](https://chromium.googlesource.com/external/github.com/mozilla/readability/+/refs/tags/0.4.4/Readability.js)
+and [Trafilatura’s use of headings and metadata](https://trafilatura.readthedocs.io/en/latest/extraction-overview.html),
+without implementing their broader speculative title shortening.
+
 Within one priority, identical values deduplicate for selection, but every
 observation stays a candidate. Distinct values at the winning priority make
 the field `ambiguous` (abstains). A lower-priority disagreement sets
-`conflict: true` while the higher-priority value still wins. Candidates keep
-tree order and are capped at 16 per field; more evidence makes the field
+`conflict: true` while the higher-priority value still wins. Ordinary candidates keep
+tree order; the reconciled observation is appended. Candidates are capped at 16 per field; more evidence makes the field
 `overflow` (abstains). Nothing is inferred from a local path or
 `SourceLocator`.
 

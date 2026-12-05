@@ -42,6 +42,15 @@ class SplitMetrics(unittest.TestCase):
         self.assertEqual(empty["reply_count_exact"],0)
         self.assertEqual(empty["reply_topology_exact"],0)
 
+    def test_forum_annotation_alias_is_explicit(self):
+        target={"documents":[{"type":"discussion"}],"page_type":"forum"}
+        actual={"documents":[{"type":"forum","text":"Forum thread"}]}
+        m=evaluate_page(target,actual,Path("."))
+        self.assertEqual(m["matching_document_types"],1)
+        self.assertEqual(m["emitted_type:forum"],1)
+        target["page_type"]="article"
+        self.assertEqual(evaluate_page(target,actual,Path("."))["matching_document_types"],0)
+
     def test_invalid_parent_reference(self):
         rows=[{"id":"x"},{"id":"y","parent_id":"x"}]
         for bad in ([{"id":"1","parent_id":"2"},{"id":"2"}],

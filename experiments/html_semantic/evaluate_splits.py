@@ -15,11 +15,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "html_main_content"
 from compare_corpus import probe, score, words
 
 def evaluate_page(case, result, root):
-    docs = result.get("documents", [])
+    original_docs = result.get("documents", [])
+    # The independently authored manifest calls a standalone forum's
+    # threaded document "discussion"; report actual subtype separately.
+    docs = [dict(d, type="discussion") if case.get("page_type")=="forum"
+            and d["type"]=="forum" else d for d in original_docs]
     expected = case.get("documents")
     out = Counter(pages=1)
     out["nonempty"] = bool(docs)
     out["emitted_documents"] = len(docs)
+    for d in original_docs:
+        out["emitted_type:"+d["type"]] += 1
     if expected is None:
         return out
     out["fully_labelled_pages"] = 1

@@ -4,7 +4,7 @@
 module effects.html_semantic_blocks;
 
 import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxNodes;
-import effects.html_tree_walk : attribute, asciiEqualIgnoreCase, hiddenTag;
+import effects.html_tree_walk : attribute, hiddenTag;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag,
     analyzeSemanticHtml, semanticNoNode;
 import effects.html_main_content : selectedContentTreeWithSourceNodes, extractMainContent, MainContentStatus,
@@ -69,13 +69,27 @@ private bool tokenSpace(char c) pure nothrow @nogc {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
 }
 
+// Discussion markup contains both snake and camel case class conventions.
+// The tree helper folds only its *value* (the expected tag is lowercase).
+// Here the expected class token is a convention, not an HTML tag name;
+// fold both ASCII operands to honor the same case-insensitive matching.
+private bool tokenEqual(string value, string expected) pure nothrow @nogc {
+    if (value.length != expected.length) return false;
+    char fold(char c) pure nothrow @nogc {
+        return c >= 'A' && c <= 'Z' ? cast(char)(c + ('a' - 'A')) : c;
+    }
+    foreach (i, char c; value)
+        if (fold(c) != fold(expected[i])) return false;
+    return true;
+}
+
 private bool hasToken(string value, string token) pure nothrow @nogc {
     size_t start;
     while (start < value.length) {
         while (start < value.length && tokenSpace(value[start])) ++start;
         size_t end = start;
         while (end < value.length && !tokenSpace(value[end])) ++end;
-        if (asciiEqualIgnoreCase(value[start .. end], token)) return true;
+        if (tokenEqual(value[start .. end], token)) return true;
         start = end;
     }
     return false;
@@ -96,9 +110,9 @@ private bool classSuffix(const ref HtmlNode node, string suffix) pure {
         size_t end = start;
         while (end < value.length && !tokenSpace(value[end])) ++end;
         auto token = value[start .. end];
-        if (asciiEqualIgnoreCase(token, suffix)) return true;
+        if (tokenEqual(token, suffix)) return true;
         if (token.length > suffix.length + 1 && token[$ - suffix.length - 1] == '-' &&
-                asciiEqualIgnoreCase(token[$ - suffix.length .. $], suffix)) return true;
+                tokenEqual(token[$ - suffix.length .. $], suffix)) return true;
         start = end;
     }
     return false;
@@ -790,8 +804,8 @@ private string linkedArticleCardDestination(const ref HtmlTree tree,
             if (ch == '/' || ch == '?' || ch == '#') break;
             if (ch == ':') {
                 invalidScheme = !(href.length >= 7 &&
-                    (asciiEqualIgnoreCase(href[0 .. 7], "http://") ||
-                        (href.length >= 8 && asciiEqualIgnoreCase(href[0 .. 8], "https://"))));
+                    (tokenEqual(href[0 .. 7], "http://") ||
+                        (href.length >= 8 && tokenEqual(href[0 .. 8], "https://"))));
                 break;
             }
         }
@@ -882,8 +896,8 @@ private SemanticRegionKind explicitLandmarkKind(const ref HtmlTree tree,
                 if (ch == '/' || ch == '?' || ch == '#') break;
                 if (ch == ':') {
                     forbiddenScheme = !(href.length >= 7 &&
-                        (asciiEqualIgnoreCase(href[0 .. 7], "http://") ||
-                            (href.length >= 8 && asciiEqualIgnoreCase(href[0 .. 8], "https://"))));
+                        (tokenEqual(href[0 .. 7], "http://") ||
+                            (href.length >= 8 && tokenEqual(href[0 .. 8], "https://"))));
                     break;
                 }
             }
@@ -2334,4 +2348,30 @@ unittest {
     assert(actionText.isParsed);
     auto ambiguousAction = extractSemanticBlocks(actionText.tree).regions[1].replies[0];
     assert(ambiguousAction.bodySource == size_t.max && ambiguousAction.body.canFind("Correction: Not true."));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+
+    // Convention tokens include camel-case spellings, but matching is
+    // ASCII-insensitive on both operands. A prefix/suffix substring is
+    // not a whole token and must not become an ownership marker.
+    assert(hasToken("layout messageList selected", "messagelist"));
+    assert(hasToken("layout messagelist selected", "messageList"));
+    assert(!hasToken("not-messageList messageListLabel", "messageList"));
+
+    enum page = `<ol class="messageList">
+        <li class="message" id="post-a"><a class="username">Fixture A</a>
+        <blockquote class="messageText">The first contributor explains the route and its timetable.</blockquote></li>
+        <li class="message" id="post-b"><a class="username">Fixture B</a>
+        <blockquote class="messageText">The second contributor asks about operating hours at weekends.</blockquote></li>
+        </ol>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])page);
+    assert(parsed.isParsed);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(!result.abstained && result.regions.length == 1 && result.regions[0].replies.length == 2);
+    assert(result.regions[0].replies[0].author == "Fixture A");
+    assert(result.regions[0].replies[1].author == "Fixture B");
+    assert(result.regions[0].replies[0].body == "The first contributor explains the route and its timetable.");
 }

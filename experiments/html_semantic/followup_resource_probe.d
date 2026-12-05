@@ -24,9 +24,12 @@ import std.datetime.stopwatch : StopWatch;
 import std.exception : enforce;
 import std.stdio : File, writeln;
 import std.json : JSONValue;
-version (FollowupAllocationProbe)
+version (FollowupAllocationProbe) {
     import experiments.html_semantic.followup_gc_counter : GcRequestCounts,
         gcRequests, gcCounterActive;
+    import experiments.html_semantic.followup_lexbor_counter : LexborRequestCounts,
+        lexborRequests, installLexborCounter;
+}
 
 struct Input {
     immutable(ubyte)[] bytes;
@@ -37,7 +40,10 @@ struct Sample {
     size_t emitted, rejected, quarantined, bytes;
     uint sizeBucket;
     ulong stageGcBytes;
-    version (FollowupAllocationProbe) GcRequestCounts stageRequests;
+    version (FollowupAllocationProbe) {
+        GcRequestCounts stageRequests;
+        LexborRequestCounts nativeRequests;
+    }
     long verificationNs;
     ubyte[32] digest;
 }
@@ -62,13 +68,19 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
     auto content = new Content([ContentPiece.own(input.bytes)]);
     StopWatch timer;
     auto stageGcBefore = GC.allocatedInCurrentThread;
-    version (FollowupAllocationProbe) auto requestsBefore = gcRequests;
+    version (FollowupAllocationProbe) {
+        auto requestsBefore = gcRequests;
+        auto nativeBefore = lexborRequests;
+    }
     timer.start();
     auto events = runCompiledJob(StageDocument(document, content), plan);
     timer.stop();
     result.elapsedNs = timer.peek.total!"nsecs";
     result.stageGcBytes = GC.allocatedInCurrentThread - stageGcBefore;
-    version (FollowupAllocationProbe) result.stageRequests = gcRequests.delta(requestsBefore);
+    version (FollowupAllocationProbe) {
+        result.stageRequests = gcRequests.delta(requestsBefore);
+        result.nativeRequests = lexborRequests.delta(nativeBefore);
+    }
     StopWatch verify;
     verify.start();
     // Digest check outside measured executor work. It includes event ordering,
@@ -131,8 +143,10 @@ private Thread workerThread(size_t id, string stage, const Input[] inputs,
 }
 
 void main(string[] args) {
-    version (FollowupAllocationProbe)
+    version (FollowupAllocationProbe) {
         enforce(gcCounterActive, "instrumented build requires --DRT-gcopt=gc:scrubd-bench");
+        installLexborCounter();
+    }
     enforce(args.length >= 5, "usage: followup-resource-probe IMPLEMENTATION workers docs-per-worker HTML...");
     auto stage = args[1];
     // This is an internal experiment, not a generic job loader: a stage may
@@ -171,7 +185,10 @@ void main(string[] args) {
     ulong[3] groupedStageGc;
     size_t emitted, rejected, quarantined, bytes;
     ulong gcBytes, stageGcBytes;
-    version (FollowupAllocationProbe) GcRequestCounts stageRequests;
+    version (FollowupAllocationProbe) {
+        GcRequestCounts stageRequests;
+        LexborRequestCounts nativeRequests;
+    }
     long stageNs, verificationNs;
     foreach (ref result;results) {
         enforce(result.samples.length==docs,"worker result cardinality mismatch");
@@ -183,7 +200,10 @@ void main(string[] args) {
             emitted += sample.emitted;
             rejected += sample.rejected;
             stageGcBytes += sample.stageGcBytes;
-            version (FollowupAllocationProbe) stageRequests.add(sample.stageRequests);
+            version (FollowupAllocationProbe) {
+                stageRequests.add(sample.stageRequests);
+                nativeRequests.add(sample.nativeRequests);
+            }
             stageNs += sample.elapsedNs;
             verificationNs += sample.verificationNs;
             quarantined += sample.quarantined;
@@ -229,6 +249,10 @@ void main(string[] args) {
         result["stage_gc_realloc_requests"] = JSONValue(stageRequests.reallocRequests);
         result["stage_gc_extend_requests"] = JSONValue(stageRequests.extendRequests);
         result["stage_gc_extend_successes"] = JSONValue(stageRequests.extendSuccesses);
+        result["stage_lexbor_alloc_requests"] = JSONValue(nativeRequests.allocRequests);
+        result["stage_lexbor_realloc_requests"] = JSONValue(nativeRequests.reallocRequests);
+        result["stage_lexbor_free_requests"] = JSONValue(nativeRequests.freeRequests);
+        result["stage_lexbor_requested_bytes"] = JSONValue(nativeRequests.requestedBytes);
     }
     writeln(JSONValue(result).toString);
 }

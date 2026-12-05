@@ -138,6 +138,8 @@ class NativeProbeTests(unittest.TestCase):
             self.assertEqual(counted["cohort_output_sha256"], ordinary["cohort_output_sha256"])
             self.assertEqual(counted["stage_gc_bytes"], ordinary["stage_gc_bytes"])
             self.assertGreater(counted[GC_REQUEST_FIELDS[0]], 0)
+            self.assertGreater(counted["stage_lexbor_alloc_requests"], 0)
+            self.assertGreater(counted["stage_lexbor_requested_bytes"], 0)
             self.assertGreaterEqual(counted["stage_gc_extend_requests"], counted["stage_gc_extend_successes"])
 
 

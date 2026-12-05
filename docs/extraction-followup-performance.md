@@ -68,10 +68,13 @@ conservative collector, recording count-only thread-local public GC
 allocation requests (malloc/qalloc/calloc), realloc requests, and extend
 requests/successes. We validate event digest parity with the ordinary
 collector; timings from the counted build do **not** enter the normal resource
-assessment. The counters track the actual API requests, not physical heap
-pages, live objects, or C allocations inside Lexbor/process libraries.
-Lexbor/native malloc allocation bytes are not part of the D GC counter
-(process RSS includes both).
+assessment. The counters track the actual GC API requests, not physical
+heap pages or live objects. The counted build also installs the pinned
+Lexbor allocator callbacks before starting workers, delegates to identical
+libc malloc/calloc/realloc/free, and records its per-thread requested bytes,
+alloc/realloc/free calls at the same stage boundary. Lexbor requested bytes
+include realloc request size, not net live memory growth; other C-library
+allocations are not covered (process RSS includes all).
 
 `followup_stack_profile.py` samples the same executable at the worker
 executor boundary on Darwin; it reports exclusive stack samples classified
@@ -203,6 +206,10 @@ Baseline-only count run with 2 cycles/repetitions on the same 99 inputs:
 | 1 | 198 | 2,899.2 | 0 | 37.95 | 15.28 |
 | 4 | 792 | 2,899.6 | 0 | 35.99 | 12.87 |
 
+The additional Lexbor callback count run has exact equal per-attempt counts
+at one and four workers: 128.53 malloc/calloc requests, 0.263 realloc
+requests, 128.53 frees, and 1,191,557 requested bytes. Counted and ordinary
+fixture output digest and D GC allocated-byte counter matched exactly.
 Cohort event digest exactly matches the ordinary baseline across all counted
 trials. Request counts are medians divided by equal trial attempts. Recount
 the final four modes separately; do not mix instrumentation timings into

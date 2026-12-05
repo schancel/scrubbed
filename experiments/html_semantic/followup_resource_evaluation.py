@@ -16,7 +16,9 @@ MODES = ("legacy", "article", "discussion", "combined")
 BUCKETS = ("small", "medium", "oversized")
 MAX_HTML_BYTES = 1024 * 1024
 GC_REQUEST_FIELDS = ("stage_gc_alloc_requests", "stage_gc_realloc_requests",
-                     "stage_gc_extend_requests", "stage_gc_extend_successes")
+                     "stage_gc_extend_requests", "stage_gc_extend_successes",
+                     "stage_lexbor_alloc_requests", "stage_lexbor_realloc_requests",
+                     "stage_lexbor_free_requests", "stage_lexbor_requested_bytes")
 
 
 @dataclass(frozen=True)

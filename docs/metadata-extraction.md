@@ -108,8 +108,10 @@ from an arbitrary byline or profile URL.
 If no valid publication-date candidate exists, exact
 `itemprop=datePublished` on a `meta` or `time` element in the nearest
 typed editorial article item supplies its `content` or `datetime`, using
-priority 3 and rule `microdata:datePublished`. Item-valued properties,
-unscoped values, nested comment/event scopes and dateModified are excluded.
+priority 3 and rule `microdata:datePublished`. An unscoped `meta itemprop=datePublished` in the selected document
+`<head>` is also eligible as document-level evidence with rule
+`head:datePublished`. Item-valued properties, unscoped body values, nested
+comment/event scopes and dateModified are excluded.
 The existing explicit-date validator is unchanged; conflicting candidates
 remain ambiguous. This conservative fallback follows [Schema.org's
 Article property](https://schema.org/Article) and [HTML microdata values](https://html.spec.whatwg.org/dev/microdata.html).
@@ -132,7 +134,7 @@ tree order; the reconciled observation is appended. Candidates are capped at 16 
   seconds described by [RFC 3339 §5.6](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6),
   plus compact offsets observed in publisher structured metadata. Timestamps emit only their
   date portion — no timezone conversion. Explicit publication fields only
-  (`article:published_time`, typed `datePublished`, scoped microdata
+  (`article:published_time`, typed `datePublished`, scoped or head
   `datePublished`) also accept a validated local date-time with `T` or
   a space separator, hours/minutes and optional seconds/fraction. As in
   [HTML local date-time syntax](https://html.spec.whatwg.org/dev/common-microsyntaxes.html#local-dates-and-times),

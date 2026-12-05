@@ -479,18 +479,26 @@ private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tr
 
 // Publication date is a separate, explicit property of the nearest
 // editorial article scope. Never use a comment/event date or dateModified.
-private void offerMicrodataPublicationDate(ref MetadataField field, const ref HtmlTree tree) pure {
+private void offerMicrodataPublicationDate(ref MetadataField field, const ref HtmlTree tree,
+    size_t head) pure {
     if (field.candidates.length) return;
+    const headEnd = head == size_t.max ? 0 : endOf(tree, head);
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element ||
             (node.name != "meta" && node.name != "time") ||
             attribute(node, "itemprop") != "datePublished" || hasItemScope(node))
             continue;
         auto article = nearestItemScope(tree, i);
-        if (article == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[article])))
+        // Explicit document-level head metadata may omit the microdata
+        // scope. Unscoped body dates and any non-editorial scope abstain.
+        bool headMetadata = article == size_t.max && node.name == "meta" &&
+            head != size_t.max && i > head && i < headEnd;
+        if (!headMetadata &&
+            (article == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[article]))))
             continue;
         auto value = attribute(node, node.name == "meta" ? "content" : "datetime");
-        offer(field, value, "microdata:datePublished", i, 3, true, false, true);
+        offer(field, value, headMetadata ? "head:datePublished" : "microdata:datePublished",
+            i, 3, true, false, true);
         if (field.overflow) return;
     }
 }
@@ -687,7 +695,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
         offer(result.author, name, fnNode != size_t.max ? "hcard:fn" : "hcard:author", i, 3);
     }
     offerMicrodataAuthor(result.author, tree);
-    offerMicrodataPublicationDate(result.date, tree);
+    offerMicrodataPublicationDate(result.date, tree, head);
     decide(result.title); decide(result.author); decide(result.date); decide(result.url);
     decide(result.rights); decide(result.siteName); decide(result.description);
     decide(result.modifiedDate);
@@ -1364,4 +1372,21 @@ unittest {
         "2024-02-29T10:05.", "2024-02-29T10:05:00.", "2024-02-29T10:05:00.1x",
         "2024-02-29T10:05:00Z", "2024-02-29T10:05:00+01:00", "2024-02-29T10"])
         assert(!validLocalPublicationDate(invalid), invalid);
+}
+
+// Some publishers emit an explicitly named publication field in the
+// document head without a surrounding microdata itemscope. Treat that
+// narrow document-level metadata form as distinct from unscoped body dates.
+unittest {
+    auto head = extractFromHtml(`<head><meta itemprop="datePublished" content="2024-04-03T12:34:00Z"></head><body></body>`);
+    assert(head.date.value == "2024-04-03");
+    assert(head.date.rule == "head:datePublished");
+    auto body = extractFromHtml(`<head></head><body><meta itemprop="datePublished" content="2024-04-03"></body>`);
+    assert(body.date.status == "absent");
+    auto comment = extractFromHtml(`<head></head><body><div itemscope itemtype="https://schema.org/Comment"><meta itemprop="datePublished" content="2024-04-03"></div></body>`);
+    assert(comment.date.status == "absent");
+    auto primary = extractFromHtml(`<head><meta itemprop="datePublished" content="2024-04-03"><meta property="article:published_time" content="2024-04-04"></head>`);
+    assert(primary.date.value == "2024-04-04");
+    auto conflict = extractFromHtml(`<head><meta itemprop="datePublished" content="2024-04-03"><meta itemprop="datePublished" content="2024-04-04"></head>`);
+    assert(conflict.date.status == "ambiguous");
 }

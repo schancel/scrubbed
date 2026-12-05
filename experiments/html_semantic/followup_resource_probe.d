@@ -9,6 +9,7 @@ import domain.document_metadata : encodeDocumentMetadataV2;
 // Stage registration is module-initializer driven. Import the reference
 // unconditionally, and opt into the experimental stage in candidate builds.
 import effects.html_main_content_markdown_stage;
+import effects.html_markdown_stage;
 import effects.html_metadata_annotate_stage;
 version (FollowupDiscussionStage) import effects.html_semantic_split_stage;
 version (PriorSemanticStage) import effects.html_semantic_split_stage;
@@ -59,16 +60,37 @@ struct WorkerResult {
 shared uint ready, go;
 
 private auto planFor(string stage) {
-    // The two aliases are benchmark-only: same V3 job boundary as the
-    // quality probe, including source annotation as an independently timed
-    // stage. All other implementation keys retain the original single stage.
-    string prefix;
-    if (stage == "metadata-article" || stage == "metadata-discussion") {
-        prefix = `{"id":"source-metadata","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"},"filters":[]},`;
-        stage = stage == "metadata-article" ? "html-main-content-markdown" : "html-discussion-split";
+    // Benchmark-only aliases construct the exact V3 stage pipeline and opt-in
+    // table options. Unknown registration/options still fail in compileJob.
+    string prefix, extraOptions;
+    auto original = stage;
+    switch (original) {
+        case "metadata-article":
+        case "metadata-article-gfm":
+        case "metadata-article-spans":
+            stage = "html-main-content-markdown";
+            break;
+        case "metadata-discussion":
+        case "metadata-discussion-gfm":
+        case "metadata-discussion-spans":
+            stage = "html-discussion-split";
+            break;
+        case "html-markdown-gfm":
+        case "html-markdown-spans":
+            stage = "html-markdown";
+            break;
+        default:
+            break;
     }
+    import std.algorithm : startsWith, endsWith;
+    if (original.startsWith("metadata-"))
+        prefix = `{"id":"source-metadata","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"},"filters":[]},`;
+    if (original.endsWith("-gfm") || original.endsWith("-spans"))
+        extraOptions = `,"gfm-headerless-tables":true`;
+    if (original.endsWith("-spans"))
+        extraOptions ~= `,"gfm-table-spans":true`;
     auto spec = parseJobJson(`{"version":3,"stages":[` ~ prefix ~ `{"id":"bench","implementation":"` ~ stage ~
-        `","options":{"charset":"UTF-8"},"filters":[]}]}`);
+        `","options":{"charset":"UTF-8"` ~ extraOptions ~ `},"filters":[]}]}`);
     return compileJob(spec);
 }
 

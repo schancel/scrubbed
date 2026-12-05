@@ -26,7 +26,9 @@ WORKTREE = PROBE_DIR.parent.parent
 PROBE_FILES = ("followup_resource_probe.d", "followup_gc_counter.d", "followup_lexbor_counter.d", "parallel_parse_counter.d")
 ALLOWED_STAGES = {"html-main-content-markdown", "html-discussion-split",
                   "html-semantic-split", "html-metadata-annotate",
-                  "metadata-article", "metadata-discussion"}
+                  "metadata-article", "metadata-discussion", "html-markdown",
+                  "metadata-article-gfm", "metadata-article-spans", "html-markdown-gfm", "html-markdown-spans",
+                  "metadata-discussion-gfm", "metadata-discussion-spans"}
 
 
 def checked(args, **kwargs):

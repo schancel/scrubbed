@@ -115,3 +115,21 @@ Aggregate-only evidence in `experiments/html_semantic/evidence`:
 - `parallel-baseline-counted.jsonl`: SHA-256 `84ecf069dc99985b7b8ed4b5ce08450bffb96bc103ff52a58eae94b22a5d538d`
 - `parallel-baseline-parity.json`: verification of exact output/event parity,
   trial coverage and recomputed medians, including direct parse-entry counts.
+
+## Explicit structure option ablations
+
+The structure lane introduces a separate opt-in `gfm-table-spans: true`
+boolean; the pre-existing `gfm-headerless-tables: true` remains independent.
+Resource aliases `html-markdown-gfm` and `metadata-article-gfm` configure
+only headerless GFM, while `html-markdown-spans` and
+`metadata-article-spans` also enable span projection. Where the exact
+experimental split registry supports these options, the corresponding
+`metadata-discussion-gfm` and `metadata-discussion-spans` aliases use the
+same options. Unsupported options fail in real `compileJob`; they are not
+silently omitted. The old runtime cannot accept span projection. Compare
+old headerless GFM to candidate headerless GFM first for implementation
+cost, then candidate spans to candidate headerless GFM for option cost.
+Do not infer default performance from opt-in measurements. Actual authored
+headerless/spanning table pipeline tests verify distinct complete event
+digests and real article registration behavior against the prior reference
+and candidate structure commit `13e3d4f`.

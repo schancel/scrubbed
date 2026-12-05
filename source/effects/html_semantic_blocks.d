@@ -15,6 +15,8 @@ enum size_t maxSemanticRegions = 16;
 enum size_t maxSemanticReplies = 512;
 enum size_t maxSemanticBlocks = 8192;
 enum size_t maxSemanticReplyFieldBytes = 512;
+enum size_t maxSemanticReplyBodyBytes = 64 * 1024;
+enum size_t maxSemanticReplyAggregateBytes = 4 * 1024 * 1024;
 private enum uint noOwner = uint.max;
 
 enum SemanticRegionKind : ubyte { article, discussion, forum, other }
@@ -40,6 +42,7 @@ struct SemanticReply {
     string timestamp;
     size_t authorSource = size_t.max;
     size_t timestampSource = size_t.max;
+    string body; // visible source-owned text, excluding nested replies and supplied metadata
 }
 
 struct SemanticRegion {
@@ -234,6 +237,40 @@ private string replyField(const ref HtmlTree tree, const ref SemanticAnalysis an
             return explicitValue;
     }
     return bytes.idup;
+}
+
+private bool plainBlockTag(string name) pure nothrow @nogc {
+    return name == "p" || name == "div" || name == "section" || name == "article" ||
+        name == "li" || name == "blockquote" || name == "pre" || name == "td" ||
+        name == "th" || name == "figcaption" || name == "dt" || name == "dd" ||
+        (name.length == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6');
+}
+
+private struct ReplyBodyWriter {
+    char[] bytes;
+    bool pending;
+    size_t priorBlock = size_t.max;
+
+    bool append(string value, size_t block, ref size_t aggregate) pure {
+        if (block != priorBlock && bytes.length) pending = true;
+        priorBlock = block;
+        size_t at;
+        while (at < value.length) {
+            auto c = decode!(UseReplacementDchar.yes)(value, at);
+            if (isWhite(c)) { pending = bytes.length != 0; continue; }
+            if (isControl(c) || isFormat(c)) continue;
+            char[4] encoded;
+            auto len = encode(encoded, c);
+            auto extra = len + (pending ? 1 : 0);
+            if (extra > maxSemanticReplyBodyBytes - bytes.length ||
+                    extra > maxSemanticReplyAggregateBytes - aggregate) return false;
+            if (pending) bytes ~= ' ';
+            pending = false;
+            bytes ~= encoded[0 .. len];
+            aggregate += extra;
+        }
+        return true;
+    }
 }
 
 private struct RegionPlan {
@@ -461,6 +498,36 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         }
     }
 
+    // Reply bodies are separately replayable from the output itself.
+    // A text node contributes to exactly one reply writer, not ancestors.
+    auto bodies = new ReplyBodyWriter[][](count);
+    foreach (r; 0 .. count) bodies[r] = new ReplyBodyWriter[regions[r].replies.length];
+    size_t aggregateReplyBytes;
+    foreach (i, ref const node; tree.nodes) {
+        auto r = owner[i];
+        auto reply = replyAt[i];
+        if (r == noOwner || reply == noOwner || node.kind != HtmlNodeKind.text) continue;
+        const ref entry = regions[r].replies[reply];
+        bool metadata;
+        size_t block = entry.sourceRoot;
+        bool foundBlock;
+        for (size_t p = node.parentIndex; p != size_t.max && p != entry.sourceRoot;
+                p = tree.nodes[p].parentIndex) {
+            if (p == entry.authorSource || p == entry.timestampSource ||
+                    analysis.nodes[p].has(SemanticNodeFlag.byline) ||
+                    analysis.nodes[p].has(SemanticNodeFlag.timestamp)) {
+                metadata = true;
+                break;
+            }
+            if (!foundBlock && plainBlockTag(tree.nodes[p].name)) { block = p; foundBlock = true; }
+        }
+        if (!metadata && !bodies[r][reply].append(node.text, block, aggregateReplyBytes))
+            return failed(true, discussionEvidence);
+    }
+    foreach (r; 0 .. count)
+        foreach (i, ref reply; regions[r].replies)
+            reply.body = bodies[r][i].bytes.idup;
+
     SemanticExtraction result;
     result.discussionEvidence = discussionEvidence;
     foreach (ref region; regions) {
@@ -508,10 +575,7 @@ string renderSemanticPlainText(const ref HtmlTree tree) pure {
         size_t block = size_t.max;
         for (size_t p = node.parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
             auto name = tree.nodes[p].name;
-            if (name == "p" || name == "div" || name == "section" || name == "article" ||
-                    name == "li" || name == "blockquote" || name == "pre" || name == "td" ||
-                    name == "th" || name == "figcaption" || name == "dt" || name == "dd" ||
-                    (name.length == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6')) {
+            if (plainBlockTag(name)) {
                 block = p;
                 break;
             }
@@ -570,6 +634,8 @@ unittest {
     assert(discussion.replies[0].parentReply == size_t.max && discussion.replies[1].parentReply == 0);
     assert(discussion.replies[0].author == "Reply Author" && discussion.replies[1].author == "Nested Author");
     assert(discussion.replies[1].timestamp == "2026-01-01T13:00:00Z");
+    assert(discussion.replies[0].body == "DISCUSSION ROOT reply about the public meeting.");
+    assert(discussion.replies[1].body == "DISCUSSION NESTED answer to the preceding reply.");
     auto seen = new bool[parsed.tree.nodes.length];
     foreach (region; result.regions) {
         assert(region.tree.nodes.length == region.sourceNodes.length);

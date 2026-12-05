@@ -26,7 +26,8 @@ void main(string[] args) {
                 foreach (i, reply; region.replies) {
                     replies ~= JSONValue(["id": JSONValue(to!string(i)),
                         "parent_id": reply.parentReply == size_t.max ? JSONValue(null) : JSONValue(to!string(reply.parentReply)),
-                        "author": JSONValue(reply.author), "timestamp": JSONValue(reply.timestamp)]);
+                        "author": JSONValue(reply.author), "timestamp": JSONValue(reply.timestamp),
+                        "text": JSONValue(reply.body)]);
                 }
                 documents ~= JSONValue(["type": JSONValue(to!string(region.kind)),
                     "text": JSONValue(renderSemanticPlainText(region.tree)),

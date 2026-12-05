@@ -16,18 +16,70 @@ def payload_text(payload):
         return norm(payload)
 
 
-def metrics(case, row):
+def checked_residual(a):
+    """Validate all UTF-8 source coordinates and exact interval complement."""
+    raw=a.get('payload','').encode('utf-8')
+    matched=[]
+    last=0
+    for span in a.get('paragraphSpans',[]):
+        begin,end=span.get('begin'),span.get('end')
+        if type(begin) is not int or type(end) is not int or not last <= begin < end <= len(raw):
+            return None
+        try:raw[begin:end].decode('utf-8')
+        except UnicodeDecodeError:return None
+        if span.get('witnessNode') is not None:
+            if type(span['witnessNode']) is not int or span['witnessNode']<0:return None
+            matched.append((begin,end))
+        last=end
+    wanted=[];cursor=0
+    for begin,end in matched:
+        if cursor<begin:wanted.append((cursor,begin))
+        cursor=end
+    if cursor<len(raw):wanted.append((cursor,len(raw)))
+    actual=[]
+    for span in a.get('uncorroboratedRanges',[]):
+        begin,end=span.get('begin'),span.get('end')
+        if type(begin) is not int or type(end) is not int:return None
+        actual.append((begin,end))
+    if actual!=wanted:return None
+    try:return norm(' '.join(payload_text(raw[b:e].decode('utf-8')) for b,e in wanted))
+    except UnicodeDecodeError:return None
+
+
+def region_blocks(case,root,region):
+    blocks=region.get('blocks',[])
+    if 'block_texts' in region:return region['block_texts']
+    if not any(b.startswith('/') for b in blocks):return blocks
+    # Independently sealed reference was written in source XPath block order.
+    # Never compare XPath strings themselves with rendered output.
+    if root is None or not case.get('gold'):raise ValueError('missing sealed editorial source gold')
+    texts=(root/case['gold']).read_text(encoding='utf-8').split('\n\n')
+    paths=case.get('source_xpaths',[])
+    if len(texts)!=len(paths) or len(set(paths))!=len(paths):raise ValueError('source block mapping mismatch')
+    index=dict(zip(paths,texts))
+    return [index[b] for b in blocks]
+
+
+def metrics(case, row, root=None):
     out = Counter(pages=1)
     docs = row.get('documents', [])
     if 'alternate_representations' in case:
         gold = case['alternate_representations']
-        actual = [v for d in docs for v in
-                  d.get('alternate-representations:v1', {}).get('representations', [])]
+        alt_sections=[d.get('alternate-representations:v1',{}) for d in docs]
+        actual=[v for section in alt_sections for v in section.get('representations',[])]
+        for section in alt_sections:
+            route=section.get('routing')
+            if route is None:continue
+            out['alternate_protected_routes']+=1
+            valid=type(route.get('replacementOwnerRoot')) is int and route['replacementOwnerRoot']>=0 and any(
+                a.get('sourceNode')==route.get('excludedControl') and a.get('sourceArticleRoot')==route['replacementOwnerRoot']
+                for a in section.get('representations',[]))
+            out['alternate_invalid_protected_routes']+=not valid
         out['alternate_expected'] = len(gold)
         out['alternate_emitted'] = len(actual)
         out['alternate_residual_expected'] = sum(len(g.get('residual_paragraphs', [])) for g in gold)
         edges = []
-        kinds = {'republish-control': 'republishControl', 'structured-news-body': 'structuredNewsBody'}
+        kinds = {'republish-control': 'republishControl', 'structured-news-body': 'structuredNewsBody', 'structured-articleBody': 'structuredNewsBody'}
         for i, g in enumerate(gold):
             for j, a in enumerate(actual):
                 if kinds.get(g['kind']) != a.get('kind'):
@@ -46,35 +98,46 @@ def metrics(case, row):
             out['alternate_payload_exact'] += not neq_payload
             out['alternate_text_exact'] += not neq_text
             a, g = actual[j], gold[i]
-            raw = a['payload'].encode('utf-8')
-            ranges = a.get('uncorroboratedRanges', [])
-            valid, last, parts = True, 0, []
-            for span in ranges:
-                begin, end = span.get('begin'), span.get('end')
-                if not isinstance(begin, int) or not isinstance(end, int) or not last <= begin < end <= len(raw):
-                    valid = False
-                    break
-                try:
-                    parts.append(payload_text(raw[begin:end].decode('utf-8')))
-                except UnicodeDecodeError:
-                    valid = False
-                    break
-                last = end
-            out['alternate_invalid_ranges'] += not valid
-            residual = norm(' '.join(parts)) if valid else ''
-            out['alternate_residual_exact'] += sum(bool(norm(t)) and norm(t) in residual for t in g.get('residual_paragraphs', []))
-        out['alternate_unmatched_emitted'] = len(actual)-len(used_actual)
-    for region in case.get('ownership_regions', []):
-        if region['role'] != 'editorial':
-            continue
-        candidates = [d for d in docs if d['type'] == 'article']
-        text = norm(' '.join(visible_markdown(d.get('text', '')) for d in candidates))
-        out['editorial_regions_expected'] += 1
-        out['editorial_regions_emitted'] += bool(candidates)
-        for b in region.get('blocks', []):
-            if norm(b):
-                out['editorial_blocks_expected'] += 1
-                out['editorial_blocks_exact'] += norm(b) in text
+            residual = checked_residual(a)
+            out['alternate_invalid_ranges'] += residual is None
+            if residual is None:
+                continue
+            expected_residual=[norm(t) for t in g.get('residual_paragraphs',[]) if norm(t)]
+            actual_hits=Counter()
+            for marker in expected_residual:
+                if actual_hits[marker] < residual.count(marker):
+                    actual_hits[marker]+=1
+            out['alternate_residual_exact']+=sum(actual_hits.values())
+            # Gold residual labels are independent primary-noncorrespondence
+            # annotations. Known corroborated source chunks in residual output
+            # are false residuals; opaque/unlabelled ranges remain unknown.
+            known_chunks=[norm(t) for t in g.get('source_text','').split('\n\n') if norm(t)]
+            corroborated=Counter(known_chunks)-Counter(expected_residual)
+            for marker,count in corroborated.items():
+                out['alternate_false_known_residuals']+=min(count,residual.count(marker))
+        out['alternate_unmatched_emitted']=len(actual)-len(used_actual)
+    editorial=[r for r in case.get('ownership_regions',[]) if r['role']=='editorial']
+    candidates=[d for d in docs if d['type']=='article' or d.get('selection')=='compatibility-fallback']
+    candidate_text=[norm(visible_markdown(d.get('text',''))) for d in candidates]
+    gold_blocks=[[norm(b) for b in region_blocks(case,root,r) if norm(b)] for r in editorial]
+    out['editorial_regions_expected']=len(editorial)
+    out['editorial_candidate_documents']=len(candidates)
+    out['editorial_blocks_expected']=sum(len(b) for b in gold_blocks)
+    # Content correspondence is NOT identity/source ownership. Assign one
+    # candidate to at most one independently annotated region. Exact source
+    # owner identity is unknown with XPath-vs-native-ordinal representations.
+    edges=[]
+    for i,blocks in enumerate(gold_blocks):
+        for j,text in enumerate(candidate_text):
+            hits=sum(b in text for b in blocks)
+            if hits and 2*hits>=len(blocks):edges.append((-hits,i,j))
+    used_i=set();used_j=set()
+    for negative,i,j in sorted(edges):
+        if i in used_i or j in used_j:continue
+        used_i.add(i);used_j.add(j)
+        out['editorial_regions_content_corresponding']+=1
+        out['editorial_blocks_exact']-=negative
+    out['editorial_unmatched_candidate_documents']=len(candidates)-len(used_j)
     expected = [r for d in case.get('documents', []) if d['type'] == 'discussion' for r in d.get('replies', [])]
     graphs = [d['discussion-graph:v1'] for d in docs if 'discussion-graph:v1' in d]
     actual = [r for g in graphs for r in g.get('vertices', [])]

@@ -97,7 +97,7 @@ def evaluate(cohorts,modes,binaries):
             for start in range(0,len(cases),16):
                 batch=cases[start:start+16]
                 for c,row in zip(batch,native(binaries[label],mode,batch,root,mixed)):
-                    put('ownership-evidence',label,name,c,root,evidence_metrics(c,row))
+                    put('ownership-evidence',label,name,c,root,evidence_metrics(c,row,root))
                     if mixed:
                         put('discussion',label,name,c,root,thread_metrics(c,row,'markdown'))
                         target=next((d for d in c['documents'] if d['type']=='article'),None)
@@ -146,17 +146,65 @@ def validation_cohorts(config):
     return result
 
 
+def verify_smoke_outputs(mode,article,thread,expected_payload,expected_article):
+    """Require positive native payloads before admitting final input."""
+    doc,_=article_primary(article)
+    if (not doc or article.get('status')!='emitted' or not doc.get('text') or
+            expected_article not in doc['text'] or
+            doc.get('metadata',{}).get('title')!='Wooden toy library'):
+        raise ValueError('authored editorial did not produce expected content/metadata')
+    if mode['route']!='legacy':
+        if doc['type'] not in ('article','other') or (doc['type']=='other' and doc.get('selection')!='compatibility-fallback'):
+            raise ValueError('authored editorial was not an article or explicit fallback')
+        discussion=[d for d in thread.get('documents',[]) if d['type'] in ('discussion','forum')]
+        if thread.get('status')!='emitted' or len(discussion)!=1 or not discussion[0].get('replies'):
+            raise ValueError('authored forum did not produce discussion reply')
+    opts=mode['options']
+    sections={'include-region-evidence':'ownership-region:v1',
+              'include-alternates':'alternate-representations:v1',
+              'include-discussion-graph':'discussion-graph:v1'}
+    for flag,section in sections.items():
+        observed=[d[section] for r in (article,thread) for d in r['documents'] if section in d]
+        if not opts.get(flag):
+            if observed:raise ValueError('disabled authored section emitted')
+            continue
+        if not observed:raise ValueError('enabled authored section absent')
+        if flag=='include-region-evidence':
+            evidence=doc.get(section,{})
+            tables=evidence.get('tables',[])
+            if not tables or not any(a.get('text')=='Cube' for t in tables for a in t.get('anchors',[])):
+                raise ValueError('authored source table evidence missing')
+        elif flag=='include-alternates':
+            alternatives=doc.get(section,{}).get('representations',[])
+            if not any(a.get('kind')=='republishControl' and a.get('payload')==expected_payload for a in alternatives):
+                raise ValueError('authored alternate payload missing')
+        else:
+            if not any(v.get('modified',{}).get('value')=='2026-01-01T12:00:00Z' and
+                       v.get('posted',{}).get('value')=='2026-01-01T10:00:00Z' and
+                       v.get('author',{}).get('value')=='Writer'
+                       for s in observed for v in s.get('vertices',[])):
+                raise ValueError('authored graph metadata missing')
+
+
 def authored_smoke(modes,binaries,out):
     root=out/'authored';root.mkdir()
-    raw=b'<html><head><title>Wooden toys</title></head><body><article><h1>Wooden toys</h1><p>A reading room contains painted wooden toys arranged by size and shape for visitors.</p><table><tr><td>Cube</td><td>Two</td></tr></table><p>A second paragraph describes the novel toy arrangements.</p></article><textarea aria-label="Republish this article">&lt;p&gt;A reading room contains painted wooden toys arranged by size and shape for visitors.&lt;/p&gt;</textarea></body></html>'
+    para='The public reading room announced a new display of painted wooden toys, arranged by size and shape for visitors and families. Volunteers explained the display schedule and invited residents to the next public meeting.'
+    next_para='The brightly colored examples will be available for visitors during the summer programme, and a second paragraph describes the novel toy arrangements in more detail.'
+    correction='Independent correction preserved.'
+    payload=f'<p>{para}</p><p>{correction}</p>'
+    from html import escape
+    raw=(f'<html><head><title>Wooden toy library</title><meta property="og:title" content="Wooden toy library"></head>'
+         f'<body><article itemscope itemtype="https://schema.org/NewsArticle"><h1 itemprop="headline">Wooden toy library</h1>'
+         f'<p>{para}</p><table><tr><th>Shape</th><th>Count</th></tr><tr><td>Cube</td><td>Two</td></tr></table>'
+         f'<p>{next_para}</p></article><div class="republish-popup"><textarea>{escape(payload)}</textarea></div></body></html>').encode()
     (root/'authored.html').write_bytes(raw)
-    text='A reading room contains painted wooden toys arranged by size and shape for visitors. Cube Two A second paragraph describes the novel toy arrangements.'
+    text=para+' Shape Count Cube Two '+next_para
     (root/'authored.txt').write_text(text)
-    c=dict(path='authored.html',sha256=hashlib.sha256(raw).hexdigest(),gold='authored.txt',reference_sha256=hashlib.sha256(text.encode()).hexdigest(),url='https://authored.invalid/a',publisher_family='authored.invalid',registrable_domain='authored.invalid',language='en',page_type='article',alternate_representations=[dict(kind='republish-control',
-        source_payload='<p>A reading room contains painted wooden toys arranged by size and shape for visitors.</p>',
-        source_text='A reading room contains painted wooden toys arranged by size and shape for visitors.',residual_paragraphs=[])],
-        ownership_regions=[dict(role='editorial',blocks=[text])],
-        structure={'tables':[{'rows':[[{'row':0,'column':0,'text':'Cube','header':False},{'row':0,'column':1,'text':'Two','header':False}]]}]})
+    c=dict(path='authored.html',sha256=hashlib.sha256(raw).hexdigest(),gold='authored.txt',reference_sha256=hashlib.sha256(text.encode()).hexdigest(),url='https://authored.invalid/a',publisher_family='authored.invalid',registrable_domain='authored.invalid',language='en',page_type='article',
+        alternate_representations=[dict(kind='republish-control',source_payload=payload,source_text=para+'\n\n'+correction,residual_paragraphs=[correction])],
+        ownership_regions=[dict(role='editorial',block_texts=[para,next_para])],
+        structure={'tables':[{'rows':[[{'row':0,'column':0,'text':'Shape','header':True},{'row':0,'column':1,'text':'Count','header':True}],
+                                     [{'row':1,'column':0,'text':'Cube','header':False},{'row':1,'column':1,'text':'Two','header':False}]]}]})
     body='I arranged the wooden toys on a shelf.'
     thread=('<html><body><main itemscope itemtype="https://schema.org/DiscussionForumPosting">'
            '<div itemscope itemtype="https://schema.org/Comment" id="post-1">'
@@ -171,6 +219,10 @@ def authored_smoke(modes,binaries,out):
             required=[body],forbidden=[],replies=[dict(id='post-1',body=body,text=body,parent_known=True,parent_id=None,
                 author_known=True,author='Writer',timestamp_known=True,timestamp='2026-01-01T10:00:00Z',
                 modified_timestamp='2026-01-01T12:00:00Z')])])
+    for label,mode in modes.items():
+        article=native(binaries[label],mode,[c],root,False)[0]
+        observed_thread=native(binaries[label],mode,[forum],root,True)[0]
+        verify_smoke_outputs(mode,article,observed_thread,payload,para)
     result=list(evaluate({'smoke':dict(kind='editorial',root=root,cases=[c]), 'thread':dict(kind='mixed',root=root,cases=[forum])},modes,binaries))
     if not {'editorial','discussion','metadata','structure','ownership-evidence','projection-evidence'} <= {r['channel'] for r in result}:
         raise ValueError('authored smoke incomplete')

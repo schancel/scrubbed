@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from run_architecture_final import admit, validate_plan, validation_cohorts, FROZEN, BLIND
+from run_architecture_final import admit, validate_plan, verify_smoke_outputs, FROZEN, BLIND
 
 
 class FinalProtocolTests(unittest.TestCase):
@@ -20,6 +20,21 @@ class FinalProtocolTests(unittest.TestCase):
                 validate_plan({'candidate_commit':candidate,'enabled_flags':['max-html-bytes']})
             with self.assertRaises(ValueError):
                 validate_plan({'candidate_commit':candidate,'enabled_flags':['include-region-evidence']*2})
+
+    def test_output_limit_cannot_pass_preflight(self):
+        mode={'route':'ownership','options':{}}
+        empty={'status':'outputLimit','documents':[]}
+        with self.assertRaises(ValueError):
+            verify_smoke_outputs(mode,empty,empty,'payload','article')
+        article={'status':'emitted','documents':[{'type':'article','text':'article','metadata':{'title':'Wooden toy library'}}]}
+        with self.assertRaises(ValueError):
+            verify_smoke_outputs(mode,article,empty,'payload','article')
+
+    def test_missing_enabled_section_cannot_pass(self):
+        article={'status':'emitted','documents':[{'type':'article','text':'article','metadata':{'title':'Wooden toy library'}}]}
+        thread={'status':'emitted','documents':[{'type':'forum','replies':[{'id':'post'}]}]}
+        with self.assertRaises(ValueError):
+            verify_smoke_outputs({'route':'ownership','options':{'include-region-evidence':True}},article,thread,'payload','article')
 
     def test_partition_seals_disjoint(self):
         self.assertFalse({x[1] for x in FROZEN.values()} & {x[1] for x in BLIND.values()})

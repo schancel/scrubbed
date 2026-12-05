@@ -507,6 +507,20 @@ private double keywordScoreFor(const ref HtmlNode node, bool discussionScope = f
     return total;
 }
 
+// Conservative recovery must not let positive class tokens cancel
+// independent chrome evidence. Reuse the existing word-boundary matcher,
+// not a looser substring heuristic.
+private bool hasNegativeKeywordContext(const ref HtmlTree tree, size_t index) pure {
+    for (size_t i = index; i != size_t.max; i = tree.nodes[i].parentIndex) {
+        bool[15] matched;
+        static assert(negativeKeywords.length == matched.length);
+        markKeywordWords(attributeValue(tree.nodes[i], "class"), negativeKeywords, matched);
+        markKeywordWords(attributeValue(tree.nodes[i], "id"), negativeKeywords, matched);
+        foreach (hit; matched) if (hit) return true;
+    }
+    return false;
+}
+
 // Issue #27 Case 1 (france.attac.org): a boilerplate <p> (a mailing-list
 // signup form's own legal/explanatory text, class="explication", no keyword
 // match either way) nested inside a <form> was outscoring the real, much
@@ -1735,9 +1749,37 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
 
     auto best = top[0];
     auto thresholds = selectionThresholdsFor(mode);
-    if (best.textLength < thresholds.minTextBytes || best.score < thresholds.minScore)
+    bool thresholdFallback;
+    if (best.score < thresholds.minScore)
         return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
-    if (topCount >= 2 && top[1].score == best.score)
+    if (best.textLength < thresholds.minTextBytes) {
+        // The best short paragraph can obscure a qualifying visible
+        // content container. Consider only existing bounded candidates;
+        // never lower the length floor, adopt hidden text or relax precision.
+        bool found;
+        bool tied;
+        if (mode != ExtractionMode.precision && !hiddenArticle) {
+            foreach (candidate; top[0 .. topCount]) {
+                if (candidate.score < thresholds.minScore) break;
+                if (candidate.textLength < thresholds.minTextBytes ||
+                        cumulativeLinkText[candidate.node] >= 0.15 * cumulativeText[candidate.node] ||
+                        hasNegativeTagAncestor(tree, candidate.node)) continue;
+                ref const node = tree.nodes[candidate.node];
+                if (node.name != "article" && attributeValue(node, "itemprop") != "articleBody" &&
+                        keywordScoreFor(node) <= 0.0) continue;
+                if (hasNegativeKeywordContext(tree, candidate.node)) continue;
+                if (!found) {
+                    best = candidate;
+                    found = true;
+                } else if (best.score == candidate.score) {
+                    tied = true;
+                } else break;
+            }
+        }
+        if (!found || tied)
+            return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
+        thresholdFallback = true;
+    } else if (topCount >= 2 && top[1].score == best.score)
         return abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle);
 
     // A unique enclosing schema.org articleBody is a stronger structural
@@ -1751,6 +1793,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     CollapsingWriter collapsing;
     auto content = selectedContentTreeWithSiblings(tree, best.node, mode, prevSibling, nextSibling);
     collectPlainSubtreeText(content, 0, content.nodes.length, collapsing);
+    if (thresholdFallback && collapsing.writer.bytes.length < thresholds.minTextBytes)
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
     const bodyRoot = explicitBody.node;
     if (mode != ExtractionMode.precision && explicitBodyCount == 1 &&
             bodyRoot < best.node && best.node < endOf(tree, bodyRoot) &&
@@ -3170,4 +3214,45 @@ unittest {
     assert(hiddenResult.text.canFind("FIRST POST"));
     assert(!hiddenResult.text.canFind("TYPED REPLY"));
     assert(!hiddenResult.text.canFind("UNTYPED WIDGET"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import std.algorithm.searching : canFind;
+    string shortWinner, editorialBody;
+    foreach (_; 0 .. 8) shortWinner ~= "SHORT ISOLATED TEXT. ";
+    foreach (_; 0 .. 10) editorialBody ~= "QUALIFYING BODY CONTENT. ";
+    auto start = "<body><p>" ~ shortWinner ~ "</p>";
+    auto body = "<div class='content'>" ~ editorialBody ~ "</div>";
+    auto parsed = parseHtml(cast(const(ubyte)[])(start ~ body ~ "</body>"));
+    assert(parsed.isParsed);
+    auto result = extractMainContent(parsed.tree, false);
+    auto md = extractMainContentMarkdown(parsed.tree);
+    assert(result.status == MainContentStatus.selected);
+    assert(result.text.canFind("QUALIFYING BODY CONTENT"));
+    assert(md.markdown.canFind("QUALIFYING BODY CONTENT"));
+    assert(!result.text.canFind("SHORT ISOLATED TEXT"));
+    assert(!md.markdown.canFind("SHORT ISOLATED TEXT"));
+    assert(extractMainContent(parsed.tree, false, ExtractionMode.precision).text.length == 0);
+
+    auto hidden = parseHtml(cast(const(ubyte)[])(start ~
+        "<article style='display:none'>" ~ editorialBody ~ "</article>" ~ "</body>"));
+    assert(hidden.isParsed);
+    assert(extractMainContent(hidden.tree, false).text.length == 0);
+
+    auto ambiguous = parseHtml(cast(const(ubyte)[])(start ~ body ~ body ~ "</body>"));
+    assert(ambiguous.isParsed);
+    assert(extractMainContent(ambiguous.tree, false).text.length == 0);
+
+    foreach (related; [
+            "<article class='related'>" ~ editorialBody ~ "</article>",
+            "<div class='related'><article>" ~ editorialBody ~ "</article></div>",
+            "<article class='article related'>" ~ editorialBody ~ "</article>",
+            "<div class='article related'><article>" ~ editorialBody ~ "</article></div>"]) {
+        auto negative = parseHtml(cast(const(ubyte)[])("<body><p class='content'>" ~ shortWinner ~ "</p>" ~ related ~ "</body>"));
+        assert(negative.isParsed);
+        assert(extractMainContent(negative.tree, false).text.length == 0);
+        assert(extractMainContentMarkdown(negative.tree).markdown.length == 0);
+    }
 }

@@ -574,6 +574,63 @@ private void offerMicrodataPublicationDate(ref MetadataField field, const ref Ht
     }
 }
 
+// Explicit, publication-specific head aliases used by interoperable
+// crawlers and CMSes. Do not promote observation, creation, modification,
+// HTTP headers, or inline event dates to publication evidence.
+private string asciiMetadataKey(string input) pure {
+    import std.ascii : toLower;
+    foreach (ubyte c; cast(const(ubyte)[])input) if (c >= 0x80) return null;
+    import std.algorithm.iteration : map;
+    import std.array : array;
+    return cast(string)input.map!(c => cast(char)toLower(c)).array;
+}
+
+private void offerHeadDateAliases(ref HtmlMetadata result, const ref HtmlTree tree,
+        size_t head) pure {
+    if (head == size_t.max) return;
+    const wantPublished = !result.date.candidates.length;
+    const wantModified = !result.modifiedDate.candidates.length;
+    if (!wantPublished && !wantModified) return;
+    foreach (i, ref const node; tree.nodes[head .. endOf(tree, head)]) {
+        i += head;
+        if (node.kind != HtmlNodeKind.element || node.name != "meta") continue;
+        auto name = attribute(node, "name");
+        auto property = attribute(node, "property");
+        // A meta element declaring conflicting roles is not supplemental
+        // evidence. Do not truncate Unicode characters into ASCII tokens.
+        auto key = asciiMetadataKey(name.length ? name : property);
+        if (!key.length || (name.length && property.length &&
+                key != asciiMetadataKey(property))) continue;
+        auto value = normalized(attribute(node, "content"));
+        // One explicit CMS convention uses a hyphen between the date and
+        // local time. Normalize only that field-specific separator, then
+        // use the existing complete Gregorian/time validator.
+        if ((key == "firstpublishedtime" || key == "lastmodifiedtime") &&
+                value.length == 19 && value[10] == '-')
+            value = value[0 .. 10] ~ "T" ~ value[11 .. $];
+        if (wantPublished) switch (key) {
+            case "article:published_time": case "datepublished": case "pubdate":
+            case "publishdate": case "publicationdate": case "citation_publication_date":
+            case "date-published": case "published_date": case "firstpublishedtime":
+            case "mediator_published_time":
+                offer(result.date, value, "meta:" ~ key, i, 4, true, false, true);
+                break;
+            default: break;
+        }
+        if (wantModified) switch (key) {
+            case "article:modified_time":
+                // This existing convention keeps its stricter offset/date contract.
+                if (name.length)
+                    offer(result.modifiedDate, value, "meta:" ~ key, i, 3, true);
+                break;
+            case "datemodified": case "lastmodifiedtime":
+                offer(result.modifiedDate, value, "meta:" ~ key, i, 3, true, false, true);
+                break;
+            default: break;
+        }
+    }
+}
+
 /// Head evidence is eligible for every field except a few narrow,
 /// specifically-scoped exceptions (see the second pass below): a body
 /// `<a rel="license" href>` license link, and three author signals --
@@ -770,6 +827,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
     }
     offerMicrodataAuthor(result.author, tree);
     offerMicrodataPublicationDate(result.date, tree, head);
+    offerHeadDateAliases(result, tree, head);
     decide(result.title); decide(result.author); decide(result.date); decide(result.url);
     decide(result.rights); decide(result.siteName); decide(result.description);
     decide(result.modifiedDate);
@@ -1486,4 +1544,28 @@ unittest {
     m = extractFromHtml(`<script type="application/ld+json">{"@type":["NewsArticle","Comment"],` ~
         `"author":"Reader Name","headline":"Reader title"}</script>`);
     assert(m.author.value.length == 0 && m.title.value.length == 0);
+}
+
+// Explicit head metadata may use publication-specific aliases. The
+// modification counterpart is a distinct field, never publication fallback.
+unittest {
+    auto m = extractFromHtml(`<meta name="FirstPublishedTime" content="2024-02-29-09:05:00">` ~
+        `<meta name="LastModifiedTime" content="2024-03-02-10:06:00">`);
+    assert(m.date.value == "2024-02-29" && m.modifiedDate.value == "2024-03-02");
+    assert(m.date.rule == "meta:firstpublishedtime" && m.modifiedDate.rule == "meta:lastmodifiedtime");
+    m = extractFromHtml(`<meta name="PubDate" content="2024-04-03">`);
+    assert(m.date.value == "2024-04-03");
+    m = extractFromHtml(`<meta name="dateModified" content="2024-04-04">`);
+    assert(!m.date.value.length && m.modifiedDate.value == "2024-04-04");
+    m = extractFromHtml(`<meta name="datePublished" content="2024-04-03">` ~
+        `<meta name="publicationdate" content="2024-04-04">`);
+    assert(m.date.status == "ambiguous" && !m.date.value.length);
+    m = extractFromHtml(`<meta name="firstpublishedtime" content="2023-02-29-09:05:00">`);
+    assert(!m.date.value.length);
+    m = extractFromHtml(`<body><meta name="pubdate" content="2024-04-03"></body>`);
+    assert(!m.date.value.length);
+    m = extractFromHtml(`<meta name="pubdate" property="dateModified" content="2024-04-03">`);
+    assert(!m.date.value.length && !m.modifiedDate.value.length);
+    m = extractFromHtml(`<meta name="Űubdate" content="2024-04-03">`);
+    assert(!m.date.value.length);
 }

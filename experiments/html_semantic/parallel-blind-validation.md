@@ -103,3 +103,37 @@ fresh blind set before any coordinator-authorized final admission. The
 sealed final remains untouched. All validation output is aggregate-only;
 private labelled bodies, raw source and individual predictions are not in
 this repository.
+
+### Independent follow-up after repaired candidates
+
+- Discussion R8 (`42a41a4`): both private validation collections were unchanged from
+  R5–R7c, including 25/43 identified and 18/43 exact bodies on the fresh
+  standalone cohort, macro F1 69.0295%, 9/13 matching regions; historical
+  mixed F1 46.4371%. No additional wrong-known authors or timestamps.
+- Metadata repaired final2 direct probe repeated all four identity-annotated
+  dev/validation sets: same independently measured canonical 0→4/4
+  structural validation and explicit publisher 0→18/18 multilingual
+  validation (0→12/12 multilingual dev). No other field changes.
+
+Separate Persian validation supplement, sealed before scoring (8 articles,
+one distinct publisher family; manifest SHA-256
+`e1eaab0d60f9fc89591060fcc27b3f506eafd6be07db0bff9b46f9b57b03f1c3`):
+source-owned gold contains 1,799 literal U+200C join controls and 311
+paragraphs. Native selected structural options, compared to both prior
+and selected defaults, change exact paragraph matches 0→7/311 and
+paragraph F1 0→4.389%; all other evaluated structural counts unchanged.
+Actual native article join-only plain lexical comparison:
+
+| Mode | Macro precision | Macro recall | Macro F1 |
+| --- | ---: | ---: | ---: |
+| Default | 88.414% | 6.424% | 11.846% |
+| Preserve join controls | 100.000% | 8.173% | 14.918% |
+
+Every Persian output changed; the original 4 structural and 18
+multilingual validation outputs remained byte-identical in this same
+plain comparison. This demonstrates fidelity for retained text, not
+whole-article recovery: native extraction emitted only one paragraph per
+page in this Persian collection, a substantial unresolved selection
+failure. One family cannot establish cross-publisher uncertainty. The
+table in this corpus lacks span-aware alignment gold and is not scored.
+No final source or final result was opened for these comparisons.

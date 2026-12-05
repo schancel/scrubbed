@@ -33,7 +33,7 @@ ALLOWED_STAGES = {"html-main-content-markdown", "html-discussion-split",
                   "metadata-article-source", "metadata-discussion-source",
                   "metadata-article-source-all", "metadata-discussion-source-all",
                   "html-main-content-markdown-all", "html-discussion-split-all",
-                  "ownership-default", "ownership-fused", "ownership-fused-source",
+                  "ownership-default", "ownership-fused", "ownership-fused-source", "ownership-fused-source-render",
                   "ownership-editorial", "ownership-alternates", "ownership-region",
                   "ownership-discussion", "ownership-all", "ownership-all-source"}
 

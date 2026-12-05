@@ -68,6 +68,7 @@ private auto planFor(string stage) {
         case "ownership-default":
         case "ownership-fused":
         case "ownership-fused-source":
+        case "ownership-fused-source-render":
         case "ownership-editorial":
         case "ownership-alternates":
         case "ownership-region":
@@ -124,10 +125,10 @@ private auto planFor(string stage) {
     // Ownership modes are explicit actual registration/option combinations, never
     // silently fall back to the previous stages. Default/fused comparisons use
     // the same extraction options; independent modes toggle one evidence lane.
-    if (original == "ownership-fused" || original == "ownership-fused-source" ||
+    if (original == "ownership-fused" || original == "ownership-fused-source" || original == "ownership-fused-source-render" ||
         original == "ownership-all" || original == "ownership-all-source")
         extraOptions ~= `,"annotate-source-metadata":true`;
-    if (original == "ownership-fused-source" || original == "ownership-all-source")
+    if (original == "ownership-fused-source" || original == "ownership-fused-source-render" || original == "ownership-all-source")
         extraOptions ~= `,"source-url-from-record-key":true,"include-source-identity":true`;
     if (original == "ownership-editorial" || original == "ownership-all" || original == "ownership-all-source")
         extraOptions ~= `,"owned-editorial":true`;
@@ -139,7 +140,7 @@ private auto planFor(string stage) {
         extraOptions ~= `,"include-discussion-graph":true`;
     // "ownership-all" means all architecture evidence options; explicit
     // source/structure options are a distinct mode, not conflated with them.
-    if (original == "ownership-all-source")
+    if (original == "ownership-all-source" || original == "ownership-fused-source-render")
         extraOptions ~= `,"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true`;
     auto spec = parseJobJson(`{"version":3,"stages":[` ~ prefix ~ `{"id":"bench","implementation":"` ~ stage ~
         `","options":{"charset":"UTF-8"` ~ extraOptions ~ `},"filters":[]}]}`);

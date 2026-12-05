@@ -337,6 +337,81 @@ private size_t scopedAuthorNameRoot(const ref HtmlTree tree, const ref SemanticA
     return displayNameChild(tree, analysis, root);
 }
 
+/// New ownership paths must not treat a mixed/foreign schema scope
+/// as an independent user posting simply because one type matches.
+private bool schemaOnlyType(const ref HtmlNode node, string type) pure {
+    if (!schemaType(node, type)) return false;
+    auto value = attribute(node, "itemtype");
+    size_t begin, end = value.length;
+    while (begin < end && tokenSpace(value[begin])) ++begin;
+    while (end > begin && tokenSpace(value[end-1])) --end;
+    foreach (c; value[begin .. end]) if (tokenSpace(c)) return false;
+    return true;
+}
+
+private struct SourcePostingOwner {
+    uint body = semanticNoNode;
+    uint author = semanticNoNode;
+}
+
+/// A typed discussion collection may expose its initiating post in a
+/// separate untyped child; its own siblings are independently typed
+/// Comment replies. Require the child's exact source ID, one directly
+/// owned text field, and separately corroborated author + posting time.
+/// The outer collection is not a reply itself, and siblings cannot lend
+/// authorship to the initiating post.
+private SourcePostingOwner sourcePostingOwner(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t index) pure {
+    const ref root = tree.nodes[index];
+    auto id = attribute(root, "id");
+    if (!id.length || id.length > maxSemanticReplyFieldBytes ||
+            (root.name != "div" && root.name != "article" && root.name != "section")) return SourcePostingOwner.init;
+    SourcePostingOwner result;
+    size_t authorContainer = size_t.max;
+    bool timeInAuthorContainer;
+    for (size_t child = index + 1; child < analysis.nodes[index].subtreeEnd;
+            child = analysis.nodes[child].subtreeEnd) {
+        const ref node = tree.nodes[child];
+        const ref fact = analysis.nodes[child];
+        if (node.kind != HtmlNodeKind.element || fact.has(SemanticNodeFlag.hidden)) continue;
+        bool body = hasToken(attribute(node, "itemprop"), "text") ||
+            hasToken(attribute(node, "itemprop"), "articleBody");
+        if (body && !itemScope(node) && fact.visibleTextBytes) {
+            if (result.body != semanticNoNode) return SourcePostingOwner.init;
+            result.body = cast(uint)child;
+            continue;
+        }
+        uint author = semanticNoNode;
+        bool time;
+        for (size_t i = child; i < fact.subtreeEnd; ++i) {
+            const ref descendant = tree.nodes[i];
+            const ref df = analysis.nodes[i];
+            if (df.has(SemanticNodeFlag.hidden)) { i = df.subtreeEnd - 1; continue; }
+            if (itemScope(descendant)) {
+                bool personAuthor = schemaOnlyType(descendant, "Person") &&
+                    hasToken(attribute(descendant, "itemprop"), "author");
+                if (!personAuthor) { i = df.subtreeEnd - 1; continue; }
+            }
+            if (descendant.name == "time" && attribute(descendant, "datetime").length &&
+                    !modificationTimeContext(tree, i, index)) time = true;
+            if (hasToken(attribute(descendant, "itemprop"), "author") &&
+                    permittedAuthorScope(descendant) && df.visibleTextBytes) {
+                if (author != semanticNoNode) return SourcePostingOwner.init;
+                author = cast(uint)i;
+            }
+        }
+        if (author != semanticNoNode) {
+            if (result.author != semanticNoNode) return SourcePostingOwner.init;
+            result.author = author;
+            authorContainer = child;
+            timeInAuthorContainer = time;
+        }
+    }
+    if (result.body == semanticNoNode || result.author == semanticNoNode ||
+            authorContainer == size_t.max || !timeInAuthorContainer) return SourcePostingOwner.init;
+    return result;
+}
+
 private bool explicitForumPost(const ref HtmlNode node) pure {
     return classOrId(node, "forum-post") ||
         (classOrId(node, "message") && !classOrId(node, "userContent")) ||
@@ -1504,6 +1579,19 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
             fact.has(SemanticNodeFlag.hidden) || fact.has(SemanticNodeFlag.chrome);
         if (blocked[i] || node.kind != HtmlNodeKind.element || !fact.visibleTextBytes) continue;
         bool explicitRoot = explicitReplyRoot(node, analysis, i);
+        // A visible directly owned starter inside a standalone typed
+        // forum has an independent text and author/time boundary even
+        // when it lacks Comment markup; never infer from the thread alone.
+        if (discussionOnly && !itemScope(node) && node.parentIndex != size_t.max &&
+                schemaOnlyType(tree.nodes[node.parentIndex], "DiscussionForumPosting")) {
+            auto posting = sourcePostingOwner(tree, analysis, i);
+            if (posting.body != semanticNoNode) {
+                replyCandidates[i] = true;
+                replyBodyRoots[i] = posting.body;
+                replyLeads[i] = posting.author;
+                continue;
+            }
+        }
         bool shortReply = fact.visibleTextBytes < 24;
         bool linkHeavy = fact.linkTextBytes > 0.5 * fact.visibleTextBytes;
         if ((shortReply || linkHeavy) && (!discussionOnly || !explicitRoot)) continue;
@@ -3158,4 +3246,34 @@ unittest {
         assert(!reply.body.canFind("January 3") && !reply.body.canFind("4 Votes"));
         if (i) assert(reply.body.canFind("substantive written explanation"));
     }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum root = `<div itemscope itemtype="https://schema.org/DiscussionForumPosting">
+        <h1>Field observation discussion</h1>
+        <div id="starter"><header><span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Fixture A</span></span><time datetime="2026-01-02">January 2</time></header>
+        <div itemprop="text"><p>The initiating resident describes a local field measurement in detail.</p></div></div>
+        <div id="reply" itemscope itemtype="https://schema.org/Comment" itemprop="comment">
+        <span itemprop="author">Fixture B</span><time itemprop="datePublished" datetime="2026-01-03">January 3</time>
+        <div itemprop="text"><p>The second resident requests further details about the reported measurement.</p></div></div></div>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])root);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].kind == SemanticRegionKind.forum);
+    auto replies = result.regions[0].replies;
+    assert(replies.length == 2);
+    assert(replies[0].author == "Fixture A" && replies[0].timestamp == "2026-01-02" &&
+        replies[0].body.canFind("initiating resident") && replies[0].parentReply == size_t.max);
+    assert(replies[1].author == "Fixture B" && replies[1].body.canFind("second resident"));
+    // A mixed foreign typed container or an unrelated article may not
+    // lend independent starter ownership.
+    import std.string : replace;
+    auto foreign = parseHtml(cast(const(ubyte)[])root.replace("DiscussionForumPosting", "DiscussionForumPosting https://schema.org/NewsArticle"));
+    auto ff = analyzeSemanticHtml(foreign.tree);
+    auto excluded = extractDiscussionBlocks(foreign.tree, ff);
+    if (excluded.regions.length)
+        foreach (ref reply; excluded.regions[0].replies) assert(reply.author != "Fixture A");
 }

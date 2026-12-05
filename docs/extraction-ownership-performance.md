@@ -188,8 +188,8 @@ and all rendering options on prior pipeline, fused and full architecture.
 All modes are actual registered native stages through the V3 executor;
 there are no emulated renderers or inferred parse timings.
 
-Values below report median trial ordinary measurements (latency including
-stage and verification, stage resource counters and process peak RSS),
+Values below report median trial ordinary measurements (stage latency,
+throughput including verifier, stage resource counters and process peak RSS),
 and median of matched same-cycle candidate/reference ratios, not ratios
 of median trial values. The two experiments are separate sessions and
 should not be compared as if simultaneous. Multiple other agent
@@ -198,7 +198,9 @@ measurements; one-worker and four-worker absolute p95 variance reflects
 host contention. Ratios and count-instrumented work are more informative
 than a single wall-clock estimate; exact trial ranges and per-size
 quantiles are preserved with the artifacts.
+
 ### Core architectural ablation
+
 | Mode | p50 ms 1/4 | p95 ms 1/4 | docs/s 1/4 | RSS MiB 1/4 | native parses / attempts (1 worker) |
 |---|---:|---:|---:|---:|---:|
 | ownership-all | 1.114/1.653 | 12.839/15.670 | 354/983 | 79.8/114.0 | 92/105 |
@@ -236,6 +238,7 @@ quantiles are preserved with the artifacts.
 | prior-raw | 140.91 | 1,299,368 | 3,408.85 | 2,979,174 | 13 |
 
 ### Matched source identity and rendering options
+
 | Mode | p50 ms 1/4 | p95 ms 1/4 | docs/s 1/4 | RSS MiB 1/4 | native parses / attempts (1 worker) |
 |---|---:|---:|---:|---:|---:|
 | fused-source-render | 0.773/1.334 | 6.610/10.241 | 564/1355 | 77.8/114.6 | 92/105 |

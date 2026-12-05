@@ -187,3 +187,18 @@ recall 82.68 -> 85.69%, macro F1 81.11 -> 84.06%, micro F1 81.56 -> 87.97%,
 nonempty 906 -> 925, zero-overlap nonempty 2 -> 0, low-precision nonempty
 35 -> 34. Final reserve remains untouched. Aspirational news targets are not
 demonstrated by these validation results.
+
+Legacy runner-up candidate 7c10f49 / repaired 90a3dd5 requires existing top-16
+qualified root, two independent complete retained prose blocks, no foreign
+microdata ancestor/hidden/control scope, preserves score/length floors and
+successful structured fallback precedence. Original review reproduced Product
+ancestor selection and inline-fragment duplicates; repaired complete normalized
+block evidence (up to 32 owners) fixes both without deduplicating ordinary
+selected article output. Integrated 210c903 exact independent pooled replay:
+84.063895 -> 84.126920% macro F1 (+0.063025 pp), precision 84.9868 ->
+85.0863%, recall 85.6916 -> 85.7377%, one new successful Russian selection,
+zero/low-precision failures unchanged. Russian validation +0.4545 pp, DAnIEL
+dev +0.806 pp, modern Chinese dev +0.300 pp; other news validation unchanged.
+This counts as one **sub-0.25 pp pooled round** since the last material
+structural gain, while remaining a useful targeted repair. Final merge/gate
+record pending.

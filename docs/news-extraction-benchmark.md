@@ -54,3 +54,42 @@ The candidate improves independent news recall and precision; no quality superio
 fast. Further evaluation of structural/metadata fidelity, per-document
 latency and peak RSS, representative multilingual publisher snapshots, and
 private FairGazette snapshot retention remain follow-ups.
+
+## Additional independent corpus and metadata audit
+WCXB (https://webcontentextraction.org/, CC-BY-4.0 dataset, Hugging Face
+commit be72432cfa012ac918af47010bf106a2801afeef) adds 2,008 annotated
+pages and provided split (1,497 dev, 511 test). Together the four local
+imports hold 10,543 records, 9,882 unique raw-content digests and 7,576
+nonempty normalized host identifiers. Cross-dataset records are not pooled
+into a single score. WCXB supplied splits share 155 hosts; six test gold
+files are empty and score zero by the current metric.
+On WCXB's 511-page holdout, base/candidate macro F1 = 64.02%/64.73%,
+recall = 61.64%/62.44%, precision = 84.01%/84.05%, with 462 nonempty
+results each. The metadata/snippet audit on this same candidate reports
+title 240/509 exact, author 78/188 exact, publication date 103/265 exact,
+required snippets 1,168/2,052 retained and forbidden snippets 1,621/1,710
+excluded (including abstentions). Publication date comparison uses the first
+ten characters of the normalized date. Missing fields count against the accuracy denominators. Exact
+title comparison is strict (e.g. suffixes may differ). Metadata accuracy
+remains a major improvement opportunity independent of article selection.
+
+Full WebMainBench holdout comparison (1,492 pages; all-site, not news-only):
+base 59.85% F1, repaired candidate 59.68%, Readability 80.06%, Trafilatura
+77.60%. The narrow news-focused changes slightly regress aggregate broad-web
+accuracy (-0.17 percentage points), consistent with the unresolved distinction
+between editorial articles and conversational pages. Measured batch wall time
+3.88 s candidate, 4.43 s base, 80.35 s Trafilatura, 217.94 s Readability on this
+machine; not controlled peak-memory or per-page latency measurements.
+
+## Per-page process resource measurements
+On the 35-page Zyte holdout, measured with `measure_probe_resources.py`
+and macOS /usr/bin/time -l, one new process per page (startup included):
+
+| Tool | p50 | p95 | Maximum RSS |
+|---|---:|---:|---:|
+| Scrubbed native probe | 15.9 ms | 21.8 ms | 7.2 MiB |
+| Trafilatura | 229.2 ms | 363.5 ms | 76.7 MiB |
+| Mozilla Readability | 474.0 ms | 745.6 ms | 183.0 MiB |
+
+These are adapter/process results on one machine, not pure library timings,
+and should not be extrapolated to production or to the complete corpus.

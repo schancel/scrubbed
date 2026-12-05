@@ -123,7 +123,7 @@ def comparisons(rows, pairs):
                    "workers": workers,
                    "paired_ratios": paired_ratios(raw[workers, name], raw[workers, ref]),
                    **{f"{key}_equal": raw[workers, name][0][key] == raw[workers, ref][0][key]
-                      for key in ("cohort_content_sha256", "cohort_metadata_values_sha256")
+                      for key in ("cohort_content_sha256", "cohort_metadata_values_sha256", "cohort_failed_payload_sha256")
                       if key in raw[workers,name][0] and key in raw[workers,ref][0]}}
 
 

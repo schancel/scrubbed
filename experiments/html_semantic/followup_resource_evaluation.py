@@ -169,7 +169,7 @@ def benchmark(modes, paths, cycles, repetitions, workers_list):
             for mode in schedule(modes, repeat):
                 row = run(mode, workers, docs, paths)
                 row["repeat"] = repeat
-                keys = ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256")
+                keys = ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256", "cohort_failed_payload_sha256")
                 fingerprint = {key: row[key] for key in keys if key in row}
                 previous = outputs.setdefault(mode.name, fingerprint)
                 if previous != fingerprint:

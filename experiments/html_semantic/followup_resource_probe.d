@@ -51,7 +51,7 @@ struct Sample {
     }
     version (ParallelParseCount) ulong parseCalls;
     long verificationNs;
-    ubyte[32] digest, contentDigest, payloadValuesDigest;
+    ubyte[32] digest, contentDigest, payloadValuesDigest, failedPayloadDigest;
 }
 struct WorkerResult {
     Sample[] samples;
@@ -174,7 +174,7 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
     verify.start();
     // Digest check outside measured executor work. It includes event ordering,
     // output bytes and structured metadata evidence, not source text in logs.
-    ubyte[] fingerprint, contentFingerprint, valuesFingerprint;
+    ubyte[] fingerprint, contentFingerprint, valuesFingerprint, failedFingerprint;
     foreach (ref event; events) {
         contentFingerprint ~= cast(ubyte)event.kind;
         contentFingerprint ~= cast(ubyte)event.isChild;
@@ -199,6 +199,15 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
             auto reason = sha256Of(cast(const(ubyte)[])event.reason);
             fingerprint ~= reason[];
             contentFingerprint ~= reason[];
+            // Non-emitted payloads carry the stage input. A fused stage may
+            // legitimately differ from a prior pipeline here, but each exact
+            // mode must replay its raw failed payload and metadata exactly.
+            failedFingerprint ~= cast(ubyte)event.kind;
+            failedFingerprint ~= reason[];
+            failedFingerprint ~= sha256Of(cast(const(ubyte)[])event.payload.document.id.text)[];
+            failedFingerprint ~= sha256Of(event.payload.content.copy)[];
+            failedFingerprint ~= sha256Of(cast(const(ubyte)[])encodeDocumentMetadataV2(
+                event.payload.document.id, event.payload.metadata))[];
             continue;
         }
         ++result.emitted;
@@ -234,6 +243,7 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
     result.digest = sha256Of(fingerprint);
     result.contentDigest = sha256Of(contentFingerprint);
     result.payloadValuesDigest = sha256Of(valuesFingerprint);
+    result.failedPayloadDigest = sha256Of(failedFingerprint);
     verify.stop();
     result.verificationNs = verify.peek.total!"nsecs";
     return result;
@@ -253,6 +263,7 @@ private Thread workerThread(size_t id, string stage, const Input[] inputs,
             enforce(samples[i].digest == expected[index].digest &&
                 samples[i].contentDigest == expected[index].contentDigest &&
                 samples[i].payloadValuesDigest == expected[index].payloadValuesDigest &&
+                samples[i].failedPayloadDigest == expected[index].failedPayloadDigest &&
                 samples[i].emitted == expected[index].emitted &&
                 samples[i].rejected == expected[index].rejected &&
                 samples[i].quarantined == expected[index].quarantined &&
@@ -338,11 +349,12 @@ void main(string[] args) {
     }
     sort(latency);
     enforce(latency.length==docs*workers,"missing document attempts");
-    ubyte[] expectedFingerprint, expectedContent, expectedPayloadValues;
+    ubyte[] expectedFingerprint, expectedContent, expectedPayloadValues, expectedFailures;
     foreach(ref sample; expected) {
         expectedFingerprint ~= sample.digest[];
         expectedContent ~= sample.contentDigest[];
         expectedPayloadValues ~= sample.payloadValuesDigest[];
+        expectedFailures ~= sample.failedPayloadDigest[];
     }
     import std.digest : toHexString;
     import std.string : toLower;
@@ -350,6 +362,7 @@ void main(string[] args) {
     auto cohortDigest = toLower(cohortHash[]);
     auto cohortContent = toHexString(sha256Of(expectedContent));
     auto cohortValues = toHexString(sha256Of(expectedPayloadValues));
+    auto cohortFailures = toHexString(sha256Of(expectedFailures));
     JSONValue[string] groupMetrics;
     string[] bucketNames = ["small", "medium", "oversized"];
     foreach(i, ref group; groupedLatency) {
@@ -374,6 +387,7 @@ void main(string[] args) {
         "cohort_output_sha256":JSONValue(cohortDigest),
         "cohort_content_sha256":JSONValue(toLower(cohortContent[])),
         "cohort_metadata_values_sha256":JSONValue(toLower(cohortValues[])),
+        "cohort_failed_payload_sha256":JSONValue(toLower(cohortFailures[])),
         "gc_cycles":JSONValue(gcAfter.numCollections-gcBefore.numCollections),
         "gc_pause_ns":JSONValue((gcAfter.totalPauseTime-gcBefore.totalPauseTime).total!"nsecs"),
         "deterministic_attempts":JSONValue(latency.length)];

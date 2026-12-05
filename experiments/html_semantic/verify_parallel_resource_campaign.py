@@ -36,7 +36,7 @@ def verified_summaries(report):
         attempts = header["cohort"] * header["cycles"] * key[1]
         if any(r["attempts"] != attempts or r["deterministic_attempts"] != attempts for r in trials):
             raise ValueError("incorrect verified attempt counts")
-        for hash in ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256"):
+        for hash in ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256", "cohort_failed_payload_sha256"):
             if any(r.get(hash) != summary.get(hash) for r in trials):
                 raise ValueError("summary event digest differs from actual rows")
         # Every numeric metric emitted as a trial median is independently
@@ -62,7 +62,7 @@ def verify(ordinary, counted):
         raise ValueError("incomplete summary coverage")
     for key, row in normal.items():
         other = counts[key]
-        for hash in ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256"):
+        for hash in ("cohort_output_sha256", "cohort_content_sha256", "cohort_metadata_values_sha256", "cohort_failed_payload_sha256"):
             if row.get(hash) != other.get(hash):
                 raise ValueError("instrumentation changed event digest")
         trials = [r for r in counted if "repeat" in r and (r["mode"], r["workers"]) == key]

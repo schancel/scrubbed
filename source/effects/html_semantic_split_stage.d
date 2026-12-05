@@ -549,6 +549,12 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             origin = candidateOrigin;
             protectedOwner = rec.sourceArticleRoot;
             protectedAlternateReroute = true;
+            // This section already contains the exact protected source
+            // record. Record the explicit routing decision separately from
+            // its paragraph comparison relation; never imply byte equality.
+            alternateEvidence = alternateEvidence[0 .. $-1] ~
+                `,"routing":{"excludedControl":` ~ rec.sourceNode.to!string ~
+                `,"replacementOwnerRoot":` ~ protectedOwner.to!string ~ `}}`;
             break;
         }
     }

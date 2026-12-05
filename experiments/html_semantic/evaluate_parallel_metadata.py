@@ -62,7 +62,20 @@ def field_counts(c,row):
         out[f'{key}:false_present_when_absent']+=bool(literal(actual))
     return out
 
-def evaluate(manifest,modes,partition):
+def contextual_probe(binary,paths,batch):
+    command=[binary,'--record-key-urls']
+    for path,c in zip(paths,batch):
+        url=c.get('final_url') or c['url']
+        command.extend([str(path),url])
+    try:
+        proc=subprocess.run(command,capture_output=True,check=True,timeout=300)
+        rows=[json.loads(x) for x in proc.stdout.splitlines()]
+        if len(rows)!=len(paths):raise ValueError('native row count differs')
+        return rows
+    except (ValueError,OSError,subprocess.SubprocessError):
+        raise RuntimeError('private native metadata failed') from None
+
+def evaluate(manifest,modes,partition,context_modes=frozenset()):
     cases=json.loads(manifest.read_bytes());root=manifest.parent.resolve()
     if not cases or any(c.get('partition')!=partition for c in cases):raise ValueError('wrong partition')
     if partition=='final':raise ValueError('final requires coordinator-owned one-shot campaign')
@@ -75,7 +88,8 @@ def evaluate(manifest,modes,partition):
                 if p.is_symlink() or not p.resolve().is_relative_to(root) or hashlib.sha256(p.read_bytes()).hexdigest()!=c['sha256']:
                     raise ValueError('input hash mismatch')
                 paths.append(p)
-            rows,_=private_probe([binary],paths)
+            if label in context_modes:rows=contextual_probe(binary,paths,batch)
+            else:rows,_=private_probe([binary],paths)
             for c,row in zip(batch,rows):
                 v=field_counts(c,row)
                 for g in ('all','lang:'+str(c.get('language')),'type:'+str(c.get('page_type'))):
@@ -86,8 +100,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('manifest',type=Path);p.add_argument('--partition',required=True,choices=['dev','validation'])
     p.add_argument('--mode',action='append',required=True,nargs=2)
+    p.add_argument('--context-mode',action='append',default=[])
     args=p.parse_args()
-    try:evaluate(args.manifest,args.mode,args.partition)
+    try:evaluate(args.manifest,args.mode,args.partition,set(args.context_mode))
     except (ValueError,RuntimeError,OSError,subprocess.SubprocessError):raise SystemExit('private metadata evaluation failed; no case diagnostics') from None
 
 if __name__=='__main__':main()

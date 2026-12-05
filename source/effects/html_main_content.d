@@ -1810,6 +1810,30 @@ private bool legacyProseCoherent(const ref HtmlTree tree, size_t retainedBytes) 
     return blocks >= 2 && proseBytes >= 0.7 * retainedBytes;
 }
 
+// Anonymous consecutive prose cells in older CMS markup often use divs
+// nested in spans, or paragraphs broken by blockquotes. Require every
+// substantive direct branch to be a prose container, and reject broad
+// mixed-purpose layout trees instead of collecting arbitrary siblings.
+private bool adjacentProseBranches(const ref HtmlTree tree) pure {
+    size_t count;
+    for (size_t i = 1; i < tree.nodes.length; i = endOf(tree, i)) {
+        ref const node = tree.nodes[i];
+        if (node.kind == HtmlNodeKind.text) {
+            if (!isWhitespaceOnly(node.text)) return false;
+            continue;
+        }
+        if (node.name != "div" && node.name != "p" && node.name != "span" &&
+                node.name != "font" && node.name != "blockquote" && node.name != "br")
+            return false;
+        CollapsingWriter branch;
+        collectPlainSubtreeText(tree, i, endOf(tree, i), branch);
+        if (branch.writer.bytes.length == 0) continue;
+        if (branch.writer.bytes.length < minParagraphTextBytes) return false;
+        if (++count > 16) return false;
+    }
+    return count >= 2;
+}
+
 private bool legacyForeignScope(const ref HtmlNode node) pure {
     if (!startsMicrodataScope(node)) return false;
     // An ordinary editorial microdata ancestor can describe the article
@@ -2868,6 +2892,58 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Recover a narrowly enclosed group of adjacent prose branches when the
+    // original winner is just an inner paragraph/cell. This is not a class-
+    // matching sibling merge: every newly owned branch must independently
+    // supply coherent prose, and the retained tree must preserve the winner.
+    if (!equivalentTie && !semanticWrapperPromoted && mode != ExtractionMode.precision &&
+            explicitBodyCount == 0 && explicitDiscussionCount == 0 &&
+            (tree.nodes[best.node].name == "p" || tree.nodes[best.node].name == "div" ||
+                tree.nodes[best.node].name == "span" || tree.nodes[best.node].name == "blockquote") &&
+            !explicitProseWrapper(tree.nodes[best.node]) && !descendantArticle[best.node]) {
+        size_t distance;
+        for (size_t i = tree.nodes[best.node].parentIndex; i != size_t.max && distance++ < 2;
+                i = tree.nodes[i].parentIndex) {
+            ref const node = tree.nodes[i];
+            if ((node.name != "div" && node.name != "span" && node.name != "section") ||
+                    explicitProseWrapper(node) || descendantArticle[i] ||
+                    wrapperExpansionBoundary(node) || startsMicrodataScope(node) ||
+                    hasNegativeTagAncestor(tree, i) || hasNegativeKeywordContext(tree, i) ||
+                    inExplicitChrome[i])
+                break;
+            if (cumulativeVisibleText[i] < cumulativeVisibleText[best.node] + minSelectableTextBytes ||
+                    cumulativeLinkText[i] >= 0.1 * cumulativeText[i])
+                continue;
+            bool retainsWinner = true;
+            for (size_t j = best.node; j != i; j = tree.nodes[j].parentIndex)
+                if (excludedFromText(tree, prevSibling, nextSibling, consent, j, mode)) {
+                    retainsWinner = false;
+                    break;
+                }
+            if (!retainsWinner) break;
+            try {
+                auto body = selectedContentTreeWithSiblings(tree, i, mode, prevSibling, nextSibling, consent);
+                if (!legacyScopeSafe(body) || !adjacentProseBranches(body)) continue;
+                CollapsingWriter bodyText;
+                collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
+                if (bodyText.writer.bytes.length < collapsing.writer.bytes.length + minSelectableTextBytes ||
+                        bodyText.writer.bytes.length <= 1.5 * collapsing.writer.bytes.length ||
+                        !legacyProseCoherent(body, bodyText.writer.bytes.length))
+                    continue;
+                import std.algorithm.searching : find;
+                auto retained = bodyText.writer.bytes.find(collapsing.writer.bytes);
+                if (!retained.length ||
+                        retained[collapsing.writer.bytes.length .. $].find(collapsing.writer.bytes).length)
+                    continue;
+                best = candidateFor(i);
+                collapsing = bodyText;
+                break;
+            } catch (HtmlMainContentOutputLimit) {
+                continue;
             }
         }
     }
@@ -4876,4 +4952,22 @@ unittest {
     auto result = extractMainContent(parsed.tree, false);
     assert(result.status == MainContentStatus.selected);
     assert(result.text.canFind("EditorialMarker") && !result.text.canFind("MetadataMarker"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum string first = "The southern riverbank has undergone a long and careful restoration project with dredging equipment and flood protection barriers. Teams inspected culverts and bridges to ensure water would flow safely through the area before the seasonal rains arrived.";
+    enum string second = "Residents of many nearby villages watched the restoration from local roads on Monday morning. They expressed gratitude to workers who installed the flood barriers and volunteered to assist municipal engineers in several community meetings.";
+    enum string third = "The council will publish its detailed timetable next month and hold a public consultation with communities that live downstream. Changes in the seasonal weather forecast will be considered carefully with the help of engineers and surveyors.";
+    enum string pieces = "<div>" ~ first ~ "</div><div>" ~ second ~ "</div><div>" ~ third ~ "</div>";
+    auto parsed = parseHtml(cast(const(ubyte)[])("<div><span>" ~ pieces ~ "</span></div>"));
+    assert(parsed.isParsed);
+    auto actual = extractMainContent(parsed.tree);
+    assert(actual.text.canFind(first) && actual.text.canFind(second) && actual.text.canFind(third));
+    // An independently headed sibling or form is not part of a pure prose
+    // group. The speculative rule must not broaden into this layout.
+    auto mixed = parseHtml(cast(const(ubyte)[])("<div><span>" ~ pieces ~ "<form><label>Sign up</label></form></span></div>"));
+    assert(mixed.isParsed);
+    assert(!extractMainContent(mixed.tree).text.canFind("Sign up"));
 }

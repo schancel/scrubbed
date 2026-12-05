@@ -762,6 +762,87 @@ private string independentArticleHeadline(const ref HtmlTree source, const ref S
     return paragraphs >= 2 ? headline : null;
 }
 
+/// A repeated linked headline with at most one paragraph is card/teaser
+/// evidence, not proof of a separately authored document. A full article
+/// (articleBody, multiple paragraphs, independent scopes) never qualifies.
+private string linkedArticleCardDestination(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t root) pure {
+    const ref node = tree.nodes[root];
+    const ref facts = analysis.nodes[root];
+    if (node.name != "article" || facts.paragraphCount > 1 || !facts.linkTextBytes ||
+            facts.has(SemanticNodeFlag.hidden) || facts.has(SemanticNodeFlag.chrome)) return null;
+    string destination;
+    for (size_t i = root + 1; i < facts.subtreeEnd; ++i) {
+        const ref f = analysis.nodes[i];
+        if (f.has(SemanticNodeFlag.hidden) || f.has(SemanticNodeFlag.chrome)) { i = f.subtreeEnd - 1; continue; }
+        if (f.has(SemanticNodeFlag.article) || f.has(SemanticNodeFlag.articleBody) ||
+                f.has(SemanticNodeFlag.discussion) || f.has(SemanticNodeFlag.reply)) return null;
+        auto tag = tree.nodes[i].name;
+        if ((tag != "h1" && tag != "h2" && tag != "h3") || f.visibleTextBytes < 4 ||
+                f.linkTextBytes < 0.8 * f.visibleTextBytes) continue;
+        size_t anchor = size_t.max;
+        for (size_t p = tree.nodes[i].parentIndex; p != size_t.max && p != root; p = tree.nodes[p].parentIndex)
+            if (tree.nodes[p].name == "a") { anchor = p; break; }
+        if (anchor == size_t.max)
+            foreach (child; i + 1 .. cast(size_t)f.subtreeEnd)
+                if (tree.nodes[child].name == "a" && attribute(tree.nodes[child], "href").length) {
+                    if (anchor != size_t.max) return null;
+                    anchor = child;
+                }
+        if (anchor == size_t.max) continue;
+        auto href = attribute(tree.nodes[anchor], "href");
+        if (!href.length || href.length > 512 || href[0] == '#' || tokenSpace(href[0])) continue;
+        bool invalidScheme;
+        foreach (ch; href) {
+            if (ch == '/' || ch == '?' || ch == '#') break;
+            if (ch == ':') {
+                invalidScheme = !(href.length >= 7 &&
+                    (asciiEqualIgnoreCase(href[0 .. 7], "http://") ||
+                        (href.length >= 8 && asciiEqualIgnoreCase(href[0 .. 8], "https://"))));
+                break;
+            }
+        }
+        if (invalidScheme) continue;
+        if (destination.length && destination != href) return null;
+        destination = href;
+    }
+    return destination;
+}
+
+/// Only three or more distinct linked sibling cards corroborate a card
+/// collection. Do not allocate semantic article plans for those items;
+/// the ordinary compatibility path can still retain the whole listing.
+private bool[] repeatedArticleCardMask(const ref HtmlTree tree, const ref SemanticAnalysis analysis) pure {
+    struct Candidate { size_t root; size_t parent; string href; }
+    struct Group { string[3] links; ubyte distinct; }
+    Candidate[] candidates;
+    Group[size_t] groups;
+    foreach (i, ref const node; tree.nodes) {
+        if (node.parentIndex == size_t.max || node.name != "article") continue;
+        auto href = linkedArticleCardDestination(tree, analysis, i);
+        if (!href.length) continue;
+        candidates ~= Candidate(i, node.parentIndex, href);
+        auto group = node.parentIndex in groups;
+        if (group is null) {
+            Group first;
+            first.links[0] = href; first.distinct = 1;
+            groups[node.parentIndex] = first;
+        } else if (group.distinct < 3) {
+            bool already;
+            foreach (prior; group.links[0 .. group.distinct]) already |= prior == href;
+            if (!already) group.links[group.distinct++] = href;
+        }
+    }
+    bool[] mask;
+    foreach (candidate; candidates) {
+        auto group = candidate.parent in groups;
+        if (group is null || group.distinct != 3) continue;
+        if (!mask.length) mask = new bool[tree.nodes.length];
+        mask[candidate.root] = true;
+    }
+    return mask;
+}
+
 /// Explicit non-article landmarks can be classified conservatively when
 /// there is no editorial/discussion owner and the complete retained region
 /// corroborates a documentation or a repeated navigable listing structure.
@@ -985,6 +1066,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
             return failed(false, true);
     }
     bool discussionEvidence;
+    size_t visibleArticleWrappers;
     bool[] blocked;
     uint[] replyThread, replyCounts, strongReplyCounts, replyBodyRoots;
     auto markers = new bool[n];
@@ -994,6 +1076,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     foreach (i, ref const node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden)) continue;
         const ref fact = analysis.nodes[i];
+        visibleArticleWrappers += node.name == "article" && fact.visibleTextBytes != 0;
         markers[i] = discussionMarker(node, analysis, i) ||
             (fact.has(SemanticNodeFlag.reply) && inlineTypedCommentRoot(tree, analysis, markers, i)) ||
             labelledReplyCollection(tree, analysis, i);
@@ -1027,6 +1110,9 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         result.regions ~= landmark;
         return result;
     }
+    bool[] shortCards;
+    if (!discussionEvidence && visibleArticleWrappers >= 3)
+        shortCards = repeatedArticleCardMask(tree, analysis);
     blocked = new bool[n];
     replyThread = new uint[n];
     replyThread[] = noOwner;
@@ -1104,7 +1190,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
             for (size_t p = node.parentIndex; p != size_t.max && owner[p] == inherited;
                     p = tree.nodes[p].parentIndex)
                 if (replyThread[p] == plans[inherited].root) { attributionReply = p; break; }
-        if (enclosingBlocked || f.has(SemanticNodeFlag.hidden) ||
+        if (enclosingBlocked || (shortCards.length && shortCards[i]) || f.has(SemanticNodeFlag.hidden) ||
                 (f.has(SemanticNodeFlag.chrome) &&
                     !(articleOwner && attributionFooter(tree, analysis, i)) &&
                     !(attributionReply != size_t.max && attributionFooter(tree, analysis, i, attributionReply)))) {
@@ -2158,4 +2244,31 @@ unittest {
     auto separate = extractSemanticBlocks(independentlyOwned.tree).regions[1];
     assert(separate.replies.length == 2 && separate.replies[0].bodySource != size_t.max);
     assert(!separate.replies[0].body.canFind("CHILD REPLY"));
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.conv : to;
+    string many = "<div>";
+    foreach (i; 0 .. maxSemanticRegions + 1) many ~= "<article><h2><a href='/item-" ~ to!string(i) ~ "'>Item " ~
+        to!string(i) ~ "</a></h2><p>A description of the available item and the times when it can be collected from the local distribution point.</p></article>";
+    many ~= "</div>";
+    auto cardPage = parseHtml(cast(const(ubyte)[])many);
+    assert(cardPage.isParsed);
+    auto result = extractSemanticBlocks(cardPage.tree);
+    assert(!result.limitExceeded && result.abstained && !result.discussionEvidence);
+    string independent = "<main>";
+    foreach (i; 0 .. maxSemanticRegions + 1) independent ~= "<article><h1><a href='/article-" ~ to!string(i) ~ "'>Article " ~ to!string(i) ~ "</a></h1>" ~
+        "<p>The council reviewed public testimony about the proposed repairs and announced a date for consultation.</p>" ~
+        "<p>The office will provide a complete timetable for residents after collecting the relevant civil engineering reports.</p></article>";
+    independent ~= "</main>";
+    auto genuinelyMany = parseHtml(cast(const(ubyte)[])independent);
+    assert(genuinelyMany.isParsed && extractSemanticBlocks(genuinelyMany.tree).limitExceeded);
+    string sameDestination = "<main>";
+    foreach (i; 0 .. maxSemanticRegions + 1) sameDestination ~= "<article><h2><a href='/same'>Item " ~
+        to!string(i) ~ "</a></h2><p>Each item has enough prose to qualify, but the repeated link cannot corroborate distinct cards.</p></article>";
+    sameDestination ~= "</main>";
+    auto ambiguous = parseHtml(cast(const(ubyte)[])sameDestination);
+    assert(ambiguous.isParsed && extractSemanticBlocks(ambiguous.tree).limitExceeded);
 }

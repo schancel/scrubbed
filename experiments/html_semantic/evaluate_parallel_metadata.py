@@ -26,6 +26,8 @@ def equivalent_date(a,b,lang):
         if not isinstance(v,str):return None
         m=re.fullmatch(r'(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?',v.strip())
         if not m:return None
+        offset=re.search(r'[+-](\d{2}):(\d{2})$',v.strip())
+        if offset and (int(offset.group(1))>23 or int(offset.group(2))>59):return None
         try:
             datetime.fromisoformat(v.strip().replace('Z','+00:00'))
         except ValueError:return None

@@ -33,3 +33,7 @@ class MetadataEvaluation(unittest.TestCase):
         self.assertEqual(v['title:incorrect_present'],0)
     def test_invalid_iso_clock_not_inferred(self):
         self.assertEqual(equivalent_date('2026-01-01T99:99:99Z','2026-01-01','en'),(False,False))
+
+    def test_invalid_iso_offset_not_inferred(self):
+        for offset in ('+00:99','+12:60','+24:00'):
+            self.assertEqual(equivalent_date('2026-01-01T10:11:12'+offset,'2026-01-01','en'),(False,False))

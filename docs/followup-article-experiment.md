@@ -193,3 +193,7 @@ These are workstation observations amid other active tasks, not
 production guarantees. Coordinator's actual executor ablations remain
 a separate required evidence boundary.
 
+The A2-only change was independently replayed against A1's Markdown probe:
+all 3,797 development and 952 validation complete Markdown output/status
+pairs were byte-equal. Thus the A1 Markdown and structure metrics above also
+describe the exact A1+A2 article candidate on these cohorts.

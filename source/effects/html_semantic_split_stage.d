@@ -804,7 +804,7 @@ unittest {
 
     // Exact body provenance is optional and retained by its own region.
     string explicitBody = "<article><p>The city council met to review the timetable for repairs and discussed access to public buildings with residents.</p></article>" ~
-        "<section id='comments'><div class='comment' id='r'><div class='comment-author'>Reader One says: <b class='fn'>Reader One</b></div>" ~
+        "<section id='comments'><div class='comment' id='r'><div class='comment-author'><b class='fn'>Reader One</b></div>" ~
         "<div class='comment-content'><p>BODY REPLAY asks about the opening hours and the proposed timetable.</p></div></div></section>";
     foreach (bool explicitOnly; [true, false]) {
         auto fixture = explicitOnly ? explicitBody : explicitBody.replace(
@@ -822,6 +822,16 @@ unittest {
             enforce(source.isParsed && metadataAttribute(source.tree.nodes[reply["bodySource"].integer], "class") == "comment-content");
         } else enforce(reply["bodySource"].type == JSONType.null_ && reply["body"].str.canFind("OTHER SUBSTANTIVE TEXT"));
     }
+
+    auto headerEvidence = explicitBody.replace(
+        "<b class='fn'>Reader One</b>", "Correction: <b class='fn'>Reader One</b>");
+    input.content = new Content([ContentPiece.own(cast(const(ubyte)[])headerEvidence)]);
+    auto headerEvents = runCompiledJob(input, plan);
+    enforce(headerEvents.length == 2 && headerEvents[1].kind == EventKind.emitted);
+    auto headerMeta = parseJSON(cast(string)headerEvents[1].payload.metadata.structuredSections[0].payload);
+    auto headerReply = headerMeta["replies"].array[0];
+    enforce(headerReply["bodySource"].type == JSONType.null_ &&
+        headerReply["body"].str.canFind("Correction:") && headerReply["body"].str.canFind("BODY REPLAY"));
 
     // A bold lead is boundary corroboration, not explicit author evidence.
     // Preserve the lead and reply content; record unknown author rather

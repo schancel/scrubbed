@@ -386,7 +386,9 @@ private SourcePostingOwner sourcePostingOwner(const ref HtmlTree tree,
         for (size_t i = child; i < fact.subtreeEnd; ++i) {
             const ref descendant = tree.nodes[i];
             const ref df = analysis.nodes[i];
-            if (df.has(SemanticNodeFlag.hidden)) { i = df.subtreeEnd - 1; continue; }
+            if (df.has(SemanticNodeFlag.hidden) ||
+                    (explicitReplyRoot(descendant, analysis, i) &&
+                     attribute(descendant, "id").length)) { i = df.subtreeEnd - 1; continue; }
             if (itemScope(descendant)) {
                 bool personAuthor = schemaOnlyType(descendant, "Person") &&
                     hasToken(attribute(descendant, "itemprop"), "author");
@@ -428,7 +430,7 @@ private bool sourceQuestionForum(const ref HtmlTree tree,
             p = tree.nodes[p].parentIndex) {
         if (analysis.nodes[p].has(SemanticNodeFlag.article) ||
                 analysis.nodes[p].has(SemanticNodeFlag.articleBody) ||
-                schemaType(tree.nodes[p], "FAQPage")) return false;
+                (itemScope(tree.nodes[p]) && !schemaOnlyType(tree.nodes[p], "WebPage"))) return false;
     }
     size_t starters, answers;
     string[] ids;
@@ -620,24 +622,161 @@ private bool modificationTimeContext(const ref HtmlTree tree, size_t node, size_
     return false;
 }
 
+private string trimField(string value) pure nothrow @nogc {
+    size_t begin, end = value.length;
+    while (begin < end && tokenSpace(value[begin])) ++begin;
+    while (end > begin && tokenSpace(value[end-1])) --end;
+    return value[begin .. end];
+}
+
+private string directFieldText(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index) pure {
+    string result;
+    foreach (i; index + 1 .. cast(size_t)analysis.nodes[index].subtreeEnd) {
+        const ref node = tree.nodes[i];
+        if (node.kind != HtmlNodeKind.text || node.parentIndex != index) return null;
+        auto value = trimField(node.text);
+        if (!value.length) continue;
+        if (result.length) return null;
+        result = value;
+    }
+    return result;
+}
+
+private bool fieldDigits(string value, size_t minimum, size_t maximum) pure nothrow @nogc {
+    if (value.length < minimum || value.length > maximum) return false;
+    foreach (c; value) if (c < '0' || c > '9') return false;
+    return true;
+}
+
+private string[] fieldWords(string value) pure {
+    string[] words;
+    size_t at;
+    while (at < value.length) {
+        while (at < value.length && tokenSpace(value[at])) ++at;
+        size_t end = at;
+        while (end < value.length && !tokenSpace(value[end])) ++end;
+        if (end == at) break;
+        if (words.length == 8) return null;
+        words ~= value[at .. end];
+        at = end;
+    }
+    return words;
+}
+
+private bool dateToken(string value) pure {
+    foreach (separator; ['-', '/', '.']) {
+        size_t first = size_t.max, second = size_t.max;
+        foreach (i, c; value) if (c == separator) {
+            if (first == size_t.max) first = i;
+            else if (second == size_t.max) second = i;
+            else { second = size_t.max; break; }
+        }
+        if (first == size_t.max || second == size_t.max) continue;
+        auto a = value[0 .. first], b = value[first+1 .. second], c = value[second+1 .. $];
+        if (fieldDigits(b, 1, 2) &&
+                ((fieldDigits(a, 4, 4) && fieldDigits(c, 1, 2)) ||
+                 (fieldDigits(a, 1, 2) && fieldDigits(c, 4, 4)))) return true;
+    }
+    return false;
+}
+
+private bool clockToken(string value) pure {
+    size_t colon = size_t.max;
+    foreach (i, c; value) if (c == ':') {
+        if (colon != size_t.max) return false;
+        colon = i;
+    }
+    return colon != size_t.max && fieldDigits(value[0 .. colon], 1, 2) &&
+        fieldDigits(value[colon+1 .. $], 2, 2);
+}
+
+/// Only known compact display grammars can exclude literal date labels
+/// from a structured body. This is not a date parser or timestamp guess.
+/// Unknown languages, formats, arbitrary digits, and prose stay replayable.
+private bool explicitDateLabel(string value) pure {
+    if (value.length > 128) return false;
+    auto words = fieldWords(value);
+    if (!words.length) return false;
+    size_t at;
+    if (dateToken(words[0])) at = 1;
+    else {
+        bool month;
+        foreach (name; ["January", "February", "March", "April", "May", "June", "July", "August",
+                "September", "October", "November", "December", "Jan", "Feb", "Mar", "Apr",
+                "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
+            month |= tokenEqual(words[0], name);
+        if (month && words.length >= 3) {
+            auto day = words[1];
+            if (day.length && day[$-1] == ',') day = day[0 .. $-1];
+            if (!fieldDigits(day, 1, 2) || !fieldDigits(words[2], 4, 4)) return false;
+            at = 3;
+        } else if (words.length >= 3 && fieldDigits(words[0], 1, 4) &&
+                tokenEqual(words[2], "ago")) {
+            bool unit;
+            foreach (name; ["day", "days", "hour", "hours", "minute", "minutes",
+                    "week", "weeks", "month", "months", "year", "years"])
+                unit |= tokenEqual(words[1], name);
+            if (!unit) return false;
+            at = 3;
+        } else return false;
+    }
+    if (at == words.length) return true;
+    if (tokenEqual(words[at], "at") || words[at] == "в") ++at;
+    if (at == words.length || !clockToken(words[at++])) return false;
+    if (at < words.length && (tokenEqual(words[at], "am") || tokenEqual(words[at], "pm"))) ++at;
+    return at == words.length;
+}
+
+private string explicitCountLabel(string value) pure {
+    auto words = fieldWords(value);
+    if (!words.length || words.length > 2 || !fieldDigits(words[0], 1, 12)) return null;
+    if (words.length == 2 && !tokenEqual(words[1], "vote") && !tokenEqual(words[1], "votes") &&
+            !tokenEqual(words[1], "like") && !tokenEqual(words[1], "likes")) return null;
+    return words[0];
+}
+
+/// Absolute attribution permalinks are only local when the source's
+/// unambiguous canonical link says so. Do not compare fragments alone.
+private bool sameDocumentHref(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, string base) pure {
+    if (!base.length) return true;
+    string canonical;
+    foreach (i, ref const node; tree.nodes) {
+        if (node.name != "head" || node.kind != HtmlNodeKind.element) continue;
+        if (analysis.nodes[i].subtreeEnd - i > 512) return false;
+        foreach (j; i+1 .. cast(size_t)analysis.nodes[i].subtreeEnd) {
+            const ref n = tree.nodes[j];
+            if (n.name != "link" || !hasToken(attribute(n, "rel"), "canonical")) continue;
+            auto value = attribute(n, "href");
+            if (!value.length || (canonical.length && canonical != value)) return false;
+            canonical = value;
+        }
+        break;
+    }
+    return canonical.length && base == canonical;
+}
+
 /// A conventional comment-attribution link can carry a literal posting
 /// date without a machine timestamp. Require a source-local permalink
 /// targeting an ancestor of the same independently owned reply. A link
 /// to a related article or another reply, even in a metadata wrapper,
 /// cannot explain away substantive text.
 private bool sameReplyAttributionPermalink(const ref HtmlTree tree,
-        size_t anchor, size_t replyRoot) pure {
+        const ref SemanticAnalysis analysis, size_t anchor, size_t replyRoot) pure {
     const ref node = tree.nodes[anchor];
-    if (node.name != "a") return false;
+    if (node.name != "a" || itemScope(node)) return false;
     auto container = node.parentIndex;
     if (container == size_t.max || container == replyRoot) return false;
     const ref field = tree.nodes[container];
-    if (!classOrId(field, "comment-meta") && !classOrId(field, "comment-metadata") &&
-            !classOrId(field, "commentmetadata") && !classOrId(field, "reply-meta")) return false;
+    if (itemScope(field) || (!classOrId(field, "comment-meta") && !classOrId(field, "comment-metadata") &&
+            !classOrId(field, "commentmetadata") && !classOrId(field, "reply-meta"))) return false;
     auto href = attribute(node, "href");
     size_t hash = size_t.max;
     foreach (i, c; href) if (c == '#') hash = i;
-    if (hash == size_t.max || hash + 1 == href.length) return false;
+    if (hash == size_t.max || hash + 1 == href.length ||
+            !sameDocumentHref(tree, analysis, href[0 .. hash]) ||
+            !explicitDateLabel(directFieldText(tree, analysis, anchor))) return false;
     auto fragment = href[hash + 1 .. $];
     for (size_t p = container; p != size_t.max; p = tree.nodes[p].parentIndex) {
         if (attribute(tree.nodes[p], "id") == fragment) return true;
@@ -652,8 +791,8 @@ private bool sameReplyAttributionPermalink(const ref HtmlTree tree,
 private bool provenAuthorLabel(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t index, const ref SemanticReply reply) pure {
     const ref node = tree.nodes[index];
-    if (node.name != "span" || !classOrId(node, "says") || reply.authorSource == size_t.max)
-        return false;
+    if (node.name != "span" || itemScope(node) || !classOrId(node, "says") || reply.authorSource == size_t.max ||
+            !tokenEqual(directFieldText(tree, analysis, index), "says:")) return false;
     auto parent = node.parentIndex;
     return parent != size_t.max && parent != reply.sourceRoot &&
         classSuffix(tree.nodes[parent], "comment-author") &&
@@ -676,34 +815,25 @@ private bool pairedAuxiliaryField(const ref HtmlTree tree, const ref SemanticAna
     const ref f = analysis.nodes[index];
     if (!f.visibleTextBytes || f.visibleTextBytes > 128 || f.paragraphCount ||
             itemScope(node) || reply.authorSource == size_t.max) return false;
-    // Require a compact numeric field, not a separately authored review.
-    // A rating label must be distinct from its numeric count. Long prose,
-    // quotations, arbitrary formatted text, and ambiguous fields survive.
-    bool digit, ratingLabel, countText;
-    foreach (i; index + 1 .. cast(size_t)f.subtreeEnd) {
-        const ref child = tree.nodes[i];
-        if (child.kind == HtmlNodeKind.element) {
-            if (dateField || child.name != "strong" || child.parentIndex != index || ratingLabel)
-                return false;
-            ratingLabel = true;
-        } else if (child.kind == HtmlNodeKind.text && child.parentIndex == index) {
-            bool fieldDigit, started, separated;
-            size_t tailBytes;
-            foreach (c; child.text) {
-                if (!started && tokenSpace(c)) continue;
-                started = true;
-                if (c >= '0' && c <= '9') { fieldDigit = digit = true; if (separated) ++tailBytes; }
-                else if (ratingField && fieldDigit && tokenSpace(c)) separated = true;
-                else if (ratingField && fieldDigit) { separated = true; ++tailBytes; }
-                else if (ratingField && !fieldDigit) return false;
-            }
-            if (ratingField && started) {
-                if (countText || !fieldDigit || tailBytes > 24) return false;
-                countText = true;
-            }
+    if (dateField) {
+        if (!explicitDateLabel(directFieldText(tree, analysis, index))) return false;
+    } else {
+        bool label, count;
+        for (size_t i = index+1; i < f.subtreeEnd; i = analysis.nodes[i].subtreeEnd) {
+            const ref child = tree.nodes[i];
+            if (child.kind == HtmlNodeKind.element) {
+                if (label || child.name != "strong" ||
+                        !tokenEqual(directFieldText(tree, analysis, i), "Rating:")) return false;
+                label = true;
+            } else if (child.kind == HtmlNodeKind.text) {
+                auto value = trimField(child.text);
+                if (!value.length) continue;
+                if (count || !explicitCountLabel(value).length) return false;
+                count = true;
+            } else return false;
         }
+        if (!label || !count) return false;
     }
-    if (!digit || (ratingField && (!ratingLabel || !countText))) return false;
     auto parent = node.parentIndex;
     if (parent == size_t.max || (parent != reply.sourceRoot &&
             (!replyBodyWrapper(tree.nodes[parent]) || tree.nodes[parent].parentIndex != reply.sourceRoot))) return false;
@@ -728,6 +858,87 @@ private bool pairedAuxiliaryField(const ref HtmlTree tree, const ref SemanticAna
             reply.bodySource < analysis.nodes[body].subtreeEnd));
 }
 
+private bool asciiCount(string value) pure nothrow @nogc {
+    bool digit;
+    foreach (c; value) {
+        if (c >= '0' && c <= '9') digit = true;
+        else if (!tokenSpace(c)) return false;
+    }
+    return digit;
+}
+
+/// Typed position/interaction metadata is auxiliary only when it is
+/// separately source-owned by the post and outside its explicit text.
+/// A statistic or number embedded in authored prose is still part of
+/// the reply, even when marked with the same schema.org property.
+private bool typedPostingAuxiliary(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t index,
+        const ref SemanticReply reply) pure {
+    const ref node = tree.nodes[index];
+    bool position = hasToken(attribute(node, "itemprop"), "position") && !itemScope(node);
+    bool statistic = schemaOnlyType(node, "InteractionCounter") &&
+        hasToken(attribute(node, "itemprop"), "interactionStatistic");
+    if (!position && !statistic) return false;
+    const ref fact = analysis.nodes[index];
+    if (!fact.visibleTextBytes || fact.visibleTextBytes > 128 || fact.paragraphCount ||
+            reply.authorSource == size_t.max || reply.timestampSource == size_t.max) return false;
+    auto posting = sourcePostingOwner(tree, analysis, reply.sourceRoot);
+    if (posting.body == semanticNoNode || posting.author == semanticNoNode ||
+            reply.authorSource < posting.author ||
+            reply.authorSource >= analysis.nodes[posting.author].subtreeEnd) return false;
+    size_t branch = index;
+    while (tree.nodes[branch].parentIndex != size_t.max &&
+            tree.nodes[branch].parentIndex != reply.sourceRoot)
+        branch = tree.nodes[branch].parentIndex;
+    if (tree.nodes[branch].parentIndex != reply.sourceRoot || branch == posting.body) return false;
+    if (position) {
+        if (reply.authorSource < branch || reply.authorSource >= analysis.nodes[branch].subtreeEnd ||
+                reply.timestampSource < branch || reply.timestampSource >= analysis.nodes[branch].subtreeEnd)
+            return false;
+        bool numeric;
+        foreach (i; index + 1 .. cast(size_t)fact.subtreeEnd) {
+            const ref child = tree.nodes[i];
+            if (child.kind != HtmlNodeKind.text || child.parentIndex != index ||
+                    !asciiCount(child.text)) return false;
+            numeric = true;
+        }
+        return numeric;
+    }
+    if (branch != index) return false;
+    string count, displayCount;
+    bool interaction;
+    for (size_t i = index + 1; i < fact.subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref child = tree.nodes[i];
+        if (child.name == "meta") {
+            if (hasToken(attribute(child, "itemprop"), "userInteractionCount")) {
+                auto value = trimField(attribute(child, "content"));
+                if (!fieldDigits(value, 1, 12) || count.length) return false;
+                count = value;
+            }
+            if (hasToken(attribute(child, "itemprop"), "interactionType"))
+                foreach (prefix; ["http://schema.org/", "https://schema.org/"]) {
+                    auto value = attribute(child, "content");
+                    interaction |= value.length > prefix.length && value[0 .. prefix.length] == prefix;
+                }
+            continue;
+        }
+        string label;
+        if (child.kind == HtmlNodeKind.text) {
+            label = trimField(child.text);
+            if (!label.length) continue;
+        } else if (child.name == "span" && !itemScope(child)) {
+            label = directFieldText(tree, analysis, i);
+            if (!label.length && analysis.nodes[i].visibleTextBytes) return false;
+        } else return false;
+        if (!label.length) continue;
+        if (displayCount.length) return false;
+        displayCount = explicitCountLabel(label);
+        if (!displayCount.length) return false;
+    }
+    return count.length && displayCount == count && interaction;
+}
+
 private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t textIndex, const ref SemanticReply reply, bool discussionOnly) pure {
     // Modification dates are not the posting timestamp. Preserve their
@@ -738,9 +949,10 @@ private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticA
             p = tree.nodes[p].parentIndex) {
         const ref n = tree.nodes[p];
         if (p == reply.authorSource || p == reply.timestampSource) return true;
-        if (discussionOnly && (sameReplyAttributionPermalink(tree, p, reply.sourceRoot) ||
+        if (discussionOnly && (sameReplyAttributionPermalink(tree, analysis, p, reply.sourceRoot) ||
                 provenAuthorLabel(tree, analysis, p, reply) ||
-                pairedAuxiliaryField(tree, analysis, p, reply))) return true;
+                pairedAuxiliaryField(tree, analysis, p, reply) ||
+                typedPostingAuxiliary(tree, analysis, p, reply))) return true;
         if (itemScope(n)) return false; // independently typed non-author evidence
         // A native button is explicit UI. Other elements need actual
         // interactive semantics and an explicit action role/marker; a
@@ -3261,7 +3473,9 @@ unittest {
         <footer class="comment-meta"><div class="comment-author"><cite class="fn">Fixture A</cite><span class="says">says:</span></div>
         <div class="commentmetadata"><a href="#r">January 3, 2026</a></div></footer>
         <div class="comment-content">The reader verifies the field observation and reports the measured result.</div>`;
-    foreach (i, suffix; ["", `<div class="comment-meta"><a href="#different">A different source's correction.</a></div>`]) {
+    foreach (i, suffix; ["", `<div class="comment-meta"><a href="#different">A different source's correction.</a></div>`,
+            `<div class="comment-meta"><a href="#r">A different source's correction.</a></div>`,
+            `<div class="comment-meta"><a href="https://foreign.invalid/#r">A different source's correction.</a></div>`]) {
         auto parsed = parseHtml(cast(const(ubyte)[])(head ~ suffix ~ "</article></li></section>"));
         auto facts = analyzeSemanticHtml(parsed.tree);
         auto result = extractDiscussionBlocks(parsed.tree, facts);
@@ -3284,7 +3498,8 @@ unittest {
         <div class="date">January 3, 2026</div>
         <div class="content">` ~ body ~ `<span class="rating">An in-body rating discussion.</span></div>
         <div class="rating"><strong>Rating:</strong> 4 Votes</div>`;
-    foreach (i, suffix; ["", `<div class="rating"><p>The accompanying rating has a substantive written explanation.</p></div>`]) {
+    foreach (i, suffix; ["", `<div class="rating"><p>The accompanying rating has a substantive written explanation.</p></div>`,
+            `<div class="date">Correction: 2 people died.</div><div class="rating"><strong>Correction:</strong> 4 people objected.</div>`]) {
         auto parsed = parseHtml(cast(const(ubyte)[])(head ~ suffix ~ "</div></div></section>"));
         auto facts = analyzeSemanticHtml(parsed.tree);
         auto result = extractDiscussionBlocks(parsed.tree, facts);
@@ -3294,7 +3509,9 @@ unittest {
         assert(reply.timestamp.length == 0);
         assert(reply.body.canFind(body) && reply.body.canFind("An in-body rating discussion."));
         assert(!reply.body.canFind("January 3") && !reply.body.canFind("4 Votes"));
-        if (i) assert(reply.body.canFind("substantive written explanation"));
+        if (i == 1) assert(reply.body.canFind("substantive written explanation"));
+        if (i == 2) assert(reply.body.canFind("Correction: 2 people died.") &&
+            reply.body.canFind("4 people objected."));
     }
 }
 
@@ -3354,9 +3571,52 @@ unittest {
     foreach (negative; [root.replace("QAPage", "FAQPage"),
             root.replace("Question", "Question https://schema.org/NewsArticle"),
             `<article itemscope itemtype="https://schema.org/NewsArticle">` ~ root ~ "</article>",
+            `<div itemscope itemtype="https://schema.org/Product">` ~ root ~ "</div>",
             root.replace("datetime=", "data-date=")]) {
         auto source = parseHtml(cast(const(ubyte)[])negative);
         auto nf = analyzeSemanticHtml(source.tree);
         assert(extractDiscussionBlocks(source.tree, nf).regions.length == 0);
     }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum root = `<div itemscope itemtype="https://schema.org/DiscussionForumPosting">
+        <div id="starter"><header><span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Fixture A</span></span><time datetime="2026-01-02">January 2</time>
+        <span itemprop="position">17</span></header>
+        <div itemprop="text"><p>The resident describes a field measurement at position <span itemprop="position">42</span>.</p></div>
+        <div itemprop="interactionStatistic" itemscope itemtype="https://schema.org/InteractionCounter">
+        <meta itemprop="interactionType" content="https://schema.org/LikeAction">
+        <meta itemprop="userInteractionCount" content="3"><span>3 Likes</span></div></div></div>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])root);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+    const ref reply = result.regions[0].replies[0];
+    assert(reply.author == "Fixture A" && reply.timestamp == "2026-01-02");
+    assert(reply.body == "The resident describes a field measurement at position 42.");
+    // Reader-facing region retains separately typed metadata.
+    assert(renderSemanticPlainText(result.regions[0].tree).canFind("3 Likes"));
+    import std.string : replace;
+    auto ambiguous = parseHtml(cast(const(ubyte)[])root.replace("userInteractionCount", "untypedCount"));
+    auto af = analyzeSemanticHtml(ambiguous.tree);
+    auto ar = extractDiscussionBlocks(ambiguous.tree, af);
+    assert(ar.regions[0].replies[0].body.canFind("3 Likes"));
+    auto correction = parseHtml(cast(const(ubyte)[])root.replace("3 Likes", "Correction: 3 events were omitted."));
+    auto cf = analyzeSemanticHtml(correction.tree);
+    auto cr = extractDiscussionBlocks(correction.tree, cf);
+    assert(cr.regions[0].replies[0].body.canFind("Correction: 3 events were omitted."));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    auto parsed = parseHtml(cast(const(ubyte)[])`<section id="comments"><li class="comment" id="r"><article class="comment-body">
+        <footer class="comment-meta"><div class="comment-author"><cite class="fn">Fixture A</cite><span class="says">Correction: not true.</span></div></footer>
+        <div class="comment-content">The reader verifies the field observation and reports the measured result.</div></article></li></section>`);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions[0].replies[0].body.canFind("Correction: not true."));
 }

@@ -160,7 +160,9 @@ private bool explicitChromeMarker(const ref HtmlNode node) pure {
 
 private bool replyBodyWrapper(const ref HtmlNode node) pure {
     return !itemScope(node) && (classOrId(node, "comment-body") || classOrId(node, "comment-content") ||
-        classOrId(node, "reply-body") || classOrId(node, "reply-content"));
+        classOrId(node, "reply-body") || classOrId(node, "reply-content") ||
+        classOrId(node, "comment_body") || classOrId(node, "comment_content") ||
+        classOrId(node, "reply_body") || classOrId(node, "reply_content"));
 }
 
 private bool permittedAuthorScope(const ref HtmlNode node) pure {
@@ -221,6 +223,30 @@ private bool explicitReplyRoot(const ref HtmlNode node, const ref SemanticAnalys
     return analysis.nodes[i].has(SemanticNodeFlag.reply) || explicitForumPost(node);
 }
 
+/// Conventional reply templates sometimes expose explicit username and
+/// content fields as siblings rather than using schema.org or a named
+/// author class. Treat these as field evidence only inside a verified
+/// reply wrapper and a local paired-field layout, never anywhere else.
+private bool pairedReplyField(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index, size_t root, string field, string siblingField) pure {
+    const ref node = tree.nodes[index];
+    if (!explicitReplyRoot(tree.nodes[root], analysis, root) ||
+            !classOrId(node, field) || itemScope(node)) return false;
+    if (node.name != "div" && node.name != "span" && node.name != "a" &&
+            node.name != "p" && node.name != "blockquote") return false;
+    auto parent = node.parentIndex;
+    if (parent == size_t.max || (parent != root && !replyBodyWrapper(tree.nodes[parent]))) return false;
+    size_t matches;
+    for (size_t i = parent + 1; i < analysis.nodes[parent].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref candidate = tree.nodes[i];
+        const ref fact = analysis.nodes[i];
+        if (i == index || candidate.kind != HtmlNodeKind.element ||
+                fact.has(SemanticNodeFlag.hidden) || !fact.visibleTextBytes || itemScope(candidate)) continue;
+        if (classOrId(candidate, siblingField) && ++matches > 1) return false;
+    }
+    return matches == 1;
+}
 private ubyte replyAuthorPriority(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t index, size_t replyRoot) pure {
     const ref node = tree.nodes[index];
@@ -228,6 +254,7 @@ private ubyte replyAuthorPriority(const ref HtmlTree tree, const ref SemanticAna
     if (hasToken(attribute(node, "rel"), "author") || classSuffix(node, "comment-author-name") ||
             classSuffix(node, "reply-author-name") || classSuffix(node, "forum-post-author")) return 4;
     if (explicitForumPost(tree.nodes[replyRoot]) && node.name == "a" && classOrId(node, "username")) return 4;
+    if (pairedReplyField(tree, analysis, index, replyRoot, "username", "content")) return 3;
     // A formatted-name field inside explicit comment attribution is more
     // specific than its enclosing label/avatar/author wrapper.
     if (classOrId(node, "fn") && (node.name == "cite" || node.name == "b" ||
@@ -351,7 +378,8 @@ private ExplicitReplyEvidence explicitReplyEvidence(const ref HtmlTree tree,
                 (attribute(node, "id").length || typedReply(node))) || itemScope(node)) {
             i = fact.subtreeEnd - 1; continue;
         }
-        bool body = explicitReplyBodyMarker(node, typed);
+        bool body = explicitReplyBodyMarker(node, typed) ||
+            pairedReplyField(tree, analysis, i, root, "content", "username");
         // A standalone paragraph in a conventional body wrapper is
         // also explicit body evidence if there is no separate body role.
         if (!body && node.name == "p" && node.parentIndex != size_t.max &&
@@ -1374,7 +1402,8 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                 p = tree.nodes[p].parentIndex) {
             if (p != metadataReplyRoot && itemScope(tree.nodes[p])) foreignScope = true;
             if (p != metadataReplyRoot && activeReply.bodySource == size_t.max &&
-                    explicitReplyBodyMarker(tree.nodes[p], typedReply(tree.nodes[metadataReplyRoot])))
+                    (explicitReplyBodyMarker(tree.nodes[p], typedReply(tree.nodes[metadataReplyRoot])) ||
+                        pairedReplyField(tree, analysis, p, metadataReplyRoot, "content", "username")))
                 insideUnresolvedBody = true;
             const ref a = analysis.nodes[p];
             if (a.has(SemanticNodeFlag.paragraph) || a.has(SemanticNodeFlag.quote) ||
@@ -2408,4 +2437,27 @@ unittest {
     assert(result.regions[0].replies[0].body == "The reader describes the programme from the local perspective.");
     import std.algorithm.searching : canFind;
     assert(!renderSemanticPlainText(result.regions[0].tree).canFind("foreign scope"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum page = `<section class="comments">
+        <div class="comment" id="reply-a"><div class="comment_content">
+        <div class="username"><a href="/profile">Fixture A</a></div>
+        <div class="content"><p>The resident requests more information about opening times.</p>
+        <span class="username">A quoted username inside prose</span></div></div></div>
+        <div class="comment" id="reply-b"><div class="comment_content">
+        <div class="username">Fixture B</div>
+        <div class="content">The second resident describes the bus service improvements.</div></div></div>
+        </section>`;
+    auto parsed = parseHtml(cast(const(ubyte)[]) page);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies.length == 2);
+    auto a = result.regions[0].replies[0];
+    auto b = result.regions[0].replies[1];
+    assert(a.author == "Fixture A" && b.author == "Fixture B");
+    assert(b.body == "The second resident describes the bus service improvements.");
+    import std.algorithm.searching : canFind;
+    assert(a.body.canFind("A quoted username inside prose"));
 }

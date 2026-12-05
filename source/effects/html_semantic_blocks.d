@@ -129,9 +129,41 @@ private bool replyBodyWrapper(const ref HtmlNode node) pure {
         classOrId(node, "reply-body") || classOrId(node, "reply-content"));
 }
 
+private bool permittedAuthorScope(const ref HtmlNode node) pure {
+    return !itemScope(node) || schemaType(node, "Person") || schemaType(node, "Organization") ||
+        hasToken(attribute(node, "itemtype"), "http://data-vocabulary.org/Person") ||
+        hasToken(attribute(node, "itemtype"), "http://data-vocabulary.org/Organization");
+}
+
+/// A typed author is its own identity scope, not the concatenated text of
+/// nested employers, products, or other independently typed entities.
+private size_t scopedAuthorNameRoot(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t root) pure {
+    if (!itemScope(tree.nodes[root])) return root;
+    if (!permittedAuthorScope(tree.nodes[root])) return size_t.max;
+    bool foreignScope;
+    size_t nameRoot = size_t.max;
+    for (size_t i = root + 1; i < analysis.nodes[root].subtreeEnd; ++i) {
+        const ref node = tree.nodes[i];
+        const ref fact = analysis.nodes[i];
+        if (fact.has(SemanticNodeFlag.hidden)) { i = fact.subtreeEnd - 1; continue; }
+        if (itemScope(node)) { foreignScope = true; i = fact.subtreeEnd - 1; continue; }
+        if (!hasToken(attribute(node, "itemprop"), "name") || !fact.visibleTextBytes) continue;
+        // A name wrapper containing another identity is ambiguous.
+        foreach (child; i + 1 .. cast(size_t)fact.subtreeEnd)
+            if (itemScope(tree.nodes[child])) return size_t.max;
+        if (nameRoot != size_t.max) return size_t.max;
+        nameRoot = i;
+        i = fact.subtreeEnd - 1;
+    }
+    if (nameRoot != size_t.max) return nameRoot;
+    return foreignScope ? size_t.max : root;
+}
+
 private bool explicitReplyAuthor(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t index, size_t replyRoot) pure {
     const ref node = tree.nodes[index];
+    if (!permittedAuthorScope(node)) return false;
     if (analysis.nodes[index].has(SemanticNodeFlag.byline) || classOrId(node, "comment-author") ||
             classOrId(node, "reply-author")) return true;
     // hCard formatted-name convention is only author evidence in an
@@ -1008,7 +1040,9 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
             if (insideProse || foreignScope) continue;
             foreach (isTime; [false, true]) {
                 if (isTime ? !timestamp : !author) continue;
-                auto value = replyField(tree, analysis, owner, replyAt, r, reply, i, isTime);
+                auto fieldRoot = isTime ? i : scopedAuthorNameRoot(tree, analysis, i);
+                if (fieldRoot == size_t.max) continue;
+                auto value = replyField(tree, analysis, owner, replyAt, r, reply, fieldRoot, isTime);
                 if (!value.length) continue;
                 auto entry = &regions[r].replies[reply];
                 if (isTime) {
@@ -1020,7 +1054,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
                     }
                 } else {
                     if (authorConflict[r][reply]) continue;
-                    if (!entry.author.length) { entry.author = value; entry.authorSource = i; }
+                    if (!entry.author.length) { entry.author = value; entry.authorSource = fieldRoot; }
                     else if (entry.author != value) {
                         entry.author = null; entry.authorSource = size_t.max;
                         authorConflict[r][reply] = true;
@@ -1737,4 +1771,29 @@ unittest {
     assert(result.regions.length == 2 && result.regions[1].replies.length == 1);
     assert(!result.regions[1].replies[0].author.length);
     assert(!result.regions[1].replies[0].body.canFind("FOREIGN COMMENT"));
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string head = "<article><p>The council met to schedule the public repairs and discussed the available budget for the library reopening.</p></article>" ~
+        "<section id='comments'><div itemscope itemtype='https://schema.org/Comment'>";
+    string body = "<p>The library workers confirmed the opening hours and invited residents to the public event.</p></div></section>";
+    auto bad = parseHtml(cast(const(ubyte)[])(head ~
+        "<div itemprop='author' itemscope itemtype='https://schema.org/Product'><span>FOREIGN PRODUCT</span></div>" ~ body));
+    assert(bad.isParsed);
+    auto wrong = extractSemanticBlocks(bad.tree).regions[1].replies[0];
+    assert(!wrong.author.length && wrong.body.canFind("FOREIGN PRODUCT"));
+    auto person = parseHtml(cast(const(ubyte)[])(head ~
+        "<span itemprop='author' itemscope itemtype='https://schema.org/Person'><span itemprop='name'>Reader One</span>" ~
+        "<span itemprop='worksFor' itemscope itemtype='https://schema.org/Organization'><span itemprop='name'>FOREIGN EMPLOYER</span></span></span>" ~ body));
+    assert(person.isParsed);
+    auto scoped = extractSemanticBlocks(person.tree).regions[1].replies[0];
+    assert(scoped.author == "Reader One" && scoped.body.canFind("FOREIGN EMPLOYER"));
+    auto ambiguous = parseHtml(cast(const(ubyte)[])(head ~
+        "<span itemprop='author' itemscope itemtype='https://schema.org/Person'>Reader One" ~
+        "<span itemprop='worksFor' itemscope itemtype='https://schema.org/Organization'>FOREIGN EMPLOYER</span></span>" ~ body));
+    assert(ambiguous.isParsed);
+    assert(!extractSemanticBlocks(ambiguous.tree).regions[1].replies[0].author.length);
 }

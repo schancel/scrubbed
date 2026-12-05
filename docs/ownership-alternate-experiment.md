@@ -94,12 +94,23 @@ republish-control source candidates; current runtime emits 6/6, comparison
 unresolved due lack of independent paragraph correspondence with explicit
 roots. No labels from new or prior consumed final opened.
 
-## Current work
+## Convergence and limits
 
-Independent dev-only role families requested from corpus owner to test
-generalization beyond the previously recognized widget presentations.
+The corpus custodian confirmed no further admissible distinct development
+republish family was acquired during the campaign. Validation identities
+remain blinded; the independent 0/5 recall failure is retained, not tuned away.
 The strongest safe architecture remains separate source-evidence preservation
-with source authority distinct from diagnostic similarity. If broader explicit
-role coverage cannot be independently proven, preserve the conservative
-prototype and report the limitation rather than silently widen the hidden-data
-boundary. No final access, no default behavior change, no merge/release.
+with source authority distinct from diagnostic similarity. A broader generic
+hidden-data grammar without independent source authority is not justified;
+retain the conservative opt-in prototype and report the limitation. No final
+access, no default behavior change, no merge/release.
+
+Independent review identified three material authority defects: foreign typed
+document roots, an incorrectly case-folded discussion marker, and JSON-LD
+context remapping. Fixed in ba7a394309fc0ec754a6c622659662e23baaabff.
+Context authority now requires a literal supported schema.org context (or
+explicit type and property IRIs without conflicting context); custom/array
+contexts abstain rather than resolve external terms. Nine modules pass;
+fresh dev 6/6 source labels and residuals unchanged, 0/5 false records.
+The complement denotes unmatched paragraph span ranges, not proof that every
+serialized byte of matched markup is supported by visible source witnesses.

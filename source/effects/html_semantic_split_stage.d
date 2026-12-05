@@ -65,9 +65,10 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool includeDiscussionGraph;
     bool includeAlternates;
     bool ownedEditorial;
+    bool generalizeAlternates;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
-            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial) immutable {
+            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -78,6 +79,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.includeDiscussionGraph = includeDiscussionGraph;
         this.includeAlternates = includeAlternates;
         this.ownedEditorial = ownedEditorial;
+        this.generalizeAlternates = generalizeAlternates;
     }
 }
 
@@ -505,7 +507,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             if (!nested) witnessRoots ~= i;
             if (witnessRoots.length > 16) break;
         }
-        alternates = collectAlternateRepresentationsTrusted(source, analysis, witnessRoots);
+        alternates = collectAlternateRepresentationsTrusted(source, analysis, witnessRoots,
+            ownership.generalizeAlternates);
         alternateEvidence = encodeAlternateRepresentationEvidence(alternates);
         alternateComplete = alternateEvidence.length != 0;
         if (!alternateComplete)
@@ -568,7 +571,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         bool carrierBudget = input.metadata.structuredSections.length == 0 &&
             used + alternateEvidence.length < maxStructuredSectionsAggregatePayloadBytes / 2;
         if (carrierBudget) foreach (ref const rec; alternates.records) {
-            if (rec.kind != AlternateRepresentationKind.republishControl || !rec.presentationHidden ||
+            if (!rec.protectedRoutingEligible || rec.kind != AlternateRepresentationKind.republishControl || !rec.presentationHidden ||
                     rec.sourceArticleRoot == size_t.max || rec.sourceNode != origin || !rec.payload.length) continue;
             auto nextRoots = exclusions.dup;
             auto exclusionRoot = emptyAlternateShellRoot(source, analysis, rec.sourceNode, rec.evidenceRoot);
@@ -751,6 +754,10 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto graph = "include-discussion-graph" in options;
     auto alternates = "include-alternates" in options;
     auto editorial = "owned-editorial" in options;
+    auto generalizeAlternates = "generalize-alternates" in options;
+    bool enableGeneralizeAlternates = generalizeAlternates !is null && generalizeAlternates.asBoolean;
+    enforce(!enableGeneralizeAlternates || (alternates !is null && alternates.asBoolean),
+        "generalize-alternates requires include-alternates");
     bool annotateSource = annotate !is null && annotate.asBoolean;
     bool urlContext = sourceContext !is null && sourceContext.asBoolean;
     bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
@@ -765,7 +772,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
-            editorial !is null && editorial.asBoolean));
+            editorial !is null && editorial.asBoolean, enableGeneralizeAlternates));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -831,6 +838,7 @@ static this() {
          OptionDeclaration("include-region-evidence", OptionType.boolean),
          OptionDeclaration("include-discussion-graph", OptionType.boolean),
          OptionDeclaration("include-alternates", OptionType.boolean),
+         OptionDeclaration("generalize-alternates", OptionType.boolean),
          OptionDeclaration("owned-editorial", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
@@ -1824,4 +1832,46 @@ unittest {
             if (section.sectionId==alternateRepresentationSectionV1)
                 assert("routing" !in parseJSON(cast(string)section.payload).object);
     }
+}
+
+// Generalized source-declared alternate evidence is opt-in and inert even
+// if a hidden control could otherwise qualify as a legacy primary winner.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.json : parseJSON;
+    import std.exception : assertThrown;
+    auto invalid = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"generalize-alternates":true},"filters":[]}]}`);
+    assertThrown(compileJob(invalid));
+    auto priorSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-alternates":true,"owned-editorial":true},"filters":[]}]}`);
+    auto prior = compileJob(priorSpec);
+    auto candidateSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-alternates":true,"owned-editorial":true,"generalize-alternates":true},"filters":[]}]}`);
+    auto candidate = compileJob(candidateSpec);
+    string article = "<article id='post-42'><h1>Local library report</h1><p>The local library has introduced a revised schedule for maintenance and restoration of public facilities. Residents can review the timetable and send comments regarding access and temporary changes.</p><p>The council will publish a full written record of the consultation, and project managers will discuss the results at the next meeting.</p></article>";
+    string raw, escaped;
+    foreach (i; 0..100) {
+        raw ~= "<p>Separate republishing source evidence from the publisher with additional contextual editorial attribution and a correction.</p>";
+        escaped ~= "&lt;p&gt;Separate republishing source evidence from the publisher with additional contextual editorial attribution and a correction.&lt;/p&gt;";
+    }
+    string controls = "<div id='republication-tracker-tool-modal' style='display:none' role='dialog' aria-modal='true' aria-labelledby='republish-modal-label' data-postid='42'>" ~
+        "<div id='republication-tracker-tool-modal-content' style='display:none'><h2 id='republish-modal-label'>Republish this article</h2>" ~
+        "<textarea id='republication-tracker-tool-shareable-content' readonly>"~escaped~"</textarea></div></div>";
+    auto root = Document(SourceLocator("synthetic","fixture","declared-evidence-only"), OutputName("page.html"));
+    auto input = StageDocument(root,new Content([ContentPiece.own(cast(const(ubyte)[])("<main><header>"~controls~"</header>"~article~"</main>"))]));
+    auto a = runCompiledJob(input,prior), b = runCompiledJob(input,candidate);
+    assert(a.length==1 && b.length==1 && a[0].kind==EventKind.emitted && b[0].kind==EventKind.emitted);
+    assert(a[0].payload.content.copy == b[0].payload.content.copy);
+    bool retained;
+    foreach (section;b[0].payload.metadata.structuredSections) if(section.sectionId==alternateRepresentationSectionV1) {
+        const evidence = parseJSON(cast(string)section.payload);
+        assert(evidence["representations"].array.length==1);
+        assert(evidence["representations"][0]["payload"].str==raw);
+        assert(evidence["representations"][0]["sourceOwnerEvidence"].str=="declaredPostIdentifier");
+        assert("routing" !in evidence.object);
+        retained=true;
+    }
+    assert(retained);
 }

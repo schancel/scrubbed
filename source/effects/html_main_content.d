@@ -812,7 +812,7 @@ private string structuredDataFallbackText(const ref HtmlTree tree) pure {
         bool hiddenAncestor;
         for (size_t parent = node.parentIndex; parent != size_t.max;
                 parent = tree.nodes[parent].parentIndex)
-            if (explicitlyHidden(tree.nodes[parent])) {
+            if (explicitlyHidden(tree.nodes[parent]) || confirmedConsentOverlay(tree, parent)) {
                 hiddenAncestor = true;
                 break;
             }
@@ -1199,6 +1199,115 @@ private bool explicitProseWrapper(const ref HtmlNode node) pure nothrow @nogc {
     return false;
 }
 
+private bool hasRoleToken(const ref HtmlNode node, string expected) pure {
+    auto value = attributeValue(node, "role");
+    size_t start;
+    while (start < value.length) {
+        while (start < value.length && isHtmlTokenSpace(value[start])) ++start;
+        size_t end = start;
+        while (end < value.length && !isHtmlTokenSpace(value[end])) ++end;
+        if (sameAsciiToken(value[start .. end], expected)) return true;
+        start = end;
+    }
+    return false;
+}
+
+private bool consentModal(const ref HtmlNode node) pure {
+    return node.name == "dialog" ||
+        ((hasRoleToken(node, "dialog") || hasRoleToken(node, "alertdialog")) &&
+            sameAsciiToken(attributeValue(node, "aria-modal"), "true"));
+}
+
+// Explicit consent controls are page chrome even when fully visible and
+// longer than the article. Match complete cookie+UI-role compounds, not
+// bare topic words or arbitrary "modal"/"noindex" substrings.
+private bool explicitConsentOverlay(const ref HtmlNode node) pure {
+    if (node.name != "div" && node.name != "section" &&
+            node.name != "aside" && node.name != "dialog") return false;
+    const classValue = attributeValue(node, "class");
+    const idValue = attributeValue(node, "id");
+    if (!classValue.length && !idValue.length) return false;
+    const modal = consentModal(node);
+    bool eligibleOverlay() pure {
+        return attributeValue(node, "itemprop") != "articleBody" &&
+            !hasRoleToken(node, "main") && !hasRoleToken(node, "article") &&
+            !hasRoleToken(node, "document") && !explicitProseWrapper(node) && !schemaItem(node, "Article") &&
+            !schemaItem(node, "NewsArticle") && !schemaItem(node, "BlogPosting");
+    }
+    foreach (value; [classValue, idValue]) {
+        size_t start;
+        while (start < value.length) {
+            while (start < value.length && isHtmlTokenSpace(value[start])) ++start;
+            size_t end = start;
+            while (end < value.length && !isHtmlTokenSpace(value[end])) ++end;
+            const raw = value[start .. end];
+            start = end;
+            if (modal && (sameAsciiToken(raw, "cookie") || sameAsciiToken(raw, "cookies") ||
+                    sameAsciiToken(raw, "consent") || sameAsciiToken(raw, "gdpr")))
+                return eligibleOverlay();
+            // Skip ordinary layout classes before normalizing any token.
+            if (raw.length <= "cookie".length ||
+                    !sameAsciiToken(raw[0 .. "cookie".length], "cookie")) continue;
+            char[48] compact;
+            size_t n;
+            foreach (ch; raw) {
+                if (ch == '-' || ch == '_') continue;
+                if (n == compact.length) break;
+                compact[n++] = ch;
+            }
+            const token = compact[0 .. n];
+            foreach (prefix; ["cookie", "cookies"]) {
+                if (token.length <= prefix.length || !sameAsciiToken(token[0 .. prefix.length], prefix))
+                    continue;
+                const remainder = token[prefix.length .. $];
+                foreach (control; ["banner", "consent", "popup", "notice", "overlay", "warning", "control"]) {
+                    if (remainder.length < control.length ||
+                            !sameAsciiToken(remainder[0 .. control.length], control)) continue;
+                    const suffix = remainder[control.length .. $];
+                    if (!suffix.length) {
+                        // Bare policy/notice/warning names can be topics
+                        // of a legitimate document. Require actual modal
+                        // semantics or a UI-role compound for those.
+                        if (modal || control == "banner" || control == "popup" ||
+                                control == "overlay" || control == "control")
+                            return eligibleOverlay();
+                        continue;
+                    }
+                    foreach (component; ["container", "content", "wrapper", "wrap", "inner", "box",
+                            "dialog", "modal", "popup", "banner", "overlay", "notice"])
+                        if (sameAsciiToken(suffix, component)) return eligibleOverlay();
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// A nonmodal marker on an enclosing page wrapper is ambiguous if it
+// also owns visible editorial content. Do not drop that content on the
+// basis of class/id alone. Explicit modal consent remains an overlay.
+private bool confirmedConsentOverlay(const ref HtmlTree tree, size_t index) pure {
+    const ref node = tree.nodes[index];
+    if (!explicitConsentOverlay(node)) return false;
+    if (consentModal(node)) return true;
+    foreach (i; index + 1 .. endOf(tree, index)) {
+        ref const descendant = tree.nodes[i];
+        if (descendant.kind != HtmlNodeKind.element ||
+                (descendant.name != "article" && attributeValue(descendant, "itemprop") != "articleBody" &&
+                    !explicitProseWrapper(descendant) && !schemaItem(descendant, "Article") &&
+                    !schemaItem(descendant, "NewsArticle") && !schemaItem(descendant, "BlogPosting")))
+            continue;
+        bool visible = true;
+        for (size_t j = i; j != index; j = tree.nodes[j].parentIndex)
+            if (explicitlyHidden(tree.nodes[j]) || hiddenTag(tree.nodes[j].name)) {
+                visible = false;
+                break;
+            }
+        if (visible) return false;
+    }
+    return true;
+}
+
 // Inline styling is not a full CSS cascade. Recognize only unambiguous
 // literal display:none declarations. Quoted/function/escaped values or
 // conflicting display declarations leave visibility unknown rather than
@@ -1332,7 +1441,7 @@ private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t
         const foreign = (inherited & replyForeignScope) != 0 ||
             (element && !comment && startsMicrodataScope(node));
         if ((inherited & replyBlocked) ||
-                (element && (node.name == "nav" || explicitlyHidden(node) ||
+                (element && (node.name == "nav" || explicitlyHidden(node) || confirmedConsentOverlay(tree, i) ||
                     (node.name == "article" && !comment) || (foreign && comment) ||
                     explicitChromeContainer(node, true) || keywordScoreFor(node, true) < 0.0))) {
             mask[i - root] = replyBlocked;
@@ -1446,6 +1555,7 @@ private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSiblin
         const size_t[] nextSibling, size_t index, ExtractionMode mode,
         bool discussionScope = false) pure {
     if (tree.nodes[index].name == "nav" || explicitlyHidden(tree.nodes[index]) ||
+            confirmedConsentOverlay(tree, index) ||
             explicitChromeContainer(tree.nodes[index], discussionScope)) return true;
     double keyword = keywordScoreFor(tree.nodes[index], discussionScope);
     if (keyword < 0.0) return true;
@@ -1804,7 +1914,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             hiddenArticle = true;
         inExplicitChrome[i] = (node.parentIndex != size_t.max &&
             inExplicitChrome[node.parentIndex]) ||
-            (node.kind == HtmlNodeKind.element && explicitChromeContainer(node)) ||
+            (node.kind == HtmlNodeKind.element &&
+                (explicitChromeContainer(node) || confirmedConsentOverlay(tree, i))) ||
             inHidden[i];
     }
 
@@ -3802,4 +3913,68 @@ unittest {
         assert(!(selected.text.canFind("FIRST EDITORIAL BLOCK") &&
             selected.text.canFind("SECOND EDITORIAL BLOCK")));
     }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import effects.html_markdown : MarkdownRenderOptions;
+    import std.algorithm.searching : canFind;
+    string editorial, consent;
+    foreach (_; 0 .. 12) editorial ~= "EDITORIAL BODY sentence about a public civic event. ";
+    foreach (_; 0 .. 25) consent ~= "CONSENT OVERLAY lengthy wording describing optional settings. ";
+    auto article = "<article><p>" ~ editorial ~ "</p></article>";
+    foreach (attrs; [
+            "class='cookie-consent-dialog' role='dialog' aria-modal='true'",
+            "class='cookiesbanner_container'", "id='cookiecontrolwrapper'",
+            "class='cookie-notice-inner'", "class='cookie-popup'",
+            "id='cookie-consent-popup'", "class='cookieWarning' role='dialog' aria-modal='true'",
+            "class='cookie-overlay'", "class='cookie-banner-content'",
+            "class='cookie' role='dialog' aria-modal='true'",
+            "class='cookie' role='  unknown dialog  ' aria-modal='true'"]) {
+        auto overlay = "<div " ~ attrs ~ "><p>" ~ consent ~ "</p></div>";
+        auto parsed = parseHtml(cast(const(ubyte)[])("<main>" ~ article ~ "</main>" ~ overlay));
+        assert(parsed.isParsed);
+        foreach (mode; [ExtractionMode.standard, ExtractionMode.recall, ExtractionMode.precision]) {
+            auto selected = extractMainContent(parsed.tree, false, mode);
+            auto md = extractMainContentMarkdown(parsed.tree, MarkdownRenderOptions.init, mode);
+            assert(selected.text.canFind("EDITORIAL BODY"));
+            assert(!selected.text.canFind("CONSENT OVERLAY"));
+            assert(!md.markdown.canFind("CONSENT OVERLAY"));
+            assert(md.markdown.canFind("EDITORIAL BODY"));
+        }
+        auto only = parseHtml(cast(const(ubyte)[])overlay);
+        assert(only.isParsed);
+        assert(extractMainContent(only.tree, false).text.length == 0);
+        assert(extractMainContentMarkdown(only.tree).markdown.length == 0);
+        auto embedded = parseHtml(cast(const(ubyte)[])(
+            "<article><p>" ~ editorial ~ "</p>" ~ overlay ~ "</article>"));
+        assert(embedded.isParsed);
+        assert(extractMainContent(embedded.tree, false).text.canFind("EDITORIAL BODY"));
+        assert(!extractMainContent(embedded.tree, false).text.canFind("CONSENT OVERLAY"));
+        assert(!extractMainContentMarkdown(embedded.tree).markdown.canFind("CONSENT OVERLAY"));
+    }
+    foreach (markup; [
+            "<article class='cookie-notice'><p>" ~ editorial ~ "</p></article>",
+            "<div class='cookie-notice article-content'><p>" ~ editorial ~ "</p></div>",
+            "<div class='cookie'><p>" ~ editorial ~ "</p></div>",
+            "<div class='cookie-consent'><p>" ~ editorial ~ "</p></div>",
+            "<div class='cookie-notice' role='main'><p>" ~ editorial ~ "</p></div>",
+            "<div class='cookie-banner'>" ~ article ~ "</div>",
+            "<div role='dialog' aria-modal='true'><p>" ~ editorial ~ "</p></div>",
+            "<div class='modal'><p>" ~ editorial ~ "</p></div>"]) {
+        auto legitimate = parseHtml(cast(const(ubyte)[])markup);
+        assert(legitimate.isParsed);
+        assert(extractMainContent(legitimate.tree, false).text.canFind("EDITORIAL BODY"));
+    }
+    auto hidden = parseHtml(cast(const(ubyte)[])(
+        "<article style='display:none'><p>" ~ editorial ~ "</p></article>" ~
+        "<div class='cookie-banner'><p>" ~ consent ~ "</p></div>"));
+    assert(hidden.isParsed);
+    assert(extractMainContent(hidden.tree, false).text.length == 0);
+    auto structuredChrome = parseHtml(cast(const(ubyte)[])(
+        "<div class='cookie-banner'><script type='application/ld+json'>{\"articleBody\":\"" ~
+        consent ~ "\"}</script></div>"));
+    assert(structuredChrome.isParsed);
+    assert(extractMainContent(structuredChrome.tree, false).text.length == 0);
 }

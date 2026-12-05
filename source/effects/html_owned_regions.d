@@ -6,7 +6,7 @@ module effects.html_owned_regions;
 
 import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxNodes, maxDepth;
 import effects.html_tree_walk : attribute, white;
-import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag;
+import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml;
 import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind;
 import effects.html_main_content : extractMainContent, MainContentStatus, ExtractionMode,
     selectedContentTreeWithSourceNodes;
@@ -305,7 +305,7 @@ private OwnedEditorialProjection selectWorking(const ref HtmlTree source,
 /// hidden alternate); sorted disjoint source ordinals only. If expansion does
 /// not earn explicit source-role evidence, retain prior selection on that
 /// same excluded projection; never reintroduce a preserved/foreign region.
-OwnedEditorialProjection selectOwnedEditorial(const ref HtmlTree tree,
+package OwnedEditorialProjection selectOwnedEditorialFromFacts(const ref HtmlTree tree,
         const ref SemanticAnalysis facts, scope const(size_t)[] excludedRoots = null,
         bool preserveJoinControls = false) pure {
     if (!validFacts(tree, facts)) return OwnedEditorialProjection.init;
@@ -314,6 +314,14 @@ OwnedEditorialProjection selectOwnedEditorial(const ref HtmlTree tree,
     auto projected = withoutRoots(tree, facts, excludedRoots);
     if (!projected.valid) return OwnedEditorialProjection.init;
     return selectWorking(tree, facts, projected.tree, projected.origins, preserveJoinControls);
+}
+
+/// Public source-only entry point. Exclusion authority and borrowed facts
+/// are reserved for internal stages that establish ownership independently.
+OwnedEditorialProjection selectOwnedEditorial(const ref HtmlTree tree,
+        bool preserveJoinControls = false) pure {
+    const auto facts = analyzeSemanticHtml(tree);
+    return selectOwnedEditorialFromFacts(tree, facts, null, preserveJoinControls);
 }
 
 unittest {
@@ -331,7 +339,7 @@ unittest {
     auto facts = analyzeSemanticHtml(parsed.tree);
     auto baseline = extractMainContentMarkdown(parsed.tree);
     assert(!baseline.markdown.canFind("Municipal hall") && !baseline.markdown.canFind("17:30"));
-    auto projected = selectOwnedEditorial(parsed.tree, facts);
+    auto projected = selectOwnedEditorialFromFacts(parsed.tree, facts);
     assert(projected.selected && projected.regionRoots.length == 3 && projected.descriptors.length == 3);
     assert(projected.region.tree.nodes.length == projected.region.sourceNodes.length);
     const source = parsed.tree.nodes;
@@ -348,11 +356,11 @@ unittest {
     foreach (d; projected.descriptors) assert(d.ownerRoot == projected.region.sourceRoot);
     assert(projected.descriptors[1].role == OwnedRegionRole.supportingFigure);
     assert(projected.descriptors[2].role == OwnedRegionRole.supportingTable);
-    assert(!selectOwnedEditorial(parsed.tree, facts, [size_t.max]).selected);
+    assert(!selectOwnedEditorialFromFacts(parsed.tree, facts, [size_t.max]).selected);
     auto malformed = facts;
     malformed.nodes = facts.nodes.dup;
     malformed.nodes[0].subtreeEnd = uint.max;
-    assert(!selectOwnedEditorial(parsed.tree, malformed).selected);
+    assert(!selectOwnedEditorialFromFacts(parsed.tree, malformed).selected);
 
     // A foreign or reader-owned figure/table is not authorized by nearby
     // editorial text. A mutation there cannot change the chosen article.
@@ -360,7 +368,7 @@ unittest {
         auto foreign = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~ wrapper ~ figure ~ table ~ "</article>"));
         assert(foreign.isParsed);
         auto f = analyzeSemanticHtml(foreign.tree);
-        assert(!selectOwnedEditorial(foreign.tree, f).selected);
+        assert(!selectOwnedEditorialFromFacts(foreign.tree, f).selected);
     }
 }
 
@@ -375,7 +383,7 @@ unittest {
     auto imageOnly = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~
         `<figure><img src="https://example.invalid/photo.png" alt=""></figure></article>`));
     auto imageFacts = analyzeSemanticHtml(imageOnly.tree);
-    auto imageResult = selectOwnedEditorial(imageOnly.tree,imageFacts);
+    auto imageResult = selectOwnedEditorialFromFacts(imageOnly.tree,imageFacts);
     assert(imageResult.selected && renderMarkdownFrom(imageResult.region.tree,0).canFind("https://example.invalid/photo.png"));
     // Missing/meaningful alt without caption do not establish retained
     // image attribution; linked/independent images also abstain.
@@ -384,7 +392,7 @@ unittest {
         `<figure><a href="https://example.invalid/"><img src="https://example.invalid/photo.png" alt=""></a></figure>`]) {
         auto unknown = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~ fig ~ "</article>"));
         auto f = analyzeSemanticHtml(unknown.tree);
-        assert(!selectOwnedEditorial(unknown.tree,f).selected);
+        assert(!selectOwnedEditorialFromFacts(unknown.tree,f).selected);
     }
     // Hidden inline spans and cells prevent a table from qualifying. This
     // deliberately avoids claiming a partially interpreted grid as exact.
@@ -392,6 +400,6 @@ unittest {
         `<table><tr><th>Route</th><th>Hour</th></tr><tr><td hidden>A</td><td>17:30</td></tr></table>`]) {
         auto hidden = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~ tab ~ "</article>"));
         auto f = analyzeSemanticHtml(hidden.tree);
-        assert(!selectOwnedEditorial(hidden.tree,f).selected);
+        assert(!selectOwnedEditorialFromFacts(hidden.tree,f).selected);
     }
 }

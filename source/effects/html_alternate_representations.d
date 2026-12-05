@@ -42,6 +42,7 @@ struct AlternateEvidence {
     AlternateRepresentationKind kind;
     AlternateRelation relation;
     size_t comparedRoot = size_t.max; // sole comparison witness root, not an owner claim
+    size_t sourceArticleRoot = size_t.max; // separate explicit source containment, never similarity derived
     string payload; // verbatim parser-observed control value / articleBody string; inert
     AlternateTextSpan[] paragraphSpans; // unmatched and matched spans, never deletion directives
     AlternatePayloadRange[] uncorroboratedRanges; // complete complement of matched byte ranges
@@ -262,6 +263,20 @@ private bool republishSourcePath(const ref HtmlTree tree, const ref SemanticAnal
         if (n.parentIndex != size_t.max && n.parentIndex >= p) return false;
     }
     return passedRole && modal && articleOwner;
+}
+
+private size_t enclosingSourceArticle(const ref HtmlTree tree, const ref SemanticAnalysis a, size_t role) pure {
+    for (size_t p = tree.nodes[role].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref n = tree.nodes[p];
+        if (n.name == "article" || asciiEqualIgnoreCase(attribute(n,"role"),"article") ||
+                a.nodes[p].has(SemanticNodeFlag.article)) {
+            // The caller already verified the complete source path against
+            // foreign, hidden and conflicting scopes, except the separately
+            // authorized republish presentation modal.
+            return p;
+        }
+    }
+    return size_t.max;
 }
 
 /// Normalize whitespace only, without case folding, Unicode format control
@@ -646,7 +661,6 @@ private bool compatibleFacts(const ref HtmlTree source, const ref SemanticAnalys
     size_t[maxDepth+1] stack;
     size_t depth;
     foreach (i, ref const node; source.nodes) {
-        while (depth && stack[depth-1] >= n) return false;
         while (depth && analysis.nodes[stack[depth-1]].subtreeEnd == i) --depth;
         const parent = depth ? stack[depth-1] : size_t.max;
         if (node.parentIndex != parent || analysis.nodes[i].subtreeEnd <= i ||
@@ -664,7 +678,7 @@ private bool compatibleFacts(const ref HtmlTree source, const ref SemanticAnalys
     return depth == 0;
 }
 
-AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree source,
+package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref HtmlTree source,
         const ref SemanticAnalysis analysis, scope const size_t[] editorialRoots) pure {
     AlternateEvidenceResult result;
     if (!compatibleFacts(source,analysis)) return result;
@@ -682,6 +696,7 @@ AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree sourc
         AlternateEvidence rec;
         rec.kind = kind; rec.sourceNode = node; rec.evidenceRoot = role;
         rec.objectOrdinal = ordinal; rec.payload = raw.idup; rec.presentationHidden = presentationHidden;
+        rec.sourceArticleRoot = enclosingSourceArticle(source,analysis,role);
         if (!compared) {
             foreach (root; editorialRoots) {
                 bool incomplete;
@@ -752,6 +767,14 @@ AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree sourc
     return result;
 }
 
+/// Public library boundary obtains facts from the actual supplied tree.
+/// Internal effects stage may share its verified same-parse facts.
+AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree source,
+        scope const size_t[] editorialRoots) pure {
+    auto analysis = analyzeSemanticHtml(source);
+    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots);
+}
+
 private string quoted(string value) pure {
     auto outp = appender!string;
     outp.put('"');
@@ -782,6 +805,7 @@ string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult r
         b.put(",\"kind\":"); b.put(quoted(to!string(r.kind)));
         b.put(",\"relation\":"); b.put(quoted(to!string(r.relation)));
         b.put(",\"comparedRoot\":"); b.put(r.comparedRoot == size_t.max ? "null" : to!string(r.comparedRoot));
+        b.put(",\"sourceArticleRoot\":"); b.put(r.sourceArticleRoot == size_t.max ? "null" : to!string(r.sourceArticleRoot));
         b.put(",\"projectionIncomplete\":"); b.put(r.projectionIncomplete ? "true" : "false");
         b.put(",\"presentationHidden\":"); b.put(r.presentationHidden ? "true" : "false");
         b.put(",\"payload\":"); b.put(quoted(r.payload));
@@ -818,13 +842,13 @@ unittest {
     auto a = analyzeSemanticHtml(parsed.tree);
     size_t owner;
     foreach (i, ref const n; parsed.tree.nodes) if (n.name == "article") owner = i;
-    auto result = collectAlternateRepresentations(parsed.tree,a,[owner]);
+    auto result = collectAlternateRepresentationsTrusted(parsed.tree,a,[owner]);
     assert(result.valid && !result.limitExceeded && result.records.length == 1);
     assert(normalize("Published source paragraph one.") == "Published source paragraph one.", normalize("Published source paragraph one."));
     auto proj = paragraphProjection(result.records[0].payload);
     assert(proj.paragraphs.length == 3, to!string(proj));
     const ref r = result.records[0];
-    assert(r.kind == AlternateRepresentationKind.republishControl);
+    assert(r.kind == AlternateRepresentationKind.republishControl && r.sourceArticleRoot == size_t.max);
     assert(r.relation == AlternateRelation.partialParagraphText && r.comparedRoot == owner);
     assert(r.paragraphSpans.length == 3 && r.paragraphSpans[0].witnessNode != size_t.max &&
         r.paragraphSpans[1].witnessNode != size_t.max && r.paragraphSpans[2].witnessNode == size_t.max);
@@ -838,6 +862,8 @@ unittest {
     auto decoded = parseJSON(wire);
     assert(decoded["representations"].array[0]["payload"].str == r.payload);
     assert(wire == encodeAlternateRepresentationEvidence(result));
+    auto publicResult = collectAlternateRepresentations(parsed.tree,[owner]);
+    assert(wire == encodeAlternateRepresentationEvidence(publicResult));
 }
 
 unittest {
@@ -850,7 +876,7 @@ unittest {
         size_t[] roots;
         foreach (i, ref const n; p.tree.nodes)
             if (n.name == "article") roots ~= i;
-        auto r = collectAlternateRepresentations(p.tree,a,roots);
+        auto r = collectAlternateRepresentationsTrusted(p.tree,a,roots);
         assert(r.records.length == 1 && r.records[0].relation == want);
         return r;
     }
@@ -880,7 +906,7 @@ unittest {
         auto a = analyzeSemanticHtml(p.tree);
         size_t root;
         foreach (i, ref const n; p.tree.nodes) if (n.name == "article") root = i;
-        return collectAlternateRepresentations(p.tree,a,[root]);
+        return collectAlternateRepresentationsTrusted(p.tree,a,[root]);
     }
     auto r = check(body);
     assert(r.records.length == 1 && r.records[0].kind == AlternateRepresentationKind.structuredNewsBody);
@@ -905,7 +931,7 @@ unittest {
     auto p = parseHtml(cast(const(ubyte)[])("<textarea class='republish'>&lt;p&gt;" ~ value ~ "&lt;/p&gt;</textarea>"),"UTF-8", "", 1024*1024);
     assert(p.isParsed);
     auto a = analyzeSemanticHtml(p.tree);
-    auto result = collectAlternateRepresentations(p.tree,a,cast(size_t[])[]);
+    auto result = collectAlternateRepresentationsTrusted(p.tree,a,cast(size_t[])[]);
     assert(result.valid && result.limitExceeded && !result.records.length && !encodeAlternateRepresentationEvidence(result).length);
 }
 
@@ -923,11 +949,11 @@ unittest {
         auto a = analyzeSemanticHtml(p.tree);
         size_t[] roots;
         foreach (i, ref const n; p.tree.nodes) if (n.name == "article") roots ~= i;
-        return collectAlternateRepresentations(p.tree,a,roots);
+        return collectAlternateRepresentationsTrusted(p.tree,a,roots);
     }
     auto r = run("<article>" ~ para,"</article>");
     assert(r.records.length == 1 && r.records[0].presentationHidden &&
-        r.records[0].relation == AlternateRelation.partialParagraphText);
+        r.records[0].relation == AlternateRelation.partialParagraphText && r.records[0].sourceArticleRoot != size_t.max);
     assert(r.records[0].paragraphSpans[$-1].witnessNode == size_t.max);
     assert(run(para,"").records.length == 0);
     assert(run("<article>" ~ para ~ "<section class='comments'>","</section></article>").records.length == 0);
@@ -943,5 +969,5 @@ unittest {
     auto a = analyzeSemanticHtml(p.tree);
     assert(compatibleFacts(p.tree,a));
     a.nodes[0].subtreeEnd = 0;
-    assert(!collectAlternateRepresentations(p.tree,a,cast(size_t[])[]).valid);
+    assert(!collectAlternateRepresentationsTrusted(p.tree,a,cast(size_t[])[]).valid);
 }

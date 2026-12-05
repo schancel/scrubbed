@@ -1,8 +1,10 @@
 // Private evaluation helper. stdout is private evidence; never commit/log
 // raw per-case rows. Actual native parser and alternate collector.
+module effects.alternate_evidence_probe;
+
 import effects.html_tree : parseHtml, HtmlNodeKind, defaultExtractHtmlBytes;
 import effects.html_semantic_features : analyzeSemanticHtml, SemanticNodeFlag;
-import effects.html_alternate_representations : collectAlternateRepresentations,
+import effects.html_alternate_representations : collectAlternateRepresentationsTrusted,
     encodeAlternateRepresentationEvidence;
 import std.stdio : writeln;
 import std.file : read;
@@ -28,7 +30,7 @@ int main(string[] args) {
         if (!roots.length)
             foreach (i, ref const n; parsed.tree.nodes)
                 if (analysis.valid && analysis.nodes[i].has(SemanticNodeFlag.main)) roots ~= i;
-        auto result = collectAlternateRepresentations(parsed.tree,analysis,roots);
+        auto result = collectAlternateRepresentationsTrusted(parsed.tree,analysis,roots);
         auto wire = encodeAlternateRepresentationEvidence(result);
         if (!result.valid || result.limitExceeded || !wire.length) writeln("{\"status\":\"abstained\"}");
         else writeln(wire);

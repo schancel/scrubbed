@@ -833,64 +833,6 @@ private bool provenAuthorLabel(const ref HtmlTree tree, const ref SemanticAnalys
         (reply.authorSource < index || reply.authorSource >= analysis.nodes[index].subtreeEnd);
 }
 
-/// A local paired username/content component may expose explicit date
-/// and rating fields as siblings. Only a unique body and author field
-/// matching the final accepted author authorize removing these auxiliary
-/// values. Unmarked prose, labels in body containers, and unrelated
-/// date/rating references stay in the replay body.
-private bool pairedAuxiliaryField(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
-        size_t index, const ref SemanticReply reply) pure {
-    const ref node = tree.nodes[index];
-    if (node.name != "div" && node.name != "span") return false;
-    bool dateField = hasToken(attribute(node, "class"), "date");
-    bool ratingField = hasToken(attribute(node, "class"), "rating");
-    if (dateField == ratingField) return false;
-    const ref f = analysis.nodes[index];
-    if (!f.visibleTextBytes || f.visibleTextBytes > 128 || f.paragraphCount ||
-            itemScope(node) || reply.authorSource == size_t.max) return false;
-    if (dateField) {
-        if (!explicitDateLabel(directFieldText(tree, analysis, index))) return false;
-    } else {
-        bool label, count;
-        for (size_t i = index+1; i < f.subtreeEnd; i = analysis.nodes[i].subtreeEnd) {
-            const ref child = tree.nodes[i];
-            if (child.kind == HtmlNodeKind.element) {
-                if (label || child.name != "strong" ||
-                        !tokenEqual(directFieldText(tree, analysis, i), "Rating:")) return false;
-                label = true;
-            } else if (child.kind == HtmlNodeKind.text) {
-                auto value = trimField(child.text);
-                if (!value.length) continue;
-                if (count || !explicitCountLabel(value).length) return false;
-                count = true;
-            } else return false;
-        }
-        if (!label || !count) return false;
-    }
-    auto parent = node.parentIndex;
-    if (parent == size_t.max || (parent != reply.sourceRoot &&
-            (!replyBodyWrapper(tree.nodes[parent]) || tree.nodes[parent].parentIndex != reply.sourceRoot))) return false;
-    size_t username = size_t.max, body = size_t.max;
-    for (size_t i = parent + 1; i < analysis.nodes[parent].subtreeEnd;
-            i = analysis.nodes[i].subtreeEnd) {
-        const ref child = tree.nodes[i];
-        if (child.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden) ||
-                !analysis.nodes[i].visibleTextBytes) continue;
-        if (pairedReplyField(tree, analysis, i, reply.sourceRoot, "username", "content")) {
-            if (username != size_t.max) return false;
-            username = i;
-        }
-        if (pairedReplyField(tree, analysis, i, reply.sourceRoot, "content", "username")) {
-            if (body != size_t.max) return false;
-            body = i;
-        }
-    }
-    return username != size_t.max && body != size_t.max &&
-        reply.authorSource >= username && reply.authorSource < analysis.nodes[username].subtreeEnd &&
-        (reply.bodySource == size_t.max || (reply.bodySource >= body &&
-            reply.bodySource < analysis.nodes[body].subtreeEnd));
-}
-
 private bool asciiCount(string value) pure nothrow @nogc {
     bool digit;
     foreach (c; value) {
@@ -993,7 +935,6 @@ private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticA
         if (p == reply.authorSource || p == reply.timestampSource) return true;
         if (discussionOnly && (sameReplyAttributionPermalink(tree, analysis, p, reply.sourceRoot) ||
                 provenAuthorLabel(tree, analysis, p, reply) ||
-                pairedAuxiliaryField(tree, analysis, p, reply) ||
                 typedPostingAuxiliary(tree, analysis, p, reply))) return true;
         if (itemScope(n)) return false; // independently typed non-author evidence
         // A native button is explicit UI. Other elements need actual
@@ -3531,27 +3472,19 @@ unittest {
 unittest {
     import effects.html_tree : parseHtml;
     import std.algorithm.searching : canFind;
-    enum body = "The reader verifies the local observation and reports a measured result.";
-    enum head = `<section id="comments"><div class="comment" id="r"><div class="comment_content">
+    // Paired username/content is not authority to discard arbitrary date
+    // or rating fields. No independently material gain supported that
+    // auxiliary suppression prototype, and meaningful text stays.
+    auto parsed = parseHtml(cast(const(ubyte)[])`<section id="comments"><div class="comment" id="r"><div class="comment_content">
         <div class="username"><a href="/profile">Fixture A</a></div>
-        <div class="date">January 3, 2026</div>
-        <div class="content">` ~ body ~ `<span class="rating">An in-body rating discussion.</span></div>
-        <div class="rating"><strong>Rating:</strong> 4 Votes</div>`;
-    foreach (i, suffix; ["", `<div class="rating"><p>The accompanying rating has a substantive written explanation.</p></div>`,
-            `<div class="date">Correction: 2 people died.</div><div class="rating"><strong>Correction:</strong> 4 people objected.</div>`]) {
-        auto parsed = parseHtml(cast(const(ubyte)[])(head ~ suffix ~ "</div></div></section>"));
-        auto facts = analyzeSemanticHtml(parsed.tree);
-        auto result = extractDiscussionBlocks(parsed.tree, facts);
-        assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
-        const ref reply = result.regions[0].replies[0];
-        assert(reply.author == "Fixture A");
-        assert(reply.timestamp.length == 0);
-        assert(reply.body.canFind(body) && reply.body.canFind("An in-body rating discussion."));
-        assert(!reply.body.canFind("January 3") && !reply.body.canFind("4 Votes"));
-        if (i == 1) assert(reply.body.canFind("substantive written explanation"));
-        if (i == 2) assert(reply.body.canFind("Correction: 2 people died.") &&
-            reply.body.canFind("4 people objected."));
-    }
+        <div class="date">Correction: 2 people died.</div>
+        <div class="content">The reader verifies the local observation and reports a measured result.</div>
+        <div class="rating"><strong>Correction:</strong> 4 people objected.</div></div></div></section>`);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+    const ref reply = result.regions[0].replies[0];
+    assert(reply.body.canFind("Correction: 2 people died.") && reply.body.canFind("4 people objected."));
 }
 
 unittest {

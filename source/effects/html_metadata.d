@@ -697,6 +697,49 @@ private string schemaItemType(const ref HtmlNode node) pure {
     return null;
 }
 
+// Explicit foreign ownership is a veto on document-level editorial
+// attribution even when the nested markup looks exactly like an author or
+// article. Do not let an edited reader byline alter the article metadata.
+private bool foreignMetadataNode(const ref HtmlNode node) pure {
+    if (node.kind != HtmlNodeKind.element) return false;
+    auto type = attribute(node, "itemtype");
+    foreach (marker; ["https://schema.org/Comment", "http://schema.org/Comment",
+            "https://schema.org/DiscussionForumPosting", "http://schema.org/DiscussionForumPosting",
+            "https://schema.org/SocialMediaPosting", "http://schema.org/SocialMediaPosting",
+            "https://schema.org/UserComments", "http://schema.org/UserComments",
+            "https://schema.org/Review", "http://schema.org/Review",
+            "https://schema.org/Event", "http://schema.org/Event"])
+        if (hasClassToken(type, marker)) return true;
+    auto property = attribute(node, "itemprop");
+    foreach (marker; ["comment", "comments", "reply"])
+        if (hasClassToken(property, marker)) return true;
+    switch (node.name) {
+        case "blockquote": case "q": case "figcaption": return true;
+        default: break;
+    }
+    auto cls = attribute(node, "class");
+    auto id = attribute(node, "id");
+    foreach (marker; ["comment", "comments", "comment-list", "comment-reply", "reply",
+            "forum-post", "discussion-thread", "thread-replies"])
+        if (id == marker || hasClassToken(cls, marker)) return true;
+    return false;
+}
+
+private bool foreignMetadataContext(const ref HtmlTree tree, size_t node) pure {
+    for (auto p = node; p != size_t.max; p = tree.nodes[p].parentIndex)
+        if (foreignMetadataNode(tree.nodes[p])) return true;
+    return false;
+}
+
+// Do not take the concatenated text of a mixed byline containing a foreign
+// nested author. Abstention is preferable to inventing a clean author name.
+private string ownedAuthorText(const ref HtmlTree tree, size_t node) pure {
+    if (foreignMetadataContext(tree, node)) return null;
+    foreach (ref const child; tree.nodes[node + 1 .. endOf(tree, node)])
+        if (foreignMetadataNode(child)) return null;
+    return descendantText(tree, node);
+}
+
 /// Opt-in evidence helper for a caller-owned article subtree. Deliberately
 /// not called by extractHtmlMetadata or the existing default stages.
 string explicitOwnedArticleModificationDate(const ref HtmlTree tree, size_t i) pure {
@@ -721,7 +764,7 @@ private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tr
     if (field.candidates.length) return;
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element || attribute(node, "itemprop") != "name" ||
-            hasItemScope(node))
+            hasItemScope(node) || foreignMetadataContext(tree, i))
             continue;
         auto author = nearestItemScope(tree, i);
         if (author == size_t.max || attribute(tree.nodes[author], "itemprop") != "author")
@@ -731,7 +774,7 @@ private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tr
         auto article = nearestItemScope(tree, author);
         if (article == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[article])))
             continue;
-        auto name = node.name == "meta" ? attribute(node, "content") : descendantText(tree, i);
+        auto name = node.name == "meta" ? attribute(node, "content") : ownedAuthorText(tree, i);
         offerAuthor(field, name, "microdata:author-name", i, 5);
         if (field.overflow) return;
     }
@@ -746,7 +789,8 @@ private void offerMicrodataPublicationDate(ref MetadataField field, const ref Ht
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element ||
             (node.name != "meta" && node.name != "time") ||
-            attribute(node, "itemprop") != "datePublished" || hasItemScope(node))
+            attribute(node, "itemprop") != "datePublished" || hasItemScope(node) ||
+            foreignMetadataContext(tree, i))
             continue;
         auto article = nearestItemScope(tree, i);
         // Explicit document-level head metadata may omit the microdata
@@ -990,6 +1034,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element) continue;
         if (node.name == "script" && attribute(node, "type") == "application/ld+json") {
+            if (foreignMetadataContext(tree, i)) continue;
             const inHead = head != size_t.max && node.parentIndex == head;
             auto scriptText = directChildText(tree, i);
             if (scriptText.length == 0) continue;
@@ -1056,21 +1101,23 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
             continue;
         }
         if ((node.name == "a" || node.name == "link") && attribute(node, "rel") == "author") {
-            offerAuthor(result.author, descendantText(tree, i), "a:rel-author", i, 4);
+            offerAuthor(result.author, ownedAuthorText(tree, i), "a:rel-author", i, 4);
             continue;
         }
         auto classValue = attribute(node, "class");
-        if (classValue.length == 0 || !hasClassToken(classValue, "author")) continue;
+        if (classValue.length == 0 || !hasClassToken(classValue, "author") ||
+                foreignMetadataContext(tree, i)) continue;
         size_t fnNode = size_t.max;
         const authorEnd = endOf(tree, i);
         foreach (j, candidate; tree.nodes[i + 1 .. authorEnd]) {
             j += i + 1;
             if (fnNode != size_t.max || candidate.kind != HtmlNodeKind.element) continue;
             auto candidateClass = attribute(candidate, "class");
-            if (candidateClass.length && hasClassToken(candidateClass, "fn")) fnNode = j;
+            if (candidateClass.length && hasClassToken(candidateClass, "fn") &&
+                    !foreignMetadataContext(tree, j)) fnNode = j;
         }
         auto name = fnNode != size_t.max ?
-            descendantText(tree, fnNode) : descendantText(tree, i);
+            ownedAuthorText(tree, fnNode) : ownedAuthorText(tree, i);
         offerAuthor(result.author, name, fnNode != size_t.max ? "hcard:fn" : "hcard:author", i, 3);
     }
     if (headJsonComplete && headEditorialEntries == 1) {
@@ -1934,4 +1981,27 @@ unittest {
     metadata.publisherName = MetadataField.init;
     metadata.declaredLanguage = MetadataField.init;
     assert(serializeHtmlMetadata(id, metadata) == wire);
+}
+
+// Reader-scoped author links/h-cards and nested editorial-shaped scripts
+// inside an explicitly foreign discussion region are not article metadata.
+unittest {
+    enum article = `<article><p>Editorial body.</p>`;
+    enum reader = `<span class="author"><span class="fn">Reader Name</span></span>` ~
+        `<a rel="author" href="/reader">Reader Name</a>` ~
+        `<script type="application/ld+json">{"@type":"NewsArticle","author":"Reader Name",` ~
+        `"headline":"Reader Title","datePublished":"2024-04-02"}</script>`;
+    foreach (scopeOpen; [`<section itemscope itemtype="https://schema.org/Comment">`,
+            `<section itemscope itemtype="https://schema.org/Article https://schema.org/Comment">`,
+            `<section class="comments">`, `<section id="comments">`]) {
+        auto m = extractFromHtml(article ~ scopeOpen ~ reader ~ `</section></article>`);
+        assert(!m.author.value.length && !m.title.value.length && !m.date.value.length);
+    }
+    auto m = extractFromHtml(article ~ `<span class="author"><span class="fn">Editorial Writer</span></span>` ~
+        `<section class="comments">` ~ reader ~ `</section></article>`);
+    assert(m.author.value == "Editorial Writer");
+    m = extractFromHtml(`<section itemscope itemtype="https://schema.org/Comment"><article itemscope itemtype="https://schema.org/Article">` ~
+        `<span itemprop="author" itemscope itemtype="https://schema.org/Person"><meta itemprop="name" content="Reader"/></span>` ~
+        `<time itemprop="datePublished" datetime="2024-01-02"></time></article></section>`);
+    assert(!m.author.value.length && !m.date.value.length);
 }

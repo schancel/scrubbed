@@ -35,3 +35,11 @@ identity, bounds, replay, cancellation, partial failure, and fingerprints.
 | Setup | 9781f21 / prior draft dadb70f | Verify current main and open draft #666; previous reserve historical only | Independent worker scopes dispatched |
 
 Tracker: [#668](https://github.com/schancel/scrubbed/issues/668), linked to #614 and #667.
+
+### Initial measured baseline and sealed article reserve
+
+- Fixed development 3,797 articles: macro F1 86.9446%, precision 88.7147%, recall 88.3632%.
+- Fixed validation 952 articles: macro F1 84.1269%, precision 85.0863%, recall 85.7377%.
+- New article reserve sealed before selection: 607 pages, 31 domains, 11 unused languages; manifest SHA-256 `10b4d258afa7cd74af6efcc40a4d61524a0ceb6fc302f2cb2444c6c8121513b4`. Corpus owner independently byte-verified; no extraction performed. Records excluded: 63 historical-domain, 22 alias, 53 explicit restriction, 3 reference duplicate. Final input remains private with corpus owner.
+- Round A1 provisional: page-level footer root guard; dev +0.5543pp, validation +1.2717pp (84.1269→85.3987%); all 14 changed validation outputs improved. Targeted 7 native modules pass. Final acceptance awaits general-page guard and paired review; do not treat provisional result as released.
+- Discussion provisional stage `html-discussion-split`: existing partial 10-page development annotation reproduced prior discussion quality, 9/10 regions, 24/28 replies, 80.897% partial body F1, 24/28 author, 15/16 timestamp, 4/4 nested topology. Whole-thread and fresh final evidence pending.

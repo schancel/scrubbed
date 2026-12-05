@@ -187,3 +187,23 @@ ownership and independently calibrated abstention rather than broadening
 the existing heuristic. Fixed final reserve was evaluated once, no further
 runtime tuning. The next release is intended to be v1.1.0 after package
 and platform gates; release verification is recorded separately.
+
+### Local release preflight (frozen source, macOS arm64)
+Isolated Git archive of 14ee610, build-time VERSION stamped 1.1.0:
+- Forced DUB release-unittest: 103 modules passed.
+- Evaluation Python unit tests: 32 passed.
+- Six independent extraction/Markdown checkers: exact main content, nested
+  chrome, comments, precision/recall, Markdown bounds, rich authored goldens
+  all passed.
+- Release-optimized CLI build and `--version`: 1.1.0.
+- Metadata route actual-binary path-safety checker: 25 calls passed.
+- Package create/verify/negative controls: passed.
+- Packaged binary extracts authored split-article body: 1 published, 0
+  quarantined. Local binary SHA-256
+  `7f2e0203f0d9a6c171a0af393368a5f057ff59ca273153253ca346cdb66ab489`
+  (not the published artifact).
+- Final resource guard and independently reviewed output parity passed.
+
+Publishing will use the existing tag-triggered GitHub Actions workflow;
+all platform assets, metadata and checksums must pass before release is
+considered verified. FairGazette production is not part of this release.

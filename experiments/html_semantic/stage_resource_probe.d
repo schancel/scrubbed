@@ -5,6 +5,7 @@ import composition.compiler : compileJob;
 import composition.job_executor : runCompiledJob;
 import content.pieces : Content, ContentPiece;
 import domain.document : Document, SourceLocator, OutputName;
+import domain.document_metadata : encodeDocumentMetadataV2;
 import effects.html_main_content_markdown_stage;
 import effects.html_semantic_split_stage;
 import effects.html_tree : defaultExtractHtmlBytes;
@@ -57,7 +58,15 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
     ubyte[] fingerprint;
     foreach (ref event; events) {
         fingerprint ~= cast(ubyte)event.kind;
+        fingerprint ~= cast(ubyte)event.isChild;
+        auto ordinal = event.childOrdinal.to!string;
+        fingerprint ~= sha256Of(cast(const(ubyte)[])ordinal)[];
+        fingerprint ~= sha256Of(cast(const(ubyte)[])event.parentId.text)[];
+        fingerprint ~= sha256Of(cast(const(ubyte)[])event.payload.document.id.text)[];
+        fingerprint ~= sha256Of(cast(const(ubyte)[])event.payload.document.outputName.text)[];
+        enforce(!event.sideOutputs.length, "unexpected terminal side output");
         if (event.kind != EventKind.emitted) {
+            enforce(event.kind == EventKind.quarantined, "unexpected rejection");
             ++result.quarantined;
             fingerprint ~= sha256Of(cast(const(ubyte)[])event.reason)[];
             continue;
@@ -65,10 +74,8 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
         ++result.emitted;
         result.bytes += event.payload.content.size;
         fingerprint ~= sha256Of(event.payload.content.copy)[];
-        foreach (ref s; event.payload.metadata.structuredSections) {
-            fingerprint ~= sha256Of(cast(const(ubyte)[])s.sectionId)[];
-            fingerprint ~= sha256Of(s.payload)[];
-        }
+        auto metadata = encodeDocumentMetadataV2(event.payload.document.id,event.payload.metadata);
+        fingerprint ~= sha256Of(cast(const(ubyte)[])metadata)[];
     }
     result.digest = sha256Of(fingerprint);
     return result;

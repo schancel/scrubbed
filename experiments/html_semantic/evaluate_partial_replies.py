@@ -37,7 +37,7 @@ def match_replies(expected,actual):
     return assigned
 
 
-def metrics(case,row,root):
+def metrics(case,row,root,visible=None):
     out=Counter(pages=1)
     docs=row.get("documents",[])
     out["nonempty"]=bool(docs)
@@ -48,19 +48,31 @@ def metrics(case,row,root):
         typ=target["type"]
         picks=discussion if typ=="discussion" else article
         text="\n".join(d["text"] for d in picks)
+        visible_text="\n".join(visible(d["text"]) for d in picks) if visible else None
         out[typ+"_labelled_regions"]+=1
         out[typ+"_region_detected"]+=bool(picks)
         for marker in target.get("required",[]):
             out[typ+"_required_total"]+=1
             out[typ+"_required_correct"]+=bool(picks) and norm(marker) in norm(text)
+            if visible_text is not None:
+                out[typ+"_visible_required_correct"]+=bool(picks) and norm(marker) in norm(visible_text)
         for marker in target.get("forbidden",[]):
             out[typ+"_forbidden_total"]+=1
             out[typ+"_forbidden_correct"]+=bool(picks) and norm(marker) not in norm(text)
+            if visible_text is not None:
+                out[typ+"_visible_forbidden_correct"]+=bool(picks) and norm(marker) not in norm(visible_text)
         basis=target.get("gold_basis","")
         if basis.startswith("supplied independent"):
-            _,_,f=score(words((root/target["gold"]).read_text()),text)
+            # Primary-reference gold describes a single primary document,
+            # not arbitrary concatenation of extra candidate regions.
+            primary=picks[0]["text"] if picks else ""
+            ref=words((root/target["gold"]).read_text())
+            _,_,f=score(ref,primary)
             out[typ+"_whole_reference_pages"]+=1
             out[typ+"_whole_reference_f1_sum"]+=f
+            if visible is not None:
+                _,_,vf=score(ref,visible(primary))
+                out[typ+"_visible_whole_reference_f1_sum"]+=vf
         if "replies" not in target:
             continue
         expected=target["replies"]
@@ -72,23 +84,28 @@ def metrics(case,row,root):
         out["audited_expected_replies"]+=len(expected)
         out["actual_reply_records"]+=len(actual)
         assigned=match_replies(expected,actual)
-        id_map={expected[i]["id"]:actual[j]["id"] for i,(j,_,_) in assigned.items()}
+        # Weak shared vocabulary can support an overlap diagnostic but not
+        # independently identify a reply for author/date/topology scoring.
+        strong={i:entry for i,entry in assigned.items() if entry[2] or entry[1]>=.5}
+        id_map={expected[i]["id"]:actual[j]["id"] for i,(j,_,_) in strong.items()}
         for i,e in enumerate(expected):
             entry=assigned.get(i)
-            a=actual[entry[0]] if entry else {}
+            identified=strong.get(i)
+            a=actual[identified[0]] if identified else {}
             out["audited_body_f1_sum"]+=entry[1] if entry else 0
             out["audited_body_exact"]+=bool(entry and entry[2])
             out["audited_body_matched"]+=bool(entry)
+            out["audited_body_identified"]+=bool(identified)
             for key in ("author","timestamp"):
                 if e.get(key+"_known"):
                     out[key+"_known"]+=1
-                    out[key+"_exact"]+=bool(entry) and norm(e.get(key))==norm(a.get(key))
+                    out[key+"_exact"]+=bool(identified) and norm(e.get(key))==norm(a.get(key))
             if e.get("parent_known"):
                 out["parent_known"]+=1
                 parent=e.get("parent_id")
                 if parent is not None:
                     out["nested_parent_known"]+=1
-                good=bool(entry) and ((parent is None and a.get("parent_id") is None) or
+                good=bool(identified) and ((parent is None and a.get("parent_id") is None) or
                     (parent is not None and parent in id_map and a.get("parent_id")==id_map[parent]))
                 out["parent_exact"]+=good
                 if parent is not None:out["nested_parent_exact"]+=good
@@ -99,6 +116,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("manifest",type=Path)
     p.add_argument("--probe",action="append",nargs=2,required=True)
+    p.add_argument("--visible-markdown",action="append",default=[])
     a=p.parse_args()
     cases=json.loads(a.manifest.read_text())
     if not cases or any(c.get("partition")!="dev" for c in cases):
@@ -106,10 +124,14 @@ def main():
     root=a.manifest.resolve().parent
     for name,binary in a.probe:
         totals=Counter()
+        visible=None
+        if name in a.visible_markdown:
+            from evaluate_general_pages import visible_markdown
+            visible=visible_markdown
         for s in range(0,len(cases),32):
             batch=cases[s:s+32]
             rows,_=probe([binary],[root/c["path"] for c in batch])
-            for c,row in zip(batch,rows):totals.update(metrics(c,row,root))
+            for c,row in zip(batch,rows):totals.update(metrics(c,row,root,visible))
         print(json.dumps({"tool":name,"scope":"partial-development",**totals}))
 
 if __name__=="__main__":main()

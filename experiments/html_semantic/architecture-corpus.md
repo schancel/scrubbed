@@ -174,3 +174,63 @@ No fresh/old validation quality effect was observed. No final extraction
 has occurred. The private final plan SHA-256 is
 `b8c85bd5f94549e045091804ebbd33fd5519cd5142240cd8053a55696e337c84`;
 the exact runtime ref is `b5747bf8f298ab5b91b76bc6f9cd450e0de2ebb6`.
+
+## Final one-shot outcome (consumed seal; no tuning)
+
+Coordinator explicitly authorized runtime
+`b5747bf8f298ab5b91b76bc6f9cd450e0de2ebb6` and the exact plan above
+after the 111-module native gate. The final runner built all exact refs,
+passed 498 synthetic aggregate preflight rows including positive section
+payloads, reverified all source and reference hashes, admitted the sealed
+cohort exactly once and completed all ten ablations. The reserve is now
+consumed and not eligible for further tuning or final rerun.
+
+| Metric | Prior split | Combined |
+|---|---:|---:|
+| Fresh final editorial pages | 17 | 17 |
+| Macro precision | 90.686% | 90.686% |
+| Macro recall | 98.609% | 98.609% |
+| Macro F1 | 94.322% | 94.322% |
+| Nonempty | 17/17 | 17/17 |
+| Exact source blocks | 425/556 | 425/556 |
+| Image exact | 25/25 | 25/25 |
+| Heading exact | 25/36 | 25/36 |
+| Paragraph exact | 385/484 | 385/484 |
+| Complete captured forum pages | 9 | 9 |
+| Discussion body macro F1 | 93.281% | 93.281% |
+| Identified replies | 27/29 | 27/29 |
+| Exact body replies | 21/29 | 21/29 |
+| Author / posted time exact | 27/29 | 27/29 |
+| Known parent exact | 9/9 | 9/9 |
+| Graph vertices | n/a | 29 |
+| Graph modified time observed | n/a | 20/29 |
+| Graph modified time exact (body-matched) | n/a | 18/29 |
+| Graph wrong present modified times | n/a | 0 |
+| Independent alternate controls retained | 0/12 | 0/12 |
+| Independent residual chunks retained | 0/99 | 0/99 |
+
+Source metadata remained unchanged: title exact 11/17 (six incorrect
+present), author 16/16, publication day 16/16 and modification day 9/9.
+The latter two are day-normalized matches, not literal timestamp equality.
+Canonical URL and site name exact 11/17 (six missing each), declared
+language absent on all 17 when source-identity options are not enabled.
+
+This is a successful no-regression holdout and positive graph evidence,
+not a declaration that alternate-source discovery is solved. Alternate
+control recognition failed on all 12 known controls across the final
+families. No table-positive source existed in this final reserve, so positive
+table-grid evidence remains restricted to development and blind validation.
+The five final families are English-declared; multilingual evidence remains
+historical non-final. The severe prior Persian deficiency remains explicit.
+
+Frozen report digests:
+
+- Plan SHA-256: `b8c85bd5f94549e045091804ebbd33fd5519cd5142240cd8053a55696e337c84`
+- Freeze SHA-256: `5c985c433d61486c7f55512067e3aece29428fb677b1bb7543c853b9dd81e850`
+- Aggregate SHA-256: `724419136922eea9f21cdda3c43e86291ac6f79a042aab7101868f96f813ec8c`
+- SUCCESS SHA-256: `59cef0ee64b70361aec28bf23eb6a8da2e0f9006562bb8631369bd298569c61b`
+- Exclusive canonical admission ledger count: 1
+
+All aggregate groups and frozen options/refs/binary digests are preserved in
+`evidence/arch-final-b5747bf.json`. No source identities, article or forum
+text, private paths, or per-case rows are published.

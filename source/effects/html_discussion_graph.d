@@ -45,6 +45,7 @@ struct DiscussionGraphV1 {
     bool valid;
     size_t sourceRoot = discussionNoSource;
     DiscussionVertexV1[] vertices;
+    size_t explicitEditorialOwner = discussionNoSource; // only independently proved detached association
 }
 
 private string uniqueAttribute(const ref HtmlNode node, string name, out bool repeated) pure {
@@ -91,6 +92,37 @@ private bool namedRole(const ref HtmlNode node, string expected) pure {
     return false;
 }
 
+private size_t countExactToken(string value, string expected) pure nothrow @nogc {
+    size_t count;
+    size_t i;
+    while (i < value.length) {
+        while (i < value.length && value[i] <= ' ') ++i;
+        size_t j=i;
+        while (j < value.length && value[j] > ' ') ++j;
+        count += value[i..j]==expected;
+        i=j;
+    }
+    return count;
+}
+
+private bool explicitEditorialType(const ref HtmlNode node) pure {
+    if (!hasAttribute(node,"itemscope")) return false;
+    bool duplicate;
+    auto type=uniqueAttribute(node,"itemtype",duplicate);
+    foreach (expected; ["Article","NewsArticle","BlogPosting"])
+        foreach (prefix; ["https://schema.org/","http://schema.org/"]) {
+            auto value=prefix~expected;
+            if (!duplicate && countExactToken(type,value)==1) {
+                // Only a single nonempty type, no competing explicit type.
+                size_t at;
+                while (at<type.length && type[at]<=' ') ++at;
+                size_t end=type.length;
+                while (end>at && type[end-1]<=' ') --end;
+                return type[at..end]==value;
+            }
+        }
+    return false;
+}
 private bool safeId(string value) pure {
     if (!value.length || value.length > maxSemanticReplyFieldBytes) return false;
     foreach (char c; value) if (c <= ' ' || c == 0x7f) return false;
@@ -408,6 +440,27 @@ DiscussionGraphV1 buildDiscussionGraph(const ref HtmlTree source,
         auto value = uniqueAttribute(source.nodes[original], "datetime", duplicate);
         if (!duplicate && explicitMachineDate(value)) addField(result.vertices[owner].modified, value, original);
     }
+    if (region.explicitEditorialOwner != discussionNoSource) {
+        auto editorial = region.explicitEditorialOwner;
+        if (editorial >= n || retained[editorial] != discussionNoSource ||
+                !explicitEditorialType(source.nodes[editorial]) ||
+                analysis.nodes[editorial].has(SemanticNodeFlag.hidden) ||
+                (editorial >= region.sourceRoot && editorial < analysis.nodes[region.sourceRoot].subtreeEnd) ||
+                (region.sourceRoot >= editorial && region.sourceRoot < analysis.nodes[editorial].subtreeEnd))
+            return DiscussionGraphV1.init;
+        bool duplicate;
+        auto id=uniqueAttribute(source.nodes[region.sourceRoot],"id",duplicate);
+        if (duplicate || !safeId(id)) return DiscussionGraphV1.init;
+        size_t ownerRefs, targets;
+        foreach (ref const node; source.nodes) foreach (ref const a; node.attributes) {
+            if (a.name=="id" && a.value==id) ++targets;
+            if (a.name=="itemref" && hasAttribute(node,"itemscope")) ownerRefs+=countExactToken(a.value,id);
+        }
+        auto sourceRefs=uniqueAttribute(source.nodes[editorial],"itemref",duplicate);
+        if (duplicate || targets!=1 || ownerRefs!=1 || countExactToken(sourceRefs,id)!=1)
+            return DiscussionGraphV1.init;
+        result.explicitEditorialOwner = editorial;
+    }
     result.valid = true;
     return result;
 }
@@ -494,4 +547,177 @@ unittest {
         assert(candidate.valid && candidate.vertices[0].modified.state == DiscussionFieldState.unknown);
         assert(candidate.vertices[0].posted.value == "2026-01-01");
     }
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_semantic_features : analyzeSemanticHtml;
+    import effects.html_semantic_blocks : extractDiscussionBlocksArchitecture;
+    auto parsed=parseHtml(cast(const(ubyte)[])`<article itemscope itemtype="https://schema.org/NewsArticle" itemref="later"><p>The independently owned editorial report announces a public consultation and provides its local timetable.</p></article><section id="later"><div itemscope itemtype="https://schema.org/Comment" itemprop="comment"><span itemprop="author">Fixture Reader</span><p itemprop="text">The independently owned reader note asks a question about the timetable and consultation dates.</p></div></section>`);
+    auto facts=analyzeSemanticHtml(parsed.tree);
+    auto outcome=extractDiscussionBlocksArchitecture(parsed.tree,facts);
+    assert(outcome.regions.length==1);
+    auto graph=buildDiscussionGraph(parsed.tree,facts,outcome.regions[0]);
+    assert(graph.valid && graph.explicitEditorialOwner==outcome.regions[0].explicitEditorialOwner &&
+        graph.explicitEditorialOwner!=discussionNoSource);
+    auto forged=outcome.regions[0];
+    forged.explicitEditorialOwner=0;
+    assert(!buildDiscussionGraph(parsed.tree,facts,forged).valid);
+}
+
+enum string discussionGraphSectionV1 = "discussion-graph:v1";
+
+private struct GraphJsonWriter {
+    char[] bytes;
+    size_t cap;
+    bool ok = true;
+
+    void put(string value) pure {
+        if (!ok) return;
+        if (value.length > cap - bytes.length) { ok = false; return; }
+        bytes ~= value;
+    }
+
+    void quote(string value) pure {
+        if (!value.length) { put("null"); return; }
+        import std.utf : validate, UTFException;
+        try validate(value);
+        catch (UTFException) { ok=false; return; }
+        immutable hex = "0123456789abcdef";
+        put("\"");
+        foreach (ubyte c; cast(const(ubyte)[]) value) {
+            if (!ok) break;
+            if (c == '"' || c == '\\') {
+                char[2] pair = ['\\',cast(char)c];
+                put(cast(string)pair[]);
+            } else if (c < 0x20) {
+                char[6] control = ['\\','u','0','0',hex[c>>4],hex[c&15]];
+                put(cast(string)control[]);
+            } else {
+                char[1] literal = [cast(char)c];
+                put(cast(string)literal[]);
+            }
+        }
+        put("\"");
+    }
+
+    void ordinal(size_t value) pure {
+        import std.conv : to;
+        put(value == discussionNoSource ? "null" : value.to!string);
+    }
+
+    void field(const ref DiscussionFieldV1 f) pure {
+        string state;
+        final switch (f.state) {
+            case DiscussionFieldState.unknown: state="unknown"; break;
+            case DiscussionFieldState.present: state="present"; break;
+            case DiscussionFieldState.conflicting: state="conflicting"; break;
+        }
+        if ((f.state==DiscussionFieldState.present) != (f.value.length!=0) ||
+                (f.state==DiscussionFieldState.present) != (f.sourceNode!=discussionNoSource)) {
+            ok=false; return;
+        }
+        put(`{"state":"`~state~`","value":`);
+        quote(f.value);
+        put(`,"sourceNode":`);
+        ordinal(f.sourceNode);
+        put("}");
+    }
+}
+
+/// Canonical additive JSON. Return null on invalid graph, source index,
+/// field state, malformed UTF-8, or explicit payload budget exhaustion.
+/// Never silently truncate evidence. Caller must pass actual remaining
+/// metadata aggregate capacity and quarantine the stage on null.
+string encodeDiscussionGraphV1(const ref DiscussionGraphV1 graph,
+        size_t maxBytes = 2 * 1024 * 1024) pure {
+    if (!graph.valid || graph.sourceRoot >= maxNodes || graph.vertices.length > maxSemanticReplies ||
+            (graph.explicitEditorialOwner!=discussionNoSource && graph.explicitEditorialOwner>=maxNodes))
+        return null;
+    if (maxBytes>2*1024*1024) maxBytes=2*1024*1024;
+    auto w=GraphJsonWriter(null,maxBytes);
+    w.put(`{"version":"`~discussionGraphSectionV1~`","sourceRoot":`);
+    w.ordinal(graph.sourceRoot);
+    w.put(`,"explicitEditorialOwner":`);
+    w.ordinal(graph.explicitEditorialOwner);
+    w.put(`,"vertices":[`);
+    size_t totalNodes;
+    foreach (i,ref const v; graph.vertices) {
+        if (!w.ok || v.sourceRoot>=maxNodes || v.sourceRoot<graph.sourceRoot ||
+                (i && v.sourceRoot<=graph.vertices[i-1].sourceRoot) ||
+                (v.parentOrdinal!=discussionNoSource && v.parentOrdinal>=i) ||
+                (v.parentOrdinal==discussionNoSource)!=(v.parentEvidence==DiscussionParentEvidence.unknown) ||
+                (v.bodySource!=discussionNoSource && v.bodySource>=maxNodes) ||
+                (v.explicitBodySource!=discussionNoSource && v.explicitBodySource>=maxNodes) ||
+                (v.explicitBodySource==discussionNoSource)!=(v.explicitBody.length==0) ||
+                (!v.explicitBody.length && v.outsideBodyText.length) ||
+                v.sourceId.length>maxSemanticReplyFieldBytes ||
+                v.body.length>maxSemanticReplyBodyBytes || v.explicitBody.length>maxSemanticReplyBodyBytes ||
+                v.outsideBodyText.length>maxSemanticReplyBodyBytes ||
+                v.ownedNodes.length>maxNodes-totalNodes || !v.ownedNodes.length ||
+                v.ownedNodes[0]!=v.sourceRoot) return null;
+        totalNodes += v.ownedNodes.length;
+        foreach (field; [v.author,v.posted,v.modified])
+            if (field.value.length>maxSemanticReplyFieldBytes ||
+                (field.sourceNode!=discussionNoSource && field.sourceNode>=maxNodes)) return null;
+        if (i) w.put(",");
+        w.put(`{"sourceRoot":`);
+        w.ordinal(v.sourceRoot);
+        w.put(`,"sourceId":`);
+        w.quote(v.sourceId);
+        w.put(`,"parentOrdinal":`);
+        w.ordinal(v.parentOrdinal);
+        string relation;
+        final switch (v.parentEvidence) {
+            case DiscussionParentEvidence.unknown: relation="unknown"; break;
+            case DiscussionParentEvidence.explicitId: relation="explicitId"; break;
+            case DiscussionParentEvidence.retainedStructure: relation="retainedStructure"; break;
+        }
+        w.put(`,"parentEvidence":"`~relation~`","author":`);
+        w.field(v.author);
+        w.put(`,"posted":`);
+        w.field(v.posted);
+        w.put(`,"modified":`);
+        w.field(v.modified);
+        w.put(`,"body":`);
+        w.quote(v.body);
+        w.put(`,"bodySource":`);
+        w.ordinal(v.bodySource);
+        w.put(`,"ownedNodes":[`);
+        foreach (j,src; v.ownedNodes) {
+            if (src>=maxNodes || (j && src<=v.ownedNodes[j-1])) return null;
+            if (j) w.put(",");
+            w.ordinal(src);
+            if (!w.ok) return null;
+        }
+        w.put(`],"explicitBody":`);
+        w.quote(v.explicitBody);
+        w.put(`,"explicitBodySource":`);
+        w.ordinal(v.explicitBodySource);
+        w.put(`,"outsideBodyText":`);
+        w.quote(v.outsideBodyText);
+        w.put("}");
+    }
+    w.put("]}");
+    return w.ok ? w.bytes.idup : null;
+}
+
+unittest {
+    import std.json : parseJSON, JSONType;
+    auto graph=DiscussionGraphV1(true,10,[DiscussionVertexV1(sourceRoot:11,body:"A quoted \"line\" with a \\ and control\n",
+        ownedNodes:[size_t(11),12],explicitBody:"ب\u200c",explicitBodySource:12,outsideBodyText:"Other evidence")]);
+    auto encoded=encodeDiscussionGraphV1(graph);
+    assert(encoded.length);
+    auto json=parseJSON(encoded);
+    assert(json["version"].str==discussionGraphSectionV1);
+    assert(json["explicitEditorialOwner"].type==JSONType.null_);
+    auto vertex=json["vertices"][0];
+    assert(vertex["parentOrdinal"].type==JSONType.null_ && vertex["parentEvidence"].str=="unknown");
+    assert(vertex["body"].str==graph.vertices[0].body && vertex["explicitBody"].str==graph.vertices[0].explicitBody);
+    assert(vertex["author"]["state"].str=="unknown" && vertex["author"]["sourceNode"].type==JSONType.null_);
+    assert(encodeDiscussionGraphV1(graph,encoded.length)==encoded);
+    assert(!encodeDiscussionGraphV1(graph,encoded.length-1).length);
+    graph.vertices[0].parentOrdinal=0;
+    assert(!encodeDiscussionGraphV1(graph).length);
 }

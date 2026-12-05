@@ -435,6 +435,41 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
     return StageDecision.split(children);
 }
 
+/// A protected control may leave empty wrapper elements in the compatibility
+/// selection. Prune only shells on that record's exact source ancestry, and
+/// only when the shell contains no other children except whitespace and has
+/// no attributes capable of carrying independent source content. This is not
+/// a broad widget or hidden-region exclusion.
+private size_t emptyAlternateShellRoot(const ref HtmlTree source,
+        const ref SemanticAnalysis facts, size_t control, size_t evidenceRoot) pure {
+    import effects.html_tree_walk : white;
+    size_t root = control;
+    for (size_t p = source.nodes[root].parentIndex; p != size_t.max && p >= evidenceRoot;
+            p = source.nodes[root].parentIndex) {
+        const ref n = source.nodes[p];
+        if (n.name != "div" && n.name != "section" && n.name != "label" && n.name != "dialog") break;
+        bool safe = true;
+        foreach (ref const a; n.attributes)
+            if (a.name != "class" && a.name != "id" && a.name != "role" &&
+                    a.name != "aria-hidden" && a.name != "hidden" && a.name != "inert") { safe = false; break; }
+        if (!safe) break;
+        for (size_t child = p + 1; child < facts.nodes[p].subtreeEnd;) {
+            if (source.nodes[child].parentIndex != p) { safe = false; break; }
+            if (child != root) {
+                const ref c = source.nodes[child];
+                if (c.kind != HtmlNodeKind.text) { safe = false; break; }
+                foreach (ch; c.text) if (!white(ch)) { safe = false; break; }
+                if (!safe) break;
+            }
+            child = facts.nodes[child].subtreeEnd;
+        }
+        if (!safe) break;
+        root = p;
+        if (root == evidenceRoot) break;
+    }
+    return root;
+}
+
 /// Apply the mature primary selector on an editorial-only projection.
 /// Source-owned discussion subtrees are removed *before* scoring, not just
 /// rendering, so changes in a recognized thread cannot affect the winner.
@@ -536,7 +571,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             if (rec.kind != AlternateRepresentationKind.republishControl || !rec.presentationHidden ||
                     rec.sourceArticleRoot == size_t.max || rec.sourceNode != origin || !rec.payload.length) continue;
             auto nextRoots = exclusions.dup;
-            nextRoots ~= rec.sourceNode;
+            auto exclusionRoot = emptyAlternateShellRoot(source, analysis, rec.sourceNode, rec.evidenceRoot);
+            nextRoots ~= exclusionRoot;
             import std.algorithm.sorting : sort;
             sort(nextRoots);
             auto next = project(nextRoots);
@@ -563,6 +599,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             // its paragraph comparison relation; never imply byte equality.
             alternateEvidence = alternateEvidence[0 .. $-1] ~
                 `,"routing":{"excludedControl":` ~ rec.sourceNode.to!string ~
+                `,"excludedShellRoot":` ~ exclusionRoot.to!string ~
                 `,"replacementOwnerRoot":` ~ protectedOwner.to!string ~ `}}`;
             break;
         }

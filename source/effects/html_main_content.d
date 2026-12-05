@@ -1217,13 +1217,11 @@ private bool explicitDiscussionScope(const ref HtmlNode node) pure {
 // still follows the ordinary chrome rule. Hidden/ad/navigation ancestors
 // cannot provide reply evidence. Two linear passes preserve boundedness.
 private enum ubyte replyBlocked = 1, replyContent = 2, replyPath = 4,
-    replyRestricted = 8;
+    replyRestricted = 8, replyForeignScope = 16;
 
-private bool independentDiscussionScope(const ref HtmlNode node) pure {
-    if (schemaItem(node, "Comment")) return false;
-    if (node.name == "article") return true;
-    foreach (type; ["Article", "NewsArticle", "BlogPosting", "DiscussionForumPosting", "QAPage"])
-        if (schemaItem(node, type)) return true;
+private bool startsMicrodataScope(const ref HtmlNode node) pure {
+    foreach (ref attr; node.attributes)
+        if (attr.name == "itemscope") return true;
     return false;
 }
 
@@ -1234,12 +1232,18 @@ private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t
         ref const node = tree.nodes[i];
         const inherited = mask[node.parentIndex - root];
         const element = node.kind == HtmlNodeKind.element;
+        const comment = element && schemaItem(node, "Comment");
+        // A different itemscope owns its own nested Comment properties.
+        // Keep ordinary byline/Person text, but never borrow reply evidence
+        // through that boundary or expose its typed comments.
+        const foreign = (inherited & replyForeignScope) != 0 ||
+            (element && !comment && startsMicrodataScope(node));
         if ((inherited & replyBlocked) ||
                 (element && (node.name == "nav" || explicitlyHidden(node) ||
-                    independentDiscussionScope(node) || explicitChromeContainer(node, true) ||
-                    keywordScoreFor(node, true) < 0.0))) {
+                    (node.name == "article" && !comment) || (foreign && comment) ||
+                    explicitChromeContainer(node, true) || keywordScoreFor(node, true) < 0.0))) {
             mask[i - root] = replyBlocked;
-        } else if (element && schemaItem(node, "Comment")) {
+        } else if (comment) {
             mask[i - root] = replyContent;
             found = true;
         } else if ((inherited & replyRestricted) ||
@@ -1250,6 +1254,7 @@ private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t
         } else if (inherited & replyContent) {
             mask[i - root] = replyContent;
         }
+        if (foreign) mask[i - root] |= replyForeignScope;
     }
     if (!found) return null;
     for (size_t i = end; i-- > root + 1;)
@@ -3122,7 +3127,10 @@ unittest {
         "<div class='advertisement'><p>ADVERTISEMENT WIDGET</p></div><nav>OUTSIDE NAV</nav>" ~
         "<article itemscope itemtype='https://schema.org/NewsArticle'><section class='comments'>" ~
         "<div itemscope itemtype='https://schema.org/Comment'><p>INDEPENDENT COMMENT</p></div>" ~
-        "</section></article>";
+        "</section></article>" ~
+        "<div itemscope itemtype='https://schema.org/Product'><section class='comments'>" ~
+        "<div itemscope itemtype='https://schema.org/Comment'><p>FOREIGN PRODUCT COMMENT</p></div>" ~
+        "</section></div>";
     auto forum = "<main><div itemscope itemtype='https://schema.org/DiscussionForumPosting'>" ~
         "<div><p>" ~ first ~ "</p></div>" ~ replies ~ unrelated ~ "</div></main>";
     auto parsed = parseHtml(cast(const(ubyte)[])forum);
@@ -3136,7 +3144,8 @@ unittest {
             assert(md.markdown.canFind(marker));
         }
         foreach (marker; ["UNTYPED WIDGET", "ADVERTISEMENT WIDGET", "OUTSIDE NAV",
-                "UNTYPED NESTED WIDGET", "UNTYPED SIBLING", "INDEPENDENT COMMENT"]) {
+                "UNTYPED NESTED WIDGET", "UNTYPED SIBLING", "INDEPENDENT COMMENT",
+                "FOREIGN PRODUCT COMMENT"]) {
             assert(!result.text.canFind(marker));
             assert(!md.markdown.canFind(marker));
         }

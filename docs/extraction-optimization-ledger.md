@@ -35,3 +35,11 @@ Candidate 2898550. Global WCXB article validation F1 76.98% -> 81.69%, recall 78
 
 ### Structural measurement
 Markdown AST count comparison (markdown-it-py 3.0.0) plus approximate reference-block retention. Development 945 WCXB records with gold Markdown: 36,828/69,550 reference inline blocks matched; heading count overlap 6,078/11,426, tables 90/204, quotes 50/348. Counts are not semantic one-to-one fidelity; no gold image annotations. Candidate measurement in progress.
+
+Further research:
+- [Mozilla Readability source](https://github.com/mozilla/readability): scored paragraph ancestors, sibling aggregation, link-density discount. Our experiment uses semantic article containment rather than copying implementation; independent nested-article boundary must be retained.
+- [Boilerplate detection using shallow text features](https://www.khoury.northeastern.edu/home/vip/teach/IRcourse/6_ML/other_notes/Boilerplate%20Detection%20using%20Shallow%20Text%20Features.pdf): text/link density and neighboring blocks provide signals without language-specific token lists. Candidate guarded by retained prose and link-density evidence.
+- [Resiliparse HTML2Text](https://resiliparse.chatnoir.eu/en/stable/api/extract/html2text.html): independent formatting, comments, metadata and content selection controls; maintain shared tree for plain and Markdown output.
+- [Multilingual evaluation SIGIR 2025](https://doi.org/10.1145/3726302.3730234): performance varies by language and structural complexity; DAnIEL provides a useful Russian/Chinese/Polish/Greek/English future reserve. Current final news reserve is mostly English; do not claim multilingual coverage from it.
+
+Final reserve regenerated from original, non-deduplicated manifests in optimization-final-news-v4; still 272/135 domains and no extraction evaluation. Structural development prototype candidate matched 38,956/69,550 blocks vs 36,828 baseline, but nested-article blocker prevents acceptance pending repair.

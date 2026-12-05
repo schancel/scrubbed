@@ -1189,7 +1189,19 @@ private struct ExplicitReplyEvidence {
 private ExplicitReplyEvidence explicitReplyEvidence(const ref HtmlTree tree,
         const ref SemanticAnalysis analysis, size_t root, bool allowShort = false) pure {
     ExplicitReplyEvidence result;
-    bool ambiguousBody;
+    bool ambiguousBody, lowLinkBody, highLinkBody;
+    bool highLinkEligible = allowShort && attribute(tree.nodes[root], "id").length &&
+        (schemaOnlyType(tree.nodes[root], "Comment") ||
+         (!itemScope(tree.nodes[root]) && (classOrId(tree.nodes[root], "comment") ||
+            classOrId(tree.nodes[root], "reply"))));
+    if (highLinkEligible) {
+        bool discussionScope;
+        for (size_t p = tree.nodes[root].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
+            if (discussionMarker(tree.nodes[p], analysis, p)) { discussionScope = true; break; }
+            if (itemScope(tree.nodes[p]) || analysis.nodes[p].has(SemanticNodeFlag.article)) break;
+        }
+        highLinkEligible = discussionScope;
+    }
     size_t bodyCandidates;
     size_t end = analysis.nodes[root].subtreeEnd;
     bool typed = typedReply(tree.nodes[root]);
@@ -1207,8 +1219,12 @@ private ExplicitReplyEvidence explicitReplyEvidence(const ref HtmlTree tree,
         if (!body && node.name == "p" && node.parentIndex != size_t.max &&
                 classOrId(tree.nodes[node.parentIndex], "comment-body") &&
                 !replyAuthorPriority(tree, analysis, i, root)) body = true;
+        bool lowLink = fact.linkTextBytes <= 0.5 * fact.visibleTextBytes;
+        bool corroboratableHighLink = highLinkEligible && fact.visibleTextBytes >= 16 && fact.paragraphCount;
         if (body && fact.visibleTextBytes && (allowShort || fact.visibleTextBytes >= 24) &&
-                fact.linkTextBytes <= 0.5 * fact.visibleTextBytes) {
+                (lowLink || corroboratableHighLink)) {
+            lowLinkBody |= lowLink;
+            highLinkBody |= !lowLink;
             result.hasExplicitBody = true;
             if (++bodyCandidates > 64) { ambiguousBody = true; break; }
             if (result.body == semanticNoNode) result.body = cast(uint)i;
@@ -1220,6 +1236,8 @@ private ExplicitReplyEvidence explicitReplyEvidence(const ref HtmlTree tree,
     if (ambiguousBody || (result.body != semanticNoNode &&
             substantiveOutsideBody(tree, analysis, root, result.body, root, false))) result.body = semanticNoNode;
     ubyte priority;
+    size_t timestampContainer = size_t.max;
+    bool ambiguousTime;
     for (size_t i = root + 1; i < end; ++i) {
         const ref node = tree.nodes[i];
         const ref fact = analysis.nodes[i];
@@ -1227,12 +1245,44 @@ private ExplicitReplyEvidence explicitReplyEvidence(const ref HtmlTree tree,
                 fact.has(SemanticNodeFlag.hidden) ||
                 (explicitReplyRoot(node, analysis, i) && (attribute(node, "id").length || typedReply(node))) ||
                 (itemScope(node) && !permittedAuthorScope(node))) { i = fact.subtreeEnd - 1; continue; }
+        if (highLinkBody && node.name == "time" && attribute(node, "datetime").length &&
+                !modificationTimeContext(tree, i, root)) {
+            size_t container = size_t.max;
+            for (size_t p = node.parentIndex; p != size_t.max && p != root;
+                    p = tree.nodes[p].parentIndex) {
+                const ref parent = tree.nodes[p];
+                const ref pf = analysis.nodes[p];
+                if (itemScope(parent) || pf.has(SemanticNodeFlag.paragraph) ||
+                        pf.has(SemanticNodeFlag.quote) || pf.has(SemanticNodeFlag.code) ||
+                        pf.has(SemanticNodeFlag.table) || explicitReplyBodyMarker(parent, typed)) break;
+                if (classOrId(parent, "byline") || classSuffix(parent, "comment-meta") ||
+                        classSuffix(parent, "comment-metadata") || classSuffix(parent, "reply-meta")) {
+                    container = p;
+                    break;
+                }
+            }
+            if (container != size_t.max) {
+                if (timestampContainer != size_t.max) ambiguousTime = true;
+                else timestampContainer = container;
+            }
+        }
         auto candidate = replyAuthorPriority(tree, analysis, i, root);
         if (candidate > priority && fact.visibleTextBytes && fact.visibleTextBytes <= maxSemanticReplyFieldBytes) {
             priority = candidate;
             result.author = cast(uint)i;
         }
         if (itemScope(node)) i = fact.subtreeEnd - 1;
+    }
+    if (highLinkBody) {
+        bool corroborated = !ambiguousTime && timestampContainer != size_t.max &&
+            result.author != semanticNoNode && result.author >= timestampContainer &&
+            result.author < analysis.nodes[timestampContainer].subtreeEnd;
+        if (!corroborated) {
+            result.hasExplicitBody = lowLinkBody;
+            if (result.body != semanticNoNode &&
+                    analysis.nodes[result.body].linkTextBytes > 0.5 * analysis.nodes[result.body].visibleTextBytes)
+                result.body = semanticNoNode;
+        }
     }
     return result;
 }
@@ -3915,4 +3965,28 @@ unittest {
     }
     assert(explicitDateLabel("February 29, 2024 at 11:59 pm"));
     assert(!explicitDateLabel("February 29, 2025") && !explicitDateLabel("2026-01-01 at 13:00 pm"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum body = `<div class="comment_text"><p>See <a href="/independent-source">the independent long reference describing the full measurement procedures and observed results</a>.</p></div>`;
+    enum attribution = `<div class="byline"><a rel="author" href="/a">Fixture A</a><time datetime="2026-01-02">Jan 2</time></div>`;
+    enum head = `<section id="comments"><div class="comment" id="r">`;
+    auto parsed = parseHtml(cast(const(ubyte)[])(head ~ attribution ~ body ~ "</div></section>"));
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+    const ref reply = result.regions[0].replies[0];
+    assert(reply.author == "Fixture A" && reply.timestamp == "2026-01-02");
+    assert(reply.body.canFind("independent long reference"));
+    // The same link-heavy unowned card with no independent attribution
+    // time, or a time inside authored prose, remains unqualified.
+    foreach (negative; [head ~ `<div class="byline"><a rel="author" href="/a">Fixture A</a></div>` ~ body ~ "</div></section>",
+            head ~ `<div class="byline"><a rel="author" href="/a">Fixture A</a></div>` ~
+            `<div class="comment_text"><p><time datetime="2026-01-02">Jan 2</time> <a href="/long">the independent long reference describing the full measurement procedures and observed results</a></p></div></div></section>`]) {
+        auto source = parseHtml(cast(const(ubyte)[])negative);
+        auto nf = analyzeSemanticHtml(source.tree);
+        assert(extractDiscussionBlocks(source.tree, nf).regions.length == 0);
+    }
 }

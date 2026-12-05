@@ -2909,7 +2909,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         for (size_t i = tree.nodes[best.node].parentIndex; i != size_t.max && distance++ < 2;
                 i = tree.nodes[i].parentIndex) {
             ref const node = tree.nodes[i];
-            if ((node.name != "div" && node.name != "span" && node.name != "section") ||
+            if (node.name != "span" ||
                     explicitProseWrapper(node) || descendantArticle[i] ||
                     wrapperExpansionBoundary(node) || startsMicrodataScope(node) ||
                     hasNegativeTagAncestor(tree, i) || hasNegativeKeywordContext(tree, i) ||

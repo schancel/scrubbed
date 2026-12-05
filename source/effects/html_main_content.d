@@ -1218,6 +1218,54 @@ private bool consentModal(const ref HtmlNode node) pure {
             sameAsciiToken(attributeValue(node, "aria-modal"), "true"));
 }
 
+// Schema.org Article and editorial descendants, including the NewsArticle
+// subtypes. This is a positive scope fence, not a source reliability label.
+// https://schema.org/Article and https://schema.org/NewsArticle
+private immutable string[] editorialSchemaTypes = [
+    "Article", "AdvertiserContentArticle", "NewsArticle", "AnalysisNewsArticle",
+    "AskPublicNewsArticle", "BackgroundNewsArticle", "OpinionNewsArticle",
+    "ReportageNewsArticle", "ReviewNewsArticle", "Report", "SatiricalArticle",
+    "ScholarlyArticle", "MedicalScholarlyArticle", "SocialMediaPosting",
+    "BlogPosting", "LiveBlogPosting", "DiscussionForumPosting", "TechArticle",
+    "APIReference"
+];
+
+private bool isEditorialSchemaName(string type) pure nothrow @nogc {
+    foreach (name; editorialSchemaTypes) if (type == name) return true;
+    return false;
+}
+
+private bool explicitEditorialScope(const ref HtmlNode node) pure {
+    if (node.name == "article" || node.name == "main" || hasRoleToken(node, "article") ||
+            hasRoleToken(node, "main") || hasRoleToken(node, "document") ||
+            explicitProseWrapper(node)) return true;
+    auto props = attributeValue(node, "itemprop");
+    size_t start;
+    while (start < props.length) {
+        while (start < props.length && isHtmlTokenSpace(props[start])) ++start;
+        size_t end = start;
+        while (end < props.length && !isHtmlTokenSpace(props[end])) ++end;
+        if (props[start .. end] == "articleBody") return true;
+        start = end;
+    }
+    if (startsMicrodataScope(node)) {
+        auto types = attributeValue(node, "itemtype");
+        start = 0;
+        while (start < types.length) {
+            while (start < types.length && isHtmlTokenSpace(types[start])) ++start;
+            size_t end = start;
+            while (end < types.length && !isHtmlTokenSpace(types[end])) ++end;
+            auto token = types[start .. end];
+            foreach (prefix; ["https://schema.org/", "http://schema.org/"])
+                if (token.length > prefix.length && token[0 .. prefix.length] == prefix &&
+                        isEditorialSchemaName(token[prefix.length .. $]))
+                    return true;
+            start = end;
+        }
+    }
+    return false;
+}
+
 // Explicit consent controls are page chrome even when fully visible and
 // longer than the article. Match complete cookie+UI-role compounds, not
 // bare topic words or arbitrary "modal"/"noindex" substrings.
@@ -1229,10 +1277,7 @@ private bool explicitConsentOverlay(const ref HtmlNode node) pure {
     if (!classValue.length && !idValue.length) return false;
     const modal = consentModal(node);
     bool eligibleOverlay() pure {
-        return attributeValue(node, "itemprop") != "articleBody" &&
-            !hasRoleToken(node, "main") && !hasRoleToken(node, "article") &&
-            !hasRoleToken(node, "document") && !explicitProseWrapper(node) && !schemaItem(node, "Article") &&
-            !schemaItem(node, "NewsArticle") && !schemaItem(node, "BlogPosting");
+        return !explicitEditorialScope(node);
     }
     foreach (value; [classValue, idValue]) {
         size_t start;
@@ -1292,10 +1337,7 @@ private bool confirmedConsentOverlay(const ref HtmlTree tree, size_t index) pure
     if (consentModal(node)) return true;
     foreach (i; index + 1 .. endOf(tree, index)) {
         ref const descendant = tree.nodes[i];
-        if (descendant.kind != HtmlNodeKind.element ||
-                (descendant.name != "article" && attributeValue(descendant, "itemprop") != "articleBody" &&
-                    !explicitProseWrapper(descendant) && !schemaItem(descendant, "Article") &&
-                    !schemaItem(descendant, "NewsArticle") && !schemaItem(descendant, "BlogPosting")))
+        if (descendant.kind != HtmlNodeKind.element || !explicitEditorialScope(descendant))
             continue;
         bool visible = true;
         for (size_t j = i; j != index; j = tree.nodes[j].parentIndex)
@@ -3967,6 +4009,35 @@ unittest {
         assert(legitimate.isParsed);
         assert(extractMainContent(legitimate.tree, false).text.canFind("EDITORIAL BODY"));
     }
+    foreach (scopeMarkup; [
+            "<main><p>" ~ editorial ~ "</p></main>",
+            "<div role='article'><p>" ~ editorial ~ "</p></div>",
+            "<div role='main'><p>" ~ editorial ~ "</p></div>",
+            "<div role='  unknown document  '><p>" ~ editorial ~ "</p></div>",
+            "<div itemprop='articleBody text'><p>" ~ editorial ~ "</p></div>"]) {
+        auto legitimate = parseHtml(cast(const(ubyte)[])(
+            "<div class='cookie-banner'>" ~ scopeMarkup ~ "</div>"));
+        assert(legitimate.isParsed);
+        assert(extractMainContent(legitimate.tree, false).text.canFind("EDITORIAL BODY"));
+        assert(extractMainContentMarkdown(legitimate.tree).markdown.canFind("EDITORIAL BODY"));
+    }
+    foreach (type; editorialSchemaTypes) {
+        auto attrs = " itemscope itemtype='https://schema.org/" ~ type ~ "'";
+        foreach (markup; [
+                "<div class='cookie-banner'" ~ attrs ~ "><p>" ~ editorial ~ "</p></div>",
+                "<div class='cookie-banner'><div" ~ attrs ~ "><p>" ~ editorial ~ "</p></div></div>"]) {
+            auto legitimate = parseHtml(cast(const(ubyte)[])markup);
+            assert(legitimate.isParsed);
+            assert(extractMainContent(legitimate.tree, false).text.canFind("EDITORIAL BODY"));
+            assert(extractMainContentMarkdown(legitimate.tree).markdown.canFind("EDITORIAL BODY"));
+        }
+    }
+    auto multipleTypes = parseHtml(cast(const(ubyte)[])(
+        "<div class='cookie-banner'><div itemscope itemtype='https://schema.org/Thing https://schema.org/AnalysisNewsArticle'>"
+        ~ "<p>" ~ editorial ~ "</p></div></div>"));
+    assert(multipleTypes.isParsed);
+    assert(extractMainContent(multipleTypes.tree, false).text.canFind("EDITORIAL BODY"));
+
     auto hidden = parseHtml(cast(const(ubyte)[])(
         "<article style='display:none'><p>" ~ editorial ~ "</p></article>" ~
         "<div class='cookie-banner'><p>" ~ consent ~ "</p></div>"));

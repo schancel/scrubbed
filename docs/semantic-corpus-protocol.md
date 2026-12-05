@@ -292,3 +292,41 @@ venv (`lxml`, `publicsuffix2`):
 ```sh
 python -m unittest discover -s experiments/html_semantic -p 'test_corpus_protocol.py'
 ```
+
+## Subsequent development-only annotation supplements
+
+These are separate from all originally fixed manifests. They do not
+redefine the original validation or the sealed final reserve.
+
+- Independently authored multilingual mixed supplement: 17 pages, 27
+  explicitly expected documents, EN/AR/FA/RU/ZH. Private manifest
+  identity `9cd79a61900ef978b33e890259a710c803e7b59020ae873942a762e02665fdd3`.
+  Authors are synthetic; no actual publisher or private article text.
+  Independent authoring was completed before candidate output inspection.
+- Real partial reply audit: 10 existing development pages in 10 domains
+  (7 attached article discussions; 3 standalone forums). Manifest identity
+  `370ef24289c2810a2e635e0eb5ff3bed804fc94f5e98a6732d5a4d1e52450a5b`.
+  Audited raw source SHA and original DOM source XPath evidence, independently
+  supplied primary gold, 28 exact normalized visible reply bodies, 28
+  explicitly marked author values, 16 machine-readable timestamps, 19 known
+  source parent positions (four nested edges); nine parent positions unknown.
+  Source language attributes EN8/RU2; Persian candidates did not contain
+  auditable visible replies. Excluded explicit restricted-access markers and
+  no restricted source recovery was attempted.
+
+Real attached discussion annotation is deliberately **partial**, not a full
+discussion reference. `annotation_scope`, `gold_basis`, source XPath and
+`author_known` / `timestamp_known` / `parent_known` distinguish auditable
+evidence from unknown; unknown flags are neither negatives nor fabricated
+roots. Unannotated output replies cannot be counted as false positives.
+For attached threads, only selected visible body markers and known metadata/
+topology can be scored. A standalone forum's independent supplied full
+primary reference supports a separate primary-content diagnostic, but its
+reply annotations remain partial. Do not use this sample to claim unbiased
+real-world split recall or precision.
+
+The evaluator `evaluate_partial_replies.py` is explicitly development-only.
+It scores one-to-one body overlap (exact first), requires substantial identity
+before scoring metadata, rejects ambiguous topology and reports original raw
+and optional visible Markdown marker channels. No article, reply, source XPath,
+publisher URL, or per-page result is emitted to public logs.

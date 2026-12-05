@@ -1,0 +1,55 @@
+# News extraction evaluation (#614), round 1
+
+Private corpus root: `~/Library/Caches/scrubd-bench` (not part of this repository).
+FairGazette catalogue inventory at data-foundation 568a86a: 445 feed entries,
+441 distinct homepage URLs. The article pipeline retains permitted normalized
+Markdown revisions, not a general raw HTML snapshot corpus; URLs and extracted
+metadata alone cannot reproduce DOM selection.
+
+## Reproduction
+- WebMainBench: https://huggingface.co/datasets/opendatalab/WebMainBench
+  (Apache-2.0 dataset card). Downloaded the full 7,809-line JSONL and the
+  separate 545-line subset. Full import 7,809 pages, 5,853 normalized host
+  identifiers, 6,317 development / 1,492 held-out; observed language labels
+  in the full file are en/zh. Host split hashes normalized hostname; not a
+  guaranteed publisher ownership split. Dataset-level licensing does not
+  imply unrestricted redistribution of all third-party source HTML.
+- Zyte: https://github.com/scrapinghub/article-extraction-benchmark at
+  4a3bc979f76c0df73cb95fe272e2fc1b96f9f010, 181 pages (146 dev / 35 held-out).
+- Import with `import_webmainbench.py` / `import_zyte.py` into a new private
+  directory. Both preserve provenance and digest. No article text is committed.
+- Build `corpus_probe.d` with LDC against base 1878a0e and candidate.
+- Run `compare_corpus.py MANIFEST --split dev|heldout --probe baseline BASE
+  --probe candidate CANDIDATE --trafilatura --readability PATH`.
+  Competitors pinned to trafilatura 2.2.0, @mozilla/readability 0.6.0,
+  jsdom 31.0.1. Set NODE_PATH to private install node_modules.
+- Metric: macro page token multiset P/R/F1 (Han/Japanese character tokens,
+  words elsewhere). Empty results score zero. Scrubbed input cap 1 MiB,
+  competitors unrestricted; timing includes batch subprocess overhead and
+  concurrent machine load, not latency or peak RSS guarantees. Gold HTML
+  rendered as space-separated text nodes; 545 subset uses supplied reference
+  text. No claim of exact structural equivalence.
+
+## Development evidence
+Zyte 146 dev: initial base F1 88.71%, recall 90.27%; candidate with explicit
+articleBody expansion F1 89.67%, recall 91.70%, precision 90.15%. A broad
+unique-article expansion recovered more body text but also swallowed irrelevant
+material; rejected in favor of explicit schema.org articleBody ancestry.
+Full WebMainBench 6,317 dev: base F1 58.04%, candidate 58.10%; all-site
+selection remains challenging. The first 545-subset dev comparison shows
+competitors outperform current Scrubbed on aggregate quality. Subset is not
+counted as independent from the full dataset.
+
+## Frozen news holdout (35 pages)
+| Tool | Precision | Recall | Macro F1 |
+|---|---:|---:|---:|
+| Scrubbed base | 92.10% | 91.73% | 89.65% |
+| Scrubbed candidate | 92.00% | 95.02% | 92.46% |
+| Trafilatura | 97.23% | 99.47% | 98.27% |
+| Mozilla Readability | 92.69% | 99.54% | 95.77% |
+
+The current candidate improves independent news recall without a large
+precision penalty; no quality superiority claim. Native extraction remains
+fast. Further evaluation of structural/metadata fidelity, per-document
+latency and peak RSS, representative multilingual publisher snapshots, and
+private FairGazette snapshot retention remain follow-ups.

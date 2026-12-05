@@ -34,5 +34,15 @@ void main() {
         assert(plain.commentsExtracted && plain.comments.canFind("CHROME_COMMENT"));
         assert(markdown.markdown.canFind("https://example.test/reservoir.jpg"));
     }
+    auto split = parseHtml(cast(const(ubyte)[]) readText("experiments/html_main_content/fixtures/split-article-body.html"));
+    assert(split.isParsed);
+    auto plain = extractMainContent(split.tree, false);
+    auto md = extractMainContentMarkdown(split.tree);
+    foreach (marker; ["FIRST", "SECOND", "THIRD"]) {
+        assert(plain.text.canFind("BODY_" ~ marker), "split body lost " ~ marker);
+        assert(md.markdown.canFind("BODY\\_" ~ marker), "split markdown lost " ~ marker);
+    }
+    assert(!plain.text.canFind("CHROME_OUTSIDE"));
+    assert(!md.markdown.canFind("CHROME\\_OUTSIDE"));
     writeln("nested chrome: 8 body markers and 4 chrome markers, plain/Markdown, standard/recall");
 }

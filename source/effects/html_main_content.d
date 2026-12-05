@@ -1423,6 +1423,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     MainContentCandidate[maxMainContentCandidates] top;
     size_t topCount;
     size_t elementCandidates;
+    MainContentCandidate explicitBody;
+    size_t explicitBodyCount;
 
     for (size_t i = n; i-- > 0;) {
         ref const node = tree.nodes[i];
@@ -1463,8 +1465,13 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 if (density > 1.0) density = 1.0;
                 score = base * (1.0 - density);
             }
-            insertCandidate(top, topCount, result.candidatesOverflow,
-                MainContentCandidate(i, score, cumulativeText[i], node.name));
+            auto candidate = MainContentCandidate(i, score, cumulativeText[i], node.name);
+            if (attributeValue(node, "itemprop") == "articleBody" &&
+                    !explicitChromeContainer(node)) {
+                ++explicitBodyCount;
+                explicitBody = candidate;
+            }
+            insertCandidate(top, topCount, result.candidatesOverflow, candidate);
         }
 
         if (node.parentIndex != size_t.max) {
@@ -1493,6 +1500,16 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold);
     if (topCount >= 2 && top[1].score == best.score)
         return abstainOrRescue(tree, result, MainContentStatus.abstainedTie);
+
+    // A unique enclosing schema.org articleBody is a stronger structural
+    // signal than the winning direct-paragraph score. It may contain
+    // multiple nested CMS wrappers; do not expand beyond that body.
+    const bodyRoot = explicitBody.node;
+    if (mode != ExtractionMode.precision && explicitBodyCount == 1 &&
+            bodyRoot < best.node && best.node < endOf(tree, bodyRoot) &&
+            cumulativeVisibleText[bodyRoot] > 1.25 * cumulativeVisibleText[best.node] &&
+            cumulativeLinkText[bodyRoot] < 0.2 * cumulativeText[bodyRoot])
+        best = explicitBody;
 
     CollapsingWriter collapsing;
     auto content = selectedContentTree(tree, best.node, mode);
@@ -2557,4 +2574,22 @@ unittest {
     foreach (node; content.nodes)
         if (node.kind == HtmlNodeKind.element && node.name == "h2") headingKept = true;
     assert(headingKept, `wp-block-heading <h2> must survive selectedContentTree (#538)`);
+}
+
+unittest {
+    import std.algorithm.searching : canFind;
+    import effects.html_tree : parseHtml;
+    // The winning direct paragraph is only one CMS wrapper. An explicit
+    // enclosing articleBody preserves the other sections without selecting
+    // the surrounding article header, navigation, or unrelated cards.
+    auto html = "<article><section itemprop='articleBody'><div><p>";
+    foreach (_; 0 .. 30) html ~= "A detailed council planning report. ";
+    html ~= "</p></div><div><p>SECOND SECTION contains additional evidence about the project and publication of the new schedules.</p></div></section>" ~
+        "<aside>OUTSIDE RECOMMENDATIONS</aside></article>";
+    auto parsed = parseHtml(cast(const(ubyte)[])html);
+    assert(parsed.isParsed);
+    auto result = extractMainContent(parsed.tree, false);
+    assert(result.status == MainContentStatus.selected);
+    assert(result.text.canFind("SECOND SECTION"));
+    assert(!result.text.canFind("OUTSIDE RECOMMENDATIONS"));
 }

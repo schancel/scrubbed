@@ -108,6 +108,32 @@ class PipelineResourceTests(unittest.TestCase):
                                 single_extract["cohort_output_sha256"])
 
 
+    def test_gfm_aliases_follow_actual_option_authority(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "table.html"
+            path.write_text("<article><h1>Library opening hours</h1>"
+                            "<p>The library reopened Monday after renovations. The council published a schedule. "
+                            "Residents can use the following services at the indicated hours.</p>"
+                            "<table><tr><td>Branch</td><td>Opening</td></tr>"
+                            "<tr><td rowspan='2'>East</td><td>Monday 9 AM</td></tr>"
+                            "<tr><td>Tuesday 8 AM</td></tr></table>"
+                            "<p>The building will offer new reading spaces and public meetings throughout the year.</p>"
+                            "</article>")
+            baseline = Path(os.environ["SCRUBD_FOLLOWUP_PROBE"])
+            default = run(Mode("default", baseline, "html-markdown"), 1, 2, [path])
+            gfm = run(Mode("old-gfm", baseline, "html-markdown-gfm"), 1, 2, [path])
+            self.assertNotEqual(default["cohort_output_sha256"], gfm["cohort_output_sha256"])
+            if candidate := os.getenv("SCRUBD_PARALLEL_STRUCTURE_PROBE"):
+                runtime = Path(candidate)
+                old = run(Mode("candidate-old-gfm", runtime, "html-markdown-gfm"), 1, 2, [path])
+                spans = run(Mode("candidate-spans", runtime, "html-markdown-spans"), 1, 2, [path])
+                self.assertNotEqual(old["cohort_output_sha256"], spans["cohort_output_sha256"])
+                # Both metadata+article aliases must resolve through the real
+                # article registration, not silently fall back to defaults.
+                for stage in ("metadata-article-gfm", "metadata-article-spans"):
+                    annotated = run(Mode(stage, runtime, stage), 1, 2, [path])
+                    self.assertGreaterEqual(annotated["emitted"], 2)
+
     @unittest.skipUnless(os.getenv("SCRUBD_PARALLEL_PARSE_PROBE"), "counted native parse probe not supplied")
     def test_real_native_boundary_parse_counts(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1959,16 +1959,37 @@ private bool duplicatedRepublishControl(const ref HtmlTree tree, size_t index) p
     import std.algorithm.searching : find;
     if (raw.length < minSelectableTextBytes || !raw.find("<p").length ||
             !raw.find("</p>").length) return false;
-    CollapsingWriter serialized;
-    serialized.feed(plainTextFromStructuredData(raw));
-    auto remaining = serialized.writer.bytes;
+    // A duplicate proof must not erase unmatched substantive content,
+    // including an editorial correction inside a republishing control.
+    // Require the entire serialized text (not 75% of it) to be accounted
+    // for by visible, same-owner, ordered source paragraphs. Normalize
+    // whitespace only; join controls, punctuation and source characters
+    // remain exact. A suspicious hidden value is not a duplicate witness.
+    if (containsCaseInsensitive(raw, "<script") || containsCaseInsensitive(raw, "<style") ||
+            containsCaseInsensitive(raw, "<template")) return false;
+    char[] project(string text) pure {
+        char[] result;
+        size_t at;
+        while (at < text.length) {
+            auto before = at;
+            auto ch = decode!(UseReplacementDchar.yes)(text, at);
+            if (!isWhite(ch)) result ~= text[before .. at];
+        }
+        return result;
+    }
+    auto remaining = project(plainTextFromStructuredData(raw));
     if (remaining.length < minSelectableTextBytes) return false;
-    // Require multiple source-ordered substantial visible sibling
-    // paragraphs outside form/chrome/hidden/republish scopes. Matching disjoint
-    // consecutive ranges bounds duplicate credit; unsuccessful searches
-    // never advance the cursor. Majority coverage avoids deleting a
-    // mostly unique editorial HTML editor.
-    size_t checked, matched, bytes;
+    bool unsafe(const ref HtmlNode ancestor, bool documentRoot = false) pure {
+        return ancestor.name == "textarea" || ancestor.name == "form" ||
+            ancestor.name == "nav" || ancestor.name == "aside" ||
+            ancestor.name == "footer" || ancestor.name == "header" ||
+            hiddenTag(ancestor.name) || explicitlyHidden(ancestor) || legacyHiddenMarker(ancestor) ||
+            explicitChromeContainer(ancestor) || consentModal(ancestor) ||
+            explicitConsentOverlay(ancestor) || wrapperExpansionBoundary(ancestor, false) ||
+            republishRole(ancestor) || (!documentRoot &&
+                (legacyForeignScope(ancestor) || nodeHasNegativeKeyword(ancestor)));
+    }
+    size_t checked, matched;
     size_t owner = size_t.max;
     foreach (i, ref const paragraph; tree.nodes) {
         if (paragraph.kind != HtmlNodeKind.element || paragraph.name != "p") continue;
@@ -1978,34 +1999,31 @@ private bool duplicatedRepublishControl(const ref HtmlTree tree, size_t index) p
         for (size_t p = i; p != size_t.max; p = tree.nodes[p].parentIndex) {
             ref const ancestor = tree.nodes[p];
             const documentRoot = ancestor.name == "html" || ancestor.name == "body";
-            if (ancestor.name == "textarea" || ancestor.name == "form" ||
-                    ancestor.name == "nav" || hiddenTag(ancestor.name) ||
-                    explicitlyHidden(ancestor) || legacyHiddenMarker(ancestor) ||
-                    explicitChromeContainer(ancestor) || consentModal(ancestor) ||
-                    explicitConsentOverlay(ancestor) ||
-                    wrapperExpansionBoundary(ancestor, false) || republishRole(ancestor) ||
-                    (!documentRoot && (legacyForeignScope(ancestor) || nodeHasNegativeKeyword(ancestor)))) {
+            if (unsafe(ancestor, documentRoot)) { visible = false; break; }
+        }
+        if (!visible) continue;
+        char[] body;
+        foreach (n; i + 1 .. endOf(tree, i)) {
+            ref const member = tree.nodes[n];
+            if (member.kind == HtmlNodeKind.element && unsafe(member)) {
                 visible = false;
                 break;
             }
+            if (member.kind == HtmlNodeKind.text) {
+                if (member.text.length > 8192 - body.length) {
+                    visible = false;
+                    break;
+                }
+                body ~= project(member.text);
+            }
         }
-        if (!visible) continue;
-        try {
-            CollapsingWriter projection;
-            collectPlainSubtreeText(tree, i, endOf(tree, i), projection);
-            auto body = projection.writer.bytes;
-            if (body.length < 80 || body.length > 8192) continue;
-            auto found = remaining.find(body);
-            if (!found.length) continue;
-            remaining = found[body.length .. $];
-            if (owner == size_t.max) owner = paragraph.parentIndex;
-            bytes += body.length;
-            ++matched;
-            if (matched >= 2 && bytes >= serialized.writer.bytes.length * 3 / 4)
-                return true;
-        } catch (HtmlMainContentOutputLimit) {
+        if (!visible || body.length < 80) continue;
+        if (body.length > remaining.length || remaining[0 .. body.length] != body)
             continue;
-        }
+        remaining = remaining[body.length .. $];
+        if (owner == size_t.max) owner = paragraph.parentIndex;
+        ++matched;
+        if (matched >= 2 && !remaining.length) return true;
     }
     return false;
 }
@@ -5007,56 +5025,42 @@ unittest {
     import effects.html_tree : parseHtml;
     import effects.html_main_content_markdown : extractMainContentMarkdown;
     import std.algorithm.searching : canFind;
-    string first, second, widget;
+    string first, second;
     foreach (_; 0 .. 6)
         first ~= "The council restored the public garden and planted fruit trees. ";
     foreach (_; 0 .. 6)
         second ~= "Residents repaired footpaths and agreed to monitor the local water levels. ";
-    foreach (_; 0 .. 2)
-        widget ~= "Unrelated markup value and source attribution. ";
-    auto textArea = "<div class='republish-popup'><textarea>&lt;p&gt;" ~ first ~
-        "&lt;/p&gt;&lt;p&gt;" ~ second ~ "&lt;/p&gt;&lt;div&gt;" ~ widget ~
-        "&lt;/div&gt;</textarea></div>";
+    auto duplicateValue = "&lt;p&gt;" ~ first ~ "&lt;/p&gt;&lt;p&gt;" ~ second ~ "&lt;/p&gt;";
     auto body = "<p>" ~ first ~ "</p><p>" ~ second ~ "</p>";
+    auto textArea = "<div class='republish-popup'><textarea>" ~ duplicateValue ~ "</textarea></div>";
     foreach (source; [
-            "<article>" ~ body ~ "</article>" ~ textArea,
             "<article>" ~ body ~ textArea ~ "</article>",
-            "<body class='theme-header theme-footer' itemscope itemtype='https://schema.org/WebPage'><article>" ~ body ~ "</article>" ~ textArea ~ "</body>"]) {
+            "<body class='theme-header' itemscope itemtype='https://schema.org/WebPage'><article>" ~
+                body ~ textArea ~ "</article></body>"]) {
         auto parsed = parseHtml(cast(const(ubyte)[])source);
         assert(parsed.isParsed);
-        auto plain = extractMainContent(parsed.tree);
-        auto md = extractMainContentMarkdown(parsed.tree);
-        assert(plain.text.canFind("public garden") && plain.text.canFind("local water levels"));
-        assert(!plain.text.canFind("Unrelated markup value") && !md.markdown.canFind("Unrelated markup value"));
+        foreach (i, ref const node; parsed.tree.nodes)
+            if (node.name == "textarea") assert(duplicatedRepublishControl(parsed.tree, i));
+        assert(!extractMainContent(parsed.tree).text.canFind("<p>"));
+        assert(!extractMainContentMarkdown(parsed.tree).markdown.canFind("&lt;p&gt;"));
     }
-    auto duplicateValue = "&lt;p&gt;" ~ first ~ "&lt;/p&gt;&lt;p&gt;" ~ second ~
-        "&lt;/p&gt;&lt;div&gt;" ~ widget ~ "&lt;/div&gt;";
-    foreach (sample; [
-            "<div class='republish'><textarea disabled>" ~ duplicateValue ~ "</textarea></div>",
-            "<fieldset class='republish' disabled><textarea>" ~ duplicateValue ~ "</textarea></fieldset>",
-            "<fieldset class='republish' disabled><legend>FIRST</legend><legend><textarea>" ~ duplicateValue ~ "</textarea></legend></fieldset>",
-            "<div class='republish'><textarea readonly>" ~ duplicateValue ~ "</textarea></div>",
-            "<div class='republish'><pre><textarea>" ~ duplicateValue ~ "</textarea></pre></div>"]) {
-        auto parsed = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~ sample ~ "</article>"));
+    // Exact copies in chrome/hidden descendants cannot authorize deletion.
+    foreach (source; [
+        "<aside>" ~ body ~ "</aside>" ~ textArea,
+        "<header>" ~ body ~ "</header>" ~ textArea,
+        "<footer>" ~ body ~ "</footer>" ~ textArea,
+        "<article><p><span hidden>" ~ first ~ "</span></p><p>" ~ second ~ "</p></article>" ~ textArea,
+        "<article><p><span style='display:none'>" ~ first ~ "</span></p><p>" ~ second ~ "</p></article>" ~ textArea,
+        "<article>" ~ body ~ "</article><textarea>" ~ duplicateValue ~ "</textarea>",
+        "<article>" ~ body ~ "</article><div class='republish'><textarea>" ~
+            duplicateValue ~ "&lt;p&gt;Unmatched substantive correction.&lt;/p&gt;</textarea></div>",
+        "<article>" ~ body ~ "</article><div class='republish'><textarea disabled>" ~ duplicateValue ~ "</textarea></div>",
+        "<article>" ~ body ~ "</article><fieldset class='republish' disabled><textarea>" ~ duplicateValue ~ "</textarea></fieldset>",
+        "<article>" ~ body ~ "</article><div class='republish'><textarea readonly>" ~ duplicateValue ~ "</textarea></div>",
+        "<article>" ~ body ~ "</article><div class='republish'><pre><textarea>" ~ duplicateValue ~ "</textarea></pre></div>"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])source);
         assert(parsed.isParsed);
         foreach (i, ref const node; parsed.tree.nodes)
             if (node.name == "textarea") assert(!duplicatedRepublishControl(parsed.tree, i));
-        assert(extractMainContent(parsed.tree).text.canFind("Unrelated markup value"));
-    }
-    auto firstLegend = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~
-        "<fieldset class='republish' disabled><legend><textarea>" ~ duplicateValue ~
-        "</textarea></legend></fieldset></article>"));
-    assert(firstLegend.isParsed);
-    assert(!extractMainContent(firstLegend.tree).text.canFind("Unrelated markup value"));
-    // Ordinary editable documents and uncorroborated markup are not chrome.
-    foreach (sample; ["<textarea>" ~ first ~ second ~ "EDITOR SAMPLE</textarea>",
-            "<textarea readonly>" ~ first ~ second ~ "READONLY SAMPLE</textarea>",
-            "<div class='republish'><textarea disabled>" ~ first ~ second ~ "DISABLED SAMPLE</textarea></div>",
-            "<fieldset disabled><legend>FILE SETTINGS</legend><textarea>" ~ first ~ second ~ "INHERITED SAMPLE</textarea></fieldset>",
-            "<div class='republish'><textarea>&lt;p&gt;" ~ first ~ second ~ "UNCORROBORATED SAMPLE&lt;/p&gt;</textarea></div>",
-            "<pre><textarea>" ~ first ~ second ~ "EXPLICIT CODE SAMPLE</textarea></pre>"]) {
-        auto parsed = parseHtml(cast(const(ubyte)[])sample);
-        assert(parsed.isParsed);
-        assert(extractMainContent(parsed.tree).text.canFind("SAMPLE"));
     }
 }

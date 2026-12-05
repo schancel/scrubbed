@@ -291,32 +291,24 @@ private bool substantiveOutsideBody(const ref HtmlTree tree, const ref SemanticA
 /// Narrow replay only after final ownership and accepted metadata are known.
 /// No tentative reply marker or text-length threshold may discard a short
 /// substantive statement still owned by this reply.
-private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+private bool acceptedReplayMetadata(const ref HtmlTree tree,
         size_t textIndex, const ref SemanticReply reply) pure {
-    bool substantiveBlock;
+    bool interactive;
     for (size_t p = tree.nodes[textIndex].parentIndex; p != size_t.max && p != reply.sourceRoot;
             p = tree.nodes[p].parentIndex) {
         const ref n = tree.nodes[p];
-        const ref f = analysis.nodes[p];
         if (p == reply.authorSource || p == reply.timestampSource) return true;
         if (itemScope(n)) return false; // independently typed non-author evidence
-        if (explicitChromeMarker(n) || n.name == "button" || n.name == "form") return true;
+        // A native button is explicit UI. Other elements need actual
+        // interactive semantics and an explicit action role/marker; a
+        // surrounding metadata/header class alone never explains text.
+        if (n.name == "button") return true;
+        interactive |= (n.name == "a" && attribute(n, "href").length != 0) ||
+            hasToken(attribute(n, "role"), "button");
+        if (!interactive) continue;
         foreach (marker; ["comment-actions", "reply-actions", "comment-reply-link", "reply-link"])
             if (classSuffix(n, marker)) return true;
-        if (explicitForumPost(tree.nodes[reply.sourceRoot]))
-            foreach (marker; ["messageMeta", "privateControls", "underPost"])
-                if (classOrId(n, marker)) return true;
-        bool explicitMetadata = replyAuthorPriority(tree, analysis, p, reply.sourceRoot) != 0;
-        foreach (marker; ["comment-header", "comment-meta", "comment-metadata", "reply-header", "reply-meta",
-                "forum-post-header", "forum-post-meta", "comment-date"])
-            explicitMetadata |= classSuffix(n, marker);
-        bool containsAcceptedField = (reply.authorSource != size_t.max && reply.authorSource >= p &&
-            reply.authorSource < f.subtreeEnd) || (reply.timestampSource != size_t.max && reply.timestampSource >= p &&
-            reply.timestampSource < f.subtreeEnd);
-        if (explicitMetadata && containsAcceptedField && !substantiveBlock) return true;
-        if (f.has(SemanticNodeFlag.paragraph) || f.has(SemanticNodeFlag.quote) ||
-                f.has(SemanticNodeFlag.code) || f.has(SemanticNodeFlag.list) || f.has(SemanticNodeFlag.table))
-            substantiveBlock = true;
+        if (explicitForumPost(tree.nodes[reply.sourceRoot]) && classOrId(n, "privateControls")) return true;
     }
     return false;
 }
@@ -1393,7 +1385,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         auto entry = &regions[r].replies[ordinal];
         if (entry.bodySource == size_t.max || (i >= entry.bodySource &&
                 i < analysis.nodes[entry.bodySource].subtreeEnd)) continue;
-        if (!acceptedReplayMetadata(tree, analysis, i, *entry)) entry.bodySource = size_t.max;
+        if (!acceptedReplayMetadata(tree, i, *entry)) entry.bodySource = size_t.max;
     }
 
     // Reply bodies are separately replayable from the output itself.
@@ -2172,8 +2164,10 @@ unittest {
         "<div class='comment-content'><p>BODY REPLAY asks about the opening hours and the proposed timetable.</p></div></div></section>"));
     assert(precise.isParsed);
     auto exact = extractSemanticBlocks(precise.tree).regions[1].replies[0];
-    assert(exact.author == "Reader One" && exact.bodySource != size_t.max);
-    assert(exact.body == "BODY REPLAY asks about the opening hours and the proposed timetable.");
+    assert(exact.author == "Reader One" && exact.bodySource == size_t.max);
+    // The surrounding author label is not itself an accepted field; keep
+    // it replayable rather than assume all sibling text is metadata.
+    assert(exact.body.canFind("says:") && exact.body.canFind("BODY REPLAY asks"));
     auto separate = parseHtml(cast(const(ubyte)[])(article ~ "<section id='comments'><div class='comment' id='r'>" ~
         "<div class='comment-author'>Reader One</div><p>OTHER SUBSTANTIVE TEXT gives an independent explanation of the situation.</p>" ~
         "<div class='comment-content'><p>BODY REPLAY asks about the opening hours and the proposed timetable.</p></div></div></section>"));
@@ -2271,4 +2265,35 @@ unittest {
     sameDestination ~= "</main>";
     auto ambiguous = parseHtml(cast(const(ubyte)[])sameDestination);
     assert(ambiguous.isParsed && extractSemanticBlocks(ambiguous.tree).limitExceeded);
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string article = "<article><p>The council met to review the timetable for public repairs and discussed access to the library with residents.</p></article>";
+    string body = "<div class='comment-content'><p>BODY REPLAY discusses repair proposals and asks about the opening schedule.</p></div></div></section>";
+    auto inHeader = parseHtml(cast(const(ubyte)[])(article ~ "<section id='comments'><div class='comment' id='r'>" ~
+        "<div class='comment-header'><div class='comment-author'>Reader One</div><strong>Correction: Not true.</strong></div>" ~ body));
+    assert(inHeader.isParsed);
+    auto corrected = extractSemanticBlocks(inHeader.tree).regions[1].replies[0];
+    assert(corrected.author == "Reader One" && corrected.bodySource == size_t.max);
+    assert(corrected.body.canFind("Correction: Not true."));
+    auto inMeta = parseHtml(cast(const(ubyte)[])(article ~ "<section id='comments'><div class='comment' id='r'>" ~
+        "<div class='comment-author'>Reader One</div><div class='comment-meta'><time datetime='2026-01-01'>January 1</time>" ~
+        "<strong>Correction: Not true.</strong></div>" ~ body));
+    assert(inMeta.isParsed);
+    auto correctedTime = extractSemanticBlocks(inMeta.tree).regions[1].replies[0];
+    assert(correctedTime.timestamp == "2026-01-01" && correctedTime.bodySource == size_t.max);
+    assert(correctedTime.body.canFind("Correction: Not true."));
+    auto action = parseHtml(cast(const(ubyte)[])(article ~ "<section id='comments'><div class='comment' id='r'>" ~
+        "<div class='comment-author'>Reader One</div><div class='comment-actions'><a class='comment-reply-link' href='#r'>Reply</a></div>" ~ body));
+    assert(action.isParsed);
+    auto actualAction = extractSemanticBlocks(action.tree).regions[1].replies[0];
+    assert(actualAction.bodySource != size_t.max && !actualAction.body.canFind("Reply"));
+    auto actionText = parseHtml(cast(const(ubyte)[])(article ~ "<section id='comments'><div class='comment' id='r'>" ~
+        "<div class='comment-author'>Reader One</div><div class='comment-actions'><strong>Correction: Not true.</strong></div>" ~ body));
+    assert(actionText.isParsed);
+    auto ambiguousAction = extractSemanticBlocks(actionText.tree).regions[1].replies[0];
+    assert(ambiguousAction.bodySource == size_t.max && ambiguousAction.body.canFind("Correction: Not true."));
 }

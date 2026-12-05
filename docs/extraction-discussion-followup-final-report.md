@@ -90,6 +90,29 @@ source isolation, retained child ownership after original backing release,
 and article bytes/native MinHash invariance when discussion text changes.
 See performance report for exact timing and CLI/manifest gates.
 
+## Actual native performance
+
+Same 99 size-stratified development/mixed pages, balanced ordinary and
+separate instrumented allocation trials. Median trial-level figures:
+
+| Mode | 1 worker p50/p95 ms | 4 workers p50/p95 ms | docs/s 1/4 incl verifier | peak RSS MiB 1/4 |
+|---|---:|---:|---:|---:|
+| Legacy | 0.258/4.184 | 0.594/10.392 | 672/1211 | 107.4/146.7 |
+| Article | 0.262/4.113 | 0.526/9.281 | 705/1229 | 109.2/141.3 |
+| Discussion | 0.303/6.363 | 0.730/11.538 | 571/1161 | 109.2/148.9 |
+| Combined | 0.317/5.951 | 0.733/12.649 | 558/1083 | 108.8/144.2 |
+
+Combined matched-trial p95 ratios 1.40× single and 1.20× four; absolute
+median increases 1.77ms and 2.26ms. This exceeds the 10% review trigger and
+is not a zero-cost capability. Opt-in only, not default. Article-only has no
+clear attributable slowdown. Actual timed executor boundary; wall throughput
+includes verification. 79,200 attempts (ordinary and separately instrumented)
+independently replay-verified. GC allocation requests increased from ~2,899
+to ~3,089 per attempt; Lexbor allocation/reallocation/free request counts
+and requested bytes are identical across all modes, consistent with one
+shared bounded parse. Full resource tables, size slices, matched timing ranges,
+GC cycles/pauses, and allocation limitations appear in the performance report.
+
 ## FairGazette handoff
 
 Branch [`experiment/reader-reactions-followup`](https://github.com/schancel/fairgazette/tree/experiment/reader-reactions-followup),

@@ -93,3 +93,18 @@ and macOS /usr/bin/time -l, one new process per page (startup included):
 
 These are adapter/process results on one machine, not pure library timings,
 and should not be extrapolated to production or to the complete corpus.
+
+### Locale-labelled publication-date evaluation
+
+The optional `experiments/html_main_content/evaluate_locale_dates.py` measures
+normalized publication-date accuracy separately from the existing strict metadata
+exact-match evaluator. It accepts explicit modern Gregorian (1900–2100) labels
+with Unicode decimal digits, ISO-shaped dates, supported Russian month/dotted
+forms, Japanese Gregorian 年/月/日, English month forms used in Somali,
+Swahili and Urdu labels, and explicit Persian Gregorian month loanwords or
+dual-calendar labels with a separate Gregorian date. Calendar conversion,
+incomplete years, impossible dates and ambiguous slash ordering are excluded
+and counted by reason and language. No source metadata is rewritten and the
+extractor output must itself equal the canonical date. This intentionally
+conservative evaluation does not measure conversion of Solar Hijri or other
+calendars. Use only the reserved development or validation manifest when tuning.

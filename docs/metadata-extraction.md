@@ -105,6 +105,15 @@ names remain ambiguous. This is a bounded subset of [HTML microdata](https://htm
 and [Schema.org author semantics](https://schema.org/author), not an inference
 from an arbitrary byline or profile URL.
 
+If no valid publication-date candidate exists, exact
+`itemprop=datePublished` on a `meta` or `time` element in the nearest
+typed editorial article item supplies its `content` or `datetime`, using
+priority 3 and rule `microdata:datePublished`. Item-valued properties,
+unscoped values, nested comment/event scopes and dateModified are excluded.
+The existing explicit-date validator is unchanged; conflicting candidates
+remain ambiguous. This conservative fallback follows [Schema.org's
+Article property](https://schema.org/Article) and [HTML microdata values](https://html.spec.whatwg.org/dev/microdata.html).
+
 Within one priority, identical values deduplicate for selection, but every
 observation stays a candidate. Distinct values at the winning priority make
 the field `ambiguous` (abstains). A lower-priority disagreement sets

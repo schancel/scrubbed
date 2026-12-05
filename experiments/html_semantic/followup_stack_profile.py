@@ -96,6 +96,7 @@ def summarize(report):
     categories = Counter()
     allocation_stack = Counter()
     copy_stack = Counter()
+    source_metadata_stack = Counter()
     for root in parse_callgraph(report):
         for path, count in exclusive_paths(root):
             stack = " ".join(path)
@@ -103,6 +104,14 @@ def summarize(report):
                 continue
             label = category(path)
             categories[label] += count
+            # Attribute parser samples to source metadata only when an
+            # actual metadata-annotate owning-module frame is present.
+            # Metadata synthesized inside an extraction stage is distinct.
+            # Inlined-away wrapper frames cannot be attributed precisely.
+            name = "html_metadata_annotate_stage"
+            if any(symbol.startswith((f"_D7effects{len(name)}{name}",
+                                      f"effects.{name}.")) for symbol in path):
+                source_metadata_stack[label] += count
             # This is an independent overlapping attribution, not a count
             # of allocator invocations. Recursive frames count once per sample.
             if any(marker in stack for marker in (
@@ -118,7 +127,8 @@ def summarize(report):
     return {"stage_stack_observations": sum(categories.values()),
             "phase_observations": dict(sorted(categories.items())),
             "allocator_stack_observations": dict(sorted(allocation_stack.items())),
-            "copy_stack_observations": dict(sorted(copy_stack.items()))}
+            "copy_stack_observations": dict(sorted(copy_stack.items())),
+            "source_metadata_stage_observations": dict(sorted(source_metadata_stack.items()))}
 
 
 def capture(binary, stage, paths, duration, workers):

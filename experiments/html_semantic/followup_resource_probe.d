@@ -9,6 +9,8 @@ import domain.document_metadata : encodeDocumentMetadataV2;
 // Stage registration is module-initializer driven. Import the reference
 // unconditionally, and opt into the experimental stage in candidate builds.
 import effects.html_main_content_markdown_stage;
+import effects.html_markdown_stage;
+import effects.html_metadata_annotate_stage;
 version (FollowupDiscussionStage) import effects.html_semantic_split_stage;
 version (PriorSemanticStage) import effects.html_semantic_split_stage;
 import effects.html_tree : defaultExtractHtmlBytes;
@@ -31,6 +33,9 @@ version (FollowupAllocationProbe) {
         lexborRequests, installLexborCounter;
 }
 
+version (ParallelParseCount)
+    import experiments.html_semantic.parallel_parse_counter : nativeParseCalls;
+
 struct Input {
     immutable(ubyte)[] bytes;
     string key;
@@ -44,6 +49,7 @@ struct Sample {
         GcRequestCounts stageRequests;
         LexborRequestCounts nativeRequests;
     }
+    version (ParallelParseCount) ulong parseCalls;
     long verificationNs;
     ubyte[32] digest;
 }
@@ -54,8 +60,57 @@ struct WorkerResult {
 shared uint ready, go;
 
 private auto planFor(string stage) {
-    auto spec = parseJobJson(`{"version":3,"stages":[{"id":"bench","implementation":"` ~ stage ~
-        `","options":{"charset":"UTF-8"},"filters":[]}]}`);
+    // Benchmark-only aliases construct the exact V3 stage pipeline and opt-in
+    // table options. Unknown registration/options still fail in compileJob.
+    string prefix, extraOptions;
+    auto original = stage;
+    switch (original) {
+        case "metadata-article":
+        case "metadata-article-gfm":
+        case "metadata-article-spans":
+        case "metadata-article-all":
+        case "metadata-article-source":
+        case "metadata-article-source-all":
+            stage = "html-main-content-markdown";
+            break;
+        case "metadata-discussion":
+        case "metadata-discussion-gfm":
+        case "metadata-discussion-spans":
+        case "metadata-discussion-all":
+        case "metadata-discussion-source":
+        case "metadata-discussion-source-all":
+            stage = "html-discussion-split";
+            break;
+        case "html-main-content-markdown-all":
+            stage = "html-main-content-markdown";
+            break;
+        case "html-discussion-split-all":
+            stage = "html-discussion-split";
+            break;
+        case "html-markdown-gfm":
+        case "html-markdown-spans":
+        case "html-markdown-all":
+            stage = "html-markdown";
+            break;
+        default:
+            break;
+    }
+    import std.algorithm : startsWith, endsWith;
+    if (original.startsWith("metadata-")) {
+        string metadataOptions;
+        if (original == "metadata-article-source" || original == "metadata-discussion-source" ||
+            original == "metadata-article-source-all" || original == "metadata-discussion-source-all")
+            metadataOptions = `,"source-url-from-record-key":true,"include-source-identity":true`;
+        prefix = `{"id":"source-metadata","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ metadataOptions ~ `},"filters":[]},`;
+    }
+    if (original.endsWith("-gfm") || original.endsWith("-spans") || original.endsWith("-all"))
+        extraOptions = `,"gfm-headerless-tables":true`;
+    if (original.endsWith("-spans") || original.endsWith("-all"))
+        extraOptions ~= `,"gfm-table-spans":true`;
+    if (original.endsWith("-all"))
+        extraOptions ~= `,"preserve-join-controls":true`;
+    auto spec = parseJobJson(`{"version":3,"stages":[` ~ prefix ~ `{"id":"bench","implementation":"` ~ stage ~
+        `","options":{"charset":"UTF-8"` ~ extraOptions ~ `},"filters":[]}]}`);
     return compileJob(spec);
 }
 
@@ -72,9 +127,11 @@ private Sample runInput(Plan)(const ref Input input, ref Plan plan) {
         auto requestsBefore = gcRequests;
         auto nativeBefore = lexborRequests;
     }
+    version (ParallelParseCount) auto parseBefore = nativeParseCalls;
     timer.start();
     auto events = runCompiledJob(StageDocument(document, content), plan);
     timer.stop();
+    version (ParallelParseCount) result.parseCalls = nativeParseCalls - parseBefore;
     result.elapsedNs = timer.peek.total!"nsecs";
     result.stageGcBytes = GC.allocatedInCurrentThread - stageGcBefore;
     version (FollowupAllocationProbe) {
@@ -161,7 +218,10 @@ void main(string[] args) {
     auto buffer = new ubyte[defaultExtractHtmlBytes+1];
     foreach (i,path;args[4 .. $]) {
         auto file=File(path,"rb");
-        inputs ~= Input(file.rawRead(buffer).idup,i.to!string);
+        // Every mode uses the same deterministic synthetic capture URL. This
+        // permits explicit source-url-from-record-key resolution without
+        // putting real private capture URLs into process arguments or logs.
+        inputs ~= Input(file.rawRead(buffer).idup,"https://resource.invalid/capture/" ~ i.to!string ~ ".html");
     }
     auto plan = planFor(stage);
     auto expected = new Sample[inputs.length];
@@ -189,11 +249,13 @@ void main(string[] args) {
         GcRequestCounts stageRequests;
         LexborRequestCounts nativeRequests;
     }
+    version (ParallelParseCount) ulong parseCalls;
     long stageNs, verificationNs;
     foreach (ref result;results) {
         enforce(result.samples.length==docs,"worker result cardinality mismatch");
         gcBytes += result.gcBytes;
         foreach (ref sample;result.samples) {
+            version (ParallelParseCount) parseCalls += sample.parseCalls;
             latency ~= sample.elapsedNs;
             groupedLatency[sample.sizeBucket] ~= sample.elapsedNs;
             groupedStageGc[sample.sizeBucket] += sample.stageGcBytes;
@@ -254,5 +316,7 @@ void main(string[] args) {
         result["stage_lexbor_free_requests"] = JSONValue(nativeRequests.freeRequests);
         result["stage_lexbor_requested_bytes"] = JSONValue(nativeRequests.requestedBytes);
     }
+    version (ParallelParseCount)
+        result["stage_native_parse_calls"] = JSONValue(parseCalls);
     writeln(JSONValue(result).toString);
 }

@@ -337,6 +337,153 @@ private size_t scopedAuthorNameRoot(const ref HtmlTree tree, const ref SemanticA
     return displayNameChild(tree, analysis, root);
 }
 
+/// New ownership paths must not treat a mixed/foreign schema scope
+/// as an independent user posting simply because one type matches.
+private bool schemaOnlyType(const ref HtmlNode node, string type) pure {
+    if (!schemaType(node, type)) return false;
+    auto value = attribute(node, "itemtype");
+    size_t begin, end = value.length;
+    while (begin < end && tokenSpace(value[begin])) ++begin;
+    while (end > begin && tokenSpace(value[end-1])) --end;
+    foreach (c; value[begin .. end]) if (tokenSpace(c)) return false;
+    return true;
+}
+
+private struct SourcePostingOwner {
+    uint body = semanticNoNode;
+    uint author = semanticNoNode;
+}
+
+/// A typed discussion collection may expose its initiating post in a
+/// separate untyped child; its own siblings are independently typed
+/// Comment replies. Require the child's exact source ID, one directly
+/// owned text field, and separately corroborated author + posting time.
+/// The outer collection is not a reply itself, and siblings cannot lend
+/// authorship to the initiating post.
+private SourcePostingOwner sourcePostingOwner(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t index) pure {
+    const ref root = tree.nodes[index];
+    auto id = attribute(root, "id");
+    if (!id.length || id.length > maxSemanticReplyFieldBytes ||
+            (root.name != "div" && root.name != "article" && root.name != "section")) return SourcePostingOwner.init;
+    SourcePostingOwner result;
+    size_t authorContainer = size_t.max;
+    bool timeInAuthorContainer;
+    for (size_t child = index + 1; child < analysis.nodes[index].subtreeEnd;
+            child = analysis.nodes[child].subtreeEnd) {
+        const ref node = tree.nodes[child];
+        const ref fact = analysis.nodes[child];
+        if (node.kind != HtmlNodeKind.element || fact.has(SemanticNodeFlag.hidden)) continue;
+        bool body = hasToken(attribute(node, "itemprop"), "text") ||
+            hasToken(attribute(node, "itemprop"), "articleBody");
+        if (body && !itemScope(node) && fact.visibleTextBytes) {
+            if (result.body != semanticNoNode) return SourcePostingOwner.init;
+            result.body = cast(uint)child;
+            continue;
+        }
+        uint author = semanticNoNode;
+        bool time;
+        for (size_t i = child; i < fact.subtreeEnd; ++i) {
+            const ref descendant = tree.nodes[i];
+            const ref df = analysis.nodes[i];
+            if (df.has(SemanticNodeFlag.hidden) ||
+                    explicitReplyRoot(descendant, analysis, i) ||
+                    discussionMarker(descendant, analysis, i)) {
+                i = df.subtreeEnd - 1; continue;
+            }
+            if (itemScope(descendant)) {
+                bool personAuthor = schemaOnlyType(descendant, "Person") &&
+                    hasToken(attribute(descendant, "itemprop"), "author");
+                if (!personAuthor) { i = df.subtreeEnd - 1; continue; }
+            }
+            if (descendant.name == "time" && !itemScope(descendant) &&
+                    attribute(descendant, "datetime").length &&
+                    !modificationTimeContext(tree, i, index)) {
+                auto property = attribute(descendant, "itemprop");
+                bool localPosting = !property.length || tokenEqual(property, "datePublished") ||
+                    tokenEqual(property, "dateCreated");
+                for (size_t p = descendant.parentIndex; p != size_t.max && p != index;
+                        p = tree.nodes[p].parentIndex) {
+                    const ref pf = analysis.nodes[p];
+                    if (itemScope(tree.nodes[p]) || pf.has(SemanticNodeFlag.paragraph) ||
+                            pf.has(SemanticNodeFlag.quote) || pf.has(SemanticNodeFlag.list) ||
+                            pf.has(SemanticNodeFlag.code) || pf.has(SemanticNodeFlag.table)) {
+                        localPosting = false;
+                        break;
+                    }
+                }
+                time |= localPosting;
+            }
+            if (hasToken(attribute(descendant, "itemprop"), "author") &&
+                    permittedAuthorScope(descendant) && df.visibleTextBytes) {
+                if (author != semanticNoNode) return SourcePostingOwner.init;
+                author = cast(uint)i;
+            }
+        }
+        if (author != semanticNoNode) {
+            if (result.author != semanticNoNode) return SourcePostingOwner.init;
+            result.author = author;
+            authorContainer = child;
+            timeInAuthorContainer = time;
+        }
+    }
+    if (result.body == semanticNoNode || result.author == semanticNoNode ||
+            authorContainer == size_t.max || !timeInAuthorContainer) return SourcePostingOwner.init;
+    return result;
+}
+
+/// Explicit QAPage ownership is distinct from FAQPage and editorial
+/// answers. Confirm a direct mainEntity Question with one independently
+/// owned starter and at least one direct Answer whose source fields
+/// supply a body, author and machine posting time. The Question/Answer
+/// markup alone cannot distinguish a publisher FAQ from real posts.
+private bool sourceQuestionForum(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t index) pure {
+    const ref question = tree.nodes[index];
+    if (!schemaOnlyType(question, "Question") ||
+            !hasToken(attribute(question, "itemprop"), "mainEntity") ||
+            question.parentIndex == size_t.max ||
+            !schemaOnlyType(tree.nodes[question.parentIndex], "QAPage")) return false;
+    size_t mainEntities;
+    for (size_t i = question.parentIndex+1; i < analysis.nodes[question.parentIndex].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref child = tree.nodes[i];
+        if (child.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden) ||
+                !analysis.nodes[i].visibleTextBytes ||
+                !hasToken(attribute(child, "itemprop"), "mainEntity")) continue;
+        if (++mainEntities > 1 || i != index) return false;
+    }
+    if (mainEntities != 1) return false;
+    for (size_t p = tree.nodes[question.parentIndex].parentIndex; p != size_t.max;
+            p = tree.nodes[p].parentIndex) {
+        if (analysis.nodes[p].has(SemanticNodeFlag.article) ||
+                analysis.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                (itemScope(tree.nodes[p]) && !schemaOnlyType(tree.nodes[p], "WebPage"))) return false;
+    }
+    size_t starters, answers;
+    string[] ids;
+    for (size_t i = index+1; i < analysis.nodes[index].subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref node = tree.nodes[i];
+        if (node.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden))
+            continue;
+        bool starter = !itemScope(node);
+        bool answer = schemaOnlyType(node, "Answer") &&
+            (hasToken(attribute(node, "itemprop"), "suggestedAnswer") ||
+                hasToken(attribute(node, "itemprop"), "acceptedAnswer"));
+        if (!starter && !answer) continue;
+        auto posting = sourcePostingOwner(tree, analysis, i);
+        if (posting.body == semanticNoNode) continue;
+        auto id = attribute(node, "id");
+        foreach (prior; ids) if (id == prior) return false;
+        if (ids.length >= maxSemanticReplies) return false;
+        ids ~= id;
+        if (starter && ++starters > 1) return false;
+        if (answer) ++answers;
+    }
+    return starters == 1 && answers != 0;
+}
+
 private bool explicitForumPost(const ref HtmlNode node) pure {
     return classOrId(node, "forum-post") ||
         (classOrId(node, "message") && !classOrId(node, "userContent")) ||
@@ -503,8 +650,285 @@ private bool modificationTimeContext(const ref HtmlTree tree, size_t node, size_
     return false;
 }
 
-private bool acceptedReplayMetadata(const ref HtmlTree tree,
-        size_t textIndex, const ref SemanticReply reply) pure {
+private string trimField(string value) pure nothrow @nogc {
+    size_t begin, end = value.length;
+    while (begin < end && tokenSpace(value[begin])) ++begin;
+    while (end > begin && tokenSpace(value[end-1])) --end;
+    return value[begin .. end];
+}
+
+private string directFieldText(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index) pure {
+    string result;
+    foreach (i; index + 1 .. cast(size_t)analysis.nodes[index].subtreeEnd) {
+        const ref node = tree.nodes[i];
+        if (node.kind != HtmlNodeKind.text || node.parentIndex != index) return null;
+        auto value = trimField(node.text);
+        if (!value.length) continue;
+        if (result.length) return null;
+        result = value;
+    }
+    return result;
+}
+
+private bool fieldDigits(string value, size_t minimum, size_t maximum) pure nothrow @nogc {
+    if (value.length < minimum || value.length > maximum) return false;
+    foreach (c; value) if (c < '0' || c > '9') return false;
+    return true;
+}
+
+private string[] fieldWords(string value) pure {
+    string[] words;
+    size_t at;
+    while (at < value.length) {
+        while (at < value.length && tokenSpace(value[at])) ++at;
+        size_t end = at;
+        while (end < value.length && !tokenSpace(value[end])) ++end;
+        if (end == at) break;
+        if (words.length == 8) return null;
+        words ~= value[at .. end];
+        at = end;
+    }
+    return words;
+}
+
+private uint fieldNumber(string value) pure nothrow @nogc {
+    uint result;
+    foreach (c; value) result = result * 10 + cast(uint)(c - '0');
+    return result;
+}
+
+private bool validCalendarDay(uint year, uint month, uint day) pure nothrow @nogc {
+    if (!year || month < 1 || month > 12 || !day) return false;
+    immutable uint[12] days = [31,28,31,30,31,30,31,31,30,31,30,31];
+    uint limit = days[month - 1];
+    if (month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ++limit;
+    return day <= limit;
+}
+
+private bool dateToken(string value) pure {
+    foreach (separator; ['-', '/', '.']) {
+        size_t first = size_t.max, second = size_t.max;
+        foreach (i, c; value) if (c == separator) {
+            if (first == size_t.max) first = i;
+            else if (second == size_t.max) second = i;
+            else { second = size_t.max; break; }
+        }
+        if (first == size_t.max || second == size_t.max) continue;
+        auto a = value[0 .. first], b = value[first+1 .. second], c = value[second+1 .. $];
+        if (!fieldDigits(b, 1, 2)) continue;
+        if (fieldDigits(a, 4, 4) && fieldDigits(c, 1, 2) &&
+                validCalendarDay(fieldNumber(a), fieldNumber(b), fieldNumber(c))) return true;
+        if (fieldDigits(a, 1, 2) && fieldDigits(c, 4, 4) &&
+                (validCalendarDay(fieldNumber(c), fieldNumber(a), fieldNumber(b)) ||
+                 validCalendarDay(fieldNumber(c), fieldNumber(b), fieldNumber(a)))) return true;
+    }
+    return false;
+}
+
+private bool clockToken(string value, bool meridian) pure {
+    size_t colon = size_t.max;
+    foreach (i, c; value) if (c == ':') {
+        if (colon != size_t.max) return false;
+        colon = i;
+    }
+    if (colon == size_t.max || !fieldDigits(value[0 .. colon], 1, 2) ||
+            !fieldDigits(value[colon+1 .. $], 2, 2)) return false;
+    auto hour = fieldNumber(value[0 .. colon]);
+    auto minute = fieldNumber(value[colon+1 .. $]);
+    return minute < 60 && (meridian ? hour >= 1 && hour <= 12 : hour < 24);
+}
+
+/// Only known compact display grammars can exclude literal date labels
+/// from a structured body. This is not a date parser or timestamp guess.
+/// Unknown languages, formats, arbitrary digits, and prose stay replayable.
+private bool explicitDateLabel(string value) pure {
+    if (value.length > 128) return false;
+    auto words = fieldWords(value);
+    if (!words.length) return false;
+    size_t at;
+    if (dateToken(words[0])) at = 1;
+    else {
+        uint month;
+        foreach (i, name; ["January", "February", "March", "April", "May", "June", "July", "August",
+                "September", "October", "November", "December"])
+            if (tokenEqual(words[0], name) || tokenEqual(words[0], name[0 .. 3]))
+                month = cast(uint)(i + 1);
+        if (month && words.length >= 3) {
+            auto day = words[1];
+            if (day.length && day[$-1] == ',') day = day[0 .. $-1];
+            if (!fieldDigits(day, 1, 2) || !fieldDigits(words[2], 4, 4) ||
+                    !validCalendarDay(fieldNumber(words[2]), month, fieldNumber(day))) return false;
+            at = 3;
+        } else if (words.length >= 3 && fieldDigits(words[0], 1, 4) &&
+                tokenEqual(words[2], "ago")) {
+            bool unit;
+            foreach (name; ["day", "days", "hour", "hours", "minute", "minutes",
+                    "week", "weeks", "month", "months", "year", "years"])
+                unit |= tokenEqual(words[1], name);
+            if (!unit) return false;
+            at = 3;
+        } else return false;
+    }
+    if (at == words.length) return true;
+    if (tokenEqual(words[at], "at") || words[at] == "в") ++at;
+    if (at == words.length) return false;
+    bool meridian = at+1 < words.length &&
+        (tokenEqual(words[at+1], "am") || tokenEqual(words[at+1], "pm"));
+    if (!clockToken(words[at++], meridian)) return false;
+    if (meridian) ++at;
+    return at == words.length;
+}
+
+private string explicitCountLabel(string value) pure {
+    auto words = fieldWords(value);
+    if (!words.length || words.length > 2 || !fieldDigits(words[0], 1, 12)) return null;
+    if (words.length == 2 && !tokenEqual(words[1], "vote") && !tokenEqual(words[1], "votes") &&
+            !tokenEqual(words[1], "like") && !tokenEqual(words[1], "likes")) return null;
+    return words[0];
+}
+
+/// A conventional comment-attribution link can carry a literal posting
+/// date without a machine timestamp. Require a source-local permalink
+/// targeting an ancestor of the same independently owned reply. A link
+/// to a related article or another reply, even in a metadata wrapper,
+/// cannot explain away substantive text.
+private bool sameReplyAttributionPermalink(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t anchor, size_t replyRoot) pure {
+    const ref node = tree.nodes[anchor];
+    if (node.name != "a" || itemScope(node)) return false;
+    auto container = node.parentIndex;
+    if (container == size_t.max || container == replyRoot) return false;
+    const ref field = tree.nodes[container];
+    if (itemScope(field) || (!classOrId(field, "comment-meta") && !classOrId(field, "comment-metadata") &&
+            !classOrId(field, "commentmetadata") && !classOrId(field, "reply-meta"))) return false;
+    auto href = attribute(node, "href");
+    // The raw HTML tree does not carry a trusted response URL. Canonical
+    // declarations alone cannot establish the locality of absolute or
+    // cross-document links, even if their fragments match.
+    if (href.length < 2 || href[0] != '#' ||
+            !explicitDateLabel(directFieldText(tree, analysis, anchor))) return false;
+    auto fragment = href[1 .. $];
+    size_t occurrences;
+    foreach (ref const n; tree.nodes) {
+        if (n.name == "base" && attribute(n, "href").length) return false;
+        if (attribute(n, "id") == fragment && ++occurrences > 1) return false;
+    }
+    if (occurrences != 1) return false;
+    for (size_t p = container; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        if (attribute(tree.nodes[p], "id") == fragment) return true;
+        if (p == replyRoot) break;
+    }
+    return false;
+}
+
+/// WordPress-style says text is a separately marked presentation label
+/// only when the containing local author field actually owns our selected
+/// author. Never remove a generic short span or in-body phrasing.
+private bool provenAuthorLabel(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t index, const ref SemanticReply reply) pure {
+    const ref node = tree.nodes[index];
+    if (node.name != "span" || itemScope(node) || !classOrId(node, "says") || reply.authorSource == size_t.max ||
+            !tokenEqual(directFieldText(tree, analysis, index), "says:")) return false;
+    auto parent = node.parentIndex;
+    return parent != size_t.max && parent != reply.sourceRoot &&
+        classSuffix(tree.nodes[parent], "comment-author") &&
+        reply.authorSource > parent && reply.authorSource < analysis.nodes[parent].subtreeEnd &&
+        (reply.authorSource < index || reply.authorSource >= analysis.nodes[index].subtreeEnd);
+}
+
+private bool asciiCount(string value) pure nothrow @nogc {
+    bool digit;
+    foreach (c; value) {
+        if (c >= '0' && c <= '9') digit = true;
+        else if (!tokenSpace(c)) return false;
+    }
+    return digit;
+}
+
+/// Typed position/interaction metadata is auxiliary only when it is
+/// separately source-owned by the post and outside its explicit text.
+/// A statistic or number embedded in authored prose is still part of
+/// the reply, even when marked with the same schema.org property.
+private bool typedPostingAuxiliary(const ref HtmlTree tree,
+        const ref SemanticAnalysis analysis, size_t index,
+        const ref SemanticReply reply) pure {
+    const ref node = tree.nodes[index];
+    bool position = hasToken(attribute(node, "itemprop"), "position") && !itemScope(node);
+    bool statistic = schemaOnlyType(node, "InteractionCounter") &&
+        hasToken(attribute(node, "itemprop"), "interactionStatistic");
+    if (!position && !statistic) return false;
+    const ref fact = analysis.nodes[index];
+    if (!fact.visibleTextBytes || fact.visibleTextBytes > 128 || fact.paragraphCount ||
+            reply.authorSource == size_t.max || reply.timestampSource == size_t.max) return false;
+    auto posting = sourcePostingOwner(tree, analysis, reply.sourceRoot);
+    if (posting.body == semanticNoNode || posting.author == semanticNoNode ||
+            reply.authorSource < posting.author ||
+            reply.authorSource >= analysis.nodes[posting.author].subtreeEnd) return false;
+    size_t branch = index;
+    while (tree.nodes[branch].parentIndex != size_t.max &&
+            tree.nodes[branch].parentIndex != reply.sourceRoot)
+        branch = tree.nodes[branch].parentIndex;
+    if (tree.nodes[branch].parentIndex != reply.sourceRoot || branch == posting.body) return false;
+    if (position) {
+        if (reply.authorSource < branch || reply.authorSource >= analysis.nodes[branch].subtreeEnd ||
+                reply.timestampSource < branch || reply.timestampSource >= analysis.nodes[branch].subtreeEnd)
+            return false;
+        bool numeric;
+        foreach (i; index + 1 .. cast(size_t)fact.subtreeEnd) {
+            const ref child = tree.nodes[i];
+            if (child.kind != HtmlNodeKind.text || child.parentIndex != index ||
+                    !asciiCount(child.text)) return false;
+            numeric = true;
+        }
+        return numeric;
+    }
+    if (branch != index) return false;
+    string count, displayCount, action;
+    string displayRole;
+    for (size_t i = index + 1; i < fact.subtreeEnd;
+            i = analysis.nodes[i].subtreeEnd) {
+        const ref child = tree.nodes[i];
+        if (child.name == "meta") {
+            if (hasToken(attribute(child, "itemprop"), "userInteractionCount")) {
+                auto value = trimField(attribute(child, "content"));
+                if (!fieldDigits(value, 1, 12) || count.length) return false;
+                count = value;
+            }
+            if (hasToken(attribute(child, "itemprop"), "interactionType")) {
+                if (action.length) return false;
+                auto value = attribute(child, "content");
+                if (value == "http://schema.org/LikeAction" || value == "https://schema.org/LikeAction")
+                    action = "like";
+                else if (value == "http://schema.org/VoteAction" || value == "https://schema.org/VoteAction")
+                    action = "vote";
+                else return false;
+            }
+            continue;
+        }
+        string label;
+        if (child.kind == HtmlNodeKind.text) {
+            label = trimField(child.text);
+            if (!label.length) continue;
+        } else if (child.name == "span" && !itemScope(child)) {
+            label = directFieldText(tree, analysis, i);
+            if (!label.length && analysis.nodes[i].visibleTextBytes) return false;
+        } else return false;
+        if (!label.length) continue;
+        if (displayCount.length) return false;
+        displayCount = explicitCountLabel(label);
+        if (!displayCount.length) return false;
+        auto words = fieldWords(label);
+        if (words.length == 2) displayRole = words[1];
+    }
+    bool roleMatches = !displayRole.length ||
+        (action == "like" && (tokenEqual(displayRole, "like") || tokenEqual(displayRole, "likes"))) ||
+        (action == "vote" && (tokenEqual(displayRole, "vote") || tokenEqual(displayRole, "votes")));
+    return count.length && displayCount == count && action.length && roleMatches;
+}
+
+private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
+        size_t textIndex, const ref SemanticReply reply, bool discussionOnly) pure {
     // Modification dates are not the posting timestamp. Preserve their
     // visible source text rather than treating them as selected metadata.
     if (modificationTimeContext(tree, textIndex, reply.sourceRoot)) return false;
@@ -513,6 +937,9 @@ private bool acceptedReplayMetadata(const ref HtmlTree tree,
             p = tree.nodes[p].parentIndex) {
         const ref n = tree.nodes[p];
         if (p == reply.authorSource || p == reply.timestampSource) return true;
+        if (discussionOnly && (sameReplyAttributionPermalink(tree, analysis, p, reply.sourceRoot) ||
+                provenAuthorLabel(tree, analysis, p, reply) ||
+                typedPostingAuxiliary(tree, analysis, p, reply))) return true;
         if (itemScope(n)) return false; // independently typed non-author evidence
         // A native button is explicit UI. Other elements need actual
         // interactive semantics and an explicit action role/marker; a
@@ -748,12 +1175,13 @@ private bool labelledReplyCollection(const ref HtmlTree tree, const ref Semantic
 /// Assign each corroborated reply to the outer conventional collection or
 /// nearest explicitly typed thread. Foreign microdata cannot lend replies.
 private uint threadForReply(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
-        const bool[] markers, const bool[] replyCandidates, size_t index) pure {
+        const bool[] markers, const bool[] replyCandidates, const bool[] questionForums,
+        size_t index) pure {
     if (markers[index] && typedReply(tree.nodes[index])) return cast(uint)index;
     uint thread = noOwner;
     for (size_t p = tree.nodes[index].parentIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
         const ref fact = analysis.nodes[p];
-        if (typedDiscussion(tree.nodes[p])) return cast(uint)p;
+        if (typedDiscussion(tree.nodes[p]) || questionForums[p]) return cast(uint)p;
         if (markers[p]) {
             if (itemScope(tree.nodes[p]) && !typedReply(tree.nodes[p])) return noOwner;
             thread = cast(uint)p;
@@ -1333,15 +1761,18 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
     uint[] replyThread, replyCounts, strongReplyCounts, replyBodyRoots;
     auto markers = new bool[n];
     auto forumRoots = new bool[n];
+    auto questionForums = new bool[n];
     // Context boundaries precede reply metadata inference. Source order
     // makes enclosing marker lookups deterministic and bounded by DOM depth.
     foreach (i, ref const node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element || analysis.nodes[i].has(SemanticNodeFlag.hidden)) continue;
         const ref fact = analysis.nodes[i];
         visibleArticleWrappers += node.name == "article" && fact.visibleTextBytes != 0;
+        questionForums[i] = discussionOnly && sourceQuestionForum(tree, analysis, i);
+        forumRoots[i] = questionForums[i];
         markers[i] = discussionMarker(node, analysis, i) ||
             (fact.has(SemanticNodeFlag.reply) && inlineTypedCommentRoot(tree, analysis, markers, i)) ||
-            labelledReplyCollection(tree, analysis, i);
+            labelledReplyCollection(tree, analysis, i) || questionForums[i];
         if (fact.visibleTextBytes) {
             discussionEvidence |= markers[i] || fact.has(SemanticNodeFlag.reply) ||
                 (discussionOnly && explicitForumPost(node) && attribute(node, "id").length != 0);
@@ -1393,6 +1824,23 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
             fact.has(SemanticNodeFlag.hidden) || fact.has(SemanticNodeFlag.chrome);
         if (blocked[i] || node.kind != HtmlNodeKind.element || !fact.visibleTextBytes) continue;
         bool explicitRoot = explicitReplyRoot(node, analysis, i);
+        // A visible directly owned starter inside a standalone typed
+        // forum has an independent text and author/time boundary even
+        // when it lacks Comment markup; never infer from the thread alone.
+        if (discussionOnly && node.parentIndex != size_t.max &&
+                ((!itemScope(node) && schemaOnlyType(tree.nodes[node.parentIndex], "DiscussionForumPosting")) ||
+                 (questionForums[node.parentIndex] && (!itemScope(node) ||
+                    (schemaOnlyType(node, "Answer") &&
+                     (hasToken(attribute(node, "itemprop"), "suggestedAnswer") ||
+                      hasToken(attribute(node, "itemprop"), "acceptedAnswer"))))))) {
+            auto posting = sourcePostingOwner(tree, analysis, i);
+            if (posting.body != semanticNoNode) {
+                replyCandidates[i] = true;
+                replyBodyRoots[i] = posting.body;
+                replyLeads[i] = posting.author;
+                continue;
+            }
+        }
         bool shortReply = fact.visibleTextBytes < 24;
         bool linkHeavy = fact.linkTextBytes > 0.5 * fact.visibleTextBytes;
         if ((shortReply || linkHeavy) && (!discussionOnly || !explicitRoot)) continue;
@@ -1485,7 +1933,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
     }
     foreach (i, ref const node; tree.nodes) {
         if (!replyCandidates[i]) continue;
-        auto thread = threadForReply(tree, analysis, markers, replyCandidates, i);
+        auto thread = threadForReply(tree, analysis, markers, replyCandidates, questionForums, i);
         if (thread == noOwner) continue;
         replyThread[i] = thread;
         ++replyCounts[thread];
@@ -1616,12 +2064,9 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                 ++totalReplies;
                 replyAt[i] = cast(uint)regions[r].replies.length;
                 size_t parentReply = inheritedReply == noOwner ? size_t.max : cast(size_t)inheritedReply;
-                bool siblingParent;
-                if (discussionOnly && parentReply == size_t.max) {
+                if (discussionOnly && parentReply == size_t.max)
                     parentReply = nestedSiblingReplyParent(tree, analysis, markers,
                         owner, replyAt, replyThread, r, plans[r].root, i);
-                    siblingParent = parentReply != size_t.max;
-                }
                 auto explicitParent = attribute(node, "data-parent-id");
                 bool parentSupplied;
                 foreach (ref const a; node.attributes)
@@ -1637,9 +2082,9 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                     }
                     if (!ambiguous && matched != size_t.max &&
                             (parentReply == size_t.max || parentReply == matched)) parentReply = matched;
-                    else if (siblingParent)
+                    else if (discussionOnly && parentSupplied)
                         parentReply = size_t.max; // unresolved or conflicting explicit topology
-                } else if (siblingParent && parentSupplied)
+                } else if (discussionOnly && parentSupplied)
                     parentReply = size_t.max; // malformed or self-referential explicit topology
                 auto newReply = SemanticReply(i, parentReply);
                 if (replyBodyRoots[i] != semanticNoNode) newReply.bodySource = replyBodyRoots[i];
@@ -1757,7 +2202,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
         auto entry = &regions[r].replies[ordinal];
         if (entry.bodySource == size_t.max || (i >= entry.bodySource &&
                 i < analysis.nodes[entry.bodySource].subtreeEnd)) continue;
-        if (!acceptedReplayMetadata(tree, i, *entry)) entry.bodySource = size_t.max;
+        if (!acceptedReplayMetadata(tree, analysis, i, *entry, discussionOnly)) entry.bodySource = size_t.max;
     }
 
     // Reply bodies are separately replayable from the output itself.
@@ -1797,7 +2242,7 @@ private SemanticExtraction extractOwnedBlocks(const ref HtmlTree tree,
                     explicitReplyBodyMarker(tree.nodes[p], typedReply(tree.nodes[entry.sourceRoot])) ||
                     pairedReplyField(tree, analysis, p, entry.sourceRoot, "content", "username");
             }
-            if (!authoredContext) metadata = acceptedReplayMetadata(tree, i, entry);
+            if (!authoredContext) metadata = acceptedReplayMetadata(tree, analysis, i, entry, discussionOnly);
         }
         if (!metadata && !bodies[r][reply].append(node.text, block, aggregateReplyBytes))
             return failed(true, discussionEvidence);
@@ -2999,5 +3444,224 @@ unittest {
         assert(replies[1].sourceRoot > replies[0].sourceRoot &&
             replies[2].sourceRoot > replies[1].sourceRoot);
         assert(replies[1].parentReply == (i < 2 ? 0 : size_t.max));
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    // Legacy source date links are adjacent to, not part of, the prose.
+    // The label must be in the same accepted author field; a similarly
+    // named in-body element or foreign permalink must remain visible.
+    enum head = `<section id="comments"><li class="comment" id="r"><article class="comment-body">
+        <footer class="comment-meta"><div class="comment-author"><cite class="fn">Fixture A</cite><span class="says">says:</span></div>
+        <div class="commentmetadata"><a href="#r">January 3, 2026</a></div></footer>
+        <div class="comment-content">The reader verifies the field observation and reports the measured result.</div>`;
+    foreach (i, suffix; ["", `<div class="comment-meta"><a href="#different">A different source's correction.</a></div>`,
+            `<div class="comment-meta"><a href="#r">A different source's correction.</a></div>`,
+            `<div class="comment-meta"><a href="https://foreign.invalid/#r">A different source's correction.</a></div>`]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])(head ~ suffix ~ "</article></li></section>"));
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+        const ref reply = result.regions[0].replies[0];
+        assert(reply.author == "Fixture A");
+        assert(reply.timestamp.length == 0); // never invent time semantics
+        assert(!reply.body.canFind("January 3") && !reply.body.canFind("says:"));
+        assert(reply.body.canFind("field observation"));
+        if (i) assert(reply.body.canFind("A different source's correction."));
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    // Paired username/content is not authority to discard arbitrary date
+    // or rating fields. No independently material gain supported that
+    // auxiliary suppression prototype, and meaningful text stays.
+    auto parsed = parseHtml(cast(const(ubyte)[])`<section id="comments"><div class="comment" id="r"><div class="comment_content">
+        <div class="username"><a href="/profile">Fixture A</a></div>
+        <div class="date">Correction: 2 people died.</div>
+        <div class="content">The reader verifies the local observation and reports a measured result.</div>
+        <div class="rating"><strong>Correction:</strong> 4 people objected.</div></div></div></section>`);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+    const ref reply = result.regions[0].replies[0];
+    assert(reply.body.canFind("Correction: 2 people died.") && reply.body.canFind("4 people objected."));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum root = `<div itemscope itemtype="https://schema.org/DiscussionForumPosting">
+        <h1>Field observation discussion</h1>
+        <div id="starter"><header><span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Fixture A</span></span><time datetime="2026-01-02">January 2</time></header>
+        <div itemprop="text"><p>The initiating resident describes a local field measurement in detail.</p></div></div>
+        <div id="reply" itemscope itemtype="https://schema.org/Comment" itemprop="comment">
+        <span itemprop="author">Fixture B</span><time itemprop="datePublished" datetime="2026-01-03">January 3</time>
+        <div itemprop="text"><p>The second resident requests further details about the reported measurement.</p></div></div></div>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])root);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].kind == SemanticRegionKind.forum);
+    auto replies = result.regions[0].replies;
+    assert(replies.length == 2);
+    assert(replies[0].author == "Fixture A" && replies[0].timestamp == "2026-01-02" &&
+        replies[0].body.canFind("initiating resident") && replies[0].parentReply == size_t.max);
+    assert(replies[1].author == "Fixture B" && replies[1].body.canFind("second resident"));
+    // A mixed foreign typed container or an unrelated article may not
+    // lend independent starter ownership.
+    import std.string : replace;
+    auto foreign = parseHtml(cast(const(ubyte)[])root.replace("DiscussionForumPosting", "DiscussionForumPosting https://schema.org/NewsArticle"));
+    auto ff = analyzeSemanticHtml(foreign.tree);
+    auto excluded = extractDiscussionBlocks(foreign.tree, ff);
+    if (excluded.regions.length)
+        foreach (ref reply; excluded.regions[0].replies) assert(reply.author != "Fixture A");
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum start = `<div id="starter"><header><span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Fixture A</span></span><time datetime="2026-01-02">January 2</time></header>
+        <div itemprop="text"><p>The initiating resident asks how to verify a local field measurement.</p></div></div>`;
+    enum answer = `<div id="answer" itemscope itemtype="https://schema.org/Answer" itemprop="suggestedAnswer">
+        <header><span itemprop="author" itemscope itemtype="https://schema.org/Person"><span itemprop="name">Fixture B</span></span>
+        <time itemprop="datePublished" datetime="2026-01-03">January 3</time></header>
+        <div itemprop="text"><p>The second resident describes an independent way to verify the measurement.</p></div></div>`;
+    enum root = `<div itemscope itemtype="https://schema.org/QAPage"><div itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+        <h1>Field observation question</h1>` ~ start ~ answer ~ "</div></div>";
+    auto parsed = parseHtml(cast(const(ubyte)[])root);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].kind == SemanticRegionKind.forum);
+    auto replies = result.regions[0].replies;
+    assert(replies.length == 2 && replies[0].author == "Fixture A" && replies[1].author == "Fixture B");
+    assert(replies[0].timestamp == "2026-01-02" && replies[1].timestamp == "2026-01-03");
+    assert(replies[0].body.canFind("initiating resident") && replies[1].body.canFind("second resident"));
+    // Schema Question/Answer without real post ownership is not a forum:
+    // FAQPage, mixed Question scope, editorial nesting, and missing attribution.
+    import std.string : replace;
+    foreach (negative; [root.replace("QAPage", "FAQPage"),
+            root.replace("Question", "Question https://schema.org/NewsArticle"),
+            `<article itemscope itemtype="https://schema.org/NewsArticle">` ~ root ~ "</article>",
+            `<div itemscope itemtype="https://schema.org/Product">` ~ root ~ "</div>",
+            root.replace("datetime=", "data-date="),
+            root.replace(`</span></span><time datetime="2026-01-02">January 2</time>`,
+                `</span><time itemprop="birthDate" datetime="1990-01-02">January 2</time></span>`),
+            root.replace(`<time datetime="2026-01-02">January 2</time>`,
+                `<p>The meeting happened <time datetime="2026-01-02">January 2</time></p>`),
+            root.replace(`<div id="starter"><header><span itemprop="author"`,
+                    `<div id="starter"><header><div class="comment"><span itemprop="author"`)
+                .replace(`January 2</time></header>`, `January 2</time></div></header>`),
+            `<div itemscope itemtype="https://schema.org/QAPage">` ~
+                root[`<div itemscope itemtype="https://schema.org/QAPage">`.length .. $-6] ~
+                root[`<div itemscope itemtype="https://schema.org/QAPage">`.length .. $-6]
+                    .replace(`id="starter"`, `id="starter2"`).replace(`id="answer"`, `id="answer2"`) ~ "</div>"]) {
+        auto source = parseHtml(cast(const(ubyte)[])negative);
+        auto nf = analyzeSemanticHtml(source.tree);
+        assert(extractDiscussionBlocks(source.tree, nf).regions.length == 0);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum root = `<div itemscope itemtype="https://schema.org/DiscussionForumPosting">
+        <div id="starter"><header><span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Fixture A</span></span><time datetime="2026-01-02">January 2</time>
+        <span itemprop="position">17</span></header>
+        <div itemprop="text"><p>The resident describes a field measurement at position <span itemprop="position">42</span>.</p></div>
+        <div itemprop="interactionStatistic" itemscope itemtype="https://schema.org/InteractionCounter">
+        <meta itemprop="interactionType" content="https://schema.org/LikeAction">
+        <meta itemprop="userInteractionCount" content="3"><span>3 Likes</span></div></div></div>`;
+    auto parsed = parseHtml(cast(const(ubyte)[])root);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+    const ref reply = result.regions[0].replies[0];
+    assert(reply.author == "Fixture A" && reply.timestamp == "2026-01-02");
+    assert(reply.body == "The resident describes a field measurement at position 42.");
+    // Reader-facing region retains separately typed metadata.
+    assert(renderSemanticPlainText(result.regions[0].tree).canFind("3 Likes"));
+    import std.string : replace;
+    auto ambiguous = parseHtml(cast(const(ubyte)[])root.replace("userInteractionCount", "untypedCount"));
+    auto af = analyzeSemanticHtml(ambiguous.tree);
+    auto ar = extractDiscussionBlocks(ambiguous.tree, af);
+    assert(ar.regions[0].replies[0].body.canFind("3 Likes"));
+    auto correction = parseHtml(cast(const(ubyte)[])root.replace("3 Likes", "Correction: 3 events were omitted."));
+    auto cf = analyzeSemanticHtml(correction.tree);
+    auto cr = extractDiscussionBlocks(correction.tree, cf);
+    assert(cr.regions[0].replies[0].body.canFind("Correction: 3 events were omitted."));
+    foreach (bad; [root.replace("LikeAction", "NewsArticle"),
+            root.replace("LikeAction", "VoteAction"),
+            root.replace("LikeAction", "LikeAction https://schema.org/VoteAction"),
+            root.replace(`<meta itemprop="userInteractionCount"`,
+                `<meta itemprop="interactionType" content="https://schema.org/LikeAction"><meta itemprop="userInteractionCount"`)]) {
+        auto wrong = parseHtml(cast(const(ubyte)[])bad);
+        auto wf = analyzeSemanticHtml(wrong.tree);
+        auto wr = extractDiscussionBlocks(wrong.tree, wf);
+        assert(wr.regions[0].replies[0].body.canFind("3 Likes"));
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    auto parsed = parseHtml(cast(const(ubyte)[])`<section id="comments"><li class="comment" id="r"><article class="comment-body">
+        <footer class="comment-meta"><div class="comment-author"><cite class="fn">Fixture A</cite><span class="says">Correction: not true.</span></div></footer>
+        <div class="comment-content">The reader verifies the field observation and reports the measured result.</div></article></li></section>`);
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto result = extractDiscussionBlocks(parsed.tree, facts);
+    assert(result.regions[0].replies[0].body.canFind("Correction: not true."));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum content = `<section id="comments"><div class="comment" id="r">
+        <div class="comment-author">Fixture A</div>
+        <div class="comment-meta"><a href="#r">January 3, 2026</a></div>
+        <div class="comment-content">The resident describes a measured field observation.</div></div></section>`;
+    import std.string : replace;
+    foreach (negative; [
+            `<head><base href="https://foreign.invalid/"></head>` ~ content,
+            `<head><link rel="canonical" href="https:///path"></head>` ~
+                content.replace(`href="#r"`, `href="https:///path#r"`),
+            `<head><link rel="canonical" href="https://valid.invalid/path"></head>` ~
+                content.replace(`href="#r"`, `href="https://valid.invalid/path#r"`),
+            `<div id="r">Another node owning the same ID.</div>` ~ content,
+            content.replace("January 3, 2026", "2026-99-99"),
+            content.replace("January 3, 2026", "January 3, 2026 at 99:99")]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])negative);
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
+        const ref reply = result.regions[0].replies[0];
+        assert(reply.body.canFind("January 3, 2026") || reply.body.canFind("2026-99-99"));
+    }
+    assert(explicitDateLabel("February 29, 2024 at 11:59 pm"));
+    assert(!explicitDateLabel("February 29, 2025") && !explicitDateLabel("2026-01-01 at 13:00 pm"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum open = `<section id="comments"><div class="comment" id="a">
+        <div class="comment-author">Fixture A</div><div class="comment-content">The first resident reports a measured field observation.</div>
+        <div class="replies"><div class="comment" id="b"`;
+    enum close = `><div class="comment-author">Fixture B</div><div class="comment-content">The second resident describes independent verification.</div></div></div></div>
+        <div class="comment" id="c"><div class="comment-author">Fixture C</div><div class="comment-content">Another resident reports a later result.</div></div></section>`;
+    // Even DOM-contained replies must abstain on explicitly contradictory
+    // parent evidence; known valid backward references and absence retain
+    // the structurally established parent.
+    foreach (i, attr; ["", ` data-parent-id="a"`, ` data-parent-id="missing"`,
+            ` data-parent-id="b"`, ` data-parent-id="c"`, ` data-parent-id=""`]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])(open ~ attr ~ close));
+        auto facts = analyzeSemanticHtml(parsed.tree);
+        auto result = extractDiscussionBlocks(parsed.tree, facts);
+        assert(result.regions.length == 1 && result.regions[0].replies.length == 3);
+        assert(result.regions[0].replies[1].parentReply == (i < 2 ? 0 : size_t.max));
     }
 }

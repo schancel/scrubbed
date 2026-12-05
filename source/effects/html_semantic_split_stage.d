@@ -5,7 +5,8 @@ module effects.html_semantic_split_stage;
 import content.pieces : Content, ContentPiece;
 import domain.document : OutputName;
 import domain.document_metadata : maxStructuredSectionPayloadBytes;
-import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus;
+import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, selectedContentTreeWithSourceNodes;
+import effects.html_ownership_projection : projectRegionEvidence, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes, MarkdownRenderOptions;
 import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, maxSemanticReplyBodyBytes;
@@ -57,15 +58,17 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool annotateSourceMetadata;
     bool sourceUrlFromRecordKey;
     bool includeSourceIdentity;
+    bool includeRegionEvidence;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
-            bool includeSourceIdentity) immutable {
+            bool includeSourceIdentity, bool includeRegionEvidence) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
         this.annotateSourceMetadata = annotateSourceMetadata;
         this.sourceUrlFromRecordKey = sourceUrlFromRecordKey;
         this.includeSourceIdentity = includeSourceIdentity;
+        this.includeRegionEvidence = includeRegionEvidence;
     }
 }
 
@@ -232,7 +235,9 @@ private bool retainedReplySource(const ref SemanticRegion region,
 private StageDecision splitRegions(StageDocument input, SemanticExtraction result,
         bool retainDiscussion, string fallbackMarkdown = null,
         string stageKey = semanticSplitStageKeyV1,
-        const MarkdownRenderOptions options = MarkdownRenderOptions.init) pure {
+        const MarkdownRenderOptions options = MarkdownRenderOptions.init,
+        const(HtmlTree)* source = null, const(SemanticAnalysis)* facts = null,
+        bool includeRegionEvidence = false) pure {
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
         return StageDecision.quarantine("semanticAbstained");
@@ -246,7 +251,8 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
     foreach (ref const region; result.regions)
         if (region.kind == SemanticRegionKind.article) ++articleCount;
     foreach (i, ref region; result.regions) {
-        bool renderLegacy = fallbackMarkdown.length && !region.tree.nodes.length;
+        bool renderLegacy = fallbackMarkdown.length && (!region.tree.nodes.length ||
+            (stageKey == ownershipSplitStageKeyV1 && region.compatibilityFallback && region.kind == SemanticRegionKind.other));
         if ((i && region.sourceRoot <= previousRoot) || (region.sourceRoot == size_t.max && !renderLegacy))
             return StageDecision.quarantine("semanticInvalidOrder");
         previousRoot = region.sourceRoot;
@@ -334,6 +340,27 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                     stageKey)
                 .withStructuredSection(semanticSplitSectionV1, cast(immutable(ubyte)[]) encoded,
                     stageKey);
+            if (includeRegionEvidence) {
+                // Evidence abstention is not editorial abstention. Keep the
+                // primary bytes and mark unavailable/invalid/bounded evidence
+                // explicitly instead of asserting synthetic source ownership.
+                string evidence;
+                if (source is null || facts is null || !region.sourceNodes.length)
+                    evidence = `{"version":"ownership-region:v1","status":"no-source-map"}`;
+                else {
+                    auto projected = projectRegionEvidence(*source, *facts, region);
+                    final switch (projected.status) {
+                        case ProjectionStatus.projected: evidence = projected.json; break;
+                        case ProjectionStatus.invalidSourceMap: evidence = `{"version":"ownership-region:v1","status":"invalid-source-map"}`; break;
+                        case ProjectionStatus.limitExceeded: evidence = `{"version":"ownership-region:v1","status":"limit-exceeded"}`; break;
+                    }
+                }
+                if (evidence.length > maxSemanticAggregateBytesV1 - aggregate)
+                    return StageDecision.quarantine("ownershipAggregateLimit");
+                aggregate += evidence.length;
+                child.metadata = child.metadata.withStructuredSection(ownershipRegionSectionV1,
+                    cast(immutable(ubyte)[]) evidence, stageKey);
+            }
         } catch (Exception) {
             return StageDecision.quarantine("semanticMetadataConflict");
         }
@@ -361,7 +388,8 @@ private StageDecision independentDiscussionSplit(StageDocument input, const ref 
 
 private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         const ref HtmlTree source, const ref SemanticAnalysis analysis,
-        const MarkdownRenderOptions options, string stageKey) pure {
+        const MarkdownRenderOptions options, string stageKey,
+        immutable(OwnershipSplitConfiguration) ownership = null) pure {
     auto result = extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
@@ -419,6 +447,14 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             region.kind = SemanticRegionKind.other;
             region.sourceRoot = origin;
             region.compatibilityFallback = true;
+            if (ownership !is null && ownership.includeRegionEvidence && primary.node != size_t.max) {
+                auto mapped = result.regions.length ? selectedContentTreeWithSourceNodes(projection, primary.node) :
+                    selectedContentTreeWithSourceNodes(source, primary.node);
+                region.tree = mapped.tree;
+                region.sourceNodes = mapped.sourceNodes;
+                if (result.regions.length)
+                    foreach (ref src; region.sourceNodes) src = origins[src];
+            }
             result.regions ~= region;
             import std.algorithm.sorting : sort;
             sort!((a,b) => a.sourceRoot < b.sourceRoot)(result.regions);
@@ -426,7 +462,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         }
     }
     result.abstained = !result.regions.length;
-    return splitRegions(input, result, true, markdown, stageKey, options);
+    return splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
+        ownership !is null && ownership.includeRegionEvidence);
 }
 
 private StageDecision applySemanticSplit(StageDocument input,
@@ -502,7 +539,7 @@ private StageDecision applyOwnershipSplit(StageDocument input,
         input = annotateHtmlMetadataFromTree(input, document.tree,
             configured.sourceUrlFromRecordKey, configured.includeSourceIdentity);
     try return independentDiscussionSplitWithFacts(input, document.tree, document.semantic,
-        configured.renderOptions, ownershipSplitStageKeyV1);
+        configured.renderOptions, ownershipSplitStageKeyV1, configured);
     catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
     catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
 }
@@ -516,6 +553,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto annotate = "annotate-source-metadata" in options;
     auto sourceContext = "source-url-from-record-key" in options;
     auto sourceIdentity = "include-source-identity" in options;
+    auto evidence = "include-region-evidence" in options;
     bool annotateSource = annotate !is null && annotate.asBoolean;
     bool urlContext = sourceContext !is null && sourceContext.asBoolean;
     bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
@@ -528,7 +566,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     return ConfiguredStageTransform(&applyOwnershipSplit,
         new immutable OwnershipSplitConfiguration(charset is null ? null : charset.asText(),
             limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
-            renderOptions, annotateSource, urlContext, identity));
+            renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -590,7 +628,8 @@ static this() {
          OptionDeclaration("preserve-join-controls", OptionType.boolean),
          OptionDeclaration("annotate-source-metadata", OptionType.boolean),
          OptionDeclaration("source-url-from-record-key", OptionType.boolean),
-         OptionDeclaration("include-source-identity", OptionType.boolean)],
+         OptionDeclaration("include-source-identity", OptionType.boolean),
+         OptionDeclaration("include-region-evidence", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;

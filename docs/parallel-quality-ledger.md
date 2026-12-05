@@ -40,3 +40,11 @@ Source-only annotation audit before final extraction: standalone discussion star
 - Fresh structure dev 13 editorial/civic/statistical captures, 2 families, 5 tables/205 anchors/5 spans; independent val 4 separate-family pages, 4 tables/379 anchors/3 spans. New final structure reserve acquisition continues.
 
 Multilingual final rights-only manifest correction: exact linked BY-SA 4.0 for Arabic/Persian and robots SHA, no source or gold byte changes. Retired prior seal; replacement `a3c30924d8eeccd50b27fa3f077ed71b60b23a3f80ff8a7bc47bc3a416b4633d` verified before any extraction.
+
+## Fresh structural seals and review repairs
+
+- Additional structural final: four fresh statistical-release pages, one new family, 35 tables, 8,341 anchors and 221 spans, SHA-256 `9fc407c532fe0318d41d3d8c48787a44ae6479ff0b2c984d3c87c95e5b4a3afb`; separate one-article final (no tables) SHA `15f9231201d48bcc83f92df96d572dc63491d4e99939b08089f91e9ba40020df`. All final captures sealed, no extraction.
+- Discussion review two independent exact-archive reviewers confirm R1/R2 body suppression can remove real short corrections (permalink including foreign same-fragment, date/rating labels, arbitrary `.says`) and R4 QAPage under foreign Product falsely admitted. Narrow repair required before selection. Fresh R4 blinded gain documented above. More independent phpBB dev: five captures, 19 replies.
+- Article R6 `1fefc06`: mutable textarea control fences improve fresh 18-page dev 87.3645→94.3926% (+7.028pp); independent 18 article and 4 structure validation unchanged, historical dev unchanged. Exact independent review confirmed disabled controls lost despite mutable-only scope; fixed in `7c6ba70` pending re-review, native seven module suites pass. Preserve readonly/disabled/fieldset rules and code samples.
+- Renderer S5 opt-in preserve U+200C/U+200D visible join controls (not bidi/URI controls), fresh dev exact paragraphs 60→152/351; default unchanged. No Persian blinded validation yet, no claim independent gain. Article selection/structured fallback and renderer options require integration seam, default untouched.
+- Provisional same-option structure resource run 17,280 native attempts, no clear systematic degradation, agent commit `1ff6319`. FairGazette additional test-only structure assertions at `3fc7dea`, 5/5 prior native tests pass.

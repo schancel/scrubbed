@@ -7,7 +7,8 @@ import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxN
 import effects.html_tree_walk : attribute, asciiEqualIgnoreCase, hiddenTag;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag,
     analyzeSemanticHtml, semanticNoNode;
-import effects.html_main_content : selectedContentTreeWithSourceNodes, extractMainContent, MainContentStatus;
+import effects.html_main_content : selectedContentTreeWithSourceNodes, extractMainContent, MainContentStatus,
+    MainContentResult, SelectedContentWithSourceNodes;
 import std.uni : isWhite, isControl;
 import std.utf : decode, encode, UseReplacementDchar;
 
@@ -288,7 +289,7 @@ private void pruneArticleWithLegacyPolicy(ref SemanticRegion region, bool preser
     size_t root = 0;
     // When separate contextual documents exist, retain the whole owned
     // editorial article and leave narrower ordinary-page selection alone.
-    if (!preserveContext) {
+    if (!preserveContext && preferredOrigin == size_t.max) {
         auto winner = extractMainContent(region.tree, false);
         if (winner.status == MainContentStatus.selected && winner.node < region.tree.nodes.length)
             root = winner.node;
@@ -342,11 +343,10 @@ private bool conventionalArticleWrapper(const ref HtmlTree source, const ref Sem
 /// editorial wrapper evidence establishes article identity.
 private bool safeCompatibilityRegion(const ref HtmlTree source, const ref SemanticAnalysis analysis,
         const SemanticRegion[] regions, const bool[] markers, const uint[] replyThread,
+        const ref MainContentResult winner, ref SelectedContentWithSourceNodes selected,
         ref SemanticRegion region, size_t ignoredRegion = size_t.max,
         bool ignoreArticles = false) pure {
-    auto winner = extractMainContent(source, false);
     if (winner.status != MainContentStatus.selected || winner.node >= source.nodes.length) return false;
-    auto selected = selectedContentTreeWithSourceNodes(source, winner.node);
     if (!selected.tree.nodes.length) return false;
     foreach (i, origin; selected.sourceNodes) {
         const ref facts = analysis.nodes[origin];
@@ -366,6 +366,9 @@ private bool safeCompatibilityRegion(const ref HtmlTree source, const ref Semant
     region.sourceRoot = winner.node;
     auto remap = new size_t[selected.tree.nodes.length];
     remap[] = size_t.max;
+    region.tree.nodes = new HtmlNode[selected.tree.nodes.length];
+    region.sourceNodes = new size_t[selected.tree.nodes.length];
+    size_t retainedCount;
     foreach (i, origin; selected.sourceNodes) {
         if (analysis.nodes[origin].has(SemanticNodeFlag.hidden)) continue;
         auto node = selected.tree.nodes[i];
@@ -373,11 +376,13 @@ private bool safeCompatibilityRegion(const ref HtmlTree source, const ref Semant
             if (remap[node.parentIndex] == size_t.max) continue;
             node.parentIndex = remap[node.parentIndex];
         }
-        remap[i] = region.tree.nodes.length;
-        region.tree.nodes ~= node;
-        region.sourceNodes ~= origin;
+        remap[i] = retainedCount;
+        region.tree.nodes[retainedCount] = node;
+        region.sourceNodes[retainedCount++] = origin;
         region.tree.observedBytes += nodeObservation(node);
     }
+    region.tree.nodes = region.tree.nodes[0 .. retainedCount];
+    region.sourceNodes = region.sourceNodes[0 .. retainedCount];
     if (!region.tree.nodes.length) return false;
     if (conventionalArticleWrapper(source, analysis, winner.node)) {
         auto retainedFacts = analyzeSemanticHtml(region.tree);
@@ -501,7 +506,7 @@ private bool explicitLandmarkRegion(const ref HtmlTree tree, const ref SemanticA
     foreach (i, ref const node; tree.nodes) {
         const ref f = analysis.nodes[i];
         if (f.has(SemanticNodeFlag.hidden) || f.has(SemanticNodeFlag.chrome)) continue;
-        if (!(node.name == "main" || hasToken(attribute(node, "role"), "main"))) continue;
+        if (!f.has(SemanticNodeFlag.main)) continue;
         if (root != size_t.max) return false;
         root = i;
     }
@@ -918,12 +923,30 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
         foreach (i, ref reply; regions[r].replies)
             reply.body = bodies[r][i].bytes.idup;
 
+    // All canonical and compatibility paths share one legacy ranking and
+    // one mapped retained tree, computed lazily only when needed.
+    MainContentResult legacyCache;
+    SelectedContentWithSourceNodes mappedCache;
+    bool ranked, mapped;
+    ref MainContentResult legacyDecision() pure {
+        if (!ranked) { legacyCache = extractMainContent(tree, false); ranked = true; }
+        return legacyCache;
+    }
+    ref SelectedContentWithSourceNodes legacyMapping() pure {
+        if (!mapped) {
+            const ref winner = legacyDecision();
+            if (winner.status == MainContentStatus.selected && winner.node < n)
+                mappedCache = selectedContentTreeWithSourceNodes(tree, winner.node);
+            mapped = true;
+        }
+        return mappedCache;
+    }
     size_t preferredOrigin = size_t.max;
     if (!discussionEvidence && count == 1 && regions[0].kind == SemanticRegionKind.article) {
-        auto legacy = extractMainContent(tree, false);
+        const ref legacy = legacyDecision();
         if (legacy.status == MainContentStatus.selected && legacy.node < n) {
             if (owner[legacy.node] != 0) return failed(false, false);
-            auto retained = selectedContentTreeWithSourceNodes(tree, legacy.node);
+            const ref retained = legacyMapping();
             bool entirelyOwned = true;
             foreach (i, origin; retained.sourceNodes) {
                 if (retained.tree.nodes[i].kind == HtmlNodeKind.text &&
@@ -1023,9 +1046,9 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
             // uniquely source-owned editorial root containing its winner.
             SemanticRegion canonical;
             bool safe = safeCompatibilityRegion(tree, analysis, result.regions, markers,
-                replyThread, canonical, size_t.max, true);
+                replyThread, legacyDecision(), legacyMapping(), canonical, size_t.max, true);
             size_t matching = size_t.max;
-            size_t winner = safe ? canonical.sourceRoot : extractMainContent(tree, false).node;
+            size_t winner = safe ? canonical.sourceRoot : legacyDecision().node;
             foreach (i, ref const region; result.regions) {
                 if (region.kind != SemanticRegionKind.article || winner < region.sourceRoot ||
                         winner >= analysis.nodes[region.sourceRoot].subtreeEnd) continue;
@@ -1060,7 +1083,7 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     if (articleCount == 1 && !hasForum) {
         SemanticRegion canonical;
         if (safeCompatibilityRegion(tree, analysis, result.regions, markers, replyThread,
-                canonical, articleIndex)) {
+                legacyDecision(), legacyMapping(), canonical, articleIndex)) {
             ref const original = result.regions[articleIndex];
             bool withinArticle = canonical.sourceRoot >= original.sourceRoot &&
                 canonical.sourceRoot < analysis.nodes[original.sourceRoot].subtreeEnd;
@@ -1101,7 +1124,8 @@ SemanticExtraction extractSemanticBlocks(const ref HtmlTree tree,
     }
     if (discussionEvidence && !hasArticle && !hasForum) {
         SemanticRegion fallback;
-        if (safeCompatibilityRegion(tree, analysis, result.regions, markers, replyThread, fallback)) {
+        if (safeCompatibilityRegion(tree, analysis, result.regions, markers, replyThread,
+                legacyDecision(), legacyMapping(), fallback)) {
             if (result.regions.length == maxSemanticRegions ||
                     !deriveBlocks(tree, analysis, fallback, totalBlocks))
                 return failed(true, discussionEvidence);

@@ -141,8 +141,8 @@ Source-anchor labels retain 8,341 physical raw cells; the evaluator
 excludes empty/unmatchable anchors for its 7,979-cell denominator.
 On statistical releases alone table output count stayed two, matched
 shape count stayed two, and anchor F1 6.756→7.045%. The combined
-headerless/span/joiner options also emitted three unaligned one-cell
-tables in the separate multilingual cohort with zero gold tables. Treat
+headerless/span/joiner options also emitted three unaligned tables with three total nonempty
+cell anchors in the separate multilingual cohort with zero gold tables. Treat
 this as a real measured correspondence precision limitation (aggregate
 table F1 decreases 10.811→10.000%, paired family-cluster interval
 [-1.508,0] pp); this cannot be explained away as a net improvement,

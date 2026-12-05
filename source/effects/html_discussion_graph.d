@@ -8,7 +8,7 @@ import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, maxNodes, maxDepth;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml;
 import std.uni : isWhite, isControl;
 import std.utf : decode, encode, UseReplacementDchar;
-import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind, extractDiscussionBlocks, extractDiscussionBlocksArchitectureFromFacts, maxSemanticReplies,
+import effects.html_semantic_blocks : SemanticExtraction, SemanticReply, SemanticRegion, SemanticRegionKind, extractDiscussionBlocks, extractDiscussionBlocksArchitectureFromFacts, maxSemanticReplies,
     maxSemanticReplyFieldBytes, maxSemanticReplyBodyBytes, maxSemanticReplyAggregateBytes;
 
 enum string discussionGraphVersion = "scrubbed.discussion-graph.v1";
@@ -274,6 +274,353 @@ private bool modifiedField(const ref HtmlTree source, const ref SemanticAnalysis
     return false;
 }
 
+// A conventional posting is not recognized from a visual card alone.
+// Require independent template-declared identity relations: post id,
+// owned body/profile IDs in that same namespace, two self permalinks,
+// and corroborating profile identity in the source attribution header.
+// The source collection supplies a distinct topic heading and homogeneous
+// sibling roles; it may not contain arbitrary independent editorial prose.
+private struct ConventionalPost {
+    size_t root = discussionNoSource;
+    size_t body = discussionNoSource;
+    size_t author = discussionNoSource;
+    size_t posted = discussionNoSource;
+    string authorText;
+    string postedText;
+    string bodyText;
+}
+
+private string attr(const ref HtmlNode node, string name) pure {
+    bool repeated;
+    auto value = uniqueAttribute(node, name, repeated);
+    return repeated ? null : value;
+}
+private bool classRole(const ref HtmlNode node, string role) pure {
+    return containsToken(attr(node,"class"), role);
+}
+private bool visibleElement(const ref HtmlTree tree, const ref SemanticAnalysis facts, size_t i) pure {
+    return tree.nodes[i].kind == HtmlNodeKind.element &&
+        !facts.nodes[i].has(SemanticNodeFlag.hidden) && facts.nodes[i].visibleTextBytes != 0;
+}
+private bool foreignScope(const ref HtmlNode node, const ref SemanticAnalysis facts, size_t i) pure {
+    return hasAttribute(node,"itemscope") || facts.nodes[i].has(SemanticNodeFlag.article) ||
+        facts.nodes[i].has(SemanticNodeFlag.articleBody) || node.name == "blockquote" ||
+        facts.nodes[i].has(SemanticNodeFlag.discussion) || facts.nodes[i].has(SemanticNodeFlag.reply);
+}
+private bool uniqueSourceId(const size_t[string] counts, string id) pure {
+    auto count = id in counts;
+    return safeId(id) && count !is null && *count == 1;
+}
+private bool localPostLink(string href, string id, string route) pure {
+    // Same-source fragment or an exact topic route with the source's
+    // post namespace. Never accept external URLs or a cross-thread URL
+    // just because its trailing fragment happens to equal this DOM id.
+    if (href == "#" ~ id) return true;
+    if (route != "viewtopic.php" && route != "./viewtopic.php") return false;
+    if (href.length <= route.length + id.length + 2 ||
+            href[0..route.length] != route || href[route.length] != '?' ||
+            href[$-id.length-1 .. $] != "#" ~ id) return false;
+    auto query = href[route.length+1 .. $-id.length-1];
+    size_t at, matches;
+    while (at < query.length) {
+        size_t end=at;
+        while (end<query.length && query[end]!='&') ++end;
+        if (query[at..end] == "p=" ~ id[1..$]) ++matches;
+        else if (query[at..end].length >= 2 && query[at..at+2] == "p=") return false;
+        at=end+1;
+    }
+    return matches==1;
+}
+private string conventionalPlain(const ref HtmlTree tree, const ref SemanticAnalysis facts,
+        size_t root, ref size_t aggregate, size_t maxBytes = maxSemanticReplyBodyBytes) pure {
+    ProjectedText text;
+    for (size_t i=root+1; i<facts.nodes[root].subtreeEnd; ++i) {
+        const ref f=facts.nodes[i];
+        const ref node=tree.nodes[i];
+        if(f.has(SemanticNodeFlag.hidden) || node.name=="button" || node.name=="input" ||
+                node.name=="select" || node.name=="textarea" || node.name=="nav") {
+            i=f.subtreeEnd-1; continue;
+        }
+        if(node.name=="br" || node.name=="hr") {
+            if(text.bytes.length) text.pending=true;
+            continue;
+        }
+        if(node.kind!=HtmlNodeKind.text) continue;
+        size_t block=root;
+        for(size_t p=node.parentIndex;p!=root && p!=discussionNoSource;p=tree.nodes[p].parentIndex)
+            if(blockForPlain(tree.nodes[p].name)) {block=p;break;}
+        if(!text.append(node.text,block,aggregate) || text.bytes.length>maxBytes) return null;
+    }
+    return text.bytes.idup;
+}
+private size_t uniqueUsername(const ref HtmlTree tree, const ref SemanticAnalysis facts, size_t root) pure {
+    size_t found=discussionNoSource;
+    for(size_t i=root+1;i<facts.nodes[root].subtreeEnd;++i) {
+        if(!visibleElement(tree,facts,i) || foreignScope(tree.nodes[i],facts,i)) {
+            i=facts.nodes[i].subtreeEnd-1;
+            continue;
+        }
+        if(tree.nodes[i].name=="a" &&
+                (classRole(tree.nodes[i],"username") || classRole(tree.nodes[i],"username-coloured")) &&
+                attr(tree.nodes[i],"href").length) {
+            if(found!=discussionNoSource) return discussionNoSource;
+            found=i;
+        }
+    }
+    return found;
+}
+private ConventionalPost prosilverPost(const ref HtmlTree tree, const ref SemanticAnalysis facts,
+        const size_t[string] idCounts, size_t root, string route) pure {
+    const ref node=tree.nodes[root];
+    auto id=attr(node,"id");
+    if(node.name!="div" || !classRole(node,"post") || !classRole(node,"has-profile") ||
+            !uniqueSourceId(idCounts,id) || id.length<2 || id[0]!='p' || !allDigits(id[1..$]) ||
+            foreignScope(node,facts,root)) return ConventionalPost.init;
+    size_t profile=discussionNoSource, postbody=discussionNoSource, wrapper=discussionNoSource;
+    // Exactly one visible direct inner element hosts the distinct profile
+    // and content-owner branches. Empty whitespace and anchors do not own text.
+    for(size_t i=root+1;i<facts.nodes[root].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(!visibleElement(tree,facts,i) || !classRole(tree.nodes[i],"inner") ||
+                wrapper!=discussionNoSource || foreignScope(tree.nodes[i],facts,i)) return ConventionalPost.init;
+        wrapper=i;
+    }
+    if(wrapper==discussionNoSource) return ConventionalPost.init;
+    for(size_t i=wrapper+1;i<facts.nodes[wrapper].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(!visibleElement(tree,facts,i) || foreignScope(tree.nodes[i],facts,i)) return ConventionalPost.init;
+        if(classRole(tree.nodes[i],"postprofile") && profile==discussionNoSource) profile=i;
+        else if(classRole(tree.nodes[i],"postbody") && postbody==discussionNoSource) postbody=i;
+        else if(classRole(tree.nodes[i],"back2top") &&
+                facts.nodes[i].linkTextBytes==facts.nodes[i].visibleTextBytes) {
+            // Explicit page-top link is non-body navigation in this
+            // template. The old prototype rejected this sibling on all
+            // historical source posts.
+            size_t anchors;
+            for(size_t j=i+1;j<facts.nodes[i].subtreeEnd;++j)
+                if(tree.nodes[j].name=="a" && !facts.nodes[j].has(SemanticNodeFlag.hidden) &&
+                        attr(tree.nodes[j],"href")=="#top") ++anchors;
+            if(anchors!=1) return ConventionalPost.init;
+        } else return ConventionalPost.init;
+    }
+    if(profile==discussionNoSource || postbody==discussionNoSource ||
+            attr(tree.nodes[profile],"id")!="profile"~id[1..$] ||
+            !uniqueSourceId(idCounts,attr(tree.nodes[profile],"id"))) return ConventionalPost.init;
+    size_t shell=discussionNoSource;
+    for(size_t i=postbody+1;i<facts.nodes[postbody].subtreeEnd;i=facts.nodes[i].subtreeEnd)
+        if(visibleElement(tree,facts,i) && attr(tree.nodes[i],"id")=="post_content"~id[1..$] &&
+                !foreignScope(tree.nodes[i],facts,i)) shell=i;
+    if(shell==discussionNoSource || !uniqueSourceId(idCounts,attr(tree.nodes[shell],"id"))) return ConventionalPost.init;
+    size_t content=discussionNoSource, header=discussionNoSource, title=discussionNoSource;
+    for(size_t i=shell+1;i<facts.nodes[shell].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!visibleElement(tree,facts,i)) continue;
+        if(foreignScope(tree.nodes[i],facts,i)) return ConventionalPost.init;
+        if(tree.nodes[i].name=="div" && classRole(tree.nodes[i],"content")) {
+            if(content!=discussionNoSource) return ConventionalPost.init;
+            content=i;
+        } else if(tree.nodes[i].name=="p" && classRole(tree.nodes[i],"author")) {
+            if(header!=discussionNoSource) return ConventionalPost.init;
+            header=i;
+        } else if(tree.nodes[i].name=="h3") {
+            if(title!=discussionNoSource) return ConventionalPost.init;
+            title=i;
+        }
+    }
+    if(content==discussionNoSource || title==discussionNoSource || header==discussionNoSource ||
+            title>=header || header>=content) return ConventionalPost.init;
+    size_t titleLinks, headerLinks, posted=discussionNoSource;
+    for(size_t i=title+1;i<facts.nodes[title].subtreeEnd;++i)
+        if(visibleElement(tree,facts,i) && tree.nodes[i].name=="a" &&
+                localPostLink(attr(tree.nodes[i],"href"),id,route)) ++titleLinks;
+    for(size_t i=header+1;i<facts.nodes[header].subtreeEnd;++i) {
+        if(foreignScope(tree.nodes[i],facts,i)) return ConventionalPost.init;
+        if(tree.nodes[i].name=="a" && !facts.nodes[i].has(SemanticNodeFlag.hidden) &&
+                localPostLink(attr(tree.nodes[i],"href"),id,route)) ++headerLinks;
+        if(tree.nodes[i].name=="time" && visibleElement(tree,facts,i)) {
+            if(posted!=discussionNoSource || hasAttribute(tree.nodes[i],"name") ||
+                    hasAttribute(tree.nodes[i],"property") ||
+                    (hasAttribute(tree.nodes[i],"itemprop") &&
+                     attr(tree.nodes[i],"itemprop")!="datePublished")) return ConventionalPost.init;
+            posted=i;
+        }
+    }
+    if(titleLinks!=1 || headerLinks!=1 || posted==discussionNoSource) return ConventionalPost.init;
+    auto postedText=attr(tree.nodes[posted],"datetime");
+    if(!explicitMachineDate(postedText)) return ConventionalPost.init;
+    auto a=uniqueUsername(tree,facts,header), b=uniqueUsername(tree,facts,profile);
+    if(a==discussionNoSource || b==discussionNoSource || attr(tree.nodes[a],"href")!=attr(tree.nodes[b],"href"))
+        return ConventionalPost.init;
+    size_t bytes;
+    auto author=conventionalPlain(tree,facts,a,bytes,maxSemanticReplyFieldBytes);
+    auto profileAuthor=conventionalPlain(tree,facts,b,bytes,maxSemanticReplyFieldBytes);
+    if(!author.length || author!=profileAuthor) return ConventionalPost.init;
+    return ConventionalPost(root,content,a,posted,author,postedText,null);
+}
+private void retainBranch(const ref HtmlTree source, const ref SemanticAnalysis facts, size_t collection,
+        size_t root, ref bool[] keep) pure {
+    // Retain exact ancestors for provenance and visible branch bytes;
+    // never alter original DOM attributes or fabricate wrapper nodes.
+    for(size_t p=root;p!=discussionNoSource && p>=collection;p=source.nodes[p].parentIndex)
+        keep[p]=true;
+    for(size_t i=root;i<facts.nodes[root].subtreeEnd;++i) {
+        const ref node=source.nodes[i];
+        if(facts.nodes[i].has(SemanticNodeFlag.hidden) || node.name=="button" || node.name=="input" ||
+                node.name=="select" || node.name=="textarea" || node.name=="nav") {
+            i=facts.nodes[i].subtreeEnd-1;
+            continue;
+        }
+        keep[i]=true;
+    }
+}
+private bool appendConventionalRegion(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        size_t collection, size_t heading, scope const ConventionalPost[] posts,
+        scope const size_t[] ancillary, out SemanticRegion region) pure {
+    auto keep=new bool[source.nodes.length];
+    keep[collection]=true;
+    retainBranch(source,facts,collection,heading,keep);
+    foreach(p; ancillary) retainBranch(source,facts,collection,p,keep);
+    size_t aggregate;
+    foreach(ref const post; posts) {
+        auto body=conventionalPlain(source,facts,post.body,aggregate);
+        if(!body.length) return false;
+        // Retain separately owned visible body and surrounding source
+        // context, except explicitly identified profile/control branches.
+        // Ancillary notices, attachment captions and signatures must not
+        // disappear simply because they were outside the posting body.
+        retainBranch(source,facts,collection,post.body,keep);
+        retainBranch(source,facts,collection,post.author,keep);
+        retainBranch(source,facts,collection,post.posted,keep);
+        for(size_t i=post.root+1;i<facts.nodes[post.root].subtreeEnd;++i) {
+            if(i==post.body) {i=facts.nodes[i].subtreeEnd-1;continue;}
+            const ref node=source.nodes[i];
+            if(facts.nodes[i].has(SemanticNodeFlag.hidden) || classRole(node,"postprofile") ||
+                    classRole(node,"back2top") || classRole(node,"post-buttons") ||
+                    node.name=="button" || node.name=="input" || node.name=="select" || node.name=="textarea" ||
+                    node.name=="nav") {i=facts.nodes[i].subtreeEnd-1;continue;}
+            keep[i]=true;
+        }
+        region.replies ~= SemanticReply(post.root,discussionNoSource,post.authorText,post.postedText,
+            post.author,post.posted,body,post.body);
+    }
+    region.kind=SemanticRegionKind.forum;
+    region.sourceRoot=collection;
+    auto remap=new size_t[source.nodes.length];
+    remap[]=discussionNoSource;
+    for(size_t i=collection;i<facts.nodes[collection].subtreeEnd;++i) if(keep[i]) {
+        const ref node=source.nodes[i];
+        auto parent=i==collection ? discussionNoSource : remap[node.parentIndex];
+        if(i!=collection && parent==discussionNoSource) return false;
+        remap[i]=region.tree.nodes.length;
+        region.tree.nodes~=HtmlNode(node.kind,parent,node.name,node.text,node.attributes.dup);
+        region.sourceNodes~=i;
+        region.tree.observedBytes+=HtmlNode.sizeof+node.name.length+node.text.length;
+        foreach(ref const a; node.attributes)
+            region.tree.observedBytes+=a.sizeof+a.name.length+a.value.length;
+    }
+    return region.tree.nodes.length && analyzeSemanticHtml(region.tree).valid;
+}
+private SemanticExtraction conventionalForum(const ref HtmlTree source, const ref SemanticAnalysis facts) pure {
+    SemanticExtraction none;
+    none.abstained=true;
+    if(!facts.valid || facts.nodes.length!=source.nodes.length || source.nodes.length>maxNodes) return none;
+    // Only a standalone topic template can lend a collection authority.
+    // Embedded/ambiguous cards must remain with the existing selector.
+    size_t body=discussionNoSource, collection=discussionNoSource, heading=discussionNoSource;
+    foreach(i,ref const node; source.nodes) {
+        if(node.name=="body" && !facts.nodes[i].has(SemanticNodeFlag.hidden) &&
+                classRole(node,"section-viewtopic")) {
+            if(body!=discussionNoSource) return none;
+            body=i;
+        }
+        if(visibleElement(source,facts,i) && (facts.nodes[i].has(SemanticNodeFlag.article) ||
+                facts.nodes[i].has(SemanticNodeFlag.articleBody))) return none;
+    }
+    if(body==discussionNoSource) return none;
+    size_t[string] ids;
+    foreach(i,ref const node;source.nodes) {
+        foreach(ref const a;node.attributes) if(a.name=="id" && safeId(a.value)) ++ids[a.value];
+        if(i>body && i<facts.nodes[body].subtreeEnd && visibleElement(source,facts,i) &&
+                classRole(node,"page-body") && attr(node,"role")=="main") {
+            if(collection!=discussionNoSource) return none;
+            collection=i;
+        }
+    }
+    if(collection==discussionNoSource || foreignScope(source.nodes[collection],facts,collection)) return none;
+    // A coherent heading establishes the topic route before any post
+    // fragment witnesses are read.
+    string route;
+    for(size_t i=collection+1;i<facts.nodes[collection].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!visibleElement(source,facts,i)) continue;
+        if(source.nodes[i].name=="h2" && classRole(source.nodes[i],"topic-title")) {
+            if(heading!=discussionNoSource) return none;
+            heading=i;
+            size_t links;
+            for(size_t j=i+1;j<facts.nodes[i].subtreeEnd;++j) {
+                if(source.nodes[j].name!="a" || !visibleElement(source,facts,j)) continue;
+                auto href=attr(source.nodes[j],"href");
+                size_t n;
+                while(n<href.length && href[n]!='?' && href[n]!='#') ++n;
+                if(href[0..n]=="viewtopic.php" || href[0..n]=="./viewtopic.php") {
+                    route=href[0..n]; ++links;
+                }
+            }
+            if(links!=1) return none;
+        }
+    }
+    if(heading==discussionNoSource) return none;
+    ConventionalPost[] posts;
+    size_t[] ancillary;
+    for(size_t i=collection+1;i<facts.nodes[collection].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        const ref f=facts.nodes[i]; const ref node=source.nodes[i];
+        if(!f.visibleTextBytes || f.has(SemanticNodeFlag.hidden) || i==heading) continue;
+        if(!visibleElement(source,facts,i) || foreignScope(node,facts,i)) return none;
+        if(classRole(node,"post")) {
+            auto p=prosilverPost(source,facts,ids,i,route);
+            if(p.root==discussionNoSource || posts.length==maxSemanticReplies) return none;
+            posts~=p;
+            continue;
+        }
+        // Known topic actions may contain controls and repeated
+        // breadcrumbs, not independent prose. Retain short neutral
+        // unassigned context (not lent to any post) verbatim.
+        bool action=classRole(node,"action-bar") || node.name=="nav" || node.name=="form";
+        bool neutral=node.name=="div" && !hasAttribute(node,"id") && !hasAttribute(node,"class") &&
+            f.visibleTextBytes<=128 && f.paragraphCount==0;
+        if(!action && !neutral) return none;
+        for(size_t j=i+1;j<f.subtreeEnd;++j) {
+            if(facts.nodes[j].has(SemanticNodeFlag.hidden)) continue;
+            if(foreignScope(source.nodes[j],facts,j) || classRole(source.nodes[j],"post")) return none;
+            if(neutral && (facts.nodes[j].has(SemanticNodeFlag.paragraph) || facts.nodes[j].has(SemanticNodeFlag.heading)))
+                return none;
+        }
+        if(neutral) ancillary~=i;
+    }
+    if(posts.length<2 || posts[0].root<=heading) return none;
+    SemanticRegion region;
+    if(!appendConventionalRegion(source,facts,collection,heading,posts,ancillary,region)) return none;
+    SemanticExtraction found;
+    found.regions=[region];
+    found.discussionEvidence=true;
+    return found;
+}
+
+/// Existing explicit discussion decisions remain authoritative. Only the
+/// experimental graph path may recover a fully witnessed conventional
+/// topic when the existing architecture retained no discussion region.
+package SemanticExtraction extractGeneralizedDiscussionBlocksFromFacts(const ref HtmlTree source,
+        const ref SemanticAnalysis facts) pure {
+    auto prior=extractDiscussionBlocksArchitectureFromFacts(source,facts);
+    if(prior.limitExceeded || prior.regions.length) return prior;
+    auto candidate=conventionalForum(source,facts);
+    return candidate.regions.length ? candidate : prior;
+}
+
+/// Source-only public facade for native proof; no external trusted facts.
+SemanticExtraction extractGeneralizedDiscussionBlocks(const ref HtmlTree source) pure {
+    auto facts=analyzeSemanticHtml(source);
+    return extractGeneralizedDiscussionBlocksFromFacts(source,facts);
+}
+
 /// Validate exact region provenance before deriving owned graph fields.
 /// All returned strings and arrays are independently D-owned. No raw or
 /// parser-owned storage escapes. Complexity O(source + retained + replies)
@@ -281,13 +628,13 @@ private bool modifiedField(const ref HtmlTree source, const ref SemanticAnalysis
 /// Public safe source-only facade. The caller selects a source root, not
 /// mutable facts or a purported region capable of forging source authority.
 DiscussionGraphV1 buildDiscussionGraph(const ref HtmlTree source, size_t sourceRoot,
-        bool architecture = false) pure {
+        bool architecture = false, bool generalized = false) pure {
     auto facts = analyzeSemanticHtml(source);
     if (!facts.valid) return DiscussionGraphV1.init;
-    auto extracted = architecture ? extractDiscussionBlocksArchitectureFromFacts(source, facts) :
-        extractDiscussionBlocks(source,facts);
+    auto extracted = generalized ? extractGeneralizedDiscussionBlocksFromFacts(source,facts) :
+        architecture ? extractDiscussionBlocksArchitectureFromFacts(source, facts) : extractDiscussionBlocks(source,facts);
     foreach (ref const region; extracted.regions)
-        if (region.sourceRoot == sourceRoot) return buildDiscussionGraphFromFacts(source,facts,region);
+        if (region.sourceRoot == sourceRoot) return buildDiscussionGraphFromFacts(source,facts,region,generalized);
     return DiscussionGraphV1.init;
 }
 
@@ -295,7 +642,7 @@ DiscussionGraphV1 buildDiscussionGraph(const ref HtmlTree source, size_t sourceR
 /// Shared facts and region have been produced from the same parse and must
 /// never be supplied by an external caller.
 package DiscussionGraphV1 buildDiscussionGraphFromFacts(const ref HtmlTree source,
-        const ref SemanticAnalysis analysis, const ref SemanticRegion region) pure {
+        const ref SemanticAnalysis analysis, const ref SemanticRegion region, bool generalized=false) pure {
     if (!analysis.valid || source.nodes.length != analysis.nodes.length || source.nodes.length > maxNodes ||
             (region.kind != SemanticRegionKind.discussion && region.kind != SemanticRegionKind.forum) ||
             !region.sourceNodes.length || region.sourceNodes.length != region.tree.nodes.length ||
@@ -403,8 +750,23 @@ package DiscussionGraphV1 buildDiscussionGraphFromFacts(const ref HtmlTree sourc
     auto selectedBody = new size_t[region.replies.length];
     selectedBody[] = discussionNoSource;
     auto ambiguousBody = new bool[region.replies.length];
+    auto conventionalBody = new bool[region.replies.length];
+    if(generalized && region.kind==SemanticRegionKind.forum && classRole(source.nodes[region.sourceRoot],"page-body") &&
+            attr(source.nodes[region.sourceRoot],"role")=="main") {
+        foreach(ordinal,ref const reply;region.replies) {
+            auto root=reply.sourceRoot, body=reply.bodySource;
+            auto id=attr(source.nodes[root],"id");
+            if(id.length<2 || id[0]!='p' || !allDigits(id[1..$]) ||
+                    !classRole(source.nodes[root],"post") || body==discussionNoSource ||
+                    !ownedField(body,ordinal) || !classRole(source.nodes[body],"content")) continue;
+            auto parent=source.nodes[body].parentIndex;
+            if(parent==discussionNoSource || attr(source.nodes[parent],"id")!="post_content"~id[1..$]) continue;
+            selectedBody[ordinal]=body;
+            conventionalBody[ordinal]=true;
+        }
+    }
     foreach (i, owner; owners) {
-        if (owner == discussionNoSource || ambiguousBody[owner]) continue;
+        if (owner == discussionNoSource || ambiguousBody[owner] || conventionalBody[owner]) continue;
         auto src = region.sourceNodes[i];
         if (src == region.replies[owner].sourceRoot || !bodyRole(source.nodes[src]) ||
                 !analysis.nodes[src].visibleTextBytes) continue;
@@ -430,18 +792,22 @@ package DiscussionGraphV1 buildDiscussionGraphFromFacts(const ref HtmlTree sourc
     size_t projectionBytes;
     foreach (i, owner; owners) {
         if (owner == discussionNoSource || ambiguousBody[owner] ||
-                selectedBody[owner] == discussionNoSource ||
-                region.tree.nodes[i].kind != HtmlNodeKind.text) continue;
+                selectedBody[owner] == discussionNoSource) continue;
         auto src = region.sourceNodes[i];
         auto body = selectedBody[owner];
         bool inside = src > body && src < analysis.nodes[body].subtreeEnd;
+        auto projection = inside ? &explicitBodies[owner] : &outsideBodies[owner];
+        if(conventionalBody[owner] && (region.tree.nodes[i].name=="br" || region.tree.nodes[i].name=="hr")) {
+            if(projection.bytes.length) projection.pending=true;
+            continue;
+        }
+        if(region.tree.nodes[i].kind != HtmlNodeKind.text) continue;
         size_t block = region.replies[owner].sourceRoot;
         // Block boundary changes preserve a separating space. Every
         // retained text node contributes once to one projection.
         for (size_t p = region.tree.nodes[i].parentIndex; p != discussionNoSource && owners[p] == owner;
                 p = region.tree.nodes[p].parentIndex)
             if (blockForPlain(region.tree.nodes[p].name)) { block = region.sourceNodes[p]; break; }
-        auto projection = inside ? &explicitBodies[owner] : &outsideBodies[owner];
         if (!projection.append(region.tree.nodes[i].text,block,projectionBytes))
             return DiscussionGraphV1.init;
     }
@@ -836,5 +1202,78 @@ unittest {
         `<meta itemprop="dateModified" property="article:published_time" content="2026-01-02">`]) {
         auto rejected=graph(bad);
         assert(rejected.valid && rejected.vertices[0].modified.state==DiscussionFieldState.unknown);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+    import std.array : replace;
+
+    string fixturePost(size_t i) {
+        auto id="p"~i.to!string, suffix=i.to!string;
+        auto link="./viewtopic.php?p="~suffix~"#"~id;
+        return "<div id='"~id~"' class='post has-profile'><div class='inner'><dl class='postprofile' id='profile"~
+            suffix~"'><dt><a class='username' href='./member.php?u="~suffix~"'>Reader "~suffix~"</a></dt></dl>"~
+            "<div class='postbody'><div id='post_content"~suffix~"'><h3><a href='"~link~"'>Topic "~suffix~"</a></h3>"~
+            "<p class='author'><a href='"~link~"'>Post</a><strong><a class='username' href='./member.php?u="~
+            suffix~"'>Reader "~suffix~"</a></strong><time datetime='2026-03-01T10:00:00Z'>March 1</time></p>"~
+            "<div class='content'>The reader reports the schedule change.<br>Separate useful continuation. "~suffix~
+            "<blockquote>A quoted witness statement.</blockquote></div>"~
+            "<div class='notice'>A retained post-specific ancillary notice.</div></div></div>"~
+            "<div class='back2top'><a href='#top'>Top</a></div></div></div>";
+    }
+    enum opening="<body class='section-viewtopic'><div class='page-body' role='main'>"~
+        "<h2 class='topic-title'><a href='./viewtopic.php?t=1'>Topic heading</a></h2>";
+    enum closing="</div></body>";
+    auto two=fixturePost(1)~fixturePost(2);
+    auto markup=opening~two~closing;
+    auto parsed=parseHtml(cast(const(ubyte)[])markup);
+    auto facts=analyzeSemanticHtml(parsed.tree);
+    auto old=extractDiscussionBlocksArchitectureFromFacts(parsed.tree,facts);
+    assert(!old.regions.length); // former implementation cannot establish this conventional owner
+    auto candidate=extractGeneralizedDiscussionBlocks(parsed.tree);
+    assert(candidate.regions.length==1 && candidate.regions[0].kind==SemanticRegionKind.forum &&
+        candidate.regions[0].replies.length==2);
+    auto graph=buildDiscussionGraph(parsed.tree,candidate.regions[0].sourceRoot,true,true);
+    assert(graph.valid && graph.vertices.length==2);
+    foreach(i,ref v;graph.vertices) {
+        auto suffix=(i+1).to!string;
+        assert(v.sourceId=="p"~suffix && v.author.value=="Reader "~suffix &&
+            v.posted.value=="2026-03-01T10:00:00Z" && v.modified.state==DiscussionFieldState.unknown);
+        assert(v.bodySource!=discussionNoSource && v.explicitBodySource==v.bodySource &&
+            v.explicitBody==v.body && v.body.canFind("change. Separate") &&
+            v.body.canFind("A quoted witness statement.") && !v.body.canFind("ancillary notice"));
+        assert(v.outsideBodyText.canFind("A retained post-specific ancillary notice.") &&
+            !v.outsideBodyText.canFind("A quoted witness statement.") &&
+            v.parentOrdinal==discussionNoSource);
+    }
+    assert(!buildDiscussionGraph(parsed.tree,candidate.regions[0].sourceRoot,true).valid); // explicit opt-in only
+    foreach(bad; [
+        opening~fixturePost(1)~closing, // one card cannot prove a collection
+        markup.replace("section-viewtopic","unrelated"),
+        markup.replace("id='profile1'","id='profile2'"),
+        markup.replace("id='post_content1'","id='other_content1'"),
+        markup.replace("href='./viewtopic.php?p=1#p1'","href='https://foreign.example/?p=1#p1'"),
+        markup.replace("href='./viewtopic.php?p=1#p1'","href='./viewtopic.php?p=2#p1'"),
+        markup.replace("class='username'","class='profile-name'"),
+        markup.replace("datetime='2026-03-01T10:00:00Z'","datetime='2026-02-30T10:00:00Z'"),
+        markup.replace("<time datetime=", "<time itemscope itemtype='https://schema.org/Event' datetime="),
+        markup.replace("class='content'","class='content' hidden"),
+        opening~"<p>Unassigned editorial material must not become a forum.</p>"~two~closing,
+        opening~"<aside class='action-bar'><article>Unassigned editorial source.</article></aside>"~two~closing,
+        "<article>Independent editorial article.</article>"~markup,
+        markup.replace("<div class='back2top'><a href='#top'>Top</a></div>",
+            "<div class='back2top'><a href='#top'>Top</a><p>A meaningful editorial correction</p></div>"),
+        markup.replace("</body>","<div id='p1'>Duplicate source identity</div></body>")
+    ]) {
+        auto parsedBad=parseHtml(cast(const(ubyte)[])bad);
+        auto badFacts=analyzeSemanticHtml(parsedBad.tree);
+        auto badPrior=extractDiscussionBlocksArchitectureFromFacts(parsedBad.tree,badFacts);
+        auto result=extractGeneralizedDiscussionBlocks(parsedBad.tree);
+        assert(badPrior.regions.length==result.regions.length);
+        foreach(i,ref r;badPrior.regions)
+            assert(r.sourceRoot==result.regions[i].sourceRoot && r.tree.nodes==result.regions[i].tree.nodes);
     }
 }

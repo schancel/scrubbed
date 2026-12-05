@@ -6,7 +6,8 @@ import content.pieces : Content, ContentPiece;
 import domain.document : OutputName;
 import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructuredSectionsAggregatePayloadBytes;
 import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1;
-import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind;
+import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
+import effects.html_owned_regions : selectOwnedEditorialFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, selectedContentTreeWithSourceNodes;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
@@ -63,9 +64,10 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool includeRegionEvidence;
     bool includeDiscussionGraph;
     bool includeAlternates;
+    bool ownedEditorial;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
-            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates) immutable {
+            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -75,6 +77,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.includeRegionEvidence = includeRegionEvidence;
         this.includeDiscussionGraph = includeDiscussionGraph;
         this.includeAlternates = includeAlternates;
+        this.ownedEditorial = ownedEditorial;
     }
 }
 
@@ -449,6 +452,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
     string alternateEvidence;
+    AlternateEvidenceResult alternates;
     if (ownership !is null && ownership.includeAlternates) {
         // Witness roots are explicit, visible article scopes; an exact text
         // comparison alone never authorizes editorial ownership or deletion.
@@ -462,59 +466,113 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             if (!nested) witnessRoots ~= i;
             if (witnessRoots.length > 16) break;
         }
-        auto alternates = collectAlternateRepresentationsTrusted(source, analysis, witnessRoots);
+        alternates = collectAlternateRepresentationsTrusted(source, analysis, witnessRoots);
         alternateEvidence = encodeAlternateRepresentationEvidence(alternates);
         if (!alternateEvidence.length)
             alternateEvidence = alternates.limitExceeded ? `{"version":1,"status":"limit-exceeded"}` :
                 `{"version":1,"status":"unavailable"}`;
     }
 
-    HtmlTree projection;
-    size_t[] origins;
+    // Exclusion roots are source ordinals of independently established
+    // discussion scopes. A protected alternate may be added only if the
+    // prior selector actually chose that hidden control as its primary.
+    size_t[] exclusions;
     bool hasForum;
-    foreach (ref const region; result.regions) hasForum |= region.kind == SemanticRegionKind.forum;
-    if (result.regions.length) {
-        // Regions are sorted, disjoint source scopes from the same parse.
-        // Remove the full enclosing scope even if its retained discussion
-        // tree pruned UI, to avoid treating that UI as editorial evidence.
+    foreach (ref const region; result.regions) {
+        exclusions ~= region.sourceRoot;
+        hasForum |= region.kind == SemanticRegionKind.forum;
+    }
+    struct SourceProjection {
+        HtmlTree tree;
+        size_t[] origins;
+    }
+    SourceProjection project(scope const size_t[] roots) pure {
+        SourceProjection outp;
         auto remap = new size_t[source.nodes.length];
-        size_t regionAt;
+        size_t at;
         for (size_t i; i < source.nodes.length;) {
-            if (regionAt < result.regions.length && result.regions[regionAt].sourceRoot == i) {
+            if (at < roots.length && roots[at] == i) {
                 i = analysis.nodes[i].subtreeEnd;
-                ++regionAt;
+                ++at;
                 continue;
             }
             auto p = source.nodes[i].parentIndex;
             auto node = HtmlNode(source.nodes[i].kind,
                 p == size_t.max ? size_t.max : remap[p], source.nodes[i].name, source.nodes[i].text,
                 source.nodes[i].attributes.dup);
-            remap[i] = projection.nodes.length;
-            projection.nodes ~= node;
-            origins ~= i;
+            remap[i] = outp.tree.nodes.length;
+            outp.tree.nodes ~= node;
+            outp.origins ~= i;
             ++i;
         }
-        projection.observedBytes = source.observedBytes;
+        outp.tree.observedBytes = source.observedBytes;
+        return outp;
     }
-    auto primary = result.regions.length ? extractMainContentMarkdown(projection, options) :
+    SourceProjection projected;
+    if (exclusions.length) projected = project(exclusions);
+    auto primary = exclusions.length ? extractMainContentMarkdown(projected.tree, options) :
         extractMainContentMarkdown(source, options);
+    size_t origin = primary.node;
+    if (exclusions.length && origin != size_t.max) origin = projected.origins[origin];
+
+    bool protectedAlternateReroute;
+    size_t protectedOwner = size_t.max;
+    if (ownership !is null && ownership.ownedEditorial && ownership.includeAlternates &&
+            alternates.valid && !alternates.limitExceeded && alternateEvidence.length &&
+            primary.status == MainContentStatus.selected && origin != size_t.max) {
+        // A complete bounded representation must be available before we
+        // remove any control. Reserve ample room for the primary's other
+        // evidence and downstream measurement; otherwise preserve baseline.
+        size_t used;
+        foreach (ref const section; input.metadata.structuredSections) used += section.payload.length;
+        bool carrierBudget = input.metadata.structuredSections.length == 0 &&
+            used + alternateEvidence.length < maxStructuredSectionsAggregatePayloadBytes / 2;
+        if (carrierBudget) foreach (ref const rec; alternates.records) {
+            if (rec.kind != AlternateRepresentationKind.republishControl || !rec.presentationHidden ||
+                    rec.sourceArticleRoot == size_t.max || rec.sourceNode != origin || !rec.payload.length) continue;
+            auto nextRoots = exclusions.dup;
+            nextRoots ~= rec.sourceNode;
+            import std.algorithm.sorting : sort;
+            sort(nextRoots);
+            auto next = project(nextRoots);
+            auto candidate = extractMainContentMarkdown(next.tree, options);
+            if (candidate.status != MainContentStatus.selected || candidate.node >= next.origins.length) break;
+            auto candidateOrigin = next.origins[candidate.node];
+            if (candidateOrigin < rec.sourceArticleRoot ||
+                    candidateOrigin >= analysis.nodes[rec.sourceArticleRoot].subtreeEnd ||
+                    analysis.nodes[candidateOrigin].has(SemanticNodeFlag.hidden)) break;
+            // Source containment, not similarity, authorizes this change.
+            // The exact raw alternate remains in the separate wire section.
+            projected = next;
+            exclusions = nextRoots;
+            primary = candidate;
+            origin = candidateOrigin;
+            protectedOwner = rec.sourceArticleRoot;
+            protectedAlternateReroute = true;
+            break;
+        }
+    }
+
     string markdown;
-    if (primary.status == MainContentStatus.selected || primary.status == MainContentStatus.selectedStructuredData) {
-        auto origin = primary.node;
-        if (result.regions.length && origin != size_t.max) origin = origins[origin];
+    bool ownedSelected;
+    if (ownership !is null && ownership.ownedEditorial) {
+        auto expanded = selectOwnedEditorialFromFacts(source, analysis, exclusions, options.preserveJoinControls);
+        if (expanded.selected && (!protectedAlternateReroute || expanded.region.sourceRoot == protectedOwner)) {
+            result.regions ~= expanded.region;
+            ownedSelected = true;
+        }
+    }
+    if (!ownedSelected && (primary.status == MainContentStatus.selected || primary.status == MainContentStatus.selectedStructuredData)) {
         // A forum-only page is not an editorial publication. A second
         // genuine editorial scope or independent structured article is
         // needed to label its other selection as a primary document.
         bool editorial = !hasForum;
         if (hasForum && origin != size_t.max)
-            for (auto p = origin; p != size_t.max; p = source.nodes[p].parentIndex)
+            for (size_t p = origin; p != size_t.max; p = source.nodes[p].parentIndex)
                 if (analysis.nodes[p].has(SemanticNodeFlag.articleBody) ||
                         analysis.nodes[p].has(SemanticNodeFlag.article)) { editorial = true; break; }
         if (hasForum && primary.status == MainContentStatus.selectedStructuredData) {
-            // Legacy's broad structured fallback also accepts reviews,
-            // FAQs and recipes. A forum companion may only use explicit
-            // NewsArticle articleBody retained outside the forum scope.
-            primary.markdown = independentNewsArticleMarkdown(projection, options.preserveJoinControls);
+            primary.markdown = independentNewsArticleMarkdown(projected.tree, options.preserveJoinControls);
             editorial = primary.markdown.length != 0;
         }
         if (editorial) {
@@ -523,23 +581,23 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             region.sourceRoot = origin;
             region.compatibilityFallback = true;
             if (ownership !is null && ownership.includeRegionEvidence && primary.node != size_t.max) {
-                auto mapped = result.regions.length ? selectedContentTreeWithSourceNodes(projection, primary.node) :
+                auto mapped = exclusions.length ? selectedContentTreeWithSourceNodes(projected.tree, primary.node) :
                     selectedContentTreeWithSourceNodes(source, primary.node);
                 region.tree = mapped.tree;
                 region.sourceNodes = mapped.sourceNodes;
-                if (result.regions.length)
-                    foreach (ref src; region.sourceNodes) src = origins[src];
+                if (exclusions.length)
+                    foreach (ref src; region.sourceNodes) src = projected.origins[src];
             }
             result.regions ~= region;
-            import std.algorithm.sorting : sort;
-            sort!((a,b) => a.sourceRoot < b.sourceRoot)(result.regions);
             markdown = primary.markdown;
         }
     }
+    import std.algorithm.sorting : sort;
+    sort!((a,b) => a.sourceRoot < b.sourceRoot)(result.regions);
     result.abstained = !result.regions.length;
     return splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
         ownership !is null && ownership.includeRegionEvidence,
-        ownership !is null && ownership.includeDiscussionGraph, alternateEvidence);
+        ownership !is null && ownership.includeDiscussionGraph, alternateEvidence, protectedAlternateReroute);
 }
 
 private StageDecision applySemanticSplit(StageDocument input,
@@ -632,6 +690,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto evidence = "include-region-evidence" in options;
     auto graph = "include-discussion-graph" in options;
     auto alternates = "include-alternates" in options;
+    auto editorial = "owned-editorial" in options;
     bool annotateSource = annotate !is null && annotate.asBoolean;
     bool urlContext = sourceContext !is null && sourceContext.asBoolean;
     bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
@@ -645,7 +704,8 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
         new immutable OwnershipSplitConfiguration(charset is null ? null : charset.asText(),
             limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
-            graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean));
+            graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
+            editorial !is null && editorial.asBoolean));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -710,7 +770,8 @@ static this() {
          OptionDeclaration("include-source-identity", OptionType.boolean),
          OptionDeclaration("include-region-evidence", OptionType.boolean),
          OptionDeclaration("include-discussion-graph", OptionType.boolean),
-         OptionDeclaration("include-alternates", OptionType.boolean)],
+         OptionDeclaration("include-alternates", OptionType.boolean),
+         OptionDeclaration("owned-editorial", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;

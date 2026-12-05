@@ -29,6 +29,23 @@ def main():
                     actual,wanted=actual[:10],wanted[:10]
                 counts[k+"_present"]+=bool(actual)
                 counts[k+"_exact"]+=actual==wanted
+            # These are availability/agreement proxies, not ground-truth
+            # canonical/publisher identity or inferred language classification.
+            if "canonical_url" in row:
+                counts["canonical_url_pages"]+=1
+                url=row["canonical_url"]
+                counts["canonical_url_present"]+=bool(url)
+                if c.get("url"):
+                    counts["capture_url_available"]+=1
+                    counts["canonical_capture_url_exact"]+=url==c["url"]
+            if "site_name" in row:
+                counts["site_name_pages"]+=1
+                counts["site_name_present"]+=bool(row["site_name"])
+            if "declared_language" in row and c.get("language"):
+                counts["declared_language_expected"]+=1
+                language=normalized(row["declared_language"]).split("-",1)[0]
+                counts["declared_language_present"]+=bool(language)
+                counts["declared_language_agrees"]+=language==c["language"].lower().split("-",1)[0]
             text=normalized(row["text"])
             for k in ("with","without"):
                 for marker in c.get(k,[]):

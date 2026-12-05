@@ -36,6 +36,7 @@ def main():
     cases=[c for c in json.loads(a.manifest.read_text()) if c["split"]==a.split and c.get("corpus")=="corpus-wcxb-v2"]
     expected=Counter(); recovered=Counter(); output=Counter(); paragraph_totals=Counter()
     tested=0
+    sections=Counter()
     for start in range(0,len(cases),32):
         batch=cases[start:start+32]
         rows,_=probe([str(a.binary.resolve())],[root/c["path"] for c in batch])
@@ -49,12 +50,23 @@ def main():
             expected.update(g); output.update(o); recovered.update(g&o)
             # Text block overlap is an approximate retention measure, not
             # one-to-one DOM alignment. Count a gold block only once.
-            for block in gp:
+            cursor=0
+            for idx,block in enumerate(gp):
                 n=sum(block.values())
                 if not n: continue
                 paragraph_totals["reference"]+=1
                 paragraph_totals["matched"]+=any(sum((block&other).values())/n>=0.9 for other in op)
+                region=("begin","middle","end")[min(2,3*idx//max(1,len(gp)))]
+                sections[region+"_reference"]+=1
+                for j in range(cursor,len(op)):
+                    if sum((block&op[j]).values())/n>=0.9:
+                        paragraph_totals["ordered_matched"]+=1
+                        sections[region+"_ordered_matched"]+=1
+                        cursor=j+1
+                        break
     print(json.dumps({"pages":tested,"reference":dict(expected),"output":dict(output),
                       "count_overlap":dict(recovered),"reference_blocks":paragraph_totals["reference"],
-                      "matched_blocks":paragraph_totals["matched"]}))
+                      "matched_blocks":paragraph_totals["matched"],
+                      "ordered_matched_blocks":paragraph_totals["ordered_matched"],
+                      "sections":dict(sections)}))
 if __name__=="__main__":main()

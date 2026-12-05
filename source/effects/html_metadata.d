@@ -529,91 +529,6 @@ private string schemaItemType(const ref HtmlNode node) pure {
     return null;
 }
 
-// A corroborating heading is not editorial merely because it is the sole
-// H1. Reject explicit foreign, hidden, quoted, or navigational ancestry.
-private bool headlineContext(const ref HtmlTree tree, size_t nodeIndex) pure {
-    for (size_t p = nodeIndex; p != size_t.max; p = tree.nodes[p].parentIndex) {
-        const ref node = tree.nodes[p];
-        switch (node.name) {
-            case "head": case "script": case "style": case "template":
-            case "aside": case "nav": case "footer": case "blockquote": case "q":
-            case "dialog": case "form": case "figcaption": case "noscript":
-                return false;
-            default: break;
-        }
-        foreach (attr; node.attributes) {
-            if (attr.name == "hidden" || attr.name == "inert" ||
-                    (attr.name == "aria-hidden" && attr.value == "true")) return false;
-            // A style-bearing heading/ancestor may not be visible. Only
-            // the unambiguous hidden declarations are vetoes here.
-            if (attr.name == "style") {
-                auto value = normalized(attr.value);
-                if (value.indexOf("display:none") >= 0 || value.indexOf("display: none") >= 0 ||
-                        value.indexOf("visibility:hidden") >= 0 || value.indexOf("visibility: hidden") >= 0)
-                    return false;
-            }
-        }
-        if (hasItemScope(node)) {
-            auto type = schemaItemType(node);
-            if (!isEditorialArticleType(type) && type != "WebPage") return false;
-        }
-        auto cls = attribute(node, "class");
-        foreach (token; ["comment", "comments", "reply", "forum-post"])
-            if (hasClassToken(cls, token)) return false;
-    }
-    return true;
-}
-
-// Explicit headline metadata, independently corroborated by a sole visible
-// H1, can be more specific than a browser/tab title or social teaser. The
-// exact observed value is used, not stripped or guessed. Body microdata must
-// belong to the same owned editorial item as the heading.
-private void reconcileExplicitHeadline(ref HtmlMetadata result, const ref HtmlTree tree,
-        size_t head) pure {
-    if (result.title.status == "ambiguous" || result.title.overflow ||
-            result.title.candidates.length == maxMetadataCandidates) return;
-    size_t heading = size_t.max;
-    foreach (i, ref const node; tree.nodes) {
-        if (node.kind != HtmlNodeKind.element || node.name != "h1") continue;
-        if (heading != size_t.max) return;
-        heading = i;
-    }
-    if (heading == size_t.max || !headlineContext(tree, heading)) return;
-    // Do not assert visible-text equivalence when a descendant is itself
-    // hidden or foreign markup.
-    foreach (i, ref const node; tree.nodes[heading + 1 .. endOf(tree, heading)])
-        if (node.kind == HtmlNodeKind.element && !headlineContext(tree, i + heading + 1)) return;
-    auto visible = normalized(descendantText(tree, heading));
-    if (!visible.length || visible == result.title.value) return;
-    size_t evidence = size_t.max;
-    const headEnd = head == size_t.max ? 0 : endOf(tree, head);
-    auto headingOwner = nearestItemScope(tree, heading);
-    foreach (i, ref const node; tree.nodes) {
-        if (node.kind != HtmlNodeKind.element || node.name != "meta" || hasItemScope(node)) continue;
-        const isHead = head != size_t.max && i > head && i < headEnd;
-        auto item = attribute(node, "itemprop");
-        auto name = asciiMetadataKey(attribute(node, "name"));
-        bool explicitHeadline = (item == "headline" || name == "headline" || name == "articletitle");
-        if (!explicitHeadline) continue;
-        if (isHead) {
-            if (nearestItemScope(tree, i) != size_t.max) continue;
-        } else {
-            if (item != "headline" || headingOwner == size_t.max ||
-                    nearestItemScope(tree, i) != headingOwner ||
-                    !isEditorialArticleType(schemaItemType(tree.nodes[headingOwner])) ||
-                    !headlineContext(tree, i)) continue;
-        }
-        auto candidate = normalized(attribute(node, "content"));
-        if (!candidate.length) continue;
-        // Contradicting explicit headline fields do not confer authority.
-        if (candidate != visible) return;
-        if (evidence == size_t.max) evidence = i;
-    }
-    if (evidence == size_t.max) return;
-    offer(result.title, visible, "headline:h1-confirmed", evidence, -2);
-    decide(result.title);
-}
-
 /// Opt-in evidence helper for a caller-owned article subtree. Deliberately
 /// not called by extractHtmlMetadata or the existing default stages.
 string explicitOwnedArticleModificationDate(const ref HtmlTree tree, size_t i) pure {
@@ -938,7 +853,6 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
     decide(result.rights); decide(result.siteName); decide(result.description);
     decide(result.modifiedDate);
     reconcileSiteTitle(result, tree);
-    reconcileExplicitHeadline(result, tree, head);
     return result;
 }
 
@@ -1675,25 +1589,6 @@ unittest {
     assert(!m.date.value.length && !m.modifiedDate.value.length);
     m = extractFromHtml(`<meta name="Űubdate" content="2024-04-03">`);
     assert(!m.date.value.length);
-}
-
-// The exact visible article headline corroborates explicit article-specific
-// metadata. Generic browser title or social teaser need not be the headline.
-unittest {
-    auto m = extractFromHtml(`<title>Browser headline — site</title>` ~
-        `<article itemscope itemtype="https://schema.org/Article">` ~
-        `<meta itemprop="headline" content="Observed headline"><h1>Observed headline</h1></article>`);
-    assert(m.title.value == "Observed headline" && m.title.conflict);
-    m = extractFromHtml(`<title>Browser headline</title><meta name="ArticleTitle" content="Article headline">` ~
-        `<h1>Article headline</h1>`);
-    assert(m.title.value == "Article headline");
-    foreach (html; [
-        `<title>Actual headline</title><div itemscope itemtype="https://schema.org/Comment"><article itemscope itemtype="https://schema.org/Article"><meta itemprop="headline" content="Reader headline"><h1>Reader headline</h1></article></div>`,
-        `<title>Actual headline</title><meta itemprop="headline" content="Uncorroborated"><h1>Another headline</h1>`,
-        `<title>Actual headline</title><meta name="ArticleTitle" content="One headline"><meta name="headline" content="Another headline"><h1>One headline</h1>`,
-        `<title>Actual headline</title><meta name="ArticleTitle" content="One headline"><h1>One headline</h1><h1>Second headline</h1>`]) {
-        assert(extractFromHtml(html).title.value == "Actual headline");
-    }
 }
 
 // OpenGraph article:author and JSON-LD identifiers may be profile links;

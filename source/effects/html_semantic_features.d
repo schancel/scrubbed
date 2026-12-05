@@ -182,6 +182,25 @@ private immutable string[] chromeMarkers = ["ad", "ads", "advertisement", "adver
     "related", "recommendations", "sidebar", "cookie-banner", "cookie-consent-dialog"];
 private immutable string[] bylineMarkers = ["byline", "author"];
 
+// The independent discussion stage can skip full node analysis only if
+// *none* of its initial evidence gates could possibly succeed. Reuse the
+// exact schema and marker lists used by the full analyzer; visibility and
+// contextual ownership are deliberately not attempted here.
+bool directDiscussionCue(const ref HtmlNode node) pure {
+    Attributes a;
+    foreach (ref const attr; node.attributes) {
+        switch (attr.name) {
+        case "class": a.classes = attr.value; break;
+        case "id": a.id = attr.value; break;
+        case "itemtype": a.itemtype = attr.value; break;
+        case "itemscope": a.itemscope = true; break;
+        default: break;
+        }
+    }
+    return schemaType(a, discussionTypes) || schemaType(a, replyTypes) ||
+        marker(a, discussionMarkers) || marker(a, replyMarkers);
+}
+
 private enum uint descendantRegion = 1U << 31; // scratch, never returned
 private double fraction(ulong value, ulong total) pure nothrow @nogc {
     return total ? cast(double)value / total : 0.0;

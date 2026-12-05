@@ -8,8 +8,8 @@ import domain.document_metadata : maxStructuredSectionPayloadBytes;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus;
 import effects.html_main_content_markdown : extractMainContentMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes;
-import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, maxSemanticReplyBodyBytes;
-import effects.html_semantic_features : analyzeSemanticHtml, SemanticNodeFlag;
+import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, maxSemanticReplyBodyBytes, mayContainDiscussion;
+import effects.html_semantic_features : analyzeSemanticHtml, SemanticNodeFlag, SemanticAnalysis;
 import effects.html_metadata : extractHtmlMetadata, MetadataField, maxMetadataValueBytes,
     explicitOwnedArticleModificationDate;
 import effects.html_tree_walk : endOf;
@@ -327,10 +327,18 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
 /// No recognized discussion means the exact legacy path, not a semantic
 /// re-selection. Unknown source roots stay unknown (structured fallback).
 private StageDecision independentDiscussionSplit(StageDocument input, const ref HtmlTree source) pure {
-    auto analysis = analyzeSemanticHtml(source);
-    auto result = extractDiscussionBlocks(source, analysis);
-    if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
-    if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
+    SemanticAnalysis analysis;
+    SemanticExtraction result;
+    // Only called with parseHtml's valid owned tree. The parser enforces
+    // the same node/attribute/observation/depth bounds and preorder parent
+    // links as semantic analysis. If no evidence gate can fire, full
+    // analysis and selection would return no regions, then run legacy.
+    if (mayContainDiscussion(source)) {
+        analysis = analyzeSemanticHtml(source);
+        result = extractDiscussionBlocks(source, analysis);
+        if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
+        if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
+    }
 
     HtmlTree projection;
     size_t[] origins;

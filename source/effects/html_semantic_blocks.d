@@ -6,7 +6,7 @@ module effects.html_semantic_blocks;
 import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxNodes;
 import effects.html_tree_walk : attribute, hiddenTag;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag,
-    analyzeSemanticHtml, semanticNoNode;
+    analyzeSemanticHtml, semanticNoNode, directDiscussionCue;
 import effects.html_main_content : selectedContentTreeWithSourceNodes, extractMainContent, MainContentStatus,
     MainContentResult, SelectedContentWithSourceNodes;
 import std.uni : isWhite, isControl;
@@ -604,7 +604,10 @@ private bool discussionKind(SemanticRegionKind kind) pure nothrow @nogc {
 /// Conventional discussion markers require exact tokens, rather than
 /// substring matches which can mistake an editorial comments topic for UI.
 private bool discussionMarker(const ref HtmlNode node, const ref SemanticAnalysis analysis, size_t i) pure {
-    if (analysis.nodes[i].has(SemanticNodeFlag.discussion)) return true;
+    return analysis.nodes[i].has(SemanticNodeFlag.discussion) || additionalDiscussionMarker(node);
+}
+
+private bool additionalDiscussionMarker(const ref HtmlNode node) pure {
     const cls = attribute(node, "class"), id = attribute(node, "id");
     if (!cls.length && !id.length) return false;
     foreach (marker; ["comment-list", "comments-list", "commentlist", "message-list", "messageList"])
@@ -614,6 +617,25 @@ private bool discussionMarker(const ref HtmlNode node, const ref SemanticAnalysi
     if (classOrId(node, "wp-block-comments") || classOrId(node, "wp-block-comment-template")) return true;
     return (hasToken(cls, "responses") || hasToken(id, "responses")) &&
         hasToken(attribute(node, "role"), "region");
+}
+
+// Absence proof for the parser-owned discussion-only path. In the
+// extractOwnedBlocks initial loop, discussionEvidence can become true only
+// from a direct semantic discussion/reply flag, an additional marker,
+// a source-ID forum post, or a linked feed/labelled collection. The latter
+// two require at least one nonempty data-parent-id linking to a preceding
+// nonempty ID. Inline typed roots already require a direct reply flag.
+// False positives deliberately fall through to the unchanged analysis;
+// false negatives are forbidden. Keep this predicate coupled to those
+// initial evidence gates when new detector families are added.
+bool mayContainDiscussion(const ref HtmlTree tree) pure {
+    foreach (ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element) continue;
+        if (attribute(node, "data-parent-id").length ||
+                directDiscussionCue(node) || additionalDiscussionMarker(node) ||
+                (attribute(node, "id").length && explicitForumPost(node))) return true;
+    }
+    return false;
 }
 
 /// Schema.org Article.comment directly identifies an attached discussion
@@ -2924,4 +2946,25 @@ unittest {
     assert(result.regions[0].replies[0].timestamp == "2026-01-01");
     import std.algorithm.searching : canFind;
     assert(result.regions[0].replies[0].body.canFind("April 3"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    foreach (markup; [
+        "<section class='comments'><p>x</p></section>",
+        "<div class='COMMENTLIST'><p>x</p></div>",
+        "<article itemscope itemtype='https://schema.org/Comment'><p>x</p></article>",
+        "<article itemscope itemtype='https://schema.org/DiscussionForumPosting'><p>x</p></article>",
+        "<section class='responses' role='region'><p>x</p></section>",
+        "<article class='forum-post' id='one'><p>x</p></article>",
+        "<section role='region' aria-label='feedback'><li data-parent-id='one'><p>x</p></li></section>",
+        "<div role='feed'><article data-parent-id='one'><p>x</p></article></div>"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])markup);
+        assert(parsed.isParsed && mayContainDiscussion(parsed.tree));
+    }
+    auto plain = parseHtml(cast(const(ubyte)[])("<article><div class='body'><p>Editorial report.</p></div></article>"));
+    assert(plain.isParsed && !mayContainDiscussion(plain.tree));
+    auto analysis = analyzeSemanticHtml(plain.tree);
+    auto extracted = extractDiscussionBlocks(plain.tree, analysis);
+    assert(analysis.valid && !extracted.discussionEvidence && !extracted.regions.length);
 }

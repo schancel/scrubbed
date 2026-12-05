@@ -1909,11 +1909,26 @@ private bool equivalentRetainedStructure(const ref HtmlTree a, const ref HtmlTre
     return true;
 }
 
+// HTML textarea children are the mutable edit control's default
+// value, not independently owned editorial prose. A republishing widget
+// may contain the entire escaped source document and otherwise outrank it.
+// Preserve explicitly read-only file/sample controls and controls embedded
+// in a pre/code example rather than assuming all such data is chrome.
+private bool mutableTextControl(const ref HtmlTree tree, size_t index) pure {
+    ref const node = tree.nodes[index];
+    if (node.name != "textarea") return false;
+    foreach (ref attr; node.attributes)
+        if (attr.name == "readonly") return false;
+    for (size_t i = node.parentIndex; i != size_t.max; i = tree.nodes[i].parentIndex)
+        if (tree.nodes[i].name == "pre" || tree.nodes[i].name == "code") return false;
+    return true;
+}
+
 private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSibling,
         const size_t[] nextSibling, const ubyte[] consent, size_t index, ExtractionMode mode,
         bool discussionScope = false) pure {
     if (tree.nodes[index].name == "nav" || explicitlyHidden(tree.nodes[index]) ||
-            confirmedConsentOverlay(consent, index) ||
+            confirmedConsentOverlay(consent, index) || mutableTextControl(tree, index) ||
             explicitChromeContainer(tree.nodes[index], discussionScope)) return true;
     double keyword = keywordScoreFor(tree.nodes[index], discussionScope);
     if (keyword < 0.0) return true;
@@ -2286,8 +2301,11 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     const consent = consentOverlayIndex(tree);
     auto inExplicitChrome = new bool[n];
     auto inHidden = new bool[n];
+    auto inTextControl = new bool[n];
     bool hiddenArticle;
     foreach (i, ref const node; tree.nodes) {
+        inTextControl[i] = (node.parentIndex != size_t.max && inTextControl[node.parentIndex]) ||
+            (node.kind == HtmlNodeKind.element && mutableTextControl(tree, i));
         inHidden[i] = (node.parentIndex != size_t.max && inHidden[node.parentIndex]) ||
             (node.kind == HtmlNodeKind.element && explicitlyHidden(node));
         if (inHidden[i] && node.kind == HtmlNodeKind.element &&
@@ -2299,7 +2317,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             (node.kind == HtmlNodeKind.element &&
                 (hiddenTag(node.name) || explicitChromeContainer(node) || confirmedConsentOverlay(consent, i) ||
                     siteFooterLandmark(tree, i))) ||
-            inHidden[i];
+            inHidden[i] || inTextControl[i];
     }
 
     MainContentCandidate[maxMainContentCandidates] top;
@@ -2340,7 +2358,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     for (size_t i = n; i-- > 0;) {
         ref const node = tree.nodes[i];
         if (node.kind == HtmlNodeKind.text) {
-            bool hidden = inHidden[i] || (node.parentIndex != size_t.max &&
+            bool hidden = inHidden[i] || inTextControl[i] || (node.parentIndex != size_t.max &&
                 hiddenTag(tree.nodes[node.parentIndex].name));
             cumulativeText[i] = hidden ? 0 : node.text.length;
             // A leaf text node's own raw text is known directly here (unlike
@@ -4876,4 +4894,32 @@ unittest {
     auto result = extractMainContent(parsed.tree, false);
     assert(result.status == MainContentStatus.selected);
     assert(result.text.canFind("EditorialMarker") && !result.text.canFind("MetadataMarker"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import std.algorithm.searching : canFind;
+    string prose, widget;
+    foreach (_; 0 .. 8)
+        prose ~= "The council restored the public garden and volunteers repaired the footpath. ";
+    foreach (_; 0 .. 30)
+        widget ~= "Unrelated markup value and source attribution. ";
+    auto textArea = "<textarea>&lt;div&gt;" ~ widget ~ "&lt;/div&gt;</textarea>";
+    foreach (source; [
+            "<article><p>" ~ prose ~ "</p></article><section>" ~ textArea ~ "</section>",
+            "<article><p>" ~ prose ~ "</p><section>" ~ textArea ~ "</section></article>"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])source);
+        assert(parsed.isParsed);
+        auto plain = extractMainContent(parsed.tree);
+        auto md = extractMainContentMarkdown(parsed.tree);
+        assert(plain.text.canFind("public garden") && !plain.text.canFind("Unrelated markup value"));
+        assert(md.markdown.canFind("public garden") && !md.markdown.canFind("Unrelated markup value"));
+    }
+    foreach (sample; ["<textarea readonly>READONLY FILE SAMPLE</textarea>",
+            "<pre><textarea>EXPLICIT CODE SAMPLE</textarea></pre>"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])("<article><p>" ~ prose ~ "</p>" ~ sample ~ "</article>"));
+        assert(parsed.isParsed);
+        assert(extractMainContent(parsed.tree).text.canFind("SAMPLE"));
+    }
 }

@@ -469,7 +469,12 @@ package DiscussionGraphV1 buildDiscussionGraphFromFacts(const ref HtmlTree sourc
         if (v.posted.state != DiscussionFieldState.present) continue;
         auto postedSource=v.posted.sourceNode;
         const ref postedNode=source.nodes[postedSource];
-        if (postedNode.name!="time") continue;
+        bool duplicatePosted;
+        auto postedDate=uniqueAttribute(postedNode,"datetime",duplicatePosted);
+        if (postedNode.name!="time" || duplicatePosted || postedDate!=v.posted.value ||
+                !explicitMachineDate(postedDate) || hasAttribute(postedNode,"itemscope") ||
+                hasAttribute(postedNode,"name") || hasAttribute(postedNode,"property") ||
+                uniqueAttribute(postedNode,"itemprop",duplicatePosted)!="datePublished" || duplicatePosted) continue;
         auto parent=postedNode.parentIndex;
         if (!ownedField(parent,ordinal)) continue;
         if (v.explicitBodySource!=discussionNoSource &&
@@ -801,6 +806,18 @@ unittest {
         auto facts=analyzeSemanticHtml(parsed.tree);
         auto region=extractDiscussionBlocks(parsed.tree,facts).regions[0];
         return buildDiscussionGraphFromFacts(parsed.tree,facts,region);
+    }
+    import std.array : replace;
+    foreach (badPosted; [
+        `<time itemprop="datePublished" datetime="not-a-date">Yesterday</time>`,
+        `<time itemprop="datePublished">January 1</time>`,
+        `<time datetime="2026-01-01">Calendar date</time>`,
+        `<time itemprop="datePublished dateModified" datetime="2026-01-01">Ambiguous date</time>`]) {
+        auto parsed=parseHtml(cast(const(ubyte)[])(prefix.replace(`<time itemprop="datePublished" datetime="2026-01-01">January 1</time>`,badPosted)~validMeta~body));
+        auto facts=analyzeSemanticHtml(parsed.tree);
+        auto region=extractDiscussionBlocks(parsed.tree,facts).regions[0];
+        auto candidate=buildDiscussionGraphFromFacts(parsed.tree,facts,region);
+        assert(candidate.valid && candidate.vertices[0].modified.state==DiscussionFieldState.unknown);
     }
     auto good=graph(validMeta);
     assert(good.valid && good.vertices.length==1);

@@ -1556,14 +1556,17 @@ private CommentScanResult collectComments(const ref HtmlTree tree) pure {
 /// a large winning container can still have a small embedded promotional
 /// block that never had to win a scoring contest to leak into the output.
 ///
-/// Selection is a single rule: the highest-scoring node wins. Below
+/// Initial selection ranks nodes by score. Below
 /// `minSelectableTextBytes`/`minSelectableScore` (each scaled by the chosen
 /// `ExtractionMode` -- see that enum's own doc comment for issue #479's
 /// precision/recall presets; `mode == standard` uses the two constants
 /// unscaled, exactly as before this ticket), having no element candidate at
 /// all, or an exact tie for the top score are each an explicit abstention
 /// (`abstainedBelowThreshold`/`abstainedNoCandidate`/
-/// `abstainedTie`) — never a best-effort guess -- UNLESS
+/// `abstainedTie`) unless a bounded, visible, semantically eligible candidate
+/// clears both floors, or tied candidates in the same scope have identical
+/// retained text. Precision mode does not use these alternate candidates.
+/// Otherwise the result abstains unless
 /// `structuredDataFallbackText` (issue #411) recovers real schema.org JSON-LD
 /// content the DOM candidate pass could never see at all (content delivered
 /// only as JSON props/JSON-LD, not DOM text/elements -- see that function's
@@ -1750,6 +1753,10 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     auto best = top[0];
     auto thresholds = selectionThresholdsFor(mode);
     bool thresholdFallback;
+    bool equivalentTie;
+    MainContentResult unresolvedTie;
+    bool uniqueTiedBodyMember;
+    enum size_t maxTieTextBytes = 256 * 1024;
     if (best.score < thresholds.minScore)
         return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
     if (best.textLength < thresholds.minTextBytes) {
@@ -1779,8 +1786,18 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         if (!found || tied)
             return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
         thresholdFallback = true;
-    } else if (topCount >= 2 && top[1].score == best.score)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle);
+    } else if (topCount >= 2 && top[1].score == best.score) {
+        if (mode == ExtractionMode.precision || hiddenArticle ||
+                best.textLength > maxTieTextBytes ||
+                (topCount == maxMainContentCandidates && top[topCount - 1].score == best.score))
+            return abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle);
+        unresolvedTie = abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle);
+        // Keep already-successful structured rescue semantics. This
+        // recovery is additive for otherwise unresolved DOM score ties.
+        if (unresolvedTie.status == MainContentStatus.selectedStructuredData)
+            return unresolvedTie;
+        equivalentTie = true;
+    }
 
     // A unique enclosing schema.org articleBody is a stronger structural
     // signal than the winning direct-paragraph score. Require actual
@@ -1795,15 +1812,88 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     collectPlainSubtreeText(content, 0, content.nodes.length, collapsing);
     if (thresholdFallback && collapsing.writer.bytes.length < thresholds.minTextBytes)
         return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
+    if (equivalentTie) {
+        // Responsive/print variants can be populated with the same prose.
+        // Exact retained-text equality removes a content ambiguity without
+        // merging duplicates or inferring visibility from arbitrary classes.
+        // Bound comparisons by the existing 16 candidates and output cap.
+        if (collapsing.writer.bytes.length < thresholds.minTextBytes ||
+                collapsing.writer.bytes.length > maxTieTextBytes ||
+                cumulativeLinkText[best.node] >= 0.15 * cumulativeText[best.node] ||
+                hasNegativeTagAncestor(tree, best.node) ||
+                hasNegativeKeywordContext(tree, best.node))
+            return unresolvedTie;
+        const explicitBodyEnd = explicitBodyCount == 1 ? endOf(tree, explicitBody.node) : 0;
+        bool explicitBodyMember(size_t i) pure {
+            return explicitBodyCount == 1 && i >= explicitBody.node && i < explicitBodyEnd;
+        }
+        size_t semanticArticle(size_t i) pure {
+            for (; i != size_t.max; i = tree.nodes[i].parentIndex)
+                if (tree.nodes[i].name == "article" || startsMicrodataScope(tree.nodes[i])) return i;
+            return size_t.max;
+        }
+        const firstArticle = semanticArticle(best.node);
+        size_t commonRoot = best.node;
+        size_t bodyMembers = explicitBodyMember(best.node) ? 1 : 0;
+        foreach (candidate; top[1 .. topCount]) {
+            if (candidate.score != best.score) break;
+            if (candidate.textLength < thresholds.minTextBytes ||
+                    candidate.textLength > maxTieTextBytes ||
+                    cumulativeLinkText[candidate.node] >= 0.15 * cumulativeText[candidate.node] ||
+                    hasNegativeTagAncestor(tree, candidate.node) ||
+                    hasNegativeKeywordContext(tree, candidate.node) ||
+                    semanticArticle(candidate.node) != firstArticle)
+                return unresolvedTie;
+            // In pre-order each parent index is smaller than its child.
+            // Find a common enclosing container, not unrelated page roots.
+            size_t otherAncestor = candidate.node;
+            while (commonRoot != otherAncestor && commonRoot != size_t.max && otherAncestor != size_t.max) {
+                if (commonRoot > otherAncestor) commonRoot = tree.nodes[commonRoot].parentIndex;
+                else otherAncestor = tree.nodes[otherAncestor].parentIndex;
+            }
+            if (commonRoot == size_t.max || otherAncestor == size_t.max ||
+                    tree.nodes[commonRoot].name == "body" || tree.nodes[commonRoot].name == "html")
+                return unresolvedTie;
+            CollapsingWriter other;
+            try {
+                auto duplicate = selectedContentTreeWithSiblings(tree, candidate.node, mode,
+                    prevSibling, nextSibling);
+                collectPlainSubtreeText(duplicate, 0, duplicate.nodes.length, other);
+            } catch (HtmlMainContentOutputLimit) {
+                return unresolvedTie;
+            }
+            if (other.writer.bytes != collapsing.writer.bytes)
+                return unresolvedTie;
+            const preferred = explicitBodyMember(candidate.node);
+            if (preferred) ++bodyMembers;
+            const currentPreferred = explicitBodyMember(best.node);
+            if ((preferred && !currentPreferred) ||
+                    (preferred == currentPreferred && candidate.node < best.node))
+                best = candidate;
+        }
+        // A larger body must not reunite two copies whose equality was
+        // the only basis for resolving the original score tie.
+        uniqueTiedBodyMember = bodyMembers == 1;
+    }
     const bodyRoot = explicitBody.node;
-    if (mode != ExtractionMode.precision && explicitBodyCount == 1 &&
+    if ((!equivalentTie || uniqueTiedBodyMember) &&
+            mode != ExtractionMode.precision && explicitBodyCount == 1 &&
             bodyRoot < best.node && best.node < endOf(tree, bodyRoot) &&
             cumulativeVisibleText[bodyRoot] > 1.25 * cumulativeVisibleText[best.node] &&
             cumulativeLinkText[bodyRoot] < 0.2 * cumulativeText[bodyRoot]) {
         CollapsingWriter bodyText;
         auto body = selectedContentTreeWithSiblings(tree, bodyRoot, mode, prevSibling, nextSibling);
         collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
-        if (bodyText.writer.bytes.length >= thresholds.minTextBytes &&
+        bool distinctExpansion = true;
+        if (equivalentTie) {
+            import std.algorithm.searching : find;
+            auto first = bodyText.writer.bytes.find(collapsing.writer.bytes);
+            // If the body reintroduces an identical copy omitted by the
+            // tied-root decision, keep the single verified copy instead.
+            distinctExpansion = first.length &&
+                !first[collapsing.writer.bytes.length .. $].find(collapsing.writer.bytes).length;
+        }
+        if (distinctExpansion && bodyText.writer.bytes.length >= thresholds.minTextBytes &&
                 bodyText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length) {
             best = explicitBody;
             collapsing = bodyText;
@@ -1814,7 +1904,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     // semantically identified forum discussion. Promote only within the
     // unique explicit scope containing that winner and actual typed replies.
     const discussionRoot = explicitDiscussion.node;
-    if (mode != ExtractionMode.precision && explicitDiscussionCount == 1 &&
+    if (!equivalentTie && mode != ExtractionMode.precision && explicitDiscussionCount == 1 &&
             discussionRoot < best.node && best.node < endOf(tree, discussionRoot) &&
             cumulativeLinkText[discussionRoot] < 0.25 * cumulativeText[discussionRoot]) {
         auto replyMask = discussionReplyMask(tree, discussionRoot, endOf(tree, discussionRoot));
@@ -1844,7 +1934,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     // A strong paragraph may win even when sibling wrappers contain the
     // rest of a semantic article. Promote only within the enclosing article,
     // when the extra visible bytes consist mostly of independent prose.
-    if (mode != ExtractionMode.precision && explicitBodyCount == 0 &&
+    if (!equivalentTie && mode != ExtractionMode.precision && explicitBodyCount == 0 &&
             !explicitDiscussionScope(tree.nodes[best.node])) {
         size_t articleRoot = size_t.max;
         for (size_t i = best.node; i != size_t.max; i = tree.nodes[i].parentIndex)
@@ -3254,5 +3344,53 @@ unittest {
         assert(negative.isParsed);
         assert(extractMainContent(negative.tree, false).text.length == 0);
         assert(extractMainContentMarkdown(negative.tree).markdown.length == 0);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import std.algorithm.searching : canFind;
+    string prose, other;
+    foreach (_; 0 .. 20) {
+        prose ~= "DUPLICATE ARTICLE PROSE. ";
+        other ~= "DIFFERENT ARTICLE PROSE. ";
+    }
+    auto body = "<div itemprop='articleBody'><div>" ~ prose ~ "</div></div>";
+    auto copy = "<div class='print'><div>" ~ prose ~ "</div></div>";
+    auto start = "<main><div>";
+    auto end = "</div></main>";
+    auto parsed = parseHtml(cast(const(ubyte)[])(start ~ body ~ copy ~ end));
+    assert(parsed.isParsed);
+    auto result = extractMainContent(parsed.tree, false);
+    auto markdown = extractMainContentMarkdown(parsed.tree);
+    assert(result.status == MainContentStatus.selected);
+    assert(result.text == prose[0 .. $ - 1]);
+    assert(markdown.markdown.canFind("DUPLICATE ARTICLE PROSE"));
+    assert(extractMainContent(parsed.tree, false, ExtractionMode.precision).status ==
+        MainContentStatus.abstainedTie);
+    auto structured = parseHtml(cast(const(ubyte)[])(
+        "<script type='application/ld+json'>{\"articleBody\":\"" ~ other ~ "\"}</script>" ~
+        start ~ body ~ copy ~ end));
+    assert(structured.isParsed);
+    assert(extractMainContent(structured.tree, false).status == MainContentStatus.selectedStructuredData);
+    auto repeatedBody = parseHtml(cast(const(ubyte)[])(
+        "<div itemprop='articleBody'>" ~ copy ~ copy ~ "</div>"));
+    assert(repeatedBody.isParsed);
+    assert(extractMainContent(repeatedBody.tree, false).text == prose[0 .. $ - 1]);
+    auto fragmentedCopy = "<div><span>" ~ prose[0 .. 240] ~ "</span><span>" ~ prose[240 .. $] ~ "</span></div>";
+    auto repeatedLowerScore = parseHtml(cast(const(ubyte)[])(
+        start ~ "<div itemprop='articleBody'><div>" ~ prose ~ "</div>" ~ fragmentedCopy ~ "</div>" ~ copy ~ end));
+    assert(repeatedLowerScore.isParsed);
+    assert(extractMainContent(repeatedLowerScore.tree, false).text == prose[0 .. $ - 1]);
+    foreach (variant; [
+            "<div><div>" ~ other ~ "</div></div>",
+            "<div class='related'><div>" ~ prose ~ "</div></div>",
+            "<article><div>" ~ prose ~ "</div></article>",
+            "<div itemscope itemtype='https://schema.org/Article'><div>" ~ prose ~ "</div></div>"]) {
+        auto ambiguous = parseHtml(cast(const(ubyte)[])(start ~ body ~ variant ~ end));
+        assert(ambiguous.isParsed);
+        assert(extractMainContent(ambiguous.tree, false).status == MainContentStatus.abstainedTie);
+        assert(extractMainContentMarkdown(ambiguous.tree).markdown.length == 0);
     }
 }

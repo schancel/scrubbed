@@ -801,7 +801,8 @@ private string scriptOwnText(const ref HtmlTree tree, size_t scriptIndex) pure {
 // with the same `CollapsingWriter`/paragraph-break/output-cap machinery the
 // ordinary selected-subtree path already uses below. Returns `null` when no
 // script carried a recognized content property at all.
-private string structuredDataFallbackText(const ref HtmlTree tree) pure {
+private string structuredDataFallbackText(const ref HtmlTree tree,
+        const ubyte[] consent) pure {
     size_t aggregateBytesScanned;
     string[] bodies;
     foreach (i, ref node; tree.nodes) {
@@ -812,7 +813,7 @@ private string structuredDataFallbackText(const ref HtmlTree tree) pure {
         bool hiddenAncestor;
         for (size_t parent = node.parentIndex; parent != size_t.max;
                 parent = tree.nodes[parent].parentIndex)
-            if (explicitlyHidden(tree.nodes[parent]) || confirmedConsentOverlay(tree, parent)) {
+            if (explicitlyHidden(tree.nodes[parent]) || confirmedConsentOverlay(consent, parent)) {
                 hiddenAncestor = true;
                 break;
             }
@@ -845,8 +846,8 @@ private string structuredDataFallbackText(const ref HtmlTree tree) pure {
 // exactly as the ordinary selected path already can.
 private MainContentResult abstainOrRescue(const ref HtmlTree tree,
         MainContentResult result, MainContentStatus reason,
-        bool permitStructuredRescue = true) pure {
-    auto rescued = permitStructuredRescue ? structuredDataFallbackText(tree) : "";
+        bool permitStructuredRescue, const ubyte[] consent) pure {
+    auto rescued = permitStructuredRescue ? structuredDataFallbackText(tree, consent) : "";
     if (rescued.length >= minSelectableTextBytes) {
         result.status = MainContentStatus.selectedStructuredData;
         result.text = rescued;
@@ -1341,38 +1342,65 @@ private bool explicitConsentOverlay(const ref HtmlNode node) pure {
 // A nonmodal marker on an enclosing page wrapper is ambiguous if it
 // also owns visible editorial content. Do not drop that content on the
 // basis of class/id alone. Explicit modal consent remains an overlay.
-private bool confirmedConsentOverlay(const ref HtmlTree tree, size_t index) pure {
-    const ref node = tree.nodes[index];
-    if (consentModal(node)) {
-        if (explicitConsentOverlay(node)) return true;
-        // A modal descendant of an explicitly marked consent container
-        // inherits its consent context, not a generic modal elsewhere.
-        for (size_t parent = node.parentIndex; parent != size_t.max;
-                parent = tree.nodes[parent].parentIndex) {
-            // A genuine article/main scope owns its own dialogs. The
-            // ambiguous outer consent-like marker cannot cross that scope.
-            if (explicitEditorialScope(tree.nodes[parent])) return false;
-            if (explicitConsentOverlay(tree.nodes[parent])) return true;
+// Compute the same predicates once for the immutable pre-order tree.
+// Context flows down to modal descendants, while unobstructed editorial
+// evidence flows up to nonmodal wrappers. The wrapper itself is excluded
+// from the visibility path (only its descendants can disambiguate it).
+// One byte per node (64 KiB at the parser limit), one marker pass and at
+// most two propagation passes; no subtree or ancestor rescans.
+private enum ubyte consentExplicit = 1;
+private enum ubyte consentModalContext = 2;
+private enum ubyte consentEditorial = 4;
+private enum ubyte consentVisibilityBoundary = 8;
+private enum ubyte consentVisibleDescendant = 16;
+private enum ubyte consentConfirmed = 32;
+private enum ubyte consentModalNode = 64;
+
+private ubyte[] consentOverlayIndex(const ref HtmlTree tree) pure {
+    auto facts = new ubyte[tree.nodes.length];
+    bool hasMarker;
+    foreach (i, ref const node; tree.nodes) {
+        if (explicitConsentOverlay(node)) {
+            facts[i] = consentExplicit;
+            hasMarker = true;
         }
-        return false;
     }
-    if (!explicitConsentOverlay(node)) return false;
-    foreach (i; index + 1 .. endOf(tree, index)) {
-        ref const descendant = tree.nodes[i];
-        if (descendant.kind != HtmlNodeKind.element || !explicitEditorialScope(descendant))
-            continue;
-        bool visible = true;
-        for (size_t j = i; j != index; j = tree.nodes[j].parentIndex)
-            // Editorial semantics within a modal UI do not establish
-            // that its outer consent wrapper is page content.
-            if (explicitlyHidden(tree.nodes[j]) || hiddenTag(tree.nodes[j].name) ||
-                    consentModal(tree.nodes[j])) {
-                visible = false;
-                break;
-            }
-        if (visible) return false;
+    // Without explicit consent context no modal or wrapper qualifies.
+    if (!hasMarker) return facts;
+    foreach (i, ref const node; tree.nodes) {
+        const modal = consentModal(node);
+        if (modal) facts[i] |= consentModalNode;
+        if (explicitEditorialScope(node)) facts[i] |= consentEditorial;
+        if (modal || explicitlyHidden(node) || hiddenTag(node.name))
+            facts[i] |= consentVisibilityBoundary;
+        if (node.parentIndex != size_t.max) {
+            const parent = facts[node.parentIndex];
+            if (!(parent & consentEditorial) &&
+                    (parent & (consentExplicit | consentModalContext)))
+                facts[i] |= consentModalContext;
+        }
+        if (modal && (facts[i] & (consentExplicit | consentModalContext)))
+            facts[i] |= consentConfirmed;
+        // Nonmodal markers start confirmed and lose that status below if
+        // there is visible editorial evidence strictly inside the wrapper.
+        if (!modal && (facts[i] & consentExplicit)) facts[i] |= consentConfirmed;
     }
-    return true;
+    for (size_t i = facts.length; i-- > 0;) {
+        const ref node = tree.nodes[i];
+        // A modal remains confirmed even with editorial UI annotations.
+        if ((facts[i] & consentVisibleDescendant) && !(facts[i] & consentModalNode))
+            facts[i] &= ~consentConfirmed;
+        if (node.parentIndex != size_t.max &&
+                !(facts[i] & consentVisibilityBoundary) &&
+                ((facts[i] & consentVisibleDescendant) ||
+                    (node.kind == HtmlNodeKind.element && (facts[i] & consentEditorial))))
+            facts[node.parentIndex] |= consentVisibleDescendant;
+    }
+    return facts;
+}
+
+private bool confirmedConsentOverlay(const ubyte[] facts, size_t index) pure nothrow @nogc {
+    return (facts[index] & consentConfirmed) != 0;
 }
 
 // Inline styling is not a full CSS cascade. Recognize only unambiguous
@@ -1494,7 +1522,8 @@ private bool startsMicrodataScope(const ref HtmlNode node) pure {
     return false;
 }
 
-private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t end) pure {
+private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t end,
+        const ubyte[] consent) pure {
     auto mask = new ubyte[end - root];
     bool found;
     foreach (i; root + 1 .. end) {
@@ -1508,7 +1537,7 @@ private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t
         const foreign = (inherited & replyForeignScope) != 0 ||
             (element && !comment && startsMicrodataScope(node));
         if ((inherited & replyBlocked) ||
-                (element && (node.name == "nav" || explicitlyHidden(node) || confirmedConsentOverlay(tree, i) ||
+                (element && (node.name == "nav" || explicitlyHidden(node) || confirmedConsentOverlay(consent, i) ||
                     (node.name == "article" && !comment) || (foreign && comment) ||
                     explicitChromeContainer(node, true) || keywordScoreFor(node, true) < 0.0))) {
             mask[i - root] = replyBlocked;
@@ -1795,10 +1824,10 @@ private bool equivalentRetainedStructure(const ref HtmlTree a, const ref HtmlTre
 }
 
 private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSibling,
-        const size_t[] nextSibling, size_t index, ExtractionMode mode,
+        const size_t[] nextSibling, const ubyte[] consent, size_t index, ExtractionMode mode,
         bool discussionScope = false) pure {
     if (tree.nodes[index].name == "nav" || explicitlyHidden(tree.nodes[index]) ||
-            confirmedConsentOverlay(tree, index) ||
+            confirmedConsentOverlay(consent, index) ||
             explicitChromeContainer(tree.nodes[index], discussionScope)) return true;
     double keyword = keywordScoreFor(tree.nodes[index], discussionScope);
     if (keyword < 0.0) return true;
@@ -1868,25 +1897,26 @@ HtmlTree selectedContentTree(const ref HtmlTree tree, size_t root,
     auto prevSibling = new size_t[n];
     auto nextSibling = new size_t[n];
     linkSiblings(tree, prevSibling, nextSibling);
-    return selectedContentTreeWithSiblings(tree, root, mode, prevSibling, nextSibling);
+    return selectedContentTreeWithSiblings(tree, root, mode, prevSibling, nextSibling,
+        consentOverlayIndex(tree));
 }
 
 private HtmlTree selectedContentTreeWithSiblings(const ref HtmlTree tree, size_t root,
         ExtractionMode mode, const size_t[] prevSibling, const size_t[] nextSibling,
-        const ubyte[] suppliedDiscussionMask = null) pure {
+        const ubyte[] consent, const ubyte[] suppliedDiscussionMask = null) pure {
     HtmlTree result;
     result.observedBytes = tree.observedBytes;
     const end = endOf(tree, root);
     const discussionMask = suppliedDiscussionMask.length ? suppliedDiscussionMask :
         (mode != ExtractionMode.precision && explicitDiscussionScope(tree.nodes[root]) ?
-            discussionReplyMask(tree, root, end) : null);
+            discussionReplyMask(tree, root, end, consent) : null);
     // Original index -> index in `result`, for the kept nodes only.
     auto remap = new size_t[end - root];
     for (size_t i = root; i < end;) {
         ref const node = tree.nodes[i];
         if (i != root && (discussionExcluded(discussionMask, i - root) ||
                 (node.kind == HtmlNodeKind.element &&
-                excludedFromText(tree, prevSibling, nextSibling, i, mode,
+                excludedFromText(tree, prevSibling, nextSibling, consent, i, mode,
                     isDiscussionReplyPath(discussionMask, i - root))))) {
             i = endOf(tree, i);
             continue;
@@ -2145,6 +2175,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     auto descendantArticle = mode == ExtractionMode.precision ? null : new bool[n];
     // A selected root must not originate within an explicit chrome subtree.
     // Pre-order parent propagation avoids a separate ancestor walk per node.
+    const consent = consentOverlayIndex(tree);
     auto inExplicitChrome = new bool[n];
     auto inHidden = new bool[n];
     bool hiddenArticle;
@@ -2158,7 +2189,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         inExplicitChrome[i] = (node.parentIndex != size_t.max &&
             inExplicitChrome[node.parentIndex]) ||
             (node.kind == HtmlNodeKind.element &&
-                (explicitChromeContainer(node) || confirmedConsentOverlay(tree, i))) ||
+                (explicitChromeContainer(node) || confirmedConsentOverlay(consent, i))) ||
             inHidden[i];
     }
 
@@ -2258,7 +2289,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     result.candidates = top[0 .. topCount].dup;
 
     if (topCount == 0)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedNoCandidate, !hiddenArticle);
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedNoCandidate, !hiddenArticle, consent);
 
     auto best = top[0];
     auto thresholds = selectionThresholdsFor(mode);
@@ -2268,7 +2299,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     bool uniqueTiedBodyMember;
     enum size_t maxTieTextBytes = 256 * 1024;
     if (best.score < thresholds.minScore)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent);
     if (best.textLength < thresholds.minTextBytes) {
         // The best short paragraph can obscure a qualifying visible
         // content container. Consider only existing bounded candidates;
@@ -2294,7 +2325,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             }
         }
         if (!found || tied) {
-            auto previous = abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
+            auto previous = abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent);
             if (tied || mode == ExtractionMode.precision || hiddenArticle ||
                     previous.status == MainContentStatus.selectedStructuredData)
                 return previous;
@@ -2328,7 +2359,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                     linkSiblings(tree, prev, next);
                 }
                 try {
-                    auto retained = selectedContentTreeWithSiblings(tree, candidate.node, mode, prev, next);
+                    auto retained = selectedContentTreeWithSiblings(tree, candidate.node, mode, prev, next, consent);
                     if (!legacyScopeSafe(retained)) continue;
                     CollapsingWriter text;
                     collectPlainSubtreeText(retained, 0, retained.nodes.length, text);
@@ -2353,8 +2384,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         if (mode == ExtractionMode.precision || hiddenArticle ||
                 best.textLength > maxTieTextBytes ||
                 (topCount == maxMainContentCandidates && top[topCount - 1].score == best.score))
-            return abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle);
-        unresolvedTie = abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle);
+            return abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle, consent);
+        unresolvedTie = abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle, consent);
         // Keep already-successful structured rescue semantics. This
         // recovery is additive for otherwise unresolved DOM score ties.
         if (unresolvedTie.status == MainContentStatus.selectedStructuredData)
@@ -2371,10 +2402,10 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     auto nextSibling = new size_t[n];
     linkSiblings(tree, prevSibling, nextSibling);
     CollapsingWriter collapsing;
-    auto content = selectedContentTreeWithSiblings(tree, best.node, mode, prevSibling, nextSibling);
+    auto content = selectedContentTreeWithSiblings(tree, best.node, mode, prevSibling, nextSibling, consent);
     collectPlainSubtreeText(content, 0, content.nodes.length, collapsing);
     if (thresholdFallback && collapsing.writer.bytes.length < thresholds.minTextBytes)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent);
     if (equivalentTie) {
         // Responsive/print variants can be populated with the same prose.
         // Exact retained-text equality removes a content ambiguity without
@@ -2420,7 +2451,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             CollapsingWriter other;
             try {
                 auto duplicate = selectedContentTreeWithSiblings(tree, candidate.node, mode,
-                    prevSibling, nextSibling);
+                    prevSibling, nextSibling, consent);
                 collectPlainSubtreeText(duplicate, 0, duplicate.nodes.length, other);
                 if (!equivalentRetainedStructure(content, duplicate)) return unresolvedTie;
             } catch (HtmlMainContentOutputLimit) {
@@ -2446,7 +2477,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             cumulativeVisibleText[bodyRoot] > 1.25 * cumulativeVisibleText[best.node] &&
             cumulativeLinkText[bodyRoot] < 0.2 * cumulativeText[bodyRoot]) {
         CollapsingWriter bodyText;
-        auto body = selectedContentTreeWithSiblings(tree, bodyRoot, mode, prevSibling, nextSibling);
+        auto body = selectedContentTreeWithSiblings(tree, bodyRoot, mode, prevSibling, nextSibling, consent);
         collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
         bool distinctExpansion = true;
         if (equivalentTie) {
@@ -2471,19 +2502,19 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     if (!equivalentTie && mode != ExtractionMode.precision && explicitDiscussionCount == 1 &&
             discussionRoot < best.node && best.node < endOf(tree, discussionRoot) &&
             cumulativeLinkText[discussionRoot] < 0.25 * cumulativeText[discussionRoot]) {
-        auto replyMask = discussionReplyMask(tree, discussionRoot, endOf(tree, discussionRoot));
+        auto replyMask = discussionReplyMask(tree, discussionRoot, endOf(tree, discussionRoot), consent);
         bool retainsWinner = replyMask.length != 0;
         for (size_t i = best.node; retainsWinner && i != discussionRoot;
                 i = tree.nodes[i].parentIndex)
             if (discussionExcluded(replyMask, i - discussionRoot) ||
-                    excludedFromText(tree, prevSibling, nextSibling, i, mode,
+                    excludedFromText(tree, prevSibling, nextSibling, consent, i, mode,
                     isDiscussionReplyPath(replyMask, i - discussionRoot)))
                 retainsWinner = false;
         if (retainsWinner) {
             try {
                 CollapsingWriter threadText;
                 auto thread = selectedContentTreeWithSiblings(tree, discussionRoot, mode,
-                    prevSibling, nextSibling, replyMask);
+                    prevSibling, nextSibling, consent, replyMask);
                 collectPlainSubtreeText(thread, 0, thread.nodes.length, threadText);
                 if (threadText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length) {
                     best = explicitDiscussion;
@@ -2522,7 +2553,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 cumulativeLinkText[wrapper] < 0.15 * cumulativeText[wrapper]) {
             bool retainsWinner = true;
             for (size_t i = best.node; i != wrapper; i = tree.nodes[i].parentIndex)
-                if (excludedFromText(tree, prevSibling, nextSibling, i, mode)) {
+                if (excludedFromText(tree, prevSibling, nextSibling, consent, i, mode)) {
                     retainsWinner = false;
                     break;
                 }
@@ -2537,7 +2568,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                             !explicitProseWrapper(tree.nodes[i])) continue;
                     bool retained = true;
                     for (size_t j = i; j != wrapper; j = tree.nodes[j].parentIndex)
-                        if (excludedFromText(tree, prevSibling, nextSibling, j, mode)) {
+                        if (excludedFromText(tree, prevSibling, nextSibling, consent, j, mode)) {
                             retained = false;
                             break;
                         }
@@ -2549,7 +2580,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             }
             if (retainsWinner) {
                 try {
-                    auto body = selectedContentTreeWithSiblings(tree, wrapper, mode, prevSibling, nextSibling);
+                    auto body = selectedContentTreeWithSiblings(tree, wrapper, mode, prevSibling, nextSibling, consent);
                     bool unsafeExpansion;
                     foreach (ref node; body.nodes[1 .. $]) {
                         if (node.kind != HtmlNodeKind.element) continue;
@@ -2625,13 +2656,13 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 // a descendant, including the mode-specific sandwich rule.
                 bool retainsWinner = true;
                 for (size_t i = best.node; i != promoted; i = tree.nodes[i].parentIndex)
-                    if (excludedFromText(tree, prevSibling, nextSibling, i, mode)) {
+                    if (excludedFromText(tree, prevSibling, nextSibling, consent, i, mode)) {
                         retainsWinner = false;
                         break;
                     }
                 if (retainsWinner) {
                     try {
-                        auto body = selectedContentTreeWithSiblings(tree, promoted, mode, prevSibling, nextSibling);
+                        auto body = selectedContentTreeWithSiblings(tree, promoted, mode, prevSibling, nextSibling, consent);
                         CollapsingWriter bodyText;
                         collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
                         if (bodyText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length) {
@@ -2692,19 +2723,19 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                     if (i == landmark) break;
                 }
                 if (count) {
-                    auto currentTree = selectedContentTreeWithSiblings(tree, best.node, mode, prevSibling, nextSibling);
+                    auto currentTree = selectedContentTreeWithSiblings(tree, best.node, mode, prevSibling, nextSibling, consent);
                     const currentEvidence = documentationEvidence(currentTree);
                     for (; count && !currentEvidence.foreignScope; --count) {
                         const candidate = candidates[count - 1];
                         bool retainsWinner = true;
                         for (size_t i = best.node; i != candidate; i = tree.nodes[i].parentIndex)
-                            if (excludedFromText(tree, prevSibling, nextSibling, i, mode)) {
+                            if (excludedFromText(tree, prevSibling, nextSibling, consent, i, mode)) {
                                 retainsWinner = false;
                                 break;
                             }
                         if (!retainsWinner) continue;
                         try {
-                            auto body = selectedContentTreeWithSiblings(tree, candidate, mode, prevSibling, nextSibling);
+                            auto body = selectedContentTreeWithSiblings(tree, candidate, mode, prevSibling, nextSibling, consent);
                             const evidence = documentationEvidence(body);
                             if (evidence.foreignScope || evidence.headings < 3 ||
                                     evidence.headings < currentEvidence.headings + 2 || evidence.paragraphs < 2 ||
@@ -2733,7 +2764,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     }
 
     if (collapsing.writer.bytes.length == 0)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle);
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent);
     result.status = MainContentStatus.selected;
     result.node = best.node;
     result.score = best.score;
@@ -3257,7 +3288,7 @@ unittest {
 
     auto unescaped = parseHtml(cast(const(ubyte)[]) pageWith("</script>"));
     assert(unescaped.isParsed);
-    assert(structuredDataFallbackText(unescaped.tree) is null,
+    assert(structuredDataFallbackText(unescaped.tree, consentOverlayIndex(unescaped.tree)) is null,
         "a JSON-LD block truncated by an unescaped </script> must contribute nothing");
     auto unescapedResult = extractMainContent(unescaped.tree);
     assert(unescapedResult.status != MainContentStatus.selectedStructuredData,
@@ -4590,4 +4621,74 @@ unittest {
         assert(bad.isParsed);
         assert(extractMainContent(bad.tree, false).text.length == 0);
     }
+}
+
+version(unittest) {
+private bool referenceConsentOverlay(const ref HtmlTree tree, size_t index) pure {
+    const ref node = tree.nodes[index];
+    if (consentModal(node)) {
+        if (explicitConsentOverlay(node)) return true;
+        // A modal descendant of an explicitly marked consent container
+        // inherits its consent context, not a generic modal elsewhere.
+        for (size_t parent = node.parentIndex; parent != size_t.max;
+                parent = tree.nodes[parent].parentIndex) {
+            // A genuine article/main scope owns its own dialogs. The
+            // ambiguous outer consent-like marker cannot cross that scope.
+            if (explicitEditorialScope(tree.nodes[parent])) return false;
+            if (explicitConsentOverlay(tree.nodes[parent])) return true;
+        }
+        return false;
+    }
+    if (!explicitConsentOverlay(node)) return false;
+    foreach (i; index + 1 .. endOf(tree, index)) {
+        ref const descendant = tree.nodes[i];
+        if (descendant.kind != HtmlNodeKind.element || !explicitEditorialScope(descendant))
+            continue;
+        bool visible = true;
+        for (size_t j = i; j != index; j = tree.nodes[j].parentIndex)
+            // Editorial semantics within a modal UI do not establish
+            // that its outer consent wrapper is page content.
+            if (explicitlyHidden(tree.nodes[j]) || hiddenTag(tree.nodes[j].name) ||
+                    consentModal(tree.nodes[j])) {
+                visible = false;
+                break;
+            }
+        if (visible) return false;
+    }
+    return true;
+}
+
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // Cross-product of wrapper, scope and visibility combinations; check
+    // against the prior definition, including modal/editorial precedence.
+    immutable string[] wrappers = [
+        "<div>", "<div class='cookie-banner'>", "<div class='cookie-banner' hidden>",
+        "<article>", "<div role='document'>", "<div role='dialog' aria-modal='true'>",
+        "<div class='cookie-banner' role='dialog' aria-modal='true'>",
+        "<div style='display:none'>"
+    ];
+    foreach (outer; wrappers)
+        foreach (middle; wrappers)
+            foreach (inner; wrappers) {
+                const html = outer ~ middle ~ inner ~ "<main>Text</main>";
+                auto parsed = parseHtml(cast(const(ubyte)[])html, "UTF-8", "fixture");
+                assert(parsed.isParsed);
+                const facts = consentOverlayIndex(parsed.tree);
+                foreach (i; 0 .. parsed.tree.nodes.length)
+                    assert(confirmedConsentOverlay(facts, i) == referenceConsentOverlay(parsed.tree, i));
+            }
+    // Deeper equivalent trees exercise the formerly repeated subtree walk.
+    string deep;
+    foreach (_; 0 .. 64) deep ~= "<div class='cookie-banner'>";
+    deep ~= "<article><p>Editorial scope</p></article>";
+    foreach (_; 0 .. 64) deep ~= "</div>";
+    auto parsed = parseHtml(cast(const(ubyte)[])deep, "UTF-8", "fixture");
+    assert(parsed.isParsed);
+    const facts = consentOverlayIndex(parsed.tree);
+    assert(facts.length == parsed.tree.nodes.length);
+    foreach (i; 0 .. facts.length)
+        assert(confirmedConsentOverlay(facts, i) == referenceConsentOverlay(parsed.tree, i));
 }

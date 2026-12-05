@@ -1963,22 +1963,28 @@ private bool duplicatedRepublishControl(const ref HtmlTree tree, size_t index) p
     serialized.feed(plainTextFromStructuredData(raw));
     auto remaining = serialized.writer.bytes;
     if (remaining.length < minSelectableTextBytes) return false;
-    // Require multiple source-ordered substantial visible paragraphs
-    // outside form/chrome/hidden/republish scopes. Matching disjoint
+    // Require multiple source-ordered substantial visible sibling
+    // paragraphs outside form/chrome/hidden/republish scopes. Matching disjoint
     // consecutive ranges bounds duplicate credit; unsuccessful searches
     // never advance the cursor. Majority coverage avoids deleting a
     // mostly unique editorial HTML editor.
     size_t checked, matched, bytes;
+    size_t owner = size_t.max;
     foreach (i, ref const paragraph; tree.nodes) {
         if (paragraph.kind != HtmlNodeKind.element || paragraph.name != "p") continue;
         if (++checked > 96) break;
+        if (owner != size_t.max && paragraph.parentIndex != owner) continue;
         bool visible = true;
         for (size_t p = i; p != size_t.max; p = tree.nodes[p].parentIndex) {
             ref const ancestor = tree.nodes[p];
+            const documentRoot = ancestor.name == "html" || ancestor.name == "body";
             if (ancestor.name == "textarea" || ancestor.name == "form" ||
                     ancestor.name == "nav" || hiddenTag(ancestor.name) ||
-                    explicitlyHidden(ancestor) || explicitChromeContainer(ancestor) ||
-                    republishRole(ancestor) || nodeHasNegativeKeyword(ancestor)) {
+                    explicitlyHidden(ancestor) || legacyHiddenMarker(ancestor) ||
+                    explicitChromeContainer(ancestor) || consentModal(ancestor) ||
+                    explicitConsentOverlay(ancestor) ||
+                    wrapperExpansionBoundary(ancestor, false) || republishRole(ancestor) ||
+                    (!documentRoot && (legacyForeignScope(ancestor) || nodeHasNegativeKeyword(ancestor)))) {
                 visible = false;
                 break;
             }
@@ -1992,9 +1998,10 @@ private bool duplicatedRepublishControl(const ref HtmlTree tree, size_t index) p
             auto found = remaining.find(body);
             if (!found.length) continue;
             remaining = found[body.length .. $];
+            if (owner == size_t.max) owner = paragraph.parentIndex;
             bytes += body.length;
             ++matched;
-            if (matched >= 2 && bytes >= serialized.writer.bytes.length * 3 / 5)
+            if (matched >= 2 && bytes >= serialized.writer.bytes.length * 3 / 4)
                 return true;
         } catch (HtmlMainContentOutputLimit) {
             continue;
@@ -2003,11 +2010,32 @@ private bool duplicatedRepublishControl(const ref HtmlTree tree, size_t index) p
     return false;
 }
 
+// Extend the existing per-tree chrome facts with one distinct bit.
+// Consent and republish ownership remain independent; only the latter is
+// read by the textarea selector/filter. Cap speculative duplicate checks
+// per page so arbitrary tool/editor markup cannot force unbounded scans.
+private enum ubyte republishConfirmed = 128;
+
+private ubyte[] selectionChromeIndex(const ref HtmlTree tree) pure {
+    auto facts = consentOverlayIndex(tree);
+    size_t controls;
+    foreach (i, ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element || node.name != "textarea") continue;
+        if (++controls > 16) break;
+        if (duplicatedRepublishControl(tree, i)) facts[i] |= republishConfirmed;
+    }
+    return facts;
+}
+
+private bool confirmedRepublishControl(const ubyte[] facts, size_t index) pure nothrow @nogc {
+    return (facts[index] & republishConfirmed) != 0;
+}
+
 private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSibling,
         const size_t[] nextSibling, const ubyte[] consent, size_t index, ExtractionMode mode,
         bool discussionScope = false) pure {
     if (tree.nodes[index].name == "nav" || explicitlyHidden(tree.nodes[index]) ||
-            confirmedConsentOverlay(consent, index) || duplicatedRepublishControl(tree, index) ||
+            confirmedConsentOverlay(consent, index) || confirmedRepublishControl(consent, index) ||
             explicitChromeContainer(tree.nodes[index], discussionScope)) return true;
     double keyword = keywordScoreFor(tree.nodes[index], discussionScope);
     if (keyword < 0.0) return true;
@@ -2078,7 +2106,7 @@ HtmlTree selectedContentTree(const ref HtmlTree tree, size_t root,
     auto nextSibling = new size_t[n];
     linkSiblings(tree, prevSibling, nextSibling);
     return selectedContentTreeWithSiblings(tree, root, mode, prevSibling, nextSibling,
-        consentOverlayIndex(tree));
+        selectionChromeIndex(tree));
 }
 
 /// Additive provenance view of the exact existing pruning pass. The
@@ -2097,7 +2125,7 @@ SelectedContentWithSourceNodes selectedContentTreeWithSourceNodes(
     linkSiblings(tree, prevSibling, nextSibling);
     SelectedContentWithSourceNodes result;
     result.tree = selectedContentTreeWithSiblings(tree, root, mode, prevSibling, nextSibling,
-        consentOverlayIndex(tree), null, &result.sourceNodes);
+        selectionChromeIndex(tree), null, &result.sourceNodes);
     return result;
 }
 
@@ -2377,14 +2405,14 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     auto descendantArticle = mode == ExtractionMode.precision ? null : new bool[n];
     // A selected root must not originate within an explicit chrome subtree.
     // Pre-order parent propagation avoids a separate ancestor walk per node.
-    const consent = consentOverlayIndex(tree);
+    const consent = selectionChromeIndex(tree);
     auto inExplicitChrome = new bool[n];
     auto inHidden = new bool[n];
     auto inTextControl = new bool[n];
     bool hiddenArticle;
     foreach (i, ref const node; tree.nodes) {
         inTextControl[i] = (node.parentIndex != size_t.max && inTextControl[node.parentIndex]) ||
-            (node.kind == HtmlNodeKind.element && duplicatedRepublishControl(tree, i));
+            (node.kind == HtmlNodeKind.element && confirmedRepublishControl(consent, i));
         inHidden[i] = (node.parentIndex != size_t.max && inHidden[node.parentIndex]) ||
             (node.kind == HtmlNodeKind.element && explicitlyHidden(node));
         if (inHidden[i] && node.kind == HtmlNodeKind.element &&
@@ -4984,7 +5012,7 @@ unittest {
         first ~= "The council restored the public garden and planted fruit trees. ";
     foreach (_; 0 .. 6)
         second ~= "Residents repaired footpaths and agreed to monitor the local water levels. ";
-    foreach (_; 0 .. 4)
+    foreach (_; 0 .. 2)
         widget ~= "Unrelated markup value and source attribution. ";
     auto textArea = "<div class='republish-popup'><textarea>&lt;p&gt;" ~ first ~
         "&lt;/p&gt;&lt;p&gt;" ~ second ~ "&lt;/p&gt;&lt;div&gt;" ~ widget ~
@@ -4992,7 +5020,8 @@ unittest {
     auto body = "<p>" ~ first ~ "</p><p>" ~ second ~ "</p>";
     foreach (source; [
             "<article>" ~ body ~ "</article>" ~ textArea,
-            "<article>" ~ body ~ textArea ~ "</article>"]) {
+            "<article>" ~ body ~ textArea ~ "</article>",
+            "<body class='theme-header theme-footer' itemscope itemtype='https://schema.org/WebPage'><article>" ~ body ~ "</article>" ~ textArea ~ "</body>"]) {
         auto parsed = parseHtml(cast(const(ubyte)[])source);
         assert(parsed.isParsed);
         auto plain = extractMainContent(parsed.tree);
@@ -5000,6 +5029,25 @@ unittest {
         assert(plain.text.canFind("public garden") && plain.text.canFind("local water levels"));
         assert(!plain.text.canFind("Unrelated markup value") && !md.markdown.canFind("Unrelated markup value"));
     }
+    auto duplicateValue = "&lt;p&gt;" ~ first ~ "&lt;/p&gt;&lt;p&gt;" ~ second ~
+        "&lt;/p&gt;&lt;div&gt;" ~ widget ~ "&lt;/div&gt;";
+    foreach (sample; [
+            "<div class='republish'><textarea disabled>" ~ duplicateValue ~ "</textarea></div>",
+            "<fieldset class='republish' disabled><textarea>" ~ duplicateValue ~ "</textarea></fieldset>",
+            "<fieldset class='republish' disabled><legend>FIRST</legend><legend><textarea>" ~ duplicateValue ~ "</textarea></legend></fieldset>",
+            "<div class='republish'><textarea readonly>" ~ duplicateValue ~ "</textarea></div>",
+            "<div class='republish'><pre><textarea>" ~ duplicateValue ~ "</textarea></pre></div>"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~ sample ~ "</article>"));
+        assert(parsed.isParsed);
+        foreach (i, ref const node; parsed.tree.nodes)
+            if (node.name == "textarea") assert(!duplicatedRepublishControl(parsed.tree, i));
+        assert(extractMainContent(parsed.tree).text.canFind("Unrelated markup value"));
+    }
+    auto firstLegend = parseHtml(cast(const(ubyte)[])("<article>" ~ body ~
+        "<fieldset class='republish' disabled><legend><textarea>" ~ duplicateValue ~
+        "</textarea></legend></fieldset></article>"));
+    assert(firstLegend.isParsed);
+    assert(!extractMainContent(firstLegend.tree).text.canFind("Unrelated markup value"));
     // Ordinary editable documents and uncorroborated markup are not chrome.
     foreach (sample; ["<textarea>" ~ first ~ second ~ "EDITOR SAMPLE</textarea>",
             "<textarea readonly>" ~ first ~ second ~ "READONLY SAMPLE</textarea>",

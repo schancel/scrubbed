@@ -165,11 +165,18 @@ private bool captureText(const ref HtmlTree source, const ref SemanticAnalysis f
     bool pendingSeparator;
     for (size_t i = a.node+1; i < facts.nodes[a.node].subtreeEnd;) {
         const ref node = source.nodes[i];
-        if (facts.nodes[i].has(SemanticNodeFlag.hidden) || node.name == "table") {
+        if (facts.nodes[i].has(SemanticNodeFlag.hidden)) {
             i = facts.nodes[i].subtreeEnd;
             continue;
         }
-        if (node.name == "br") {
+        if (node.name == "table") {
+            // A nested grid owns its own anchors. Preserve the explicit
+            // block boundary without borrowing nested table text.
+            pendingSeparator = true;
+            i = facts.nodes[i].subtreeEnd;
+            continue;
+        }
+        if (node.name == "br" || node.name == "hr") {
             if (retained[i] != none) pendingSeparator = true;
             else a.textComplete = false;
         }
@@ -618,4 +625,16 @@ unittest {
     assert(tables[0]["anchors"].array[1]["text"].str == "B");
     import std.algorithm.searching : canFind;
     assert(!e.json.canFind("Secret hidden witness") && !e.json.canFind("Hidden grid"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.json : parseJSON;
+    auto parsed = parseHtml(cast(const(ubyte)[])`<article><table><tr><td>Before<table><tr><td>Nested</td></tr></table>After<hr>End</td></tr></table></article>`);
+    auto facts=analyzeSemanticHtml(parsed.tree);
+    auto r=fixtureRegion(parsed.tree,facts);
+    auto e=projectRegionEvidence(parsed.tree,r);
+    auto tables=parseJSON(e.json)["tables"].array;
+    assert(tables[0]["anchors"].array[0]["text"].str=="Before After End");
+    assert(tables[1]["anchors"].array[0]["text"].str=="Nested");
 }

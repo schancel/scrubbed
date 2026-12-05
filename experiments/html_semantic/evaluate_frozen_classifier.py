@@ -28,6 +28,8 @@ def run(cases,root,feature,classifier):
                 groups[group]["pages"]+=1
                 groups[group]["parse_or_feature_failed"]+=f["status"]!="ok"
                 groups[group]["primary_known_total"]+=c.get("page_type") in PRIMARY
+                for label in PRESENCE:
+                    groups[group][f"presence:{label}:explicit_labels"]+=c.get("presence",{}).get(label) is not None
         if not parsed:
             continue
         result=subprocess.run([classifier],input="\n".join(json.dumps(v) for _,v in parsed)+"\n",
@@ -41,6 +43,9 @@ def run(cases,root,feature,classifier):
             expected=c.get("page_type")
             times.append(p["elapsed_ns"])
             confidence=max(p["scores"])
+            # Calibration describes raw top-ranked score, while selective
+            # accuracy describes the independently gated/abstained decision.
+            raw_top=PRIMARY[max(range(len(PRIMARY)),key=lambda i:p["scores"][i])]
             for group in ("all","lang:"+str(c.get("language"))):
                 m=groups[group]
                 m["parsed"]+=1
@@ -54,11 +59,12 @@ def run(cases,root,feature,classifier):
                     bin_id=min(9,math.floor(confidence*10))
                     m[f"calibration:{bin_id}:count"]+=1
                     m[f"calibration:{bin_id}:confidence_sum"]+=confidence
-                    m[f"calibration:{bin_id}:correct"]+=predicted==expected
+                    m[f"calibration:{bin_id}:correct"]+=raw_top==expected
+                    m["raw_top_correct"]+=raw_top==expected
                 for label,score,known in zip(PRESENCE,p["presence"],p["presenceKnown"]):
                     truth=c.get("presence",{}).get(label)
                     if truth is not None:
-                        m[f"presence:{label}:explicit_labels"]+=1
+                        m[f"presence:{label}:parsed_explicit_labels"]+=1
                         m[f"presence:{label}:supported"]+=bool(known)
                         if known:
                             m[f"presence:{label}:correct"]+=(score>=.5)==truth

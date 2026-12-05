@@ -50,9 +50,9 @@ class CampaignTests(unittest.TestCase):
                 ordinary.append({**row, "summary": False, "repeat": repeat,
                                  "deterministic_attempts": workers * 2})
                 counted.append({**count_row, "summary": False, "repeat": repeat,
-                                "deterministic_attempts": workers})
+                                "deterministic_attempts": workers, "stage_native_parse_calls": workers})
             counted.append({"mode": "prior", "workers": workers,
-                            "native_parse_summary": True})
+                            "native_parse_summary": True, "native_parse_calls": workers, "calls_per_attempt": 1.0})
         self.assertTrue(verify(ordinary, counted)["parity_verified"])
         counted[1]["cohort_output_sha256"] = "other"
         with self.assertRaisesRegex(ValueError, "actual rows"):

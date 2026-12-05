@@ -675,7 +675,62 @@ private struct WitnessGroup {
     bool incomplete;
 }
 
-private void comparePayload(ref AlternateEvidence rec, scope const WitnessGroup[] groups) pure {
+/// Maximum monotone exact correspondence. A witness is emitted only
+/// if every optimal alignment must match this paragraph to the same
+/// visible ordinal. Competing equal-text repetitions remain unresolved;
+/// positions in different source owners are never stitched.
+private size_t mandatoryMonotoneMatches(scope const Paragraph[] paragraphs,
+        scope const Witness[] seen, scope size_t[] positions) pure {
+    const m = paragraphs.length, n = seen.length;
+    if (!m || !n || m > maxAlternateParagraphs || n > maxAlternateWitnesses || positions.length != m)
+        return 0;
+    const width = n+1, cells = (m+1)*width;
+    auto prefix = new ushort[cells];
+    auto suffix = new ushort[cells];
+    auto equal = new bool[m*n];
+    foreach (i; 0 .. m) foreach (j; 0 .. n) {
+        const match = paragraphs[i].text == seen[j].text;
+        equal[i*n+j] = match;
+        const left = prefix[(i+1)*width+j], above = prefix[i*width+j+1];
+        prefix[(i+1)*width+j+1] = match ? cast(ushort)(prefix[i*width+j]+1) : (left > above ? left : above);
+    }
+    for (size_t i = m; i > 0;) {
+        --i;
+        for (size_t j = n; j > 0;) {
+            --j;
+            const right = suffix[i*width+j+1], below = suffix[(i+1)*width+j];
+            suffix[i*width+j] = equal[i*n+j] ? cast(ushort)(suffix[(i+1)*width+j+1]+1) :
+                (right > below ? right : below);
+        }
+    }
+    const best = prefix[$-1];
+    size_t count;
+    if (!best) return count;
+    foreach (i; 0 .. m) {
+        bool maySkip;
+        size_t unique = size_t.max;
+        bool multiple;
+        for (size_t j; j <= n; ++j) {
+            // Split an optimal alignment across this candidate gap: if
+            // the full optimum can omit it, no witness is mandatory.
+            if (prefix[i*width+j] + suffix[(i+1)*width+j] == best) {
+                maySkip = true; break;
+            }
+            if (j == n || !equal[i*n+j] ||
+                    prefix[i*width+j]+1+suffix[(i+1)*width+j+1] != best) continue;
+            if (unique != size_t.max) { multiple = true; break; }
+            unique = j;
+        }
+        if (!maySkip && !multiple && unique != size_t.max) {
+            positions[i] = seen[unique].ordinal;
+            ++count;
+        }
+    }
+    return count;
+}
+
+private void comparePayload(ref AlternateEvidence rec, scope const WitnessGroup[] groups,
+        bool monotone = false) pure {
     auto projection = rec.plainTextPayload ? plainProjection(rec.payload) :
         (rec.kind == AlternateRepresentationKind.structuredNewsBody ?
             bodyProjection(rec.payload) : paragraphProjection(rec.payload));
@@ -696,7 +751,8 @@ private void comparePayload(ref AlternateEvidence rec, scope const WitnessGroup[
         size_t cursor, matched;
         size_t[] positions = new size_t[projection.paragraphs.length];
         positions[] = size_t.max;
-        foreach (j, ref const p; projection.paragraphs) {
+        if (monotone) matched = mandatoryMonotoneMatches(projection.paragraphs,seen,positions);
+        else foreach (j, ref const p; projection.paragraphs) {
             size_t k = cursor;
             while (k < seen.length && seen[k].text != p.text) ++k;
             if (k == seen.length) continue;
@@ -891,7 +947,7 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
             // lend a different selected editorial root even as comparison.
             bool incomplete;
             auto visible = witnesses(source,analysis,declaredOwner,incomplete);
-            comparePayload(rec,[WitnessGroup(declaredOwner,visible,incomplete)]);
+            comparePayload(rec,[WitnessGroup(declaredOwner,visible,incomplete)],generalizeDeclaredControls);
         } else {
             if (!compared) {
                 foreach (root; editorialRoots) {
@@ -901,7 +957,7 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
                 }
                 compared = true;
             }
-            comparePayload(rec,groups);
+            comparePayload(rec,groups,generalizeDeclaredControls);
         }
         locateUncorroborated(rec);
         result.records ~= rec;
@@ -1250,10 +1306,50 @@ unittest {
     assert(run("<main>" ~ article ~ controls.replace("<h2 id='republish-modal-label'>Republish this article</h2>",
         "<div hidden><h2 id='republish-modal-label'>Republish this article</h2></div>") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ article ~ controls.replace("Republish this article","") ~ "</main>").records.length == 0);
+    assert(run("<main><div itemprop='articleBody'>" ~ article ~ "</div>" ~ controls ~ "</main>").records.length == 0);
+    assert(run("<main><dialog open>" ~ article ~ "</dialog>" ~ controls ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("<h2 id='republish-modal-label'>Republish this article</h2>",
+        "<div itemscope itemtype='https://schema.org/Product'><h2 id='republish-modal-label'>Republish this article</h2></div>") ~ "</main>").records.length == 0);
     auto onlyLiteral = run("<main>" ~ article ~ controls.replace("Editorial correction.</textarea>","Literal &lt;p&gt;not HTML&lt;/p&gt;.</textarea>") ~ "</main>");
     assert(onlyLiteral.records.length == 2 && onlyLiteral.records[1].payload[$-"Literal <p>not HTML</p>.".length .. $] == "Literal <p>not HTML</p>.");
     assert(onlyLiteral.records[1].paragraphSpans.length == 3 && onlyLiteral.records[1].paragraphSpans[$-1].witnessNode == size_t.max);
     const encoded = parseJSON(encodeAlternateRepresentationEvidence(onlyLiteral));
     assert(encoded["representations"].array[1]["payloadFormat"].str == "plainText" &&
         encoded["representations"].array[1]["sourceOwnerEvidence"].str == "declaredPostIdentifier");
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    // The first alternate occurrence of the end paragraph must not steal
+    // that witness from the longer independently ordered correspondence.
+    enum source = "<article><p>First source sentence.</p><p>Second source sentence.</p><p>Third source sentence.</p><p>Final source sentence.</p></article>";
+    enum value = "&lt;p&gt;Final source sentence.&lt;/p&gt;&lt;p&gt;First source sentence.&lt;/p&gt;&lt;p&gt;Second source sentence.&lt;/p&gt;&lt;p&gt;Third source sentence.&lt;/p&gt;&lt;p&gt;Final source sentence.&lt;/p&gt;";
+    auto p = parseHtml(cast(const(ubyte)[])(source ~ "<textarea class='republish'>" ~ value ~ "</textarea>"));
+    size_t owner;
+    foreach (i, ref const n; p.tree.nodes) if (n.name == "article") owner = i;
+    auto record = collectAlternateRepresentations(p.tree,[owner],true).records[0];
+    assert(record.relation == AlternateRelation.partialParagraphText && record.paragraphSpans.length == 5);
+    assert(record.paragraphSpans[0].witnessNode == size_t.max);
+    foreach (ref const span; record.paragraphSpans[1 .. $]) assert(span.witnessNode != size_t.max);
+    assert(record.uncorroboratedRanges.length == 1 && record.payload[record.uncorroboratedRanges[0].begin .. record.uncorroboratedRanges[0].end] == "<p>Final source sentence.</p>");
+    auto old = collectAlternateRepresentations(p.tree,[owner]).records[0];
+    assert(old.relation == AlternateRelation.unresolved && old.payload == record.payload);
+}
+
+
+unittest {
+    // A repeated matching phrase cannot manufacture a unique source
+    // witness; contextual order can disambiguate other exact paragraphs.
+    auto p = [Paragraph("A",0,1), Paragraph("B",1,2), Paragraph("C",2,3)];
+    auto w = [Witness(5,"A"),Witness(6,"A"),Witness(7,"B"),Witness(8,"C")];
+    size_t[] positions = new size_t[p.length]; positions[] = size_t.max;
+    assert(mandatoryMonotoneMatches(p,w,positions)==2);
+    assert(positions == [size_t.max,7,8]);
+    p = [Paragraph("A",0,1),Paragraph("A",1,2)];
+    w = [Witness(5,"A")];
+    positions = new size_t[p.length]; positions[] = size_t.max;
+    assert(mandatoryMonotoneMatches(p,w,positions)==0 && positions == [size_t.max,size_t.max]);
+    p = [Paragraph("A",0,1),Paragraph("B",1,2)];
+    w = [Witness(5,"B"),Witness(6,"A")];
+    assert(mandatoryMonotoneMatches(p,w,positions)==0 && positions == [size_t.max,size_t.max]);
 }

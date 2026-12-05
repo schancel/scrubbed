@@ -31,7 +31,8 @@ ALLOWED_STAGES = {"html-main-content-markdown", "html-discussion-split",
                   "metadata-discussion-gfm", "metadata-discussion-spans",
                   "metadata-article-all", "html-markdown-all", "metadata-discussion-all",
                   "metadata-article-source", "metadata-discussion-source",
-                  "metadata-article-source-all", "metadata-discussion-source-all"}
+                  "metadata-article-source-all", "metadata-discussion-source-all",
+                  "html-main-content-markdown-all", "html-discussion-split-all"}
 
 
 def checked(args, **kwargs):

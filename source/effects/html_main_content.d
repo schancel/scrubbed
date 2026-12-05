@@ -1909,41 +1909,105 @@ private bool equivalentRetainedStructure(const ref HtmlTree a, const ref HtmlTre
     return true;
 }
 
-// HTML textarea children are the mutable edit control's default
-// value, not independently owned editorial prose. A republishing widget
-// may contain the entire escaped source document and otherwise outrank it.
-// Preserve explicitly read-only file/sample controls and controls embedded
-// in a pre/code example rather than assuming all such data is chrome.
-private bool mutableTextControl(const ref HtmlTree tree, size_t index) pure {
+// A republishing control is not independently owned editorial prose.
+// Form values alone are not chrome (an editable document or forum spoiler
+// may be its only visible content). Require declared republishing purpose,
+// serialized HTML and independently matching visible prose.
+private bool republishRole(const ref HtmlNode node) pure {
+    static immutable string[] words = ["republish"];
+    bool[1] matched;
+    markKeywordWords(attributeValue(node, "class"), words, matched);
+    markKeywordWords(attributeValue(node, "id"), words, matched);
+    return matched[0];
+}
+
+private bool duplicatedRepublishControl(const ref HtmlTree tree, size_t index) pure {
     ref const node = tree.nodes[index];
     if (node.name != "textarea") return false;
     foreach (ref attr; node.attributes)
         if (attr.name == "readonly" || attr.name == "disabled") return false;
+    bool republishing = republishRole(node);
     size_t child = index;
     for (size_t i = node.parentIndex; i != size_t.max; child = i, i = tree.nodes[i].parentIndex) {
         ref const ancestor = tree.nodes[i];
         if (ancestor.name == "pre" || ancestor.name == "code") return false;
+        republishing |= republishRole(ancestor);
         if (ancestor.name != "fieldset") continue;
         bool disabled;
         foreach (ref attr; ancestor.attributes)
             if (attr.name == "disabled") disabled = true;
         if (!disabled) continue;
-        // Disabled fieldsets disable their controls except descendants of
-        // the first direct legend. Inspect the original parent chain:
-        // pruning a sibling legend must not make a later legend first.
+        // Disabled fieldsets disable controls except descendants of the
+        // first direct legend. Inspect the original tree parent chain.
         if (tree.nodes[child].name != "legend") return false;
         for (size_t j = i + 1; j < child; j = endOf(tree, j))
             if (tree.nodes[j].kind == HtmlNodeKind.element && tree.nodes[j].name == "legend")
                 return false;
     }
-    return true;
+    if (!republishing) return false;
+    // The RCDATA value is already decoded by the HTML tree parser. Do
+    // not parse another DOM: apply the existing bounded tag-stripper and
+    // whitespace projection, requiring serialized paragraph tags.
+    enum size_t maxRepublishedBytes = 128 * 1024;
+    string raw;
+    for (size_t i = index + 1; i < tree.nodes.length && tree.nodes[i].parentIndex == index; ++i) {
+        ref const value = tree.nodes[i];
+        if (value.kind != HtmlNodeKind.text || value.text.length > maxRepublishedBytes - raw.length)
+            return false;
+        raw ~= value.text;
+    }
+    import std.algorithm.searching : find;
+    if (raw.length < minSelectableTextBytes || !raw.find("<p").length ||
+            !raw.find("</p>").length) return false;
+    CollapsingWriter serialized;
+    serialized.feed(plainTextFromStructuredData(raw));
+    auto remaining = serialized.writer.bytes;
+    if (remaining.length < minSelectableTextBytes) return false;
+    // Require multiple source-ordered substantial visible paragraphs
+    // outside form/chrome/hidden/republish scopes. Matching disjoint
+    // consecutive ranges bounds duplicate credit; unsuccessful searches
+    // never advance the cursor. Majority coverage avoids deleting a
+    // mostly unique editorial HTML editor.
+    size_t checked, matched, bytes;
+    foreach (i, ref const paragraph; tree.nodes) {
+        if (paragraph.kind != HtmlNodeKind.element || paragraph.name != "p") continue;
+        if (++checked > 96) break;
+        bool visible = true;
+        for (size_t p = i; p != size_t.max; p = tree.nodes[p].parentIndex) {
+            ref const ancestor = tree.nodes[p];
+            if (ancestor.name == "textarea" || ancestor.name == "form" ||
+                    ancestor.name == "nav" || hiddenTag(ancestor.name) ||
+                    explicitlyHidden(ancestor) || explicitChromeContainer(ancestor) ||
+                    republishRole(ancestor) || nodeHasNegativeKeyword(ancestor)) {
+                visible = false;
+                break;
+            }
+        }
+        if (!visible) continue;
+        try {
+            CollapsingWriter projection;
+            collectPlainSubtreeText(tree, i, endOf(tree, i), projection);
+            auto body = projection.writer.bytes;
+            if (body.length < 80 || body.length > 8192) continue;
+            auto found = remaining.find(body);
+            if (!found.length) continue;
+            remaining = found[body.length .. $];
+            bytes += body.length;
+            ++matched;
+            if (matched >= 2 && bytes >= serialized.writer.bytes.length * 3 / 5)
+                return true;
+        } catch (HtmlMainContentOutputLimit) {
+            continue;
+        }
+    }
+    return false;
 }
 
 private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSibling,
         const size_t[] nextSibling, const ubyte[] consent, size_t index, ExtractionMode mode,
         bool discussionScope = false) pure {
     if (tree.nodes[index].name == "nav" || explicitlyHidden(tree.nodes[index]) ||
-            confirmedConsentOverlay(consent, index) || mutableTextControl(tree, index) ||
+            confirmedConsentOverlay(consent, index) || duplicatedRepublishControl(tree, index) ||
             explicitChromeContainer(tree.nodes[index], discussionScope)) return true;
     double keyword = keywordScoreFor(tree.nodes[index], discussionScope);
     if (keyword < 0.0) return true;
@@ -2320,7 +2384,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     bool hiddenArticle;
     foreach (i, ref const node; tree.nodes) {
         inTextControl[i] = (node.parentIndex != size_t.max && inTextControl[node.parentIndex]) ||
-            (node.kind == HtmlNodeKind.element && mutableTextControl(tree, i));
+            (node.kind == HtmlNodeKind.element && duplicatedRepublishControl(tree, i));
         inHidden[i] = (node.parentIndex != size_t.max && inHidden[node.parentIndex]) ||
             (node.kind == HtmlNodeKind.element && explicitlyHidden(node));
         if (inHidden[i] && node.kind == HtmlNodeKind.element &&
@@ -4915,34 +4979,36 @@ unittest {
     import effects.html_tree : parseHtml;
     import effects.html_main_content_markdown : extractMainContentMarkdown;
     import std.algorithm.searching : canFind;
-    string prose, widget;
-    foreach (_; 0 .. 8)
-        prose ~= "The council restored the public garden and volunteers repaired the footpath. ";
-    foreach (_; 0 .. 30)
+    string first, second, widget;
+    foreach (_; 0 .. 6)
+        first ~= "The council restored the public garden and planted fruit trees. ";
+    foreach (_; 0 .. 6)
+        second ~= "Residents repaired footpaths and agreed to monitor the local water levels. ";
+    foreach (_; 0 .. 4)
         widget ~= "Unrelated markup value and source attribution. ";
-    auto textArea = "<textarea>&lt;div&gt;" ~ widget ~ "&lt;/div&gt;</textarea>";
+    auto textArea = "<div class='republish-popup'><textarea>&lt;p&gt;" ~ first ~
+        "&lt;/p&gt;&lt;p&gt;" ~ second ~ "&lt;/p&gt;&lt;div&gt;" ~ widget ~
+        "&lt;/div&gt;</textarea></div>";
+    auto body = "<p>" ~ first ~ "</p><p>" ~ second ~ "</p>";
     foreach (source; [
-            "<article><p>" ~ prose ~ "</p></article><section>" ~ textArea ~ "</section>",
-            "<article><p>" ~ prose ~ "</p><section>" ~ textArea ~ "</section></article>"]) {
+            "<article>" ~ body ~ "</article>" ~ textArea,
+            "<article>" ~ body ~ textArea ~ "</article>"]) {
         auto parsed = parseHtml(cast(const(ubyte)[])source);
         assert(parsed.isParsed);
         auto plain = extractMainContent(parsed.tree);
         auto md = extractMainContentMarkdown(parsed.tree);
-        assert(plain.text.canFind("public garden") && !plain.text.canFind("Unrelated markup value"));
-        assert(md.markdown.canFind("public garden") && !md.markdown.canFind("Unrelated markup value"));
+        assert(plain.text.canFind("public garden") && plain.text.canFind("local water levels"));
+        assert(!plain.text.canFind("Unrelated markup value") && !md.markdown.canFind("Unrelated markup value"));
     }
-    foreach (sample; ["<textarea readonly>READONLY FILE SAMPLE</textarea>",
-            "<textarea disabled>DISABLED FILE SAMPLE</textarea>",
-            "<fieldset disabled><legend>FILE SETTINGS</legend><textarea>INHERITED DISABLED SAMPLE</textarea></fieldset>",
-            "<fieldset disabled><legend>FIRST LEGEND</legend><legend><textarea>SECOND LEGEND DISABLED SAMPLE</textarea></legend></fieldset>",
-            "<pre><textarea>EXPLICIT CODE SAMPLE</textarea></pre>"]) {
-        auto parsed = parseHtml(cast(const(ubyte)[])("<article><p>" ~ prose ~ "</p>" ~ sample ~ "</article>"));
+    // Ordinary editable documents and uncorroborated markup are not chrome.
+    foreach (sample; ["<textarea>" ~ first ~ second ~ "EDITOR SAMPLE</textarea>",
+            "<textarea readonly>" ~ first ~ second ~ "READONLY SAMPLE</textarea>",
+            "<div class='republish'><textarea disabled>" ~ first ~ second ~ "DISABLED SAMPLE</textarea></div>",
+            "<fieldset disabled><legend>FILE SETTINGS</legend><textarea>" ~ first ~ second ~ "INHERITED SAMPLE</textarea></fieldset>",
+            "<div class='republish'><textarea>&lt;p&gt;" ~ first ~ second ~ "UNCORROBORATED SAMPLE&lt;/p&gt;</textarea></div>",
+            "<pre><textarea>" ~ first ~ second ~ "EXPLICIT CODE SAMPLE</textarea></pre>"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[])sample);
         assert(parsed.isParsed);
         assert(extractMainContent(parsed.tree).text.canFind("SAMPLE"));
     }
-    // A fieldset's first direct legend does not inherit disabledness.
-    auto legend = parseHtml(cast(const(ubyte)[])("<article><p>" ~ prose ~
-        "</p><fieldset disabled><legend><textarea>FIRST LEGEND MUTABLE CONTROL</textarea></legend></fieldset></article>"));
-    assert(legend.isParsed);
-    assert(!extractMainContent(legend.tree).text.canFind("FIRST LEGEND MUTABLE CONTROL"));
 }

@@ -202,15 +202,32 @@ private string jsonSchemaType(string name) pure {
     return name;
 }
 
-private bool validBylineType(string name) pure {
-    // Explicit author property plus a case-insensitive known actor term
-    // is evidence; some publishers spell the short type "person".
-    import std.ascii : toLower;
-    import std.algorithm.comparison : equal;
-    import std.algorithm.iteration : map;
-    auto lower = name.map!(c => toLower(c));
-    return lower.equal("person") || lower.equal("organization") ||
-        lower.equal("newsmediaorganization");
+private enum ActorKind : ubyte { invalid, untyped, person, organization }
+
+private ActorKind bylineTypeKind(string name) pure {
+    // Some publishers spell the explicit actor type "person".
+    switch (asciiMetadataKey(name)) {
+        case "person": return ActorKind.person;
+        case "organization": case "newsmediaorganization": return ActorKind.organization;
+        default: return ActorKind.invalid;
+    }
+}
+
+private ActorKind actorKind(JSONValue entry) pure {
+    if (entry.type != JSONType.object) return ActorKind.invalid;
+    auto type = "@type" in entry.object;
+    if (type is null) return ActorKind.untyped;
+    if (type.type == JSONType.string) return bylineTypeKind(jsonSchemaType(type.str));
+    if (type.type != JSONType.array || !type.array.length) return ActorKind.invalid;
+    ActorKind result = ActorKind.untyped;
+    foreach (item; type.array) {
+        if (item.type != JSONType.string) return ActorKind.invalid;
+        auto kind = bylineTypeKind(jsonSchemaType(item.str));
+        if (kind == ActorKind.invalid || (result != ActorKind.untyped && result != kind))
+            return ActorKind.invalid;
+        result = kind;
+    }
+    return result;
 }
 
 private bool validTypedObject(JSONValue entry, bool function(string) pure predicate,
@@ -270,34 +287,48 @@ private string personDisplayName(string input) pure {
 /// be a bare `{...}` object, an `@graph` array, or a top-level array of
 /// nodes) and consulted when an `author` field is itself only `{"@id":
 /// "..."}`, the Yoast-style split-node back-reference.
-private string[string] ldJsonIdMap(JSONValue[] entries) pure {
-    string[string] map;
+private struct ActorIdentity {
+    string name;
+    ActorKind kind = ActorKind.untyped;
+    bool invalid;
+}
+
+private ActorIdentity[string] ldJsonIdMap(JSONValue[] entries) pure {
+    ActorIdentity[string] map;
     foreach (entry; entries) {
         if (entry.type != JSONType.object) continue;
         auto idField = "@id" in entry.object;
         auto nameField = "name" in entry.object;
         if (idField is null || idField.type != JSONType.string || !idField.str.length)
             continue;
-        // Bare references are not definitions. An explicit contradictory
-        // typed definition, invalid name, or conflicting repeated name is
-        // represented by an empty sentinel and can never be resolved.
-        if (nameField is null && validTypedObject(entry, &validBylineType, true)) continue;
-        string candidate;
-        if (validTypedObject(entry, &validBylineType, true) && nameField !is null &&
-                nameField.type == JSONType.string) candidate = personDisplayName(nameField.str);
+        auto kind = actorKind(entry);
+        // Bare references do not contradict a definition. Explicit actor
+        // kinds and names must remain consistent across repeated IDs.
+        if (nameField is null && kind == ActorKind.untyped) continue;
+        string name;
+        if (nameField !is null && nameField.type == JSONType.string)
+            name = personDisplayName(nameField.str);
+        bool invalid = kind == ActorKind.invalid || (nameField !is null && !name.length);
         auto existing = idField.str in map;
-        if (existing is null) map[idField.str] = candidate;
-        else if (*existing != candidate) *existing = null;
+        if (existing is null) {
+            map[idField.str] = ActorIdentity(name, kind, invalid);
+            continue;
+        }
+        if (invalid || (existing.kind != ActorKind.untyped && kind != ActorKind.untyped &&
+                existing.kind != kind) || (name.length && existing.name.length && name != existing.name))
+            existing.invalid = true;
+        if (!existing.name.length) existing.name = name;
+        if (existing.kind == ActorKind.untyped) existing.kind = kind;
     }
     return map;
 }
 
-/// Resolves one author entry -- a plain string, or a `Person`-shaped object
-/// (a direct `name` string, or only an `@id` requiring `idMap` lookup) --
-/// to a display name, or `null` if this entry has no usable name at all.
-private string resolvePersonName(JSONValue entry, const string[string] idMap) pure {
+/// Resolve only unambiguous actor display evidence; an identity alone is
+/// never a name, even if other typed information is available.
+private string resolvePersonName(JSONValue entry, const ActorIdentity[string] idMap) pure {
     if (entry.type == JSONType.string) return personDisplayName(entry.str);
-    if (!validTypedObject(entry, &validBylineType, true)) return null;
+    auto kind = actorKind(entry);
+    if (kind == ActorKind.invalid) return null;
     auto nameField = "name" in entry.object;
     string name;
     if (nameField !is null) {
@@ -308,8 +339,10 @@ private string resolvePersonName(JSONValue entry, const string[string] idMap) pu
     if (idField !is null && idField.type == JSONType.string) {
         auto resolved = idField.str in idMap;
         if (resolved !is null) {
-            if (!(*resolved).length || (name.length && name != *resolved)) return null;
-            return *resolved;
+            if (resolved.invalid || (kind != ActorKind.untyped && resolved.kind != ActorKind.untyped &&
+                    kind != resolved.kind) || (name.length && resolved.name.length && name != resolved.name))
+                return null;
+            if (resolved.name.length) return resolved.name;
         }
     }
     return name;
@@ -323,7 +356,7 @@ private string resolvePersonName(JSONValue entry, const string[string] idMap) pu
 /// (see `experiments/metadata/fetch_held_out.sh`'s driver), so a correctly
 /// extracted multi-author byline can still exact-match that convention's
 /// gold value.
-private string ldJsonAuthorValue(JSONValue authorField, const string[string] idMap) pure {
+private string ldJsonAuthorValue(JSONValue authorField, const ActorIdentity[string] idMap) pure {
     if (authorField.type == JSONType.array) {
         string[] names;
         foreach (entry; authorField.array) {
@@ -719,17 +752,49 @@ private bool editorialMetadataType(const ref HtmlNode node, bool allowActor) pur
     import std.string : split;
     auto tokens = raw.split();
     if (!tokens.length) return false;
+    ActorKind actor = ActorKind.untyped;
+    bool editorial;
     foreach (token; tokens) {
         auto type = jsonSchemaType(token);
         if (type == token) return false; // microdata itemtype is an explicit schema URL
-        if (isEditorialArticleType(type) || type == "WebPage" || type == "WebSite" || type == "Blog")
+        if (isEditorialArticleType(type) || type == "WebPage" || type == "WebSite" || type == "Blog") {
+            editorial = true;
             continue;
-        if (allowActor && validBylineType(type) &&
+        }
+        auto kind = bylineTypeKind(type);
+        if (allowActor && kind != ActorKind.invalid &&
                 (hasClassToken(attribute(node, "itemprop"), "author") ||
-                 hasClassToken(attribute(node, "class"), "author"))) continue;
+                 hasClassToken(attribute(node, "class"), "author"))) {
+            if (actor != ActorKind.untyped && actor != kind) return false;
+            actor = kind;
+            continue;
+        }
         return false;
     }
-    return true;
+    return !editorial || actor == ActorKind.untyped;
+}
+
+private bool foldedDiscussionMarker(string raw) pure {
+    import std.string : split;
+    foreach (token; raw.split()) {
+        switch (asciiMetadataKey(token)) {
+            case "comment": case "comments": case "comment-list": case "comments-list":
+            case "commentlist": case "comment-reply": case "reply": case "comment-item":
+            case "comment-entry": case "reply-item": case "forum": case "forum-post":
+            case "discussion": case "comment-thread": case "discussion-thread": case "forum-thread":
+            case "replies": case "thread-replies": case "wp-block-comments":
+            case "wp-block-comment-template": case "message-list": case "messagelist":
+                return true;
+            default: break;
+        }
+    }
+    return false;
+}
+
+private bool foldedToken(string raw, string expected) pure {
+    import std.string : split;
+    foreach (token; raw.split()) if (asciiMetadataKey(token) == expected) return true;
+    return false;
 }
 
 private bool foreignMetadataNode(const ref HtmlNode node, bool allowActor = true) pure {
@@ -744,15 +809,11 @@ private bool foreignMetadataNode(const ref HtmlNode node, bool allowActor = true
     }
     auto cls = attribute(node, "class");
     auto id = attribute(node, "id");
-    // Same exact marker vocabulary as the semantic discussion extractor;
-    // no substring match that would accidentally match no-comments.
-    foreach (marker; ["comment", "comments", "comment-list", "comment-reply", "reply",
-            "comment-item", "comment-entry", "reply-item", "forum", "forum-post", "discussion", "comment-thread",
-            "discussion-thread", "forum-thread", "replies", "thread-replies", "wp-block-comments",
-            "wp-block-comment-template"])
-        if (id == marker || hasClassToken(cls, marker)) return true;
-    return (id == "responses" || hasClassToken(cls, "responses")) &&
-        hasClassToken(attribute(node, "role"), "region");
+    // Exact folded marker tokens match the recognized discussion vocabulary;
+    // substring aliases such as no-comments are never treated as readers.
+    if (foldedDiscussionMarker(cls) || foldedDiscussionMarker(id)) return true;
+    return (foldedToken(id, "responses") || foldedToken(cls, "responses")) &&
+        foldedToken(attribute(node, "role"), "region");
 }
 
 private bool foreignMetadataContext(const ref HtmlTree tree, size_t node, bool allowActor = true) pure {
@@ -2102,5 +2163,23 @@ unittest {
         assert(!m.date.value.length && !m.modifiedDate.value.length);
     }
     auto m = extractFromHtml(`<meta name="author" content="ftp://example.invalid/author">`);
+    assert(!m.author.value.length);
+}
+
+// Fold exact reader markers (not substrings) and preserve type-compatible
+// actor identity; a mixed Person/Organization is not a resolvable byline.
+unittest {
+    foreach (marker; ["COMMENTS", "commentlist", "messageList", "comments-list", "MESSAGE-LIST"]) {
+        auto m = extractFromHtml(`<section class="` ~ marker ~ `"><span class="author">Reader</span></section>`);
+        assert(!m.author.value.length);
+    }
+    auto m = extractFromHtml(`<div class="no-comments"><span class="author">Editorial Name</span></div>`);
+    assert(m.author.value == "Editorial Name");
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","author":{"@type":["Person","Organization"],"name":"Conflicting Actor"}}</script>`);
+    assert(!m.author.value.length);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","author":{"@type":["Organization","NewsMediaOrganization"],"name":"Newsroom"}}</script>`);
+    assert(m.author.value == "Newsroom");
+    m = extractFromHtml(`<script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","author":{"@id":"#a"}},` ~
+        `{"@id":"#a","@type":"Person","name":"Same Name"},{"@id":"#a","@type":"Organization","name":"Same Name"}]}</script>`);
     assert(!m.author.value.length);
 }

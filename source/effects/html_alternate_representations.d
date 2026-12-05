@@ -30,6 +30,11 @@ struct AlternateTextSpan {
     size_t witnessNode = size_t.max; // independently visible source paragraph, when matched
 }
 
+struct AlternatePayloadRange {
+    size_t begin;
+    size_t end;
+}
+
 struct AlternateEvidence {
     size_t sourceNode;
     size_t evidenceRoot; // explicit republish role node or JSON-LD script
@@ -39,6 +44,7 @@ struct AlternateEvidence {
     size_t comparedRoot = size_t.max; // sole comparison witness root, not an owner claim
     string payload; // verbatim parser-observed control value / articleBody string; inert
     AlternateTextSpan[] paragraphSpans; // unmatched and matched spans, never deletion directives
+    AlternatePayloadRange[] uncorroboratedRanges; // complete complement of matched byte ranges
     bool projectionIncomplete; // opaque/unparsed markup or uncovered text
     bool presentationHidden; // explicitly identified alternate UI, never visible witness
 }
@@ -492,13 +498,18 @@ private Witness[] witnesses(const ref HtmlTree tree, const ref SemanticAnalysis 
     return outp;
 }
 
-private void comparePayload(ref AlternateEvidence rec, const ref HtmlTree tree,
-        const ref SemanticAnalysis analysis, scope const size_t[] roots) pure {
+private struct WitnessGroup {
+    size_t root;
+    Witness[] paragraphs;
+    bool incomplete;
+}
+
+private void comparePayload(ref AlternateEvidence rec, scope const WitnessGroup[] groups) pure {
     auto projection = rec.kind == AlternateRepresentationKind.structuredNewsBody ?
         bodyProjection(rec.payload) : paragraphProjection(rec.payload);
     rec.projectionIncomplete = projection.incomplete;
     foreach (ref const p; projection.paragraphs) rec.paragraphSpans ~= AlternateTextSpan(p.begin,p.end);
-    if (!projection.paragraphs.length || roots.length > maxAlternateEditorialRoots) return;
+    if (!projection.paragraphs.length) return;
     // Evaluate independent roots separately. Do not stitch two unrelated
     // editorial owners together to manufacture a match.
     size_t bestCount;
@@ -506,9 +517,9 @@ private void comparePayload(ref AlternateEvidence rec, const ref HtmlTree tree,
     size_t[] best;
     size_t bestWitnessCount;
     bool bestIncomplete;
-    foreach (root; roots) {
-        bool incomplete;
-        auto seen = witnesses(tree,analysis,root,incomplete);
+    foreach (ref const group; groups) {
+        const root = group.root;
+        const seen = group.paragraphs;
         if (!seen.length) continue;
         size_t cursor, matched;
         size_t[] positions = new size_t[projection.paragraphs.length];
@@ -525,7 +536,7 @@ private void comparePayload(ref AlternateEvidence rec, const ref HtmlTree tree,
         if (matched <= bestCount) continue;
         bestCount = matched; best = positions;
         bestWitnessCount = seen.length;
-        bestIncomplete = incomplete;
+        bestIncomplete = group.incomplete;
         rec.comparedRoot = root;
         ambiguous = false;
     }
@@ -539,6 +550,20 @@ private void comparePayload(ref AlternateEvidence rec, const ref HtmlTree tree,
             bestCount == bestWitnessCount)
         rec.relation = AlternateRelation.exactParagraphText;
     else rec.relation = AlternateRelation.partialParagraphText;
+}
+
+/// Retain every byte that was not exactly corroborated. This includes
+/// wrappers, opaque markup and unmatched substantive text, so the ranges
+/// are not classified as unique editorial content or authorized attribution.
+private void locateUncorroborated(ref AlternateEvidence rec) pure {
+    size_t cursor;
+    foreach (ref const p; rec.paragraphSpans) {
+        if (p.witnessNode == size_t.max) continue;
+        if (p.begin > cursor) rec.uncorroboratedRanges ~= AlternatePayloadRange(cursor,p.begin);
+        cursor = p.end;
+    }
+    if (cursor < rec.payload.length)
+        rec.uncorroboratedRanges ~= AlternatePayloadRange(cursor,rec.payload.length);
 }
 
 private bool exactNewsObject(const ref JSONValue node) pure {
@@ -621,6 +646,8 @@ AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree sourc
     if (editorialRoots.length > maxAlternateEditorialRoots) { result.limitExceeded = true; return result; }
     result.valid = true;
     size_t total, jsonScanned;
+    WitnessGroup[] groups;
+    bool compared;
     bool add(AlternateRepresentationKind kind, size_t node, size_t role, size_t ordinal, string raw, bool presentationHidden = false) pure {
         if (!raw.length) return true;
         if (raw.length > maxAlternatePayloadBytes || raw.length > maxAlternateAggregateBytes-total ||
@@ -630,7 +657,16 @@ AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree sourc
         AlternateEvidence rec;
         rec.kind = kind; rec.sourceNode = node; rec.evidenceRoot = role;
         rec.objectOrdinal = ordinal; rec.payload = raw.idup; rec.presentationHidden = presentationHidden;
-        comparePayload(rec,source,analysis,editorialRoots);
+        if (!compared) {
+            foreach (root; editorialRoots) {
+                bool incomplete;
+                auto visible = witnesses(source,analysis,root,incomplete);
+                groups ~= WitnessGroup(root,visible,incomplete);
+            }
+            compared = true;
+        }
+        comparePayload(rec,groups);
+        locateUncorroborated(rec);
         result.records ~= rec;
         return true;
     }
@@ -732,6 +768,12 @@ string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult r
             b.put(",\"witnessNode\":"); b.put(p.witnessNode == size_t.max ? "null" : to!string(p.witnessNode));
             b.put('}');
         }
+        b.put("],\"uncorroboratedRanges\":[");
+        foreach (j, ref const range; r.uncorroboratedRanges) {
+            if (j) b.put(',');
+            b.put("{\"begin\":"); b.put(to!string(range.begin));
+            b.put(",\"end\":"); b.put(to!string(range.end)); b.put('}');
+        }
         b.put("]}");
     }
     b.put("]}");
@@ -763,6 +805,9 @@ unittest {
         r.paragraphSpans[1].witnessNode != size_t.max && r.paragraphSpans[2].witnessNode == size_t.max);
     assert(r.payload[r.paragraphSpans[2].begin .. r.paragraphSpans[2].end].canFind("Unique correction"));
     assert(r.payload.canFind("<script>opaque string</script>") && r.projectionIncomplete);
+    assert(r.uncorroboratedRanges.length == 1 &&
+        r.payload[r.uncorroboratedRanges[0].begin .. r.uncorroboratedRanges[0].end] ==
+            "<p>Unique correction retained.</p><script>opaque string</script>");
     assert(parsed.tree.nodes[r.paragraphSpans[0].witnessNode].name == "p");
     auto wire = encodeAlternateRepresentationEvidence(result);
     auto decoded = parseJSON(wire);
@@ -787,7 +832,7 @@ unittest {
     enum sample = "&lt;p&gt;Matching source one.&lt;/p&gt;&lt;p&gt;Matching source two.&lt;/p&gt;";
     enum two = "<p>Matching source one.</p><p>Matching source two.</p>";
     auto equal = check(two,sample,AlternateRelation.exactParagraphText);
-    assert(equal.records[0].paragraphSpans.length == 2);
+    assert(equal.records[0].paragraphSpans.length == 2 && !equal.records[0].uncorroboratedRanges.length);
     check("<aside>" ~ two ~ "</aside>",sample,AlternateRelation.unresolved);
     check("<p><span hidden>Matching source one.</span></p><p><span aria-hidden=true>Matching source two.</span></p>",
         sample,AlternateRelation.unresolved);

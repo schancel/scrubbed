@@ -27,13 +27,26 @@ class CorpusProtocolTests(unittest.TestCase):
             root=Path(t); p=root/"manifest.json"
             (root/"a.html").write_text("fixture")
             (root/"a.txt").write_text("gold")
-            row=dict(path="a.html",gold="a.txt",sha256="a"*64,split="heldout")
+            row=dict(path="a.html",gold="a.txt",sha256=sha(b"fixture"),split="heldout")
             p.write_text(json.dumps([row]))
             with self.assertRaisesRegex(ValueError,"unexpected source split"):
                 make_view([p],"dev")
             row["split"]="dev"; p.write_text(json.dumps([row]))
             rows, _, excluded=make_view([p],"dev")
             self.assertEqual((rows,excluded),([],1))
+
+    def test_view_rejects_mutated_source_bytes(self):
+        with TemporaryDirectory() as t:
+            root=Path(t)
+            (root/"fixture.html").write_text("original")
+            (root/"gold.txt").write_text("reference")
+            row=dict(path="fixture.html",gold="gold.txt",sha256=sha(b"original"),
+                     split="dev",registrable_domain="example.org")
+            m=root/"dev.json";m.write_text(json.dumps([row]))
+            self.assertEqual(len(make_view([m],"dev")[0]),1)
+            (root/"fixture.html").write_text("changed")
+            with self.assertRaisesRegex(ValueError,"source HTML hash mismatch"):
+                make_view([m],"dev")
 
     def test_frozen_views_disjoint_and_reproducible(self):
         with TemporaryDirectory() as t:
@@ -72,6 +85,15 @@ class CorpusProtocolTests(unittest.TestCase):
         self.assertTrue(ex.near_duplicate(sketch(same)))
         self.assertFalse(ex.near_duplicate(sketch(distinct)))
         self.assertFalse(ex.near_duplicate(sketch("few words")))
+
+    def test_short_near_duplicate_with_nine_shared_shingles(self):
+        original=" ".join(f"word{i}" for i in range(14))
+        changed=original.replace("word0","replacement")
+        a,b=sketch(original),sketch(changed)
+        self.assertEqual((len(a),len(b),len(a&b)),(10,10,9))
+        self.assertAlmostEqual(similarity(a,b),9/11)
+        ex=Exclusions(); ex.add_reference(original)
+        self.assertTrue(ex.near_duplicate(b))
 
     def test_restricted_explicit_only(self):
         self.assertTrue(restricted_source(b'{"isAccessibleForFree":false}'))

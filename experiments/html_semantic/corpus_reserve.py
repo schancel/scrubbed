@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import heapq
 import json
+from math import ceil
 import os
 from pathlib import Path
 import re
@@ -113,10 +114,14 @@ class Exclusions:
         if len(s) < 10:
             return False
         count = Counter(i for h in s for i in self.inverted.get(h, ()))
-        # Bottom-k overlap is only screened if at least 10 hashes match;
-        # short exact-reference matches are still excluded independently.
+        # The union sample has at least max(len(s), len(other)) hashes
+        # (both sketches are capped at SKETCH_SIZE). Therefore a qualifying
+        # similarity needs at least ceil(threshold * that lower bound)
+        # shared hashes. A fixed >=10 prefilter incorrectly misses short
+        # sketches with 9/11 shared hashes, despite Jaccard above .80.
         return any(similarity(s, self.sketches[i]) >= SIMILARITY
-                   for i, n in count.items() if n >= min(10, len(s)))
+                   for i, n in count.items()
+                   if n >= ceil(SIMILARITY * max(len(s), len(self.sketches[i]))))
 
 
 def file_sha(path):

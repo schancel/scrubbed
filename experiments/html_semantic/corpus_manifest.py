@@ -55,6 +55,8 @@ def make_view(sources, partition):
             row.update(partition=partition, page_type=primary, presence=presence, label_basis=basis)
             if not row.get("sha256"):
                 raise ValueError("source lacks frozen content identity")
+            if sha(Path(row["path"]).read_bytes()) != row["sha256"]:
+                raise ValueError("source HTML hash mismatch")
             if not row.get("registrable_domain"):
                 excluded_unknown_domain += 1
                 continue

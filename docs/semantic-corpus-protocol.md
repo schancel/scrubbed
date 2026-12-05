@@ -12,6 +12,8 @@ The existing frozen global domain/content partitions and private ISPRAS,
 DAnIEL and further news datasets are retained. The sole exclusions from
 these views are three records without a reliable registrable domain. All
 source paths in the new views are absolute and are not moved or duplicated.
+Each source HTML byte hash must match the source manifest before the view
+is admitted (including excluded unknown-domain rows).
 The source manifest identities are retained in private `view-report.json`.
 The script refuses a new output if the directory exists; replay into a new
 location and compare manifest hashes.
@@ -150,7 +152,9 @@ A deterministic bottom-128 sketch of unique hashed five-token shingles
 adds an approximate near-reference screen (estimated Jaccard >=0.80).
 Han and Japanese characters are individual tokens; other languages use
 Unicode word tokens. Small references with fewer than ten distinct shingles
-are only screened exactly. A hash inversion index makes the check practical.
+are only screened exactly. A hash inversion index makes the check practical;
+its candidate lower bound is ceil(0.80 × max(sketch sizes)), which includes
+short sketches with nine shared hashes among eleven combined hashes.
 The sketch is a content similarity exclusion, not proof of no near-duplicate
 template: related domains with unrelated names, shared CMS templates and
 publisher aliases may remain. No fitting against future extraction output
@@ -166,6 +170,10 @@ and conclusions must not lead to tuning against it.
 
 Manifest SHA-256:
 `05a600aceac2ebeb1aeee691334945fcfee515e697e6b07dd99d7f523ae25598`.
+After independent review, the short-sketch prefilter was corrected and the
+full admission rerun before any extraction. The corrected seal lives at
+`final-reserve-sealed-v2`; both manifest and admission report remained
+byte-identical to the superseded, never-evaluated v1 seal.
 The newly untouched real reserve has 2,044 pages across 770 registrable
 domains, including 1,526 annotated news articles across 337 domains.
 
@@ -231,7 +239,13 @@ was inspected to select final records.
 
 The private cache is `~/Library/Caches/scrubd-semantic-corpus-v1/` with
 mode 0700 directories, mode 0600 generated files, immutable split manifests,
-and provenance reports. Generate the views with:
+and provenance reports. This is a **procedural seal**, not a separate
+OS access-control identity: cooperating workers run under the same user
+account and could technically read these paths. Implementation lanes are
+not given the final inputs and must never inspect/use them. Only the
+coordinator's designated final evaluator may access them after candidate
+freeze, with the recorded manifest/hash and verified source bytes.
+Generate the views with:
 
 ```sh
 python experiments/html_semantic/corpus_manifest.py \
@@ -254,7 +268,7 @@ python experiments/html_semantic/corpus_reserve.py \
   --ispras-source "$sources/vi.json" --ispras-source "$sources/zh-tw.json"
 
 python experiments/html_semantic/corpus_verify.py \
-  "$private/final-reserve-sealed/manifest.json" \
+  "$private/final-reserve-sealed-v2/manifest.json" \
   05a600aceac2ebeb1aeee691334945fcfee515e697e6b07dd99d7f523ae25598
 ```
  The combined tar is checked against its known

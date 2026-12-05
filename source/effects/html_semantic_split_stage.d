@@ -162,17 +162,38 @@ private string articleEvidenceJson(const ref SemanticRegion region) pure {
         `,"modifiedDate":` ~ localModificationEvidence(region, metadata.modifiedDate) ~ "}";
 }
 
-// Source-node mappings are emitted in original preorder. Verify the
-// optional explicit body root is actually retained by this region, with
-// logarithmic membership work even on maximum-size discussions.
-private bool retainedBodySource(const ref SemanticRegion region, size_t source) pure {
+// Source-node and reply-root mappings are emitted in original preorder.
+// Resolve retained evidence to its nearest actual reply root, never a
+// sibling or a nested reply. Each walk is bounded by the parser depth cap.
+private bool retainedReplySource(const ref SemanticRegion region,
+        size_t replyRoot, size_t source) pure {
+    import effects.html_tree : maxDepth;
+    if (source == size_t.max) return true;
+    if (source < replyRoot || region.sourceNodes.length != region.tree.nodes.length) return false;
     size_t lo, hi = region.sourceNodes.length;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
         if (region.sourceNodes[mid] < source) lo = mid + 1;
         else hi = mid;
     }
-    return lo < region.sourceNodes.length && region.sourceNodes[lo] == source;
+    if (lo >= region.sourceNodes.length || region.sourceNodes[lo] != source) return false;
+    size_t node = lo;
+    foreach (_; 0 .. maxDepth + 1) {
+        size_t origin = region.sourceNodes[node];
+        if (origin == replyRoot) return true;
+        size_t left, right = region.replies.length;
+        while (left < right) {
+            size_t mid = left + (right - left) / 2;
+            if (region.replies[mid].sourceRoot < origin) left = mid + 1;
+            else right = mid;
+        }
+        if (left < region.replies.length && region.replies[left].sourceRoot == origin)
+            return false;
+        auto parent = region.tree.nodes[node].parentIndex;
+        if (parent == size_t.max || parent >= node) return false;
+        node = parent;
+    }
+    return false;
 }
 
 /// No partially accepted child list: validate and own everything before
@@ -243,8 +264,9 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 (reply.parentReply != size_t.max && reply.parentReply >= j))
                 return StageDecision.quarantine("semanticInvalidReplyOrder");
             previousReplyRoot = reply.sourceRoot;
-            if (reply.bodySource != size_t.max &&
-                (reply.bodySource < reply.sourceRoot || !retainedBodySource(region, reply.bodySource)))
+            if (!retainedReplySource(region, reply.sourceRoot, reply.bodySource) ||
+                !retainedReplySource(region, reply.sourceRoot, reply.authorSource) ||
+                !retainedReplySource(region, reply.sourceRoot, reply.timestampSource))
                 return StageDecision.quarantine("semanticInvalidReplyEvidence");
             // Reject oversized evidence rather than record a truncated name
             // or silently remove provenance from a successfully emitted child.
@@ -400,6 +422,7 @@ unittest {
     discussion.kind = SemanticRegionKind.discussion;
     discussion.sourceRoot = 20;
     discussion.tree = discussionTree;
+    discussion.sourceNodes = [20, 21, 22];
     SemanticReply first;
     first.sourceRoot = 21;
     first.author = "An \"example\" \\ name\nعربي";
@@ -491,6 +514,31 @@ unittest {
             invalid.events[0].reason == "semanticInvalidReplyEvidence");
     }
     result.regions[1].replies[1].bodySource = size_t.max;
+    // The nested reply node is region-owned, but not owned by its parent
+    // reply. Refuse every provenance field if it crosses that boundary.
+    foreach (field; 0 .. 3) {
+        auto realAuthor = result.regions[1].replies[0].authorSource;
+        switch (field) {
+        case 0: result.regions[1].replies[0].bodySource = 22; break;
+        case 1: result.regions[1].replies[0].authorSource = 22; break;
+        case 2: result.regions[1].replies[0].timestampSource = 22; break;
+        default: assert(0);
+        }
+        auto invalid = run(input, true);
+        enforce(invalid.events.length == 1 && invalid.events[0].reason == "semanticInvalidReplyEvidence");
+        result.regions[1].replies[0].bodySource = size_t.max;
+        result.regions[1].replies[0].authorSource = realAuthor;
+        result.regions[1].replies[0].timestampSource = size_t.max;
+    }
+    // Same source-root ordering with a true subsequent sibling reply.
+    result.regions[1].tree.nodes[2].parentIndex = 0;
+    result.regions[1].replies[1].parentReply = size_t.max;
+    result.regions[1].replies[0].bodySource = 22;
+    auto sibling = run(input, true);
+    enforce(sibling.events.length == 1 && sibling.events[0].reason == "semanticInvalidReplyEvidence");
+    result.regions[1].tree.nodes[2].parentIndex = 1;
+    result.regions[1].replies[1].parentReply = 0;
+    result.regions[1].replies[0].bodySource = size_t.max;
     auto metadataConflict = input;
     metadataConflict.metadata = metadataConflict.metadata.withExtensionField(
         semanticSplitKindV1, cast(immutable(ubyte)[]) "previous", "previous");

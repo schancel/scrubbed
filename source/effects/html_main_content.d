@@ -2069,6 +2069,27 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                     retainsWinner = false;
                     break;
                 }
+            // A separately marked prose wrapper outside the original
+            // winner may represent an independent article or lesson.
+            // Only an enclosing nearest wrapper owns the winning prose;
+            // do not infer sibling wrapper ownership from a class match.
+            if (retainsWinner) {
+                const winnerEnd = endOf(tree, best.node);
+                foreach (i; wrapper + 1 .. endOf(tree, wrapper)) {
+                    if ((i >= best.node && i < winnerEnd) || inExplicitChrome[i] ||
+                            !explicitProseWrapper(tree.nodes[i])) continue;
+                    bool retained = true;
+                    for (size_t j = i; j != wrapper; j = tree.nodes[j].parentIndex)
+                        if (excludedFromText(tree, prevSibling, nextSibling, j, mode)) {
+                            retained = false;
+                            break;
+                        }
+                    if (retained) {
+                        retainsWinner = false;
+                        break;
+                    }
+                }
+            }
             if (retainsWinner) {
                 try {
                     auto body = selectedContentTreeWithSiblings(tree, wrapper, mode, prevSibling, nextSibling);
@@ -2077,7 +2098,12 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                         if (node.kind != HtmlNodeKind.element) continue;
                         // If the ordinary filter retains a mixed positive
                         // and negative class, do not broaden into it.
-                        if (nodeHasNegativeKeyword(node) ||
+                        // New descendants under structural chrome must
+                        // not leak merely because they supplied no evidence.
+                        // Figure/caption is editorial structure, not chrome.
+                        const structuralChrome = tagWeightFor(node.name) < 0.0 &&
+                            node.name != "figure";
+                        if (structuralChrome || nodeHasNegativeKeyword(node) ||
                                 (startsMicrodataScope(node) && !schemaItem(node, "Person") &&
                                     !schemaItem(node, "ImageObject"))) {
                             unsafeExpansion = true;
@@ -3617,6 +3643,40 @@ unittest {
     assert(!md.markdown.canFind("UNRELATED CARD"));
     assert(!extractMainContent(explicitWrapper.tree, false, ExtractionMode.precision).text.canFind(
         "SECOND EDITORIAL BLOCK"));
+
+    auto nestedOwnership = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='article-text'><div><span>" ~ first ~ "</span></div>"
+        ~ "<div class='storybody'><div><span>" ~ second ~ "</span></div><div><span>" ~ third ~
+        "</span></div></div></div></main>"));
+    assert(nestedOwnership.isParsed);
+    assert(extractMainContent(nestedOwnership.tree, false).text.canFind("FIRST EDITORIAL BLOCK"));
+    assert(!extractMainContent(nestedOwnership.tree, false).text.canFind("SECOND EDITORIAL BLOCK"));
+    assert(!extractMainContentMarkdown(nestedOwnership.tree).markdown.canFind("SECOND EDITORIAL BLOCK"));
+
+    auto nearestOwnership = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='article-text'><div class='storybody'>" ~ body ~
+        "</div><div>OUTSIDE NEAREST BODY</div></div></main>"));
+    assert(nearestOwnership.isParsed);
+    assert(extractMainContent(nearestOwnership.tree, false).text.canFind("SECOND EDITORIAL BLOCK"));
+    assert(!extractMainContent(nearestOwnership.tree, false).text.canFind("OUTSIDE NEAREST BODY"));
+
+    auto withFigure = parseHtml(cast(const(ubyte)[])(
+        "<main><div class='articleMainText'>" ~ body ~
+        "<figure><img src='/exhibit.png'><figcaption>EDITORIAL CAPTION</figcaption></figure></div></main>"));
+    assert(withFigure.isParsed);
+    assert(extractMainContent(withFigure.tree, false).text.canFind("EDITORIAL CAPTION"));
+    assert(extractMainContentMarkdown(withFigure.tree).markdown.canFind("EDITORIAL CAPTION"));
+
+    foreach (tag; ["form", "aside", "footer", "header", "button"]) {
+        auto structuralChrome = parseHtml(cast(const(ubyte)[])(
+            "<main><div class='articleMainText'>" ~ body ~ "<" ~ tag ~
+            ">UNRELATED CHROME CONTENT</" ~ tag ~ "></div></main>"));
+        assert(structuralChrome.isParsed);
+        auto selected = extractMainContent(structuralChrome.tree, false);
+        assert(selected.text.canFind("FIRST EDITORIAL BLOCK"));
+        assert(!selected.text.canFind("UNRELATED CHROME CONTENT"));
+        assert(!extractMainContentMarkdown(structuralChrome.tree).markdown.canFind("UNRELATED CHROME CONTENT"));
+    }
 
     foreach (markup; [
             "<div class='content'>" ~ body ~ "</div>",

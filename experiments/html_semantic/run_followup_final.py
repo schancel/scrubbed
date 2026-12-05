@@ -20,11 +20,11 @@ import tarfile
 
 from lxml import html
 from corpus_verify import verify
-from evaluate_complete_threads import metrics as thread_metrics, aggregate as thread_aggregate, paired_ci as thread_ci
+from evaluate_complete_threads import metrics as thread_metrics, aggregate as thread_aggregate, paired_ci as thread_ci, private_probe
 from evaluate_general_pages import visible_markdown
 from evaluate_partial_replies import norm
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'html_main_content'))
-from compare_corpus import probe, score, words
+from compare_corpus import score, words
 from evaluate_structure import features
 
 HERE=Path(__file__).resolve().parent
@@ -43,18 +43,26 @@ def sha(path):
     return h.hexdigest()
 
 
+def checked_bytes(root,name,digest):
+    root=root.resolve()
+    p=root/name
+    if p.is_symlink() or not p.resolve().is_relative_to(root) or sha(p)!=digest:
+        raise ValueError('sealed source/reference mismatch')
+
+
+def verify_case_bytes(c,root,mixed):
+    checked_bytes(root,c['path'],c['sha256'])
+    if mixed:
+        for doc in c['documents']:checked_bytes(root,doc['gold'],doc['reference_sha256'])
+    else:checked_bytes(root,c['gold'],c['reference_sha256'])
+
+
 def verify_mixed(manifest,expected):
     if sha(manifest)!=expected:raise ValueError('sealed mixed manifest mismatch')
     rows=json.loads(manifest.read_bytes()); root=manifest.resolve().parent
     if not rows or any(r.get('partition')!='final' or r.get('discussion_scope')!='complete-visible-capture' for r in rows):
         raise ValueError('complete sealed final required')
-    def verify_file(name,digest):
-        p=root/name
-        if p.is_symlink() or not p.resolve().is_relative_to(root) or sha(p)!=digest:
-            raise ValueError('sealed mixed source/reference mismatch')
-    for r in rows:
-        verify_file(r['path'],r['sha256'])
-        for d in r['documents']:verify_file(d['gold'],d['reference_sha256'])
+    for r in rows:verify_case_bytes(r,root,True)
     return {'manifest_sha256':expected,'rows':len(rows),'domains':len({r['registrable_domain'] for r in rows}),
             'publisher_families':len({r['publisher_family'] for r in rows}),'verified_source_bytes':True}
 
@@ -197,7 +205,8 @@ def evaluate_once(cases,root,binaries,mixed=False):
         batch=cases[start:start+32];paths=[root/c['path'] for c in batch]
         for label in LABELS:
             mode='discussion' if label in ('discussion-only','combined') else 'legacy-mixed' if mixed else 'article'
-            result,_=probe([str(binaries[label]),mode],paths)
+            for c in batch:verify_case_bytes(c,root,mixed)
+            result,_=private_probe([str(binaries[label]),mode],paths)
             for c,row in zip(batch,result):
                 family=c.get('publisher_family') or c['registrable_domain']
                 target=next((d for d in c['documents'] if d['type']=='article'),None) if mixed else c
@@ -205,7 +214,7 @@ def evaluate_once(cases,root,binaries,mixed=False):
                     m=article_metrics(c,row,root,target)
                     for group in buckets(c,root):article_groups[label][group].append((family,m))
                 if mixed:
-                    mt=thread_metrics(c,row)
+                    mt=thread_metrics(c,row,default_format="markdown")
                     for group in buckets(c,root):thread_groups[label][group].append((family,mt))
     for channel,groups,aggregate,paired in [('editorial',article_groups,aggregate_article,paired_article),
                                             ('discussion',thread_groups,thread_aggregate,thread_ci)]:
@@ -216,6 +225,18 @@ def evaluate_once(cases,root,binaries,mixed=False):
             for group,rows in sorted(groups[x].items()):
                 other=groups[y][group];interval=paired(rows,other)
                 if interval is not None:yield {'channel':channel,'group':group,'pair':[x,y],**interval}
+
+
+def admit_final(frozen,ledger_root=None):
+    # Canonical user-owned ledger keyed by the two sealed manifest identities,
+    # not by input/copy/output paths. CLI callers cannot choose a different
+    # ledger location. Same-user deletion remains an explicit operator action,
+    # not protection against a malicious local account owner.
+    if ledger_root is None:
+        ledger_root=Path.home()/'Library/Caches/scrubd-followup-private/final-run-admissions'
+    ledger_root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    key=hashlib.sha256(('\n'.join(frozen['input_seals'])).encode()).hexdigest()
+    with (ledger_root/(key+'.json')).open('x') as f:json.dump(frozen,f,indent=2)
 
 
 def main():
@@ -243,10 +264,12 @@ def main():
             'probe_sha256':sha(HERE/'followup_quality_probe.d'),'evaluator_sha256':sha(Path(__file__)),
             'evaluation_commit':pin('HEAD')}
     (out/'freeze.json').write_text(json.dumps(frozen,indent=2))
-    # Exclusive marker at the sealed reserve, not just caller-chosen output.
-    # A build/verification failure before this point does not consume the seal.
-    admission=real.parent/'followup-final-run-admission.json'
-    with admission.open('x') as f:json.dump(frozen,f,indent=2)
+    # Reverify source bytes after the builds and immediately before exclusive
+    # admission. Each batch is checked again before each actual probe.
+    ver_after=[verify(real,EXPECTED_ARTICLE_RESERVE),verify_mixed(mixed,EXPECTED_MIXED_RESERVE)]
+    if ver!=ver_after:raise ValueError('post-build source verification mismatch')
+    (out/'post-build-input-verification.json').write_text(json.dumps(ver_after,indent=2))
+    admit_final(frozen)
     for name,manifest,is_mixed in [('articles',real,False),('mixed',mixed,True)]:
         cases=json.loads(manifest.read_bytes())
         with (out/(name+'.jsonl')).open('x') as f:
@@ -255,4 +278,7 @@ def main():
     print(json.dumps({'status':'complete','frozen':frozen['commits'],'report_count':2}))
 
 
-if __name__=='__main__':main()
+if __name__=='__main__':
+    try:main()
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+        raise SystemExit('private frozen campaign failed; inspect private build/status evidence; no record-level diagnostics emitted') from None

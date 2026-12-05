@@ -47,6 +47,7 @@ void main(string[] args) {
             JSONValue item = JSONValue.emptyObject;
             item["type"] = JSONValue("article");
             item["text"] = JSONValue(cast(string)payload.content.copy);
+            item["text_format"] = JSONValue("markdown");
             auto meta = payload.metadata;
             string standard(StandardMetadataKey key) {
                 return meta.hasStandardField(key) ? meta.standardValue(key) : "";
@@ -101,7 +102,7 @@ void main(string[] args) {
             if(parsed.isParsed) {
                 auto old = extractMainContent(parsed.tree,true);
                 if(old.comments.length)
-                    docs ~= JSONValue(["type":"discussion","text":old.comments]);
+                    docs ~= JSONValue(["type":"discussion","text":old.comments,"text_format":"plain"]);
             }
         }
         result["documents"] = JSONValue(docs);

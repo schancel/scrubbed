@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from run_followup_final import article_primary, article_metrics, aggregate_article, block_retention, evaluate_once, paired_article, verify_mixed
+from run_followup_final import article_primary, article_metrics, aggregate_article, block_retention, evaluate_once, paired_article, verify_mixed, admit_final
 from collections import Counter
 
 
@@ -42,9 +42,9 @@ class FollowupFinalTest(unittest.TestCase):
     def test_four_ablation_invocations_same_cases(self):
         with TemporaryDirectory() as d:
             root=Path(d);(root/'html').write_text('<p>Editorial text!</p>');(root/'gold').write_text('Editorial text!')
-            c={'path':'html','gold':'gold','registrable_domain':'example.org','page_type':'article','language':'en'}
+            c={'path':'html','gold':'gold','sha256':hashlib.sha256((root/'html').read_bytes()).hexdigest(),'reference_sha256':hashlib.sha256((root/'gold').read_bytes()).hexdigest(),'registrable_domain':'example.org','page_type':'article','language':'en'}
             names=['legacy','article-only','discussion-only','combined']; bins={x:x for x in names}
-            with patch('run_followup_final.probe') as native:
+            with patch('run_followup_final.private_probe') as native:
                 native.return_value=([{'documents':[{'type':'article','text':'Editorial text!'}]}],.1)
                 report=list(evaluate_once([c],root,bins))
                 self.assertEqual(native.call_count,4)
@@ -53,6 +53,12 @@ class FollowupFinalTest(unittest.TestCase):
                 primary=[r for r in report if r.get('group')=='all' and 'tool' in r]
                 self.assertEqual(len(primary),4)
                 self.assertTrue(all(r['macro_f1']==1 for r in primary))
+
+    def test_admission_key_independent_of_copy_paths(self):
+        with TemporaryDirectory() as d:
+            root=Path(d); frozen={'input_seals':['a','b'],'commits':['x']}
+            admit_final(frozen,root)
+            with self.assertRaises(FileExistsError):admit_final({**frozen,'different_copy_path':True},root)
 
     def test_verified_mixed_requires_bytes(self):
         with TemporaryDirectory() as d:

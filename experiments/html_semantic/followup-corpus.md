@@ -106,9 +106,18 @@ Structured-body macro precision/recall/F1 are computed on concatenated reply
 bodies; region-rendered body coverage is reported separately and includes
 headers/metadata/control noise. An old plain-text comments channel without
 reply records may recover region text but has no structured reply credit.
-Region detection counts document-type matches; independent cross-region markers
-and body metrics are separate checks. Unknown metadata is not counted as
-false; explicitly absent metadata can be scored as false attribution.
+Region type-count overlap is deliberately distinct from correspondence:
+a separate body-evidenced region match requires a substantive normalized
+source body in visible rendered output or substantial structured body overlap.
+This is conservative diagnostic evidence, not proof of source identity. At most
+one independently annotated target discussion region per complete page is
+supported; multiple targets are rejected rather than flattening local IDs.
+Cross-region checks and rendered body coverage report raw and Markdown-visible
+channels independently. Structured reply body fidelity remains raw text, not
+Markdown-rendered, to preserve the typed body contract. Invalid actual thread
+topology receives no parent credit. Known incorrect present metadata is counted
+separately from missing; unknown metadata is not a negative value. Explicitly
+absent metadata can be scored as false attribution.
 Use paired domain/publisher-family cluster resampling. A confidence interval
 from very few independent families is descriptive, not broad proof.
 
@@ -160,8 +169,12 @@ stages, preserving child roles and structured reply records. For legacy
 mixed comparisons it additionally invokes the old bounded plain-comments
 extension, which earns only region text coverage, not structured reply credit.
 It verifies both sealed reserve hashes and every source/reference byte before
-extraction. An exclusive admission marker prevents a second final campaign on
-the same new reserve. An immutable freeze report records code and binary hashes,
+compile, after compile, and against the pinned row before each native batch.
+The canonical private user-owned admission ledger is keyed by the two seal
+identities rather than source or output path, so copying a reserve does not
+admit a second campaign. This is operator-enforced, not protection against a
+malicious local account owner. Subprocess failures suppress source paths and
+private stdout/stderr. An immutable freeze report records code and binary hashes,
 Lexbor SHA-256, source commits, and evaluator commit. Article content is scored
 as actual visible Markdown, plus ordered block retention at beginning/middle/end,
 strict labeled metadata, macro/micro quality, abstention and low-overlap false
@@ -169,3 +182,23 @@ success. On the four independently DOM-annotated article captures, rich structur
 count overlap and literal caption retention are available; no rich structure
 claim is made for ISPRAS text-only labels. Domain-cluster paired intervals and
 per-language/type/size aggregates are emitted. No record-level text is logged.
+
+### Metric review correction (before final)
+
+Independent review found that type-count overlap did not establish region
+correspondence, raw Markdown could hide visible contamination, invalid actual
+thread topology could receive parent credit, and a copied reserve could bypass
+a path-local run marker. The narrow repairs are tested with authored cases.
+All validation candidates v1–v8b were replayed with the corrected evaluator;
+structured raw body/author/date/exact/topology values and region count numerators
+were unchanged, and every count overlap on this cohort had substantive body
+evidence. No candidate emitted a known incorrect-present author/date or visible
+contamination marker. Most recent validation v8b: 3/5 body-evidenced regions,
+33/38 replies identified (35 emitted), 24/37 authors, 1/3 dates, 32/37 parent,
+0/38 strict exact bodies, 46.10% structured raw body macro F1, zero/10 false
+form-only regions. The separately rendered **visible** body macro F1 is 43.06%
+(v1/v2 14.57%, v3–v5 32.84%, v6c–v8b 43.06%). Old bounded legacy comments
+produce 75.46% plain rendered body macro F1 but falsely emit discussion on all
+10 form-only pages and have no structured reply records. Earlier supplemental
+region-body scores had been on raw text and must not be called visible scores.
+Neither metric replays nor tests invoked the sealed final cohort.

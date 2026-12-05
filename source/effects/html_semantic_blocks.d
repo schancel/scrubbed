@@ -130,9 +130,27 @@ private bool replyBodyWrapper(const ref HtmlNode node) pure {
 }
 
 private bool permittedAuthorScope(const ref HtmlNode node) pure {
-    return !itemScope(node) || schemaType(node, "Person") || schemaType(node, "Organization") ||
-        hasToken(attribute(node, "itemtype"), "http://data-vocabulary.org/Person") ||
-        hasToken(attribute(node, "itemtype"), "http://data-vocabulary.org/Organization");
+    if (!itemScope(node)) return true;
+    auto types = attribute(node, "itemtype");
+    size_t start;
+    bool any;
+    while (start < types.length) {
+        while (start < types.length && tokenSpace(types[start])) ++start;
+        size_t end = start;
+        while (end < types.length && !tokenSpace(types[end])) ++end;
+        if (end == start) break;
+        auto token = types[start .. end];
+        bool permitted = token == "http://data-vocabulary.org/Person" ||
+            token == "http://data-vocabulary.org/Organization";
+        foreach (prefix; ["http://schema.org/", "https://schema.org/"])
+            if (token.length >= prefix.length && token[0 .. prefix.length] == prefix &&
+                    (token[prefix.length .. $] == "Person" || token[prefix.length .. $] == "Organization"))
+                permitted = true;
+        if (!permitted) return false;
+        any = true;
+        start = end;
+    }
+    return any;
 }
 
 /// A typed author is its own identity scope, not the concatenated text of
@@ -1785,6 +1803,10 @@ unittest {
     assert(bad.isParsed);
     auto wrong = extractSemanticBlocks(bad.tree).regions[1].replies[0];
     assert(!wrong.author.length && wrong.body.canFind("FOREIGN PRODUCT"));
+    auto mixedType = parseHtml(cast(const(ubyte)[])(head ~
+        "<div itemprop='author' itemscope itemtype='https://schema.org/Person https://schema.org/Product'>MIXED IDENTITY</div>" ~ body));
+    assert(mixedType.isParsed);
+    assert(!extractSemanticBlocks(mixedType.tree).regions[1].replies[0].author.length);
     auto person = parseHtml(cast(const(ubyte)[])(head ~
         "<span itemprop='author' itemscope itemtype='https://schema.org/Person'><span itemprop='name'>Reader One</span>" ~
         "<span itemprop='worksFor' itemscope itemtype='https://schema.org/Organization'><span itemprop='name'>FOREIGN EMPLOYER</span></span></span>" ~ body));

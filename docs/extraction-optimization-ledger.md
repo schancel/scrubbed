@@ -170,3 +170,54 @@ Final e3ca9f4 repairs contradictory modal/schema evidence, nested document roles
 
 ### Raw score and abstention diagnostic
 At 0eecf5a on global development 5,730 pages minus 14 empty references, probe statuses and UTF-8 byte lengths agree (not exact text identity). Top-score margin is computed from the initial highest two diagnostics, not necessarily the promoted winner. For selected outputs, top margin <0.1 (747 pages) F1 40.53%, recall 35.98%; margin 0.1–<0.5 (1,596) F1 53.89%, recall 48.95%; margin >=0.5 (2,512) F1 88.61%, recall 88.24%, but 236 still below F1 0.6. Ties (43) F1 50.18%. Selected score <150 can be a recovered candidate (30 selected pages F1 85.25%), so a single threshold is not a calibrated quality probability. Scores/margins useful diagnostic feedback for future context-aware multi-block selection, not a safe deletion or abstention rule alone. Seven independently authored tests cover development-only gate, malformed diagnostics, boundary and privacy behavior. No validation tuning or final extraction.
+
+### Primary news convergence denominator
+For subsequent convergence rounds use the fixed pooled independent validation
+news-only manifest (952 distinct records, SHA256
+`5ce4d75ada5996a04cd9562c65cfeb79317514ec4eec5a566d697081f023f8e5`;
+private optimization-news-validation-v1/manifest.json). Membership: Zyte 18,
+WCXB article 138, Arabic 286, Russian 132, Chinese 250, other multilingual 91,
+DAnIEL Chinese 37. This includes all available explicit article-style validation
+labels, not the generic WebMainBench Normal/Conversational records or final
+reserve. Macro F1 is page-weighted; report language/domain distribution and
+material subset gains separately. A valuable narrowly scoped repair can be
+accepted while still counting as a sub-0.25 pp pooled optimization round.
+The initial 06271ab vs 49dd8e5 paired replay: precision 82.65 -> 84.99%,
+recall 82.68 -> 85.69%, macro F1 81.11 -> 84.06%, micro F1 81.56 -> 87.97%,
+nonempty 906 -> 925, zero-overlap nonempty 2 -> 0, low-precision nonempty
+35 -> 34. Final reserve remains untouched. Aspirational news targets are not
+demonstrated by these validation results.
+
+Legacy runner-up candidate 7c10f49 / repaired 90a3dd5 requires existing top-16
+qualified root, two independent complete retained prose blocks, no foreign
+microdata ancestor/hidden/control scope, preserves score/length floors and
+successful structured fallback precedence. Original review reproduced Product
+ancestor selection and inline-fragment duplicates; repaired complete normalized
+block evidence (up to 32 owners) fixes both without deduplicating ordinary
+selected article output. Integrated 210c903 exact independent pooled replay:
+84.063895 -> 84.126920% macro F1 (+0.063025 pp), precision 84.9868 ->
+85.0863%, recall 85.6916 -> 85.7377%, one new successful Russian selection,
+zero/low-precision failures unchanged. Russian validation +0.4545 pp, DAnIEL
+dev +0.806 pp, modern Chinese dev +0.300 pp; other news validation unchanged.
+This counts as one **sub-0.25 pp pooled round** since the last material
+structural gain, while remaining a useful targeted repair. Final merge/gate
+record pending.
+
+Legacy repair accepted in #652, `6741b838cb81dde5b41338635f6f90274101aca8`.
+Independent 25 integrated synthetic cases and full forced 103-module gate
+passed, preserving earlier documentation and consent behavior.
+
+### Explicit metadata evidence audit
+See [audit and reproducible procedure](explicit-metadata-development-audit.md).
+Independent parser identifies supported valid head/typed top-level JSON-LD
+values before reading extractor outputs; conditional denominators are
+gold-matching, unconflicted evidence, not universal metadata accuracy.
+All 3,182 dev pages and exact baseline/current probe results independently
+reproduced. WCXB author 189/222 -> 213/222 (85.1 -> 95.9%);
+publication date 189/266 -> 257/266 (71.1 -> 96.6%); title 169/176 both
+(96.0%). Arabic publication date 41/379 -> 378/379 (10.8 -> 99.7%);
+Russian 77/87 -> 87/87. Missing, conflicting, unsupported evidence
+and small denominators below remain explicitly disclosed. No runtime changes,
+no final or validation extraction in this audit. Metadata improvements are
+now measured on supported explicit evidence rather than claimed from
+favorable aggregate availability alone.

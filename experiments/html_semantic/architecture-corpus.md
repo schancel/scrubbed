@@ -78,3 +78,10 @@ generalization. Historical final reserves must not be reused.
 
 All measurements use actual native candidate probes, not human inspection of
 candidate outputs. Per-record source-bearing evidence is never published.
+
+The retained region candidate 9b7c118 was independently evaluated on all 13
+blind editorial pages (three families): zero selections, unchanged scores.
+The stricter graph metadata authority candidate retained 24/33 observed
+modified timestamps, exact 23 on 31 identified bodies and zero incorrect,
+with unchanged body, posted, author and parent measures. This deliberate
+abstention avoids awarding untyped time anchors source authority.

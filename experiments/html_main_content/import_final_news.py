@@ -22,7 +22,8 @@ def main():
     domains, hashes, refs = set(), set(), set()
     for m in a.existing:
         for r in json.loads(m.read_text()):
-            if r.get("registrable_domain"): domains.add(r["registrable_domain"])
+            domain = r.get("registrable_domain") or (get_sld(r.get("host") or "", strict=True) if r.get("host") else None)
+            if domain: domains.add(domain)
             hashes.add(r["sha256"])
             refs.add(reference_hash((m.parent/r["gold"]).read_text()))
     a.output.mkdir(mode=0o700,parents=True)

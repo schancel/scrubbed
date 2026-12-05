@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from run_followup_final import article_primary, article_metrics, aggregate_article, block_retention, evaluate_once, paired_article, verify_mixed, admit_final, read_sealed_manifest
 from collections import Counter
+from run_followup_validation import validation_cases
 
 
 class FollowupFinalTest(unittest.TestCase):
@@ -67,6 +68,12 @@ class FollowupFinalTest(unittest.TestCase):
             self.assertEqual(read_sealed_manifest(manifest,seal),[1])
             manifest.write_text('[2]')
             with self.assertRaises(ValueError):read_sealed_manifest(manifest,seal)
+
+    def test_validation_rejects_final_even_with_matching_manifest_hash(self):
+        with TemporaryDirectory() as d:
+            root=Path(d).resolve();manifest=root/'manifest';manifest.write_text(json.dumps([{'partition':'final'}]))
+            digest=hashlib.sha256(manifest.read_bytes()).hexdigest()
+            with self.assertRaises(ValueError):validation_cases(manifest,False,root,digest)
 
     def test_verified_mixed_requires_bytes(self):
         with TemporaryDirectory() as d:

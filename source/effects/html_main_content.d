@@ -766,12 +766,12 @@ private bool newsArticleBodyType(const ref JSONValue node) pure {
     return news;
 }
 
-private bool independentMainEntityContainer(const ref JSONValue node) pure {
+private bool independentArticleContainer(const ref JSONValue node) pure {
     auto field = "@type" in node.object;
     if (field is null) return true;
-    // Do not traverse a Comment/ForumPosting's own embedded entity as
-    // an independent editorial document. A WebPage may identify its
-    // primary NewsArticle through mainEntity.
+    // Do not traverse an explicitly foreign or conflicting scope's
+    // embedded graph/entity as an independent editorial document.
+    // Untyped graph wrappers and WebPage containers are permitted.
     if (field.type != JSONType.string) return false;
     foreach (type; ["WebPage", "https://schema.org/WebPage", "http://schema.org/WebPage"])
         if (field.str == type) return true;
@@ -789,9 +789,10 @@ private void collectStructuredDataBodies(ref JSONValue node, ref string[] bodies
         if (newsArticleBodyType(node))
             if (auto body = "articleBody" in node.object)
                 if (body.type == JSONType.string && body.str.length) bodies ~= body.str;
-        if (auto graph = "@graph" in node.object) collectStructuredDataBodies(*graph, bodies, true);
-        if (independentMainEntityContainer(node))
+        if (independentArticleContainer(node)) {
+            if (auto graph = "@graph" in node.object) collectStructuredDataBodies(*graph, bodies, true);
             if (auto entity = "mainEntity" in node.object) collectStructuredDataBodies(*entity, bodies, true);
+        }
         return;
     }
     foreach (key; structuredDataTextKeys) {

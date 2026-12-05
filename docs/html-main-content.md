@@ -210,6 +210,16 @@ idiom, are explicit rather than a best-effort guess:
 - `abstainedTie` — the top score is shared by more than one candidate (for
   example, two structurally and textually identical `<article>` blocks).
 
+Explicit ad/comment containers and descendants cannot win candidate selection.
+After a non-tied initial winner clears the text and score floors, standard
+and recall may expand to a unique enclosing `itemprop="articleBody"` when
+the filtered body clears the text floor, supplies substantially more retained
+text, and has low raw link density. Precision mode does not expand. The
+selected node and score identify the actual expanded root, which may have
+a lower raw score than the original winning paragraph. An empty filtered
+body does not qualify as selected, and metadata/JSON-LD are still read
+from the original tree.
+
 A fourth status, `selectedStructuredData` (issue #411), is a second success
 path, not a fourth abstention: once the DOM candidate pass above has
 abstained for any of the three reasons, a bounded JSON-LD structured-data
@@ -1244,3 +1254,50 @@ since it is already correctly registered in production.
   terminal publish stage).
 - `text-transform`'s own registration cardinality gap (issue #293) remains
   unfixed and out of scope here.
+
+### Nested advertisement and comment containers (#614)
+
+A positive class token can cancel a negative one in candidate scoring. A nested
+`class="article advertisement"` or `class="article comments"` therefore
+previously leaked into both selected text and Markdown. Explicit whole class
+tokens on block containers now override that net score during shared subtree
+collection; scoring, structured-data recovery, and separate comment extraction
+are otherwise unchanged. Editorial text mentioning advertisements/comments,
+headings, byline, quotations, lists and figure captions remain intact.
+
+Run the authored regression and corpus adapter from this checkout (after building
+the native Lexbor library):
+
+```sh
+ldc2 -O2 -Isource -i -of=/tmp/nested-chrome-check \
+  experiments/html_main_content/nested_chrome_check.d .dub/lexbor/liblexbor_static.a
+/tmp/nested-chrome-check
+ldc2 -O2 -Isource -i -of=/tmp/corpus-probe \
+  experiments/html_main_content/corpus_probe.d .dub/lexbor/liblexbor_static.a
+python3 experiments/html_main_content/evaluate_corpus.py /tmp/baseline-probe \
+  /tmp/corpus-probe experiments/html_main_content/fixtures/news-corpus.json
+```
+
+Build baseline-probe against the unchanged revision's source using the same
+adapter and native library. For a private corpus, keep the HTML, optional gold
+text, and JSON manifest outside the checkout; use `path`, optional `gold`, and
+`split` (dev or heldout) per row. Probe expects UTF-8 HTML up to 1 MiB. Record
+capture URL, date, content digest, dataset provenance and publisher separately
+in the private manifest; separate publisher templates across splits. The
+evaluator emits only aggregate counts and token-multiset scores; it does not
+fetch pages or print article text. Token overlap is not a structural fidelity
+metric and is unsuitable as the only measure for unsegmented scripts.
+
+First measured comparison against 1878a0e: authored development fixture token
+precision 85.2% -> 100%, recall 100% unchanged; 8 intended body and 4 excluded
+chrome markers in plain text and Markdown, title/author/canonical/date metadata
+retained, image link and separately extracted comment retained. On 20 existing
+real benchmark pages (an existing regression corpus, not an independent new
+holdout), both revisions selected all 20 and emitted identical text. No gold
+reference was available for this comparison, so no real-page precision/recall
+claim is made. Full release-unittest gate: 103 modules passed.
+
+Remaining work: broaden independent gold corpus across language and site
+templates, test candidate-root chrome selection, measure structural fidelity and
+metadata completeness; this narrowly scoped fix is not a universal chrome
+classifier.

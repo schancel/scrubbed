@@ -1,0 +1,9 @@
+BODY_HEADLINE City water report
+BODY_BYLINE Reporter
+BODY_LEDE The city council published a detailed report about water supply, reservoir levels, maintenance and infrastructure. Residents can consult the published agenda and attend the upcoming meeting about improvements to the public water system.
+BODY_MIDDLE The engineer explained that the repairs would be completed over several months and that residents would receive notices before scheduled outages.
+BODY_QUOTE The proposal includes public consultation about advertisements and comments.
+BODY_LIST Inspect water mains
+Publish the schedule
+BODY_CAPTION Reservoir inspection
+BODY_END The next council meeting will address maintenance costs and the publication of the final schedule.

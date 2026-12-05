@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from evaluate_parallel_metadata import evaluate, metrics, normalized_gold_date
+from evaluate_parallel_metadata import evaluate, metrics, normalized_gold_date, paired_intervals
 
 
 class TestMetadataMetrics(unittest.TestCase):
@@ -33,6 +33,25 @@ class TestMetadataMetrics(unittest.TestCase):
         self.assertIsNone(normalized_gold_date("2024年2月30日 09:10", "zh-CN"))
         out=metrics({"metadata":{"language":"fa"},"language":"ar"}, {"declared_language":"fa"})
         self.assertEqual(out["declared_language_strict_exact"],1)
+
+    def test_urls_are_not_text_folded_and_author_lists_are_ordered(self):
+        case = {"metadata":{"canonical_url":"https://example.invalid/A", "author":["One", "Two"]}}
+        result = metrics(case, {"canonical_url":"https://example.invalid/a", "author":"Two; One"})
+        self.assertFalse(result["canonical_url_strict_exact"])
+        self.assertNotIn("canonical_url_text_normalized_exact", result)
+        self.assertEqual(result["author_list_known"],1)
+        self.assertEqual(result["author_list_exact"],0)
+        self.assertEqual(metrics(case,{"author":"One; Two"})["author_list_exact"],1)
+
+    def test_paired_cluster_exact_denominator(self):
+        clusters = {"A":{"title_strict_exact": (2,4)}, "B":{"title_strict_exact":(-1,2)}}
+        r=paired_intervals(clusters, 1000)["title_strict_exact"]
+        self.assertEqual(r["known"],6)
+        self.assertEqual(r["domains"],2)
+        self.assertEqual(r["changed_correct"],1)
+        self.assertAlmostEqual(r["delta"],1/6)
+        self.assertEqual(r["interval95"],[-.5,.5])
+        self.assertIsNone(paired_intervals({"A":{"title_strict_exact":(1,1)}})["title_strict_exact"]["interval95"])
 
     def test_refuses_final_and_unknown_legacy_holdout(self):
         with tempfile.TemporaryDirectory() as tmp:

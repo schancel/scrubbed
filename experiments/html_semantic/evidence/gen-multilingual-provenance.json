@@ -1,0 +1,35 @@
+{
+  "compiler": "LDC 1.43.0, DMD 2.113.0, LLVM 23.1.0",
+  "data_access": "approved development and historical nonfinal only",
+  "evaluator_commit": "451945cad8752c331a13f46caf948324dec86b52",
+  "evidence_sha256": {
+    "gen-multilingual-experiment-rounds.json": "110815469829e924b01a9ce4f5aa1d8f5ae0b05bc4a300c4b273c29c30b09bbb",
+    "gen-multilingual-fresh-dev-supplement2.jsonl": "b3f460000ca5eb28249ba9e7529c6f7ad089719d51c878841f00179d6cda7b28",
+    "gen-multilingual-fresh-dev.jsonl": "8c929f95cfc84fa6066d024a8244d32b6c30d81cd3e92f9ee0aa328c96aa47e2",
+    "gen-multilingual-ispras-dev.jsonl": "1ef44bae86c1796f92af6cc127fca1576caabe214f598db1e59473b381fbeb75",
+    "gen-multilingual-ispras-validation.jsonl": "8f7eca5fc2845b852084f6447f3ad4067ed73cdb3117256278ba5bcfee968c1a",
+    "gen-multilingual-labelled-validation.jsonl": "08b4ba60d33411c91d095bf3b7d711326f11e31714c138e09cb8399a52c280c1",
+    "gen-multilingual-multilingual-dev.jsonl": "369c03ab5eacf7c40625fd9660644ce9b1b45d55bf9a15e916785741d8db7118",
+    "gen-multilingual-multilingual-validation.jsonl": "6a266d2c85b532a7b7681f69f307f8225dddcb8d51f57c63aa4d418f04dd3a48",
+    "gen-multilingual-persian.jsonl": "2595009aced5214e1596eb636156e3b5a5cfef4a0fc3b4810bbd14ffac063618",
+    "gen-multilingual-review-fixtures.json": "b397a0724d07631eabc551f3736328017c13b2e0719cbd781b6c5708321364c3"
+  },
+  "legacy_rendered_hidden_fail_before": {
+    "base": "322b2e5",
+    "candidate": "ffbbba2",
+    "exit": 1,
+    "exit_after": 0
+  },
+  "lexbor_static_sha256": "8e84d0c40509f6b669542cbf247fd78abc6ae9800ec68ea7a2d7ba2e41d366ed",
+  "moderate_gain_fail_before": {
+    "base": "bf25fe6",
+    "candidate": "322b2e5",
+    "exit": 1,
+    "exit_after": 0
+  },
+  "native_synthetic_mode_comparisons_passed": 98,
+  "native_targeted_modules_passed": 11,
+  "probe_sha256": "94eb41d6ae608ca0002c79ca296808dbf9b2e6e2843de7892584c1bec2344c3e",
+  "python_evaluator_tests_passed": 4,
+  "runtime_commit": "ffbbba2ce3c31113e1fb406707c648f7dd32a149"
+}

@@ -29,6 +29,7 @@ RESOURCE_TESTS = (
     "test_generalization_selector_profile",
     "test_generalization_refactor",
     "test_generalization_resource_modes",
+    "test_generalization_resource_plan",
 )
 NATIVE_CONFIGS = (
     ("html-ownership-split", ()),
@@ -68,7 +69,7 @@ def test_count(report):
     if not match or not re.search(r"^OK\s*$", report, re.M):
         raise ValueError("resource test suite incomplete, skipped or failed")
     count = int(match[1])
-    if count < 31:  # 24 established native/resource tests + 7 new harness tests
+    if count < 34:  # 24 established native/resource tests + 10 new harness tests
         raise ValueError("missing resource gate coverage")
     return count
 
@@ -167,6 +168,8 @@ def main():
         harness = (*PROBE_FILES, "followup_ownership_probe.d", "check_followup_stage_cli.py",
                    "generalization_resource_modes.py", "generalization_selector_profile.py",
                    "verify_generalization_refactor.py", "generalization_native_gates.py",
+                   "run_generalization_resource_campaign.py", "verify_parallel_resource_campaign.py",
+                   "parallel_resource_campaign.py", "followup_resource_evaluation.py", "followup_stack_profile.py",
                    *(name + ".py" for name in RESOURCE_TESTS))
         result = {"runtime": revision, "generalized_mask": args.generalized_mask,
                   "generalized_flags": flags, "lexbor_sha256": sha256file(lexbor),

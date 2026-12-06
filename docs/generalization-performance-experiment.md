@@ -184,7 +184,9 @@ variant also enables explicit source identity and all renderer options.
 Bit assignments (decimal): 1 fragmented editorial, 2 table-header repair,
 4 alternate discovery, 8 discussion discovery, 16 metadata reconciliation,
 32 unclassified editorial, 64 document support, 128 primary-column
-support (requires bit64). Mask0 is exact prior full profile; D runtime and
+support (requires bit64), 256 structured alternate (requires only the
+existing include-alternates option, independent of bit4). Mask0 is exact
+prior full profile; D runtime and
 Python admission checks enforce these finite bounds. Unsupported stage
 options fail through actual compileJob, not fallback. The final mask is
 chosen by coordinator after independent quality/review evidence.
@@ -268,3 +270,28 @@ branches `experiment/gen-perf-r2a-rejected` and
 `gen-resource-r2b-{normal,counted,parity,profile}.*` retained separately.
 This is a concrete resource/architecture boundary rather than arbitrarily
 counting administrative rounds as convergence.
+
+The executable final campaign planner reserves three bounded balanced mode
+groups: (1) core previous sequential/fused/full, candidate old-option
+profiles, and candidate exact combined mask, both ordinary and explicit
+source/render; (2) accepted editorial/region/support individual options
+against identical candidate prerequisite profiles; (3) accepted
+alternate/discussion/metadata individual options against identical
+candidate prerequisite profiles. Each group rotates every mode through
+every position once (one and four workers; same cohort and stage options;
+separate ordinary and counted binaries). Prior-profile complete event
+parity is an additional required gate; if it fails, the complete evidence
+is retained with a failure receipt, never a success marker. The plan
+also runs exact same-stage compiler counts and ordinary-sampled wall-stack
+profiles for core modes, with preflight event digest parity and toolchain/
+probe identity; allocator/copy stack observations remain approximate,
+not actual total copy calls or bytes.
+
+Typical invocation after coordinator freezes exact runtime and mask:
+```sh
+python3 experiments/html_semantic/run_generalization_resource_campaign.py "$DEV_EDITORIAL"   --mixed "$DEV_ADDITIONAL" --repo "$REPO" --lexbor "$LEXBOR_ARCHIVE"   --prior c8be4df03e4064805eea87a62df5916d1b2da1fd   --reference 5eb24db6abfe59112c043c47b4f8d6ea3fa6ca49   --candidate "$FROZEN_RUNTIME" --mask "$FROZEN_FLAGS_MASK" --output-dir "$NEW_EVIDENCE_DIR"   --profiles --profile-runtime "$LLVM_PROFILE_RUNTIME" --llvm-profdata "$LLVM_PROFDATA"
+python3 experiments/html_semantic/generalization_native_gates.py "$FROZEN_RUNTIME"   --repo "$REPO" --lexbor "$LEXBOR_ARCHIVE" --generalized-mask "$FROZEN_FLAGS_MASK"
+```
+No final or validation corpus is admitted by these resource/gate tools;
+all benchmark manifests must be explicit dev-only, authored checks use
+synthetic fixtures exclusively.

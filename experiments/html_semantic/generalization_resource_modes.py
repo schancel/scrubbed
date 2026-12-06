@@ -10,6 +10,7 @@ GENERALIZED_FLAGS = (
     "recover-unclassified-editorial",
     "include-document-support",
     "include-primary-column-support",
+    "generalize-structured-alternates",
 )
 
 GENERALIZATION_ALIASES = frozenset((
@@ -18,6 +19,7 @@ GENERALIZATION_ALIASES = frozenset((
     "ownership-generalized-discussion", "ownership-generalized-metadata",
     "ownership-generalized-metadata-source", "ownership-generalized-unclassified",
     "ownership-generalized-document-support", "ownership-generalized-primary-column-support",
+    "ownership-generalized-structured-alternates",
 ))
 
 

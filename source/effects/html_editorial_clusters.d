@@ -4,7 +4,7 @@
 module effects.html_editorial_clusters;
 
 import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxNodes;
-import effects.html_tree_walk : attribute;
+import effects.html_tree_walk : attribute, hiddenTag;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml;
 import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind;
 import effects.html_main_content : selectedContentTreeWithSourceNodes, explicitEditorialRecoveryVisibilityBoundary;
@@ -143,6 +143,21 @@ private size_t directChildContaining(const ref HtmlTree source, size_t ancestor,
         child=parent;
     }
     return none;
+}
+
+/// Only native renderer-hidden tag paths are definitely absent from the
+/// old Markdown. The semantic facts also mark bare hidden/aria-hidden,
+/// whereas the legacy renderer may retain server-rendered source text
+/// under those attributes. Do not use facts.hidden as a license to drop it.
+private bool rendererHiddenPath(const ref HtmlTree source, size_t i, size_t root) pure {
+    for (size_t p=i; p!=none;) {
+        if (hiddenTag(source.nodes[p].name)) return true;
+        if (p==root) break;
+        auto next=source.nodes[p].parentIndex;
+        if (next!=none && next>=p) return false;
+        p=next;
+    }
+    return false;
 }
 
 private size_t unicodeUnits(string text) pure nothrow @nogc {
@@ -466,7 +481,7 @@ private SemanticRegion recoverClusterFromFacts(
     size_t baselineUnits;
     foreach (i; baseline.sourceNodes) {
         if (i >= n) return SemanticRegion.init;
-        if (facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if (rendererHiddenPath(source,i,legacyRoot)) continue;
         if (i < owner || i >= ownerEnd || !mask[i-owner]) return SemanticRegion.init;
         if (source.nodes[i].kind == HtmlNodeKind.text)
             baselineUnits += unicodeUnits(source.nodes[i].text);
@@ -587,6 +602,19 @@ unittest {
     auto utilityFacts = analyzeSemanticHtml(utility.tree);
     auto utilityLegacy = extractMainContentMarkdown(utility.tree);
     assert(!selectFragmentedEditorialClusterFromFacts(utility.tree,utilityFacts,utilityLegacy.node).tree.nodes.length);
+    // The old renderer treats bare hidden/aria-hidden as potentially
+    // server-rendered content, unlike the semantic analysis. If that old
+    // retained source is inside the winner, expansion cannot discard it.
+    import std.array : replace;
+    foreach (marker; ["hidden", "aria-hidden='true'"]) {
+        auto priorSource = parseHtml(cast(const(ubyte)[])("<article>" ~
+            fragments.replace(p1 ~ p1, p1 ~ p1 ~ "<span " ~ marker ~ ">LEGACY SOURCE CORRECTION</span>") ~
+            "</article>"));
+        auto psFacts = analyzeSemanticHtml(priorSource.tree);
+        auto psLegacy = extractMainContentMarkdown(priorSource.tree);
+        assert(psLegacy.markdown.canFind("LEGACY SOURCE CORRECTION"));
+        assert(!selectFragmentedEditorialClusterFromFacts(priorSource.tree,psFacts,psLegacy.node).tree.nodes.length);
+    }
     auto excluded = selectFragmentedEditorialClusterFromFacts(parsed.tree,facts,baseline.node,[excludedCorrection]);
     assert(excluded.tree.nodes.length && !excluded.sourceNodes.canFind(excludedCorrection));
     assert(!selectFragmentedEditorialClusterFromFacts(parsed.tree,facts,baseline.node,[baseline.node]).tree.nodes.length);

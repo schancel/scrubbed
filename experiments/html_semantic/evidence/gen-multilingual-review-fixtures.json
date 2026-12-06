@@ -1,0 +1,791 @@
+{
+  "comparisons": 98,
+  "rows": [
+    {
+      "baseline_words": 192,
+      "candidate_words": 192,
+      "case": "alertdialog",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 192,
+      "candidate_words": 192,
+      "case": "aria_dialog",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "articlebody",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 191,
+      "candidate_words": 191,
+      "case": "aside",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 192,
+      "candidate_words": 192,
+      "case": "closed_dialog",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "forced_alertdialog",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "forced_aria_dialog",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_articlebody",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "forced_aside",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "forced_closed_dialog",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_lang",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "forced_open_dialog",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "forced_reader",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "forced_rolefeed",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "forced_tool",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "forced_typed",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 193,
+      "candidate_words": 193,
+      "case": "lang",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "nested",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "noowner",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 192,
+      "candidate_words": 192,
+      "case": "open_dialog",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 187,
+      "candidate_words": 187,
+      "case": "positive",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 190,
+      "candidate_words": 190,
+      "case": "reader",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 190,
+      "candidate_words": 190,
+      "case": "rolefeed",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 190,
+      "candidate_words": 190,
+      "case": "tool",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 191,
+      "candidate_words": 191,
+      "case": "typed",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 192,
+      "candidate_words": 192,
+      "case": "alertdialog",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 192,
+      "candidate_words": 192,
+      "case": "aria_dialog",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "articlebody",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 191,
+      "candidate_words": 191,
+      "case": "aside",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 192,
+      "candidate_words": 192,
+      "case": "closed_dialog",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_alertdialog",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_aria_dialog",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_articlebody",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_aside",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_closed_dialog",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_lang",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_open_dialog",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_reader",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_rolefeed",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_tool",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "forced_typed",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 193,
+      "candidate_words": 193,
+      "case": "lang",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "nested",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "noowner",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 192,
+      "candidate_words": 192,
+      "case": "open_dialog",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 187,
+      "candidate_words": 187,
+      "case": "positive",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 190,
+      "candidate_words": 190,
+      "case": "reader",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 190,
+      "candidate_words": 190,
+      "case": "rolefeed",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 190,
+      "candidate_words": 190,
+      "case": "tool",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 191,
+      "candidate_words": 191,
+      "case": "typed",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "detached_lang",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "dialog_headline",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "double_h1",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "explicit_detached_lang",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 190,
+      "case": "explicit_p_lang",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "foreign_article_headline",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "foreign_headline",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "foreign_wrapper",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "no_meta",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "p_lang",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "rolefeed_headline",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "unclassified_clean",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "wrong_title",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "detached_lang",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "dialog_headline",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "double_h1",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "explicit_detached_lang",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "explicit_p_lang",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "foreign_article_headline",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "foreign_headline",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "foreign_wrapper",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "no_meta",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "p_lang",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "rolefeed_headline",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "unclassified_clean",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "wrong_title",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "explicit_bootstrap_duplicate",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "explicit_responsive",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "responsive_class",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "responsive_css_toggle",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "responsive_sibling",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "responsive_split_tokens",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "title_control_inner",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "title_foreign_inner",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "title_header",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "unclassified_other_layout",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "unclassified_section_page",
+      "mode": "cluster",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "explicit_bootstrap_duplicate",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "explicit_responsive",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "responsive_class",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "responsive_css_toggle",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "responsive_sibling",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "responsive_split_tokens",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "title_control_inner",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "title_foreign_inner",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 187,
+      "case": "title_header",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": true
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "unclassified_other_layout",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    },
+    {
+      "baseline_words": 75,
+      "candidate_words": 75,
+      "case": "unclassified_section_page",
+      "mode": "unclassified",
+      "new_poison": false,
+      "selected": false
+    }
+  ],
+  "runtime": "ffbbba2ce3c31113e1fb406707c648f7dd32a149",
+  "synthetic_only": true
+}

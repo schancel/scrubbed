@@ -6,6 +6,7 @@ module tests.writer_checks;
 
 import parquet.writer;
 import parquet.reader : ParquetReader;
+import parquet.thrift_codec : PhysicalType;
 import std.bitmanip : littleEndianToNative;
 import std.conv : to;
 import std.exception : assertThrown;
@@ -185,4 +186,88 @@ unittest {
     assert(r.numRowGroups == 1);
     assert(r.numRows == 0);
     assert(r.rowGroupNumRows(0) == 0);
+}
+
+// A stream emits the same deterministic bytes as the existing memory API,
+// including arbitrary BYTE_ARRAY bytes (not UTF-8) and typed UTC timestamps.
+unittest {
+    import std.file : tempDir, read, remove;
+    import std.path : buildPath;
+    import std.stdio : File;
+    import std.uuid : randomUUID;
+    auto path = buildPath(tempDir(), "parquet-stream-" ~ randomUUID().toString);
+    scope(exit) remove(path);
+    auto schema = [ColumnSpec("id", ColumnType.int64, false),
+        ColumnSpec("opaque", ColumnType.binary),
+        ColumnSpec("when", ColumnType.timestampMicrosUtc)];
+    auto options = WriterOptions(Compression.zstd);
+    options.rowGroupTargetBytes = 48;
+    auto memory = new ParquetWriter(schema, options);
+    auto file = File(path, "wb");
+    auto streaming = new ParquetWriter(schema, file, options);
+    foreach (i; 0 .. 20) {
+        auto value = i % 3 == 0 ? ParquetValue.null_ :
+            ParquetValue.binary(i % 3 == 1 ? cast(const(ubyte)[]) [] : [cast(ubyte) 255, cast(ubyte) 0, cast(ubyte) 128]);
+        auto timestamp = i % 3 == 0 ? ParquetValue.null_ : ParquetValue(-20L + i);
+        auto row = [ParquetValue(cast(long) i), value, timestamp];
+        memory.addRow(row);
+        streaming.addRow(row);
+    }
+    assert(streaming.rowGroupCount > 1);
+    assertThrown(streaming.finish());
+    streaming.finishStream();
+    file.close();
+    assert(cast(const(ubyte)[]) read(path) == memory.finish());
+    auto reader = ParquetReader.open(path);
+    scope(exit) reader.close();
+    assert(reader.columns[1].type == PhysicalType.byteArray &&
+        !reader.columns[1].isString);
+    assert(reader.columns[2].isTimestampMicrosUtc);
+    long i;
+    foreach (g; 0 .. reader.numRowGroups) {
+        const opaque = reader.readColumn(g, 1);
+        const stamp = reader.readColumn(g, 2);
+        foreach (r; 0 .. opaque.length) {
+            assert(opaque.isNull(r) == (i % 3 == 0));
+            assert(stamp.isNull(r) == (i % 3 == 0));
+            if (!opaque.isNull(r))
+                assert(opaque.binaries[r] == (i % 3 == 1 ?
+                    cast(const(ubyte)[]) [] : [cast(ubyte) 255, cast(ubyte) 0, cast(ubyte) 128]));
+            if (!stamp.isNull(r)) assert(stamp.int64s[r] == -20 + i);
+            ++i;
+        }
+    }
+    assert(i == 20);
+}
+
+// Full row validation occurs before touching any column.
+unittest {
+    auto w = new ParquetWriter([ColumnSpec("binary", ColumnType.binary),
+        ColumnSpec("timestamp", ColumnType.timestampMicrosUtc)]);
+    assertThrown(w.addRow([ParquetValue("not bytes"), ParquetValue(1L)]));
+    assertThrown(w.addRow([ParquetValue.binary([cast(ubyte) 0]), ParquetValue("not timestamp")]));
+    assert(w.rowCount == 0);
+}
+
+unittest {
+    import parquet.reader : ReaderOptions;
+    import parquet.exception : ParquetFormatException;
+    auto opts = WriterOptions(Compression.uncompressed);
+    opts.maxRowGroupRows = 2;
+    opts.maxRowGroups = 2;
+    auto w = new ParquetWriter([ColumnSpec("x", ColumnType.binary, false)], opts);
+    foreach (i; 0 .. 4) w.addRow([ParquetValue.binary(new ubyte[60])]);
+    assert(w.rowGroupCount == 2);
+    auto bytes = w.finish();
+    auto limits = ReaderOptions.init;
+    limits.maxColumnPageBytes = 50;
+    auto r = new ParquetReader(bytes, limits);
+    assertThrown!ParquetFormatException(r.readColumn(0, 0));
+    // A final-file byte cap is checked before writing the over-budget chunk.
+    opts.maxOutputBytes = 128;
+    auto capped = new ParquetWriter([ColumnSpec("x", ColumnType.binary, false)], opts);
+    capped.addRow([ParquetValue.binary(new ubyte[60])]);
+    assertThrown(capped.addRow([ParquetValue.binary(new ubyte[60])]));
+    assertThrown(capped.finish());
+    assertThrown(capped.addRow([ParquetValue.binary([])]));
 }

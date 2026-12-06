@@ -9,7 +9,7 @@ License: MIT
 
 Comment:
  scrubbed statically links or dynamically links/dlopen's several
- third-party components (SQLite, Lexbor, Zstandard, argparse, the WHATWG
+ third-party components (SQLite, Lexbor, Zstandard, Apache Thrift, argparse, the WHATWG
  HTML named-character-reference table, system libcurl, and system libz).
  The full, individually-attributed provenance, license text, and exact
  pinned versions for every one of those components is bundled unmodified

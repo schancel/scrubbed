@@ -54,6 +54,7 @@ enum Repetition : int {
 /// `parquet.thrift` `ConvertedType` (only the value this package emits).
 enum ConvertedType : int {
     utf8 = 0,
+    timestampMicros = 10,
 }
 
 /// `parquet.thrift` `Encoding`. The writer emits only `plain` and `rle`;
@@ -106,6 +107,9 @@ struct SchemaElement {
     /// `logicalType = STRING` so old and new readers agree on UTF-8 strings.
     /// On decode, set when either annotation marks the column as a string.
     bool utf8String;
+    /// On encode use both UTC TimestampType(MICROS) and the legacy converted
+    /// type. On decode this is true only when explicit markers agree.
+    bool timestampMicrosUtc;
 
     // Decode-only fields (the encoder never emits them).
     bool hasTypeLength;
@@ -337,6 +341,27 @@ private struct Encoder {
             begin("LogicalType");
             field("STRING", TType.STRUCT, 1);
             begin("StringType");
+            end();
+            proto.writeFieldEnd();
+            end();
+            proto.writeFieldEnd();
+        } else if (s.timestampMicrosUtc) {
+            i32Field("converted_type", 6, ConvertedType.timestampMicros);
+            field("logicalType", TType.STRUCT, 10);
+            begin("LogicalType");
+            field("TIMESTAMP", TType.STRUCT, 8);
+            begin("TimestampType");
+            field("isAdjustedToUTC", TType.BOOL, 1);
+            proto.writeBool(true);
+            proto.writeFieldEnd();
+            field("unit", TType.STRUCT, 2);
+            begin("TimeUnit");
+            field("MICROS", TType.STRUCT, 2);
+            begin("MicroSeconds");
+            end();
+            proto.writeFieldEnd();
+            end();
+            proto.writeFieldEnd();
             end();
             proto.writeFieldEnd();
             end();
@@ -767,7 +792,7 @@ private struct Decoder {
             case 4: if (accept(f, TType.STRING)) { s.name = proto.readString(); hasName = true; } break;
             case 5: if (accept(f, TType.I32)) { s.numChildren = proto.readI32(); s.hasNumChildren = true; } break;
             case 6: if (accept(f, TType.I32)) { s.convertedType = proto.readI32(); s.hasConvertedType = true; } break;
-            case 10: if (accept(f, TType.STRUCT)) s.logicalType = unionMember(); break;
+            case 10: if (accept(f, TType.STRUCT)) logicalAnnotation(s); break;
             default: skip(f.type);
             }
         }
@@ -775,20 +800,76 @@ private struct Decoder {
         check(hasName, "SchemaElement is missing its name");
         s.utf8String = (s.hasConvertedType && s.convertedType == ConvertedType.utf8)
             || s.logicalType == 1;
+        if (s.logicalType == 0)
+            s.timestampMicrosUtc = s.hasConvertedType && s.convertedType == ConvertedType.timestampMicros;
+        else if (s.hasConvertedType && s.convertedType != ConvertedType.timestampMicros)
+            s.timestampMicrosUtc = false;
     }
 
-    /// Reads a union struct, returning the field id of its (first) member.
-    int unionMember() {
-        int member;
+    private void logicalAnnotation(ref SchemaElement s) {
         structBegin();
         for (;;) {
             const f = fieldBegin();
             if (f.type == TType.STOP) break;
-            if (member == 0) member = f.id;
-            skip(f.type);
+            check(s.logicalType == 0, "multiple logical type union members");
+            s.logicalType = f.id;
+            if (f.id == 8 && f.type == TType.STRUCT)
+                s.timestampMicrosUtc = timestampAnnotation();
+            else
+                skip(f.type);
         }
         structEnd();
-        return member;
+    }
+
+    private bool timestampAnnotation() {
+        bool sawUtc, utc, sawUnit;
+        int unit;
+        structBegin();
+        for (;;) {
+            const f = fieldBegin();
+            if (f.type == TType.STOP) break;
+            if (f.id == 1 && accept(f, TType.BOOL)) {
+                check(!sawUtc, "duplicate timestamp UTC flag");
+                sawUtc = true;
+                utc = proto.readBool();
+            } else if (f.id == 2 && accept(f, TType.STRUCT)) {
+                check(!sawUnit, "duplicate timestamp unit");
+                sawUnit = true;
+                unit = timestampUnit();
+            } else if (f.id != 1 && f.id != 2)
+                skip(f.type);
+        }
+        structEnd();
+        return sawUtc && utc && sawUnit && unit == 2;
+    }
+
+    /// Inspect the TimeUnit union. A recognized unit must be exactly one
+    /// correctly typed, empty structure, not a first-member guess.
+    private int timestampUnit() {
+        int unit;
+        bool valid = true;
+        structBegin();
+        for (;;) {
+            const f = fieldBegin();
+            if (f.type == TType.STOP) break;
+            check(unit == 0, "multiple timestamp unit union members");
+            unit = f.id;
+            if (f.type != TType.STRUCT) {
+                valid = false;
+                skip(f.type);
+                continue;
+            }
+            structBegin();
+            for (;;) {
+                const nested = fieldBegin();
+                if (nested.type == TType.STOP) break;
+                valid = false;
+                skip(nested.type);
+            }
+            structEnd();
+        }
+        structEnd();
+        return valid ? unit : 0;
     }
 
     void rowGroup(ref RowGroup g) {

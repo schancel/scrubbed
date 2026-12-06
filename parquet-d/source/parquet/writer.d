@@ -31,10 +31,10 @@
 /// per-row-group buffering is therefore bounded by `rowGroupTargetBytes`
 /// regardless of total corpus size; a small corpus that never crosses the
 /// target still produces exactly one row group, unchanged from the writer's
-/// original single-row-group behavior. `finish` still returns (and
-/// `writeFile` still writes) the complete serialized file as one in-memory
-/// buffer: row-by-row buffering is bounded, but the accumulated *output*
-/// bytes are not freed until the caller has the whole file.
+/// original single-row-group behavior. The default `finish` and
+/// `writeFile` keep the complete output in memory, preserving their API.
+/// The explicit File constructor and `finishStream` write completed chunks
+/// directly; retained metadata grows only with bounded row-group count.
 module parquet.writer;
 
 import parquet.thrift_codec;
@@ -42,6 +42,7 @@ import parquet.zstd_ffi : zstdCompress, minZstdLevel, maxZstdLevel;
 
 import std.array : Appender;
 import std.exception : enforce;
+import std.stdio : File;
 
 /// Logical column types this writer supports, and their Parquet mapping.
 enum ColumnType {
@@ -55,6 +56,10 @@ enum ColumnType {
     double_,
     /// `BOOLEAN`.
     boolean,
+    /// Unannotated BYTE_ARRAY; arbitrary opaque bytes.
+    binary,
+    /// Signed microseconds since the Unix epoch, UTC-normalized.
+    timestampMicrosUtc,
 }
 
 /// One flat (top-level, non-repeated) column.
@@ -91,15 +96,21 @@ struct WriterOptions {
     /// lower to bound peak memory more tightly at the cost of more row
     /// groups and slightly larger footers.
     long rowGroupTargetBytes = 128L * 1024 * 1024;
+    /// Optional lower row-group count threshold, in addition to byte size.
+    long maxRowGroupRows = int.max;
+    /// Optional file-size budget, enforced before each append in either mode.
+    long maxOutputBytes = long.max;
+    size_t maxRowGroups = short.max;
 }
 
 /// A single cell value. Construct with `ParquetValue.null_`, or the
 /// `string`/`long`/`double`/`bool` constructors.
 struct ParquetValue {
-    enum Kind { null_, string_, integer, real_, boolean }
+    enum Kind { null_, string_, integer, real_, boolean, binary }
 
     Kind kind = Kind.null_;
     string text;
+    const(ubyte)[] bytes;
     long integer;
     double real_;
     bool boolean;
@@ -113,6 +124,13 @@ struct ParquetValue {
     this(long v) { kind = Kind.integer; integer = v; }
     this(double v) { kind = Kind.real_; real_ = v; }
     this(bool v) { kind = Kind.boolean; boolean = v; }
+    /// Own the input bytes; addRow copies again into its encoded row group.
+    static ParquetValue binary(scope const(ubyte)[] v) {
+        ParquetValue result;
+        result.kind = Kind.binary;
+        result.bytes = v.dup;
+        return result;
+    }
 
     bool isNull() const { return kind == Kind.null_; }
 }
@@ -128,12 +146,41 @@ final class ParquetWriter {
     private ColumnBuffer[] buffers_;
     private WriterOptions options_;
     private Appender!(ubyte[]) file_;
+    private File stream_;
+    private bool streaming_;
+    private long outputBytes_;
     private RowGroup[] rowGroups_;
     private long rows_;       // total rows across the whole file
     private long groupRows_;  // rows buffered in the row group in progress
     private bool finished_;
 
     this(const ColumnSpec[] columns, WriterOptions options = WriterOptions.init) {
+        initialize(columns, options);
+    }
+
+    /// Write to the supplied writable File incrementally. The caller owns its
+    /// destination and publication; use a private temporary file for atomic
+    /// publication. A streaming writer must finishStream(), not finish().
+    this(const ColumnSpec[] columns, File destination, WriterOptions options = WriterOptions.init) {
+        enforce(destination.isOpen, "parquet stream destination is not open");
+        enforce(destination.tell == 0 && destination.size == 0,
+            "parquet stream must begin at offset zero in an empty file");
+        streaming_ = true;
+        stream_ = destination;
+        initialize(columns, options);
+    }
+
+    private void appendOutput(scope const(ubyte)[] bytes) {
+        enforce(bytes.length <= cast(ulong) (options_.maxOutputBytes - outputBytes_),
+            "parquet output byte budget exceeded");
+        if (streaming_)
+            stream_.rawWrite(bytes);
+        else
+            file_.put(bytes);
+        outputBytes_ += bytes.length;
+    }
+
+    private void initialize(const ColumnSpec[] columns, WriterOptions options) {
         enforce(columns.length > 0, "parquet schema needs at least one column");
         foreach (i, ref c; columns) {
             enforce(c.name.length > 0, "parquet column name must be non-empty");
@@ -144,10 +191,15 @@ final class ParquetWriter {
             enforce(options.zstdLevel >= minZstdLevel && options.zstdLevel <= maxZstdLevel,
                 "zstd level out of range");
         enforce(options.rowGroupTargetBytes > 0, "rowGroupTargetBytes must be positive");
+        enforce(options.maxRowGroupRows > 0 && options.maxRowGroupRows <= int.max,
+            "maxRowGroupRows must fit a positive Thrift i32");
+        enforce(options.maxOutputBytes >= 12, "maxOutputBytes too small for framing");
+        enforce(options.maxRowGroups > 0 && options.maxRowGroups <= short.max,
+            "invalid maxRowGroups");
         columns_ = columns.dup;
         buffers_ = new ColumnBuffer[columns.length];
         options_ = options;
-        file_.put(parquetMagic[]);
+        appendOutput(parquetMagic[]);
     }
 
     /// Rows appended so far, across all row groups.
@@ -171,11 +223,36 @@ final class ParquetWriter {
         foreach (i, ref v; row) buffers_[i].append(columns_[i].type, v);
         ++rows_;
         ++groupRows_;
-        if (bufferedBytes() >= options_.rowGroupTargetBytes) flushRowGroup();
+        if (bufferedBytes() >= options_.rowGroupTargetBytes ||
+                groupRows_ >= options_.maxRowGroupRows) {
+            // A chunk write/size failure can leave a partial stream. Do
+            // not let a caller resume or finalize that incomplete file.
+            try flushRowGroup();
+            catch (Exception error) {
+                finished_ = true;
+                throw error;
+            }
+        }
     }
 
-    /// Serializes the complete file. The writer cannot be used afterwards.
+    /// Serializes the complete in-memory file. The writer cannot be used afterwards.
     ubyte[] finish() {
+        enforce(!streaming_, "streaming parquet writer requires finishStream");
+        finalizeOutput();
+        return file_.data;
+    }
+
+    /// Emit the final row group and footer to the caller's existing stream.
+    /// No full-file buffer exists. Flush is explicit; closing/publishing the
+    /// caller-owned file is the caller's responsibility.
+    void finishStream() {
+        enforce(streaming_, "in-memory parquet writer requires finish");
+        finalizeOutput();
+        stream_.flush();
+        stream_ = File.init;
+    }
+
+    private void finalizeOutput() {
         enforce(!finished_, "parquet writer already finished");
         finished_ = true;
 
@@ -193,10 +270,11 @@ final class ParquetWriter {
 
         const footer = encodeFileMetaData(meta);
         enforce(footer.length <= uint.max, "parquet footer too large");
-        file_.put(footer);
-        putLE!uint(file_, cast(uint) footer.length);
-        file_.put(parquetMagic[]);
-        return file_.data;
+        appendOutput(footer);
+        ubyte[4] length;
+        foreach (i; 0 .. 4) length[i] = cast(ubyte)(footer.length >> (i * 8));
+        appendOutput(length[]);
+        appendOutput(parquetMagic[]);
     }
 
     /// `finish()` and write the result to `path`.
@@ -226,14 +304,14 @@ final class ParquetWriter {
     /// zero-row corpus still gets one empty row group).
     private void flushRowGroup(bool force = false) {
         if (!force && groupRows_ == 0) return;
-        enforce(rowGroups_.length < short.max, "too many parquet row groups");
+        enforce(rowGroups_.length < options_.maxRowGroups, "too many parquet row groups");
 
         auto chunks = new ColumnChunk[columns_.length];
         long totalUncompressed, totalCompressed;
         foreach (i, ref col; columns_) {
             auto built = buildChunk(col, buffers_[i], groupRows_);
-            const offset = cast(long) file_.data.length;
-            file_.put(built.bytes);
+            const offset = outputBytes_;
+            appendOutput(built.bytes);
 
             ColumnMetaData meta;
             meta.type = physicalType(col.type);
@@ -276,6 +354,7 @@ final class ParquetWriter {
             e.hasRepetition = true;
             e.repetition = c.nullable ? Repetition.optional : Repetition.required;
             e.utf8String = c.type == ColumnType.string_;
+            e.timestampMicrosUtc = c.type == ColumnType.timestampMicrosUtc;
         }
         return elems;
     }
@@ -329,10 +408,15 @@ private struct ColumnBuffer {
             putLE!uint(values, cast(uint) v.text.length);
             values.put(cast(const(ubyte)[]) v.text);
             break;
+        case ColumnType.binary:
+            putLE!uint(values, cast(uint) v.bytes.length);
+            values.put(v.bytes);
+            break;
         case ColumnType.int32:
             putLE!int(values, cast(int) v.integer);
             break;
         case ColumnType.int64:
+        case ColumnType.timestampMicrosUtc:
             putLE!long(values, v.integer);
             break;
         case ColumnType.double_:
@@ -355,13 +439,19 @@ private void validate(ref const ColumnSpec col, ref const ParquetValue v) {
     final switch (col.type) {
     case ColumnType.string_:
         enforce(v.kind == K.string_, "parquet column " ~ col.name ~ " expects a string");
+        enforce(v.text.length <= uint.max, "parquet string value too large");
         validate(v.text);
+        break;
+    case ColumnType.binary:
+        enforce(v.kind == K.binary && v.bytes.length <= uint.max,
+            "parquet column " ~ col.name ~ " expects bounded binary");
         break;
     case ColumnType.int32:
         enforce(v.kind == K.integer && v.integer >= int.min && v.integer <= int.max,
             "parquet column " ~ col.name ~ " expects an int32");
         break;
     case ColumnType.int64:
+    case ColumnType.timestampMicrosUtc:
         enforce(v.kind == K.integer, "parquet column " ~ col.name ~ " expects an int64");
         break;
     case ColumnType.double_:
@@ -376,8 +466,10 @@ private void validate(ref const ColumnSpec col, ref const ParquetValue v) {
 private PhysicalType physicalType(ColumnType t) {
     final switch (t) {
     case ColumnType.string_: return PhysicalType.byteArray;
+    case ColumnType.binary: return PhysicalType.byteArray;
     case ColumnType.int32: return PhysicalType.int32;
     case ColumnType.int64: return PhysicalType.int64;
+    case ColumnType.timestampMicrosUtc: return PhysicalType.int64;
     case ColumnType.double_: return PhysicalType.double_;
     case ColumnType.boolean: return PhysicalType.boolean;
     }

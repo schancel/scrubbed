@@ -1,0 +1,34 @@
+[
+  {
+    "mode": "memory",
+    "rows": 1024,
+    "row_groups": 32,
+    "file_bytes": 33571168,
+    "max_rss_bytes": 88719360,
+    "sha256": "f985a28a400ddb1db9a5a696c35230d9b584f70b001e98e58664f3410e00d0f3"
+  },
+  {
+    "mode": "stream",
+    "rows": 1024,
+    "row_groups": 32,
+    "file_bytes": 33571168,
+    "max_rss_bytes": 6881280,
+    "sha256": "f985a28a400ddb1db9a5a696c35230d9b584f70b001e98e58664f3410e00d0f3"
+  },
+  {
+    "mode": "memory",
+    "rows": 4096,
+    "row_groups": 128,
+    "file_bytes": 134284545,
+    "max_rss_bytes": 351043584,
+    "sha256": "964ae3ea563b83569df84d44daf799a86d7340d4a361f54988246be5347630ca"
+  },
+  {
+    "mode": "stream",
+    "rows": 4096,
+    "row_groups": 128,
+    "file_bytes": 134284545,
+    "max_rss_bytes": 14270464,
+    "sha256": "964ae3ea563b83569df84d44daf799a86d7340d4a361f54988246be5347630ca"
+  }
+]

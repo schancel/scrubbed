@@ -5,6 +5,7 @@ import argparse;
 import cli : runApp, runExtract;
 import composition.compiler : compileJob;
 import effects.crawl_cli : runCrawl;
+import effects.columnar_file : runColumnarCommand;
 import effects.document_metadata_publish_stage : documentMetadataPublishKeyV1,
     documentMetadataPublishSuffixV1;
 import effects.error_cli : runErrorCommand;
@@ -257,6 +258,27 @@ struct RouteMetadata {
     @(NamedArgument("retry").Description("Explicitly retry unresolved sink outputs")) bool retry;
 }
 
+@(Command("columnar-export").Description("Explicit licensed source-event Parquet export (experimental)."))
+struct ColumnarExport {
+    @(NamedArgument("input").Description("Exact v1 source-capture Parquet file")) string input;
+    @(NamedArgument("output").Description("New event Parquet file (no overwrite)")) string output;
+    @(NamedArgument("profile").Description("Explicit licensed editorial profile identifier")) string profile;
+    @(NamedArgument("producer-commit").Description("Externally verified immutable commit SHA")) string producerCommit;
+    @(NamedArgument("approval-id").Description("Opaque source-license approval identifier")) string approvalId;
+    @(NamedArgument("source-authors").Description("Explicit approval for source-author metadata")) bool sourceAuthors;
+    @(NamedArgument("source-region").Description("Explicit approval for owned article region evidence")) bool sourceRegion;
+}
+@(Command("columnar-verify").Description("Verify bounded typed event Parquet against externally approved pins."))
+struct ColumnarVerify {
+    @(NamedArgument("input").Description("Exact v1 event Parquet file")) string input;
+    @(NamedArgument("profile").Description("Expected licensed editorial profile identifier")) string profile;
+    @(NamedArgument("producer-commit").Description("Expected immutable commit SHA")) string producerCommit;
+    @(NamedArgument("producer-executable-sha256").Description("Expected producer executable SHA-256")) string producerExecutableSha;
+    @(NamedArgument("approval-id").Description("Expected source-license approval identifier")) string approvalId;
+    @(NamedArgument("source-authors").Description("Expected source-author approval")) bool sourceAuthors;
+    @(NamedArgument("source-region").Description("Expected source-region approval")) bool sourceRegion;
+}
+
 // #498: documentation-only stand-in so argparse's own generated --help
 // lists "version" under "Available commands", matching how every other
 // management verb here (errors-init, route-metadata, clean-web-document,
@@ -287,7 +309,7 @@ struct Version {
 struct Commands {
     SubCommand!(Run, Repair, Extract, Completion, ErrorsInit, ErrorsCopy,
         ErrorsExport, ErrorsVerify, RouteMetadata, CleanWebDocument, Crawl,
-        Version)
+        ColumnarExport, ColumnarVerify, Version)
         command;
 }
 
@@ -687,6 +709,18 @@ private int runCleanWebDocument(const string[] rawArgs) {
 
 /// Dispatch from the shipping executable; argparse owns parsing, help and completion.
 int runCommands(string[] argv) {
+    // This explicit command has its own narrow schema and privacy boundary;
+    // generic run/journal/JSONL dispatch must never intercept its arguments.
+    if (argv.length > 1 && (argv[1] == "columnar-export" || argv[1] == "columnar-verify")) {
+        foreach (arg; argv[2 .. $])
+            if (arg == "--help" || arg == "-h") {
+                Commands help;
+                auto result = CLI!(parserConfig, Commands).parseArgs(help,
+                    [argv[1], "--help"]);
+                return result.exitCode;
+            }
+        return runColumnarCommand(argv[1], argv[2 .. $]);
+    }
     // The opt-in failure route must contain all parser and runtime diagnostics:
     // ordinary CLI diagnostics may echo a user path or filter argument.
     if (present(argv, "--error-journal") || present(argv, "--error-retry") ||
@@ -830,6 +864,7 @@ int runCommands(string[] argv) {
             is(typeof(cmd) == ErrorsCopy) || is(typeof(cmd) == ErrorsExport) ||
             is(typeof(cmd) == ErrorsVerify) || is(typeof(cmd) == RouteMetadata) ||
             is(typeof(cmd) == CleanWebDocument) || is(typeof(cmd) == Crawl) ||
+            is(typeof(cmd) == ColumnarExport) || is(typeof(cmd) == ColumnarVerify) ||
             is(typeof(cmd) == Version)) {
             assert(0, "management verbs dispatched before argparse");
             return 2;

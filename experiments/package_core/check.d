@@ -64,11 +64,13 @@ private bool isLicenseLikeBasename(string base) {
 /// the closure check.
 private string[] discoverLicenseLikeFiles(string repository) {
     string[] found;
-    auto thirdParty = buildPath(repository, "third_party");
-    foreach (entry; dirEntries(thirdParty, SpanMode.depth, false)) {
-        if (!entry.isFile) continue;
-        if (isLicenseLikeBasename(baseName(entry.name)))
-            found ~= relativePath(entry.name, repository);
+    foreach (root; ["third_party", "parquet-d/third_party"]) {
+        auto thirdParty = buildPath(repository, root);
+        foreach (entry; dirEntries(thirdParty, SpanMode.depth, false)) {
+            if (!entry.isFile) continue;
+            if (isLicenseLikeBasename(baseName(entry.name)))
+                found ~= relativePath(entry.name, repository);
+        }
     }
     sort(found);
     return found;
@@ -92,7 +94,7 @@ private string[] discoverReferencedThirdPartyPaths(string noticesText) {
     // outside a small hand-picked boundary set (e.g. `LICENSE;` or
     // `LICENSE:` stopped matching *entirely*) -- strictly worse than the
     // original bug for those cases (issue #553).
-    auto re = regex(`third_party/[A-Za-z0-9_/-]+(?:\.[A-Za-z0-9_/-]+)*`);
+    auto re = regex(`(?:parquet-d/)?third_party/[A-Za-z0-9_/-]+(?:\.[A-Za-z0-9_/-]+)*`);
     bool[string] seen;
     string[] result;
     foreach (m; matchAll(noticesText, re)) {
@@ -139,6 +141,8 @@ unittest {
 
     auto markdownLink = "[text](third_party/foo/LICENSE)";
     assert(discoverReferencedThirdPartyPaths(markdownLink) == ["third_party/foo/LICENSE"]);
+    assert(discoverReferencedThirdPartyPaths("[Thrift](parquet-d/third_party/thrift/NOTICE).") ==
+        ["parquet-d/third_party/thrift/NOTICE"]);
 
     // A hand-picked terminating-boundary allowlist is deliberately *not*
     // required after the match: ordinary punctuation the doc could plausibly
@@ -306,7 +310,7 @@ private void verifyFiles(string repository, string packageDir) {
 
     auto noticeText = readText(member(packageDir, "THIRD_PARTY_NOTICES.md"));
     foreach (needle; ["SQLite", "WHATWG HTML", "BSD 3-Clause", "Apache License 2.0",
-                      "argparse", "Boost", "public domain", "Lexbor", "Zstandard"])
+                      "argparse", "Boost", "public domain", "Lexbor", "Zstandard", "Apache Thrift"])
         require(noticeText.canFind(needle), "missing provenance keyword: " ~ needle);
 
     foreach (shell; shellKinds) {

@@ -580,7 +580,7 @@ private string explicitCanonicalAlias(const ref MetadataField field, string orig
     foreach (ref const candidate; field.candidates) {
         if (candidate.rule != "link:canonical" && candidate.rule != "link:canonical:source-origin")
             continue;
-        if (urlOrigin(candidate.value) != origin) return null;
+        if (!origin.length || urlOrigin(candidate.value) != origin || candidate.value.indexOf("#") >= 0) return null;
         if (canonical.length && canonical != candidate.value) return null;
         canonical = candidate.value;
     }
@@ -813,16 +813,48 @@ private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree 
         // document, even when the browser title has breadcrumbs/branding.
         // Do not treat a link to a related story as title authority.
         foreach (i, ref const node; tree.nodes) {
-            if (node.kind != HtmlNodeKind.element || node.name != "a" ||
-                    !headingContext(tree, i)) continue;
+            if (node.kind != HtmlNodeKind.element || node.name != "a") continue;
             auto href = attribute(node, "href");
             auto url = resolveRootCanonical(href, origin, baseTrusted);
             if (!url.length) url = href;
-            if (!sourceDocumentUrl(url, trustedSource, origin)) continue;
-            if (normalized(ownedAuthorText(tree, i)) == heading) {
+            if (!sourceDocumentUrl(url, trustedSource, origin) || !headingContext(tree, i)) continue;
+            bool visibleOwned = true;
+            foreach (j; i + 1 .. endOf(tree, i))
+                if (tree.nodes[j].kind == HtmlNodeKind.element && !headingContext(tree, j)) {
+                    visibleOwned = false;
+                    break;
+                }
+            if (visibleOwned && normalized(ownedAuthorText(tree, i)) == heading) {
                 corroborated = true;
                 rule = "h1:self-link-title-confirmed";
                 break;
+            }
+        }
+    }
+    if (!corroborated && result.description.status == "selected" &&
+            !result.description.conflict && result.description.value == heading) {
+        // An explicit primary-content landmark and duplicated literal head
+        // description establish a second source witness for the H1. Limit
+        // this rule to a heading-prefix browser/social title with a
+        // conventional branding delimiter; other title text may be editorial.
+        bool primaryLandmark;
+        for (auto p = headingNode; p != size_t.max; p = tree.nodes[p].parentIndex) {
+            const ref node = tree.nodes[p];
+            if (node.name == "main" || node.name == "article" ||
+                    foldedToken(attribute(node, "role"), "main")) {
+                primaryLandmark = true;
+                break;
+            }
+        }
+        if (primaryLandmark && result.title.value.length > heading.length) {
+            foreach (separator; [" | ", " - ", " – ", " — ", " » ", " :: ", " • "]) {
+                auto prefix = heading ~ separator;
+                if (result.title.value.length > prefix.length &&
+                        result.title.value[0 .. prefix.length] == prefix) {
+                    corroborated = true;
+                    rule = "h1:primary-description-confirmed";
+                    break;
+                }
             }
         }
     }
@@ -2376,6 +2408,7 @@ unittest {
         `<a href="https://elsewhere.invalid/notice">Civic schedule</a>`,
         `<div class="comments"><a href="/notice">Civic schedule</a></div>`,
         `<span hidden><a href="/notice">Civic schedule</a></span>`,
+        `<a href="/notice">Civic <span hidden>schedule</span></a>`,
         `<a href="/notice">Unrelated label</a>`]) {
         auto fixture = head ~ negative ~ `<main><h1>Civic schedule</h1></main>`;
         auto parsed = parseHtml(cast(const(ubyte)[]) fixture);
@@ -2419,5 +2452,28 @@ unittest {
         `"url":"https://example.invalid/capture","mainEntityOfPage":"https://example.invalid/other"`]) {
         auto bad = parseHtml(cast(const(ubyte)[])(head ~ `{"@type":"Article","author":"Foreign writer",` ~ locators ~ "}" ~ tail));
         assert(!extractHtmlMetadata(bad.tree, "https://example.invalid/capture", true).author.value.length);
+    }
+}
+
+unittest {
+    enum head = `<head><title>برنامج المياه | بوابة المدينة</title><meta name="description" content="برنامج المياه"></head>`;
+    enum heading = `<h1>برنامج المياه</h1>`;
+    auto old = extractFromHtml(head ~ "<main>" ~ heading ~ "</main>");
+    auto m = extractFromHtml(head ~ "<main>" ~ heading ~ "</main>", true);
+    assert(old.title.value == "برنامج المياه | بوابة المدينة");
+    assert(m.title.value == "برنامج المياه" && m.title.rule == "h1:primary-description-confirmed");
+    assert(m.title.conflict);
+    foreach (negative; [
+        head ~ "<div>" ~ heading ~ "</div>",
+        `<title>برنامج المياه | بوابة المدينة</title>` ~ "<main>" ~ heading ~ "</main>",
+        `<title>عنوان مختلف</title><meta name="description" content="برنامج المياه">` ~ "<main>" ~ heading ~ "</main>",
+        head ~ `<main><div class="comments">` ~ heading ~ "</div></main>",
+        head ~ "<main>" ~ heading ~ "<h1>Other heading</h1></main>",
+        head ~ `<main style="display:none">` ~ heading ~ "</main>",
+        `<title>برنامج المياه | بوابة المدينة</title><meta name="description" content="برنامج المياه"><meta name="description" content="Second description">` ~ "<main>" ~ heading ~ "</main>"
+    ]) {
+        auto prev = extractFromHtml(negative);
+        auto revised = extractFromHtml(negative, true);
+        assert(prev.title.value == revised.title.value);
     }
 }

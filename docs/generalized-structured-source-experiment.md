@@ -206,3 +206,37 @@ multilingual18+18 and Persian8 controls: all prior text and source metadata
 unchanged, zero new anchors. The native-support results extend the evidence
 to one historical family beyond the fresh structural-column development
 positive, not to broad fresh generalization.
+
+## Decision boundary and reviewed handoff
+
+Independent exact review of `2fd5664d802dd4fc853599e2c65ad554829a6474`
+passed the explicit native tbody row-label column witness and 14 negative
+cases. Independent exact review of `4d865c5b39a4d8000733eb426622504cbeaf6846`
+passed the separately gated native/column compatibility support route and
+19 negatives. These are reviewed opt-in research candidates only; the new
+blind cohort's no-regression result does not demonstrate material general
+improvement in that cohort. The renderer/metadata default remains untouched.
+
+Preserved local refs:
+- `experiment/gen-regions-header-idref` at `6f9f162` (narrow explicit-IDREF
+  trial with no observed dev gain; retained as a separate proof path).
+- `experiment/gen-regions-table-header-retained` at `2fd5664` (exact
+  reviewed same-column repair; earlier weaker rejected source `582dbf8`
+  and td-only `ad51913` remain in ancestry).
+- `experiment/gen-regions-document-support` at `8da9d88` (pre-review
+  rejected/superseded support prototype).
+- `experiment/gen-regions` includes reviewed exact source runtime
+  `4d865c5`, subsequent aggregate-only evidence and this handoff.
+
+Further broadening is now bounded by source authority and labelled data,
+not another generic class/neighbor score. Six fresh dev table grids are
+inside ambiguous tab presentations without independent active-state authority;
+do not bring them into source evidence by treating class or script presence
+as visibility. Existing independent blind grids are already complete and
+provide no omitted-header or omitted-support denominator. Rich table
+header-association labels, explicit independent supporting-region ownership,
+and additional genuinely omitted source-positive examples across distinct
+families are required to justify further multi-column/group or document
+support repair. The remaining Persian fragment/image recovery is independently
+owned by the multilingual lane, not a second overlapping selector here.
+No blind-driven tuning, no final access, no default switch or release.

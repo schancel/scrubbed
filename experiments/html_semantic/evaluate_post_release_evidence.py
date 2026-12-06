@@ -1,7 +1,7 @@
 """Aggregate-only additional post-release source-labelled metrics."""
 from collections import Counter
 from urllib.parse import unquote
-from evaluate_generalization_evidence import metrics as prior_metrics, checked_residual
+from evaluate_generalization_evidence import metrics as prior_metrics, checked_residual, format_of
 from evaluate_structural_alignment import metrics as prior_structure_metrics, markdown_structure
 
 
@@ -13,7 +13,7 @@ def alternate_witness_metrics(case, docs):
                        for g in case['alternate_representations'] if isinstance(g.get('source_payload'), str))
     for doc in docs:
         for rep in doc.get('alternate-representations:v1', {}).get('representations', []):
-            key = (rep.get('payload'), rep.get('payloadFormat', 'htmlFragment'))
+            key = (rep.get('payload'), format_of(rep))
             if rep.get('sourceControlEvidence') == 'declaredUiControl':
                 out['alternate_ui_records'] += 1
                 out['alternate_ui_physical_owner'] += rep.get('sourceArticleRoot') is not None

@@ -31,8 +31,9 @@ route on the same parsed facts rather than silently discarding a prior primary.
 When two editorial expansions conflict, an explicit same-owner extension
 requires the exact prior source map as a subset; uncertain ownership stays
 on the prior route. Unclassified compatibility recovery cannot assert a
-publisher or editorial role. Document support is applied to the compatibility
-fallback rather than automatically merging competing independent projections.
+publisher or editorial role. Document support is applied to the compatibility fallback or the independently
+recovered unclassified map, retaining both proven gains. It never automatically
+merges conflicting owner projections.
 
 For each candidate, consumers must use an explicitly pinned producer commit and
 profile because even additive evidence can change the selected body or source

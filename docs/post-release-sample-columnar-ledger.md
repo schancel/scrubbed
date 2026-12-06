@@ -31,3 +31,43 @@ Preserve rejected prototypes and measure independent validation; coordinator
 owns exact final freeze and no post-final tuning.
 
 Tracker: [#679](https://github.com/schancel/scrubbed/issues/679).
+
+## Integrated prospective candidate (before final admission)
+
+All source experiments remain independent opt-ins. Their dependencies are
+validated by the native registered stage, and explicit false is compatible.
+No final holdout has been evaluated in this campaign yet.
+
+| Opt-in | Independently reviewed source | Measured development observation | Known limitation |
+|---|---|---|---|
+| corroborate-alternate-markup | af83fda | confirmed spans 280→362, exact raw 9/9 | fresh independent alternate positives not yet recovered |
+| generalize-ui-controls | af83fda | six historical controls identified | no inferred article owner/routing |
+| generalize-conventional-discussion | 7c4894a | 17/17 explicit bodies, 100% token F1, 16/16 known authors | single fresh family; new independent legacy layouts still unsupported |
+| reconcile-owned-metadata | 4d9916b | author 24→28/28; historical title +135 dev, +10 validation | blind fresh already correct |
+| include-scoped-header-row-support | 30ccc25 + b4f5367 | one historical grid recovered, F1 36.08→50.74 | narrow explicit native geometry, no inferred header |
+| recover-equivalent-editorial-ties | 01b0fef | historical 952 F1 85.001→86.787; 17 exact recoveries | no fresh activation, remains unclassified |
+| recover-complete-native-list | 01b0fef | fresh 16 F1 97.296→99.985; one exact list recovery | one family, no owner promotion |
+| recover-source-lazy-images | 74dff4a | 18/18 independently source-labelled targets, zero unexpected | exact retained native article figure only; no fetch |
+
+Each reviewed source boundary was independently reproduced and repaired:
+mixed title roles and responsive carriers; malformed topic URLs and omitted
+text/media; nested conflicting ARIA ownership, reader and side-column image
+contexts. Source-only gold cell whitespace correction is separately reviewed
+(0f44992); geometry and original label seals retained, no extraction-based
+correction. New evidence is not equivalent to independent world facts.
+
+The actual native combined stage tests passed 113 modules before the last
+image guard repair, and the semantic Python suite passed 143 tests (11
+skipped) in the pinned private benchmark virtual environment. Final gates
+will rerun on exact candidate. Partial independent validation 33 sources:
+no aggregate change across seven isolated/combined options, editorial macro
+F1 96.7416%, complete region grids 14/14, 34 unsupported conventional posts
+remain unrecognized; add independently acquired alternate positives and
+additional source families before freeze.
+
+The native columnar transport standalone prerequisite is draft
+[PR #683](https://github.com/schancel/scrubbed/pull/683), exact reviewed
+runtime 12afa2f, evidence head 33b7885. The integration branch records its
+identical source tree as a parent solely for stacking; no merge to main.
+The native package streaming and independent logical roundtrip proofs are
+documented separately. Native Arrow IPC is still not claimed.

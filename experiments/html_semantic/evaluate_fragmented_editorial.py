@@ -11,9 +11,30 @@ import hashlib
 import json
 import subprocess
 from pathlib import Path
-from run_followup_final import article_metrics, aggregate_article, paired_article
+from run_followup_final import article_metrics, aggregate_article, paired_article, score, words
+from run_parallel_final import structures
+from evaluate_structural_alignment import metrics as structure_metrics
+from evaluate_general_pages import visible_markdown
 
 MODES = ("baseline", "cluster", "unclassified", "baseline-joins", "cluster-joins", "unclassified-joins")
+
+def join_neutral(text: str) -> str:
+    # Secondary score only; removing join controls changes visual/linguistic
+    # meaning and must not conceal original source fidelity.
+    return text.replace("\u200c", "").replace("\u200d", "")
+
+def source_metrics(case, row, root):
+    m=article_metrics(case,row,root,case)
+    # This probe has no metadata channel. Do not misreport missing fields.
+    for k in tuple(m):
+        if k.startswith("metadata_"): del m[k]
+    gold=(root/case["gold"]).read_text(encoding="utf8")
+    p,r,f=score(words(join_neutral(gold)),join_neutral(visible_markdown(row.get("text",""))))
+    m.update(join_neutral_p_sum=p,join_neutral_r_sum=r,join_neutral_f1_sum=f)
+    s=structures(case)
+    if s:
+        m.update(structure_metrics(s,row.get("text","")))
+    return m
 
 def evaluate(manifest: Path, probe: Path, label: str, modes: list[str], language: str|None = None, article_labels: bool = False):
     raw = manifest.read_bytes()
@@ -42,13 +63,24 @@ def evaluate(manifest: Path, probe: Path, label: str, modes: list[str], language
             raise ValueError("reference bytes changed")
     result={}
     for mode in modes:
+        competitor=mode=="trafilatura"
+        if competitor:
+            import trafilatura
         allrows=collections.defaultdict(list)
         counts=collections.Counter()
         for start in range(0,len(cases),24):
             batch=cases[start:start+24]
-            proc=subprocess.run([str(probe),mode,*[str(root/c["path"]) for c in batch]],
-                check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180)
-            rows=[json.loads(r) for r in proc.stdout.splitlines()]
+            if competitor:
+                rows=[]
+                for c in batch:
+                    try: text=trafilatura.extract((root/c["path"]).read_bytes().decode("utf8"),
+                                                 include_comments=False) or ""
+                    except (ValueError,TypeError,UnicodeError): text=""
+                    rows.append(dict(text=text,selected=False))
+            else:
+                proc=subprocess.run([str(probe),mode,*[str(root/c["path"]) for c in batch]],
+                    check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180)
+                rows=[json.loads(r) for r in proc.stdout.splitlines()]
             if len(rows)!=len(batch): raise ValueError("probe record count mismatch")
             for c,r in zip(batch,rows):
                 family=c.get("publisher_family") or c.get("registrable_domain") or "unknown"
@@ -57,13 +89,25 @@ def evaluate(manifest: Path, probe: Path, label: str, modes: list[str], language
                           "type:"+str(c.get("page_type","unknown")),
                           "size:"+("<64KiB" if size<65536 else "<1MiB" if size<1048576 else ">=1MiB"),
                           family_codes[family]]
-                m=article_metrics(c,r,root,c)
+                if competitor:
+                    gold=(root/c["gold"]).read_text(encoding="utf8")
+                    ref,out=words(gold),words(r["text"])
+                    p,rec,f=score(ref,r["text"])
+                    jp,jr,jf=score(words(join_neutral(gold)),join_neutral(r["text"]))
+                    m=collections.Counter(pages=1,p_sum=p,r_sum=rec,f1_sum=f,
+                        reference_tokens=sum(ref.values()),output_tokens=sum(out.values()),
+                        overlap=sum((ref&out).values()),nonempty=bool(out),
+                        join_neutral_p_sum=jp,join_neutral_r_sum=jr,join_neutral_f1_sum=jf)
+                else: m=source_metrics(c,r,root)
                 for ch in channels:
                     allrows[ch].append((family,m));counts[ch]+=bool(r["selected"])
         result[mode]=allrows
         for ch,rows in allrows.items():
-            yield dict(cohort=label, manifest_sha256=manifest_hash,mode=mode,
-                slice=ch, families=len({f for f,_ in rows}), selected=counts[ch],**aggregate_article(rows))
+            a=aggregate_article(rows)
+            for key in ("p","r","f1"):
+                a["join_neutral_macro_"+dict(p="precision",r="recall",f1="f1")[key]]=a["join_neutral_"+key+"_sum"]/a["pages"]
+            yield dict(cohort=label,manifest_sha256=manifest_hash,mode=("trafilatura-"+trafilatura.__version__ if competitor else mode),
+                slice=ch,families=len({f for f,_ in rows}),selected=counts[ch],**a)
     for candidate,baseline in (("cluster","baseline"),("cluster-joins","baseline-joins"),
                                ("unclassified","baseline"),("unclassified-joins","baseline-joins")):
         if candidate not in result or baseline not in result: continue
@@ -82,7 +126,7 @@ def main():
     parser.add_argument("--article-labels",action="store_true")
     args=parser.parse_args()
     modes=args.modes.split(",")
-    if not set(modes)<=set(MODES):raise ValueError("unknown modes")
+    if not set(modes)<=(set(MODES)|{"trafilatura"}):raise ValueError("unknown modes")
     for row in evaluate(args.manifest,args.probe,args.label,modes,args.language,args.article_labels):
         print(json.dumps(row,sort_keys=True,separators=(",",":")))
 

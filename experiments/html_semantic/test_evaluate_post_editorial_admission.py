@@ -25,3 +25,7 @@ class Admission(unittest.TestCase):
                 list(registered.evaluate(manifest, Path("/nonexistent"), "bad", {}))
             with self.assertRaisesRegex(ValueError, "corpus coordinator"):
                 list(standalone.evaluate(manifest, Path("/nonexistent"), "bad", []))
+            with self.assertRaisesRegex(ValueError, "corpus coordinator"):
+                list(registered.evaluate(manifest, Path("/nonexistent"), "bad", {}, True))
+            with self.assertRaisesRegex(ValueError, "corpus coordinator"):
+                list(standalone.evaluate(manifest, Path("/nonexistent"), "bad", [], historical=True))

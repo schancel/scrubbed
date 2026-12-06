@@ -20,7 +20,10 @@ def evaluate(manifest, probe, label, modes, historical=False):
         c.get("partition")=="final" or c.get("original_split","dev")!="dev" or
         c.get("split") not in (None,"dev","heldout","validation") for c in cases):
         raise ValueError("refusing final/unknown cohort")
-    if not historical and any(c.get("partition")!="dev" for c in cases):
+    if any(c.get("partition")!="dev" and not (
+        historical and c.get("partition") in (None, "validation") and
+        c.get("split")=="heldout" and c.get("original_split","dev")=="dev")
+        for c in cases):
         raise ValueError("fresh validation remains with corpus coordinator")
     cases=[c.copy() for c in cases if c.get("gold") and c.get("page_type","article") in
            ("article","civic","civic-notice","statistical-release","liveblog")]

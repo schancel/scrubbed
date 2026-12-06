@@ -65,7 +65,10 @@ output. Similarity alone never proves source ownership or licenses deletion.
 ## Bounds, compatibility and deployment
 
 New children carry existing `semantic-document-kind` / `semantic-document:v1`
-with new producer key and `.ownership-v1-<ordinal>-<kind>.md` names. Source
+with new producer key and `.ownership-v1-<ordinal>-<kind>.md` names. Derived
+`child:v1:` IDs depend only on `(parentId, stageId, ordinal)` and do not encode
+the option profile; consumers MUST key caches and deduplication on
+`(producerCommit/version, profile/options, childId)`. Source
 ordinals identify one parsed capture only, not stable DOM or publisher IDs.
 Existing V3 lineage, atomic fanout, cancellation, manifest/journal, malformed
 input and JSONL/V4/terminal restrictions apply. The 4 structured section cap

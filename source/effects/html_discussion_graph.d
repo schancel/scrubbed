@@ -398,8 +398,10 @@ private ConventionalPost prosilverPost(const ref HtmlTree tree, const ref Semant
             // historical source posts.
             size_t anchors;
             for(size_t j=i+1;j<facts.nodes[i].subtreeEnd;++j)
-                if(tree.nodes[j].name=="a" && !facts.nodes[j].has(SemanticNodeFlag.hidden) &&
-                        attr(tree.nodes[j],"href")=="#top") ++anchors;
+                if(tree.nodes[j].name=="a" && !facts.nodes[j].has(SemanticNodeFlag.hidden)) {
+                    if(attr(tree.nodes[j],"href")!="#top") return ConventionalPost.init;
+                    ++anchors;
+                }
             if(anchors!=1) return ConventionalPost.init;
         } else return ConventionalPost.init;
     }
@@ -428,6 +430,15 @@ private ConventionalPost prosilverPost(const ref HtmlTree tree, const ref Semant
     }
     if(content==discussionNoSource || title==discussionNoSource || header==discussionNoSource ||
             title>=header || header>=content) return ConventionalPost.init;
+    for(size_t i=content+1;i<facts.nodes[content].subtreeEnd;++i) {
+        const ref n=tree.nodes[i];
+        const ref f=facts.nodes[i];
+        if(f.has(SemanticNodeFlag.hidden) || n.name=="blockquote" || n.name=="q") {
+            i=f.subtreeEnd-1;continue; // explicit quotation retains text, not a distinct posting
+        }
+        if(f.has(SemanticNodeFlag.discussion) || f.has(SemanticNodeFlag.reply) ||
+                hasAttribute(n,"itemscope") || classRole(n,"post")) return ConventionalPost.init;
+    }
     size_t titleLinks, headerLinks, posted=discussionNoSource;
     for(size_t i=title+1;i<facts.nodes[title].subtreeEnd;++i)
         if(visibleElement(tree,facts,i) && tree.nodes[i].name=="a" &&
@@ -583,17 +594,27 @@ private SemanticExtraction conventionalForum(const ref HtmlTree source, const re
         // Known topic actions may contain controls and repeated
         // breadcrumbs, not independent prose. Retain short neutral
         // unassigned context (not lent to any post) verbatim.
-        bool action=classRole(node,"action-bar") || node.name=="nav" || node.name=="form";
+        bool action=classRole(node,"action-bar") &&
+            (classRole(node,"bar-top") || classRole(node,"bar-bottom") || classRole(node,"actions-jump"));
         bool neutral=node.name=="div" && !hasAttribute(node,"id") && !hasAttribute(node,"class") &&
             f.visibleTextBytes<=128 && f.paragraphCount==0;
-        if(!action && !neutral) return none;
+        // Forum rules are independently typed context, not reply body.
+        // Admit only in the introductory position and retain the whole
+        // visible branch rather than treating its prose as chrome.
+        bool rules=classRole(node,"rules") && i>heading && !posts.length;
+        if(!action && !neutral && !rules) return none;
         for(size_t j=i+1;j<f.subtreeEnd;++j) {
             if(facts.nodes[j].has(SemanticNodeFlag.hidden)) continue;
             if(foreignScope(source.nodes[j],facts,j) || classRole(source.nodes[j],"post")) return none;
             if(neutral && (facts.nodes[j].has(SemanticNodeFlag.paragraph) || facts.nodes[j].has(SemanticNodeFlag.heading)))
                 return none;
+            if(action && (facts.nodes[j].has(SemanticNodeFlag.heading) ||
+                    (facts.nodes[j].has(SemanticNodeFlag.paragraph) &&
+                    !(classRole(source.nodes[j],"jumpbox-return") &&
+                      facts.nodes[j].visibleTextBytes<=128 && facts.nodes[j].linkTextBytes))))
+                return none;
         }
-        if(neutral) ancillary~=i;
+        if(neutral || rules) ancillary~=i;
     }
     if(posts.length<2 || posts[0].root<=heading) return none;
     SemanticRegion region;

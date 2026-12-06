@@ -40,3 +40,5 @@ profile because even additive evidence can change the selected body or source
 metadata. Old producer admission is not permission to accept new source fields.
 FairGazette integration is test-only and will require separate versioned
 admission, privacy, retention/deletion, rollback and operational validation.
+For CLI JSONL split-fanout and per-child `document-metadata:v2` sidecar
+transport, see [CLI JSONL split-fanout and per-child sidecar transport](html-ownership-split.md#cli-jsonl-split-fanout-and-per-child-sidecar-transport).

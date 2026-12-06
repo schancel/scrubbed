@@ -87,14 +87,17 @@ private:
     bool initialized;
     string canonicalIdentity;
     CompiledStage[] compiledStages;
+    bool splitSideOutputAllowed;
 
     @disable this();
 
-    this(string identity, CompiledStage[] stages) {
+    this(string identity, CompiledStage[] stages,
+            bool allowSplitSideOutput = false) {
         enforce(identity.length != 0, "compiled job identity is required");
         initialized = true;
         canonicalIdentity = identity;
         compiledStages = stages;
+        splitSideOutputAllowed = allowSplitSideOutput;
     }
 
     void requireCompiled() const {
@@ -107,12 +110,16 @@ public:
         requireCompiled;
         return compiledStages;
     }
+    bool allowsSplitSideOutput() const {
+        requireCompiled;
+        return splitSideOutputAllowed;
+    }
     /// Rebinds the execution-equivalent stage list to an enclosing canonical
     /// composition identity. The two-phase compiler uses this after removing
     /// corpus stages from the per-document execution half.
     CompiledJob withIdentity(string identity) {
         requireCompiled;
-        return CompiledJob(identity, compiledStages.dup);
+        return CompiledJob(identity, compiledStages.dup, splitSideOutputAllowed);
     }
 }
 
@@ -147,24 +154,28 @@ private TypedFilterOptions filterOptions(const ref JobOptions source) {
 /// Resolve every declaration and factory before any document is observed.
 CompiledJob compileJob(const ref JobSpec spec,
         const(StageRegistry)* stageRegistry = null,
-        const(FilterRegistry)* filterRegistry = null) {
+        const(FilterRegistry)* filterRegistry = null,
+        bool allowSplitSideOutput = false) {
     validateJobSpec(spec);
     if (stageRegistry is null) stageRegistry = availableStages();
     if (filterRegistry is null) filterRegistry = availableFilterRegistry();
 
     // Capability checks precede factory execution. A terminal side output
-    // must bind the final content revision and exactly one root event.
+    // must bind the final content revision and, unless split-aware side-output
+    // publication is explicitly enabled, exactly one root event.
     foreach (ordinal, stage; spec.stages) {
         auto registration = stageRegistry.find(stage.implementation);
         enforce(registration !is null, "unknown stage: " ~ stage.implementation);
         if (registration.sideOutputCapability == SideOutputCapability.terminal) {
             enforce(registration.cardinality == StageCardinality.oneToOne,
                 "side-output stage must be non-splitting: " ~ stage.id);
-            foreach (prior; spec.stages[0 .. ordinal]) {
-                auto priorRegistration = stageRegistry.find(prior.implementation);
-                enforce(priorRegistration.cardinality == StageCardinality.oneToOne,
-                    "stage before side-output producer must be non-splitting: " ~
-                        prior.id);
+            if (!allowSplitSideOutput) {
+                foreach (prior; spec.stages[0 .. ordinal]) {
+                    auto priorRegistration = stageRegistry.find(prior.implementation);
+                    enforce(priorRegistration.cardinality == StageCardinality.oneToOne,
+                        "stage before side-output producer must be non-splitting: " ~
+                            prior.id);
+                }
             }
             enforce(ordinal + 1 == spec.stages.length,
                 "side-output stage must be terminal: " ~ stage.id);
@@ -238,7 +249,7 @@ CompiledJob compileJob(const ref JobSpec spec,
         implementationOrder ~= stage.implementation;
     }
     stageRegistry.validateOrder(implementationOrder);
-    return CompiledJob(identity, compiledStages);
+    return CompiledJob(identity, compiledStages, allowSplitSideOutput);
 }
 
 version (unittest) {
@@ -413,4 +424,32 @@ unittest {
         `{"id":"x","implementation":"text-transform",` ~
         `"options":{"label":"ready","count":3,"enabled":true}}]}`);
     assertThrown(compileJob(badOrder, &stages, &filters));
+}
+
+unittest {
+    // Issue #680: split stage before terminal side-output producer is rejected
+    // by default, and admitted only when allowSplitSideOutput is explicitly true.
+    import job.json : parseJobJson;
+    import stages.contract : PassMode, ResourceDeclaration;
+    import stages.registry : SideOutputCapability, StageCardinality,
+        StageRegistration;
+    import std.exception : assertThrown;
+
+    StageRegistry stages;
+    stages.add(StageRegistration(StageDeclaration("splitter",
+        PassMode.singlePass, ResourceDeclaration(1, 0)), null, null, null,
+        &compilerNoopFactory, FilterPlacement.none,
+        StageCardinality.maySplit, SideOutputCapability.none));
+    stages.add(StageRegistration(StageDeclaration("publisher",
+        PassMode.singlePass, ResourceDeclaration(1, 0)), null, null, null,
+        &compilerNoopFactory, FilterPlacement.none,
+        StageCardinality.oneToOne, SideOutputCapability.terminal));
+
+    auto splitPub = parseJobJson(`{"version":3,"stages":[` ~
+        `{"id":"own","implementation":"splitter"},` ~
+        `{"id":"publish","implementation":"publisher"}]}`);
+    assertThrown(compileJob(splitPub, &stages));
+    auto allowed = compileJob(splitPub, &stages, null, true);
+    assert(allowed.allowsSplitSideOutput);
+    assert(allowed.stages.length == 2);
 }

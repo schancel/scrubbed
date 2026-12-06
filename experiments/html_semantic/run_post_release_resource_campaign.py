@@ -47,7 +47,18 @@ def plan(reference, candidate, mask):
                                  ("new-full-src", candidate, f"ownership-post-source-{mask}")))
         options["pairs"].extend((("new-full", "tag-mask511"), ("new-full-src", "tag-src511"),
                                  ("new-full", "new-mask511"), ("new-full-src", "new-src511")))
-    return {"main": main, "explicit": explicit, "ownership": ownership, "opt-in": options}
+    groups = {"main": main, "explicit": explicit, "ownership": ownership, "opt-in": options}
+    bits = [(bit, label) for bit, label in ((512, "markup"), (1024, "ui"), (2048, "discussion"),
+        (4096, "metadata"), (8192, "scoped-header"), (16384, "tie"), (32768, "list"), (65536, "lazy-image"))
+        if mask & bit]
+    if bits:
+        individual = {"modes": [("base-511", candidate, "ownership-gen-source-511")],
+                      "pairs": [], "exact": []}
+        for bit, label in bits:
+            individual["modes"].append((label, candidate, f"ownership-post-source-{511 | bit}"))
+            individual["pairs"].append((label, "base-511"))
+        groups["individual"] = individual
+    return groups
 
 
 def exact_report(rows, pairs):
@@ -128,7 +139,7 @@ def main():
     p.add_argument("--output-dir", type=Path, required=True)
     p.add_argument("--rotations", type=int, choices=range(1, 5), default=1)
     p.add_argument("--cap", type=int, choices=range(1, 41), default=40)
-    p.add_argument("--group", choices=("main", "explicit", "ownership", "opt-in"), action="append")
+    p.add_argument("--group", choices=("main", "explicit", "ownership", "opt-in", "individual"), action="append")
     execute(p.parse_args())
 
 

@@ -59,7 +59,7 @@ string generalizationModeOptions(string aliasName) pure {
     auto postWithSource = aliasName.startsWith(postSource);
     if (postWithSource || aliasName.startsWith(postFull)) {
         auto value = aliasName[postWithSource ? postSource.length : postFull.length .. $];
-        if (!value.length || value.length > 5 || (value.length > 1 && value[0] == '0')) return null;
+        if (!value.length || value.length > 6 || (value.length > 1 && value[0] == '0')) return null;
         uint postMask;
         foreach (ch; value) {
             if (ch < '0' || ch > '9') return null;
@@ -132,9 +132,14 @@ private immutable string[] postExtraFlags = [
     `,"corroborate-alternate-markup":true`,
     `,"generalize-ui-controls":true`,
     `,"generalize-conventional-discussion":true`,
-    `,"reconcile-owned-metadata":true`
+    `,"reconcile-owned-metadata":true`,
+    `,"include-scoped-header-row-support":true`,
+    `,"recover-equivalent-editorial-ties":true`,
+    `,"recover-complete-native-list":true`,
+    `,"recover-source-lazy-images":true`
 ];
 private bool validPostMask(uint mask) pure nothrow @nogc {
     return mask < (1u << (9 + postExtraFlags.length)) && validMask(mask & 511) &&
-        (!(mask & 2048) || (mask & 8)) && (!(mask & 4096) || (mask & 16));
+        (!(mask & 2048) || (mask & 8)) && (!(mask & 4096) || (mask & 16)) &&
+        (!(mask & 8192) || (mask & 64));
 }

@@ -1,0 +1,84 @@
+{
+  "arrow_ipc_streams": 7,
+  "cases": [
+    {
+      "null_input": 1,
+      "profile": "licensed-ownership-all9:v1",
+      "retained": 6,
+      "roots": 12,
+      "rows": 13,
+      "source_authors": false,
+      "source_region": true,
+      "withheld": 3
+    },
+    {
+      "null_input": 1,
+      "profile": "licensed-ownership-all9:v1",
+      "retained": 6,
+      "roots": 12,
+      "rows": 13,
+      "source_authors": true,
+      "source_region": true,
+      "withheld": 3
+    },
+    {
+      "null_input": 1,
+      "profile": "licensed-ownership-all9:v1",
+      "retained": 6,
+      "roots": 12,
+      "rows": 13,
+      "source_authors": false,
+      "source_region": false,
+      "withheld": 3
+    },
+    {
+      "null_input": 1,
+      "profile": "licensed-main-content-markdown:v1",
+      "retained": 2,
+      "roots": 5,
+      "rows": 5,
+      "source_authors": false,
+      "source_region": false,
+      "withheld": 0
+    },
+    {
+      "null_input": 1,
+      "profile": "licensed-ownership-generalized:v1",
+      "retained": 6,
+      "roots": 12,
+      "rows": 13,
+      "source_authors": false,
+      "source_region": true,
+      "withheld": 4
+    },
+    {
+      "null_input": 1,
+      "profile": "licensed-ownership-generalized:v1",
+      "retained": 6,
+      "roots": 12,
+      "rows": 13,
+      "source_authors": true,
+      "source_region": true,
+      "withheld": 4
+    },
+    {
+      "null_input": 1,
+      "profile": "licensed-ownership-generalized:v1",
+      "retained": 6,
+      "roots": 12,
+      "rows": 13,
+      "source_authors": false,
+      "source_region": false,
+      "withheld": 4
+    }
+  ],
+  "duckdb": "1.5.6",
+  "duckdb_checks": 7,
+  "native_exact_reference_cases": 7,
+  "negative_rejections": 42,
+  "prior_profile_exact_parity": 4,
+  "pyarrow": "25.0.1",
+  "reciprocal_pq_files": 28,
+  "source_commit": "ab8e035a2d0b2043c34fb88073a7214e137f6cae",
+  "producer_executable_sha256": "e13ced88da0f58826b3f66337d5d73edaf3fe20ba45690543cd6f5643e945e23"
+}

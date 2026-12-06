@@ -51,6 +51,8 @@ struct AlternateEvidence {
     bool protectedRoutingEligible; // internal: only previously reviewed enclosing widget may affect primary routing
     bool declaredPostIdentifier; // independently bound by exact source declaration, not proximity/similarity
     bool plainTextPayload; // declared plain text control; never interpret literal markup
+    size_t sourcePageCanonicalNode = size_t.max; // self-declared page identity, not trusted URL or DOM ownership
+    string sourceObjectType; // explicit typed schema object for additional canonical-bound bodies
 }
 
 struct AlternateEvidenceResult {
@@ -798,10 +800,189 @@ private bool graphContainer(const ref JSONValue node, bool compact) pure {
         type.str == "https://schema.org/WebPage" || type.str == "http://schema.org/WebPage");
 }
 
-private void collectBodies(ref const JSONValue node, ref string[] bodies, bool compact = false) pure {
+/// Exact declared page identity, never a trusted origin/network address.
+private struct CanonicalPage {
+    size_t node = size_t.max;
+    string url;
+}
+
+private bool canonicalUrl(string value) pure {
+    import std.algorithm.searching : startsWith;
+    size_t start;
+    if (value.startsWith("https://")) start = 8;
+    else if (value.startsWith("http://")) start = 7;
+    else return false;
+    if (value.length > 4096 || value.length <= start) return false;
+    import std.uni : isControl, isFormat;
+    try {
+        foreach (dchar c; value)
+            if (isWhite(c) || isControl(c) || isFormat(c) || c == '#' || c == '\\') return false;
+    } catch (UTFException) return false;
+    size_t end = start;
+    while (end < value.length && value[end] != '/' && value[end] != '?') ++end;
+    if (end == start) return false;
+    // Restrict this evidence path to ordinary unambiguous ASCII hostnames
+    // with an optional decimal port; unsupported authority syntax abstains.
+    auto authority = value[start .. end];
+    size_t hostEnd;
+    bool hostCharacter;
+    for (; hostEnd < authority.length && authority[hostEnd] != ':'; ++hostEnd) {
+        char c = authority[hostEnd];
+        bool alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        if (!alnum && c != '-' && c != '.') return false;
+        if (hostEnd && ((c == '-' && authority[hostEnd-1] == '.') ||
+                (c == '.' && (authority[hostEnd-1] == '-' || authority[hostEnd-1] == '.')))) return false;
+        hostCharacter |= alnum;
+    }
+    if (!hostCharacter || authority[0] == '.' || authority[0] == '-' ||
+            authority[hostEnd-1] == '.' || authority[hostEnd-1] == '-') return false;
+    if (hostEnd == authority.length) return true;
+    if (++hostEnd == authority.length) return false;
+    uint port;
+    for (; hostEnd < authority.length; ++hostEnd) {
+        auto c = authority[hostEnd];
+        if (c < '0' || c > '9') return false;
+        port = port*10 + (c-'0');
+        if (port > 65535) return false;
+    }
+    return port > 0;
+}
+
+private bool directDocumentHead(const ref HtmlTree tree, size_t at) pure {
+    const parent = tree.nodes[at].parentIndex;
+    if (parent == size_t.max || tree.nodes[parent].name != "head") return false;
+    const html = tree.nodes[parent].parentIndex;
+    return html != size_t.max && tree.nodes[html].name == "html" &&
+        tree.nodes[html].parentIndex == size_t.max;
+}
+
+private CanonicalPage canonicalPage(const ref HtmlTree tree, const ref SemanticAnalysis a) pure {
+    CanonicalPage result;
+    foreach (i, ref const n; tree.nodes) {
+        if (n.kind != HtmlNodeKind.element || n.name != "link" ||
+                !token(attribute(n,"rel"),"canonical")) continue;
+        // Conflicting or even duplicated canonical claims, body lookalikes
+        // and invalid paths are not independent identity authority.
+        if (result.node != size_t.max || !directDocumentHead(tree,i) || !ownedPath(tree,a,i,true))
+            return CanonicalPage.init;
+        const url = attribute(n,"href");
+        if (!canonicalUrl(url)) return CanonicalPage.init;
+        result = CanonicalPage(i,url);
+    }
+    return result;
+}
+
+private string schemaName(string type) pure {
+    foreach (prefix; ["https://schema.org/","http://schema.org/"])
+        if (type.length > prefix.length && type[0 .. prefix.length] == prefix)
+            return type[prefix.length .. $];
+    return type;
+}
+
+/// Generic typed article evidence requires independent page identity, unlike
+/// the previously reviewed narrowly typed NewsArticle route.
+private string genericArticleType(const ref JSONValue node, bool compact) pure {
+    auto type = "@type" in node.object;
+    if (type is null) return null;
+    string article;
+    bool check(string value) pure {
+        if (!schemaTerm(value,compact)) return false;
+        auto name = schemaName(value);
+        if (name == "BlogPosting") article = name;
+        else if (name == "Article") { if (!article.length) article = name; }
+        else if (name != "CreativeWork" && name != "Thing") return false;
+        return true;
+    }
+    if (type.type == JSONType.string) return check(type.str) ? article : null;
+    if (type.type != JSONType.array) return null;
+    foreach (ref const value; type.array)
+        if (value.type != JSONType.string || !check(value.str)) return null;
+    return article;
+}
+
+private const(JSONValue)* declaredProperty(const ref JSONValue node, string name, bool compact,
+        out bool conflict) pure {
+    const(JSONValue)* result;
+    foreach (key; [name,"https://schema.org/" ~ name,"http://schema.org/" ~ name]) {
+        if (key == name && !compact) continue;
+        auto value = key in node.object;
+        if (value is null) continue;
+        if (result !is null) { conflict = true; return null; }
+        result = value;
+    }
+    return result;
+}
+
+private bool pageEntityReference(const ref JSONValue value, string page, bool compact) pure {
+    if (value.type == JSONType.string) return value.str == page;
+    if (value.type != JSONType.object) return false;
+    auto ctx = "@context" in value.object;
+    if (ctx !is null) {
+        if (ctx.type != JSONType.string || !schemaContext(ctx.str)) return false;
+        compact = true;
+    }
+    auto type = "@type" in value.object;
+    if (type !is null && (type.type != JSONType.string || !schemaTerm(type.str,compact) ||
+            schemaName(type.str) != "WebPage")) return false;
+    auto id = "@id" in value.object;
+    if (id is null || id.type != JSONType.string || id.str != page) return false;
+    bool conflict;
+    auto url = declaredProperty(value,"url",compact,conflict);
+    if (conflict || (url !is null && (url.type != JSONType.string || url.str != page))) return false;
+    foreach (key; value.object.keys)
+        if (key != "@id" && key != "@type" && key != "@context" && key != "url" &&
+                key != "https://schema.org/url" && key != "http://schema.org/url") return false;
+    return true;
+}
+
+private bool articleIdentifier(string id, string page) pure {
+    if (id == page) return true;
+    if (id.length <= page.length+1 || id.length > page.length+257 || id[0 .. page.length] != page ||
+            id[page.length] != '#') return false;
+    try {
+        foreach (dchar c; id[page.length+1 .. $])
+            if (isWhite(c) || c < 0x20 || c == 0x7f || c == '#' || c == '\\') return false;
+    } catch (UTFException) return false;
+    return true;
+}
+
+private bool exactCanonicalBinding(const ref JSONValue node, bool compact, string page,
+        bool requireIdentity = true) pure {
+    if (!page.length) return false;
+    // Unmapped compact claims are not schema terms, but also cannot lend
+    // authority under the stricter generalized identity proof.
+    if (!compact && (("url" in node.object) !is null || ("mainEntityOfPage" in node.object) !is null)) return false;
+    bool conflict, any;
+    auto url = declaredProperty(node,"url",compact,conflict);
+    if (conflict) return false;
+    if (url !is null) {
+        if (url.type != JSONType.string || url.str != page) return false;
+        any = true;
+    }
+    auto main = declaredProperty(node,"mainEntityOfPage",compact,conflict);
+    if (conflict) return false;
+    if (main !is null) {
+        if (!pageEntityReference(*main,page,compact)) return false;
+        any = true;
+    }
+    auto id = "@id" in node.object;
+    if (id !is null) {
+        if (id.type != JSONType.string || !articleIdentifier(id.str,page)) return false;
+        any = true;
+    }
+    return any || !requireIdentity;
+}
+
+private struct StructuredBody {
+    string raw;
+    string type; // empty for existing NewsArticle route
+}
+
+private void collectBodies(ref const JSONValue node, ref StructuredBody[] bodies,
+        bool compact = false, string canonical = null) pure {
     if (bodies.length > maxAlternateRepresentations) return;
     if (node.type == JSONType.array) {
-        foreach (ref const child; node.array) collectBodies(child,bodies,compact);
+        foreach (ref const child; node.array) collectBodies(child,bodies,compact,canonical);
     } else if (node.type == JSONType.object) {
         auto ctx = "@context" in node.object;
         if (ctx !is null) {
@@ -810,23 +991,26 @@ private void collectBodies(ref const JSONValue node, ref string[] bodies, bool c
             if (ctx.type != JSONType.string || !schemaContext(ctx.str)) return;
             compact = true;
         }
-        if (exactNewsObject(node,compact)) {
-            const(JSONValue)* value;
-            foreach (key; ["articleBody","https://schema.org/articleBody","http://schema.org/articleBody"]) {
-                if (key == "articleBody" && !compact) continue;
-                auto entry = key in node.object;
-                if (entry is null) continue;
-                if (value !is null) return; // conflicting property spellings
-                value = entry;
-            }
+        bool news = exactNewsObject(node,compact);
+        string generic;
+        if (!news && canonical.length) {
+            generic = genericArticleType(node,compact);
+            if (generic.length && !exactCanonicalBinding(node,compact,canonical)) generic = null;
+        }
+        if (news || generic.length) {
+            bool conflict;
+            auto value = declaredProperty(node,"articleBody",compact,conflict);
+            if (conflict) return;
             if (value !is null && value.type == JSONType.string && value.str.length)
-                bodies ~= value.str;
+                bodies ~= StructuredBody(value.str,generic);
         }
         if (graphContainer(node,compact)) {
+            string childCanonical = canonical;
+            if (childCanonical.length && !exactCanonicalBinding(node,compact,canonical,false)) childCanonical = null;
             foreach (key; ["@graph","mainEntity","https://schema.org/mainEntity","http://schema.org/mainEntity"]) {
                 if (key == "mainEntity" && !compact) continue;
                 auto child = key in node.object;
-                if (child !is null) collectBodies(*child,bodies,compact);
+                if (child !is null) collectBodies(*child,bodies,compact,childCanonical);
             }
         }
     }
@@ -895,11 +1079,13 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
     result.valid = true;
     size_t total, jsonScanned;
     WitnessGroup[] groups;
-    bool compared, trackerScanned;
+    bool compared, trackerScanned, canonicalScanned;
     TrackerScope tracker;
+    CanonicalPage page;
     bool add(AlternateRepresentationKind kind, size_t node, size_t role, size_t ordinal, string raw,
             bool presentationHidden = false, bool protectedRoute = false,
-            size_t declaredOwner = size_t.max, bool plainText = false) pure {
+            size_t declaredOwner = size_t.max, bool plainText = false,
+            size_t canonicalNode = size_t.max, string objectType = null) pure {
         if (!raw.length) return true;
         if (raw.length > maxAlternatePayloadBytes || raw.length > maxAlternateAggregateBytes-total ||
                 result.records.length >= maxAlternateRepresentations) return false;
@@ -911,7 +1097,10 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
         rec.protectedRoutingEligible = protectedRoute;
         rec.declaredPostIdentifier = declaredOwner != size_t.max;
         rec.plainTextPayload = plainText;
-        rec.sourceArticleRoot = rec.declaredPostIdentifier ? declaredOwner : enclosingSourceArticle(source,analysis,role);
+        rec.sourcePageCanonicalNode = canonicalNode;
+        rec.sourceObjectType = objectType;
+        rec.sourceArticleRoot = rec.declaredPostIdentifier ? declaredOwner :
+            canonicalNode != size_t.max ? size_t.max : enclosingSourceArticle(source,analysis,role);
         if (rec.declaredPostIdentifier) {
             // Exact owner is already known by a source declaration. Do not
             // lend a different selected editorial root even as comparison.
@@ -990,10 +1179,17 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
             try root = parseJSON(raw.data,32,JSONOptions.strictParsing);
             catch (Exception) continue;
             if (duplicateKeys(raw.data)) continue;
-            string[] bodies;
-            collectBodies(root,bodies);
+            StructuredBody[] bodies;
+            string canonical;
+            if (generalizeDeclaredControls && directDocumentHead(source,at)) {
+                if (!canonicalScanned) { page = canonicalPage(source,analysis); canonicalScanned = true; }
+                canonical = page.url;
+            }
+            collectBodies(root,bodies,false,canonical);
             foreach (ordinal,body; bodies)
-                if (!add(AlternateRepresentationKind.structuredNewsBody,at,at,ordinal,body)) {
+                if (!add(AlternateRepresentationKind.structuredNewsBody,at,at,ordinal,body.raw,
+                        false,false,size_t.max,false,
+                        body.type.length ? page.node : size_t.max,body.type)) {
                     result.limitExceeded = true; result.records = null; return result;
                 }
         }
@@ -1041,6 +1237,11 @@ string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult r
         b.put(",\"comparedRoot\":"); b.put(r.comparedRoot == size_t.max ? "null" : to!string(r.comparedRoot));
         b.put(",\"sourceArticleRoot\":"); b.put(r.sourceArticleRoot == size_t.max ? "null" : to!string(r.sourceArticleRoot));
         if (r.declaredPostIdentifier) b.put(",\"sourceOwnerEvidence\":\"declaredPostIdentifier\"");
+        if (r.sourcePageCanonicalNode != size_t.max) {
+            b.put(",\"sourceOwnerEvidence\":\"declaredCanonicalPage\",\"sourcePageCanonicalNode\":");
+            b.put(to!string(r.sourcePageCanonicalNode));
+            b.put(",\"sourceObjectType\":"); b.put(quoted(r.sourceObjectType));
+        }
         if (r.plainTextPayload) b.put(",\"payloadFormat\":\"plainText\"");
         b.put(",\"projectionIncomplete\":"); b.put(r.projectionIncomplete ? "true" : "false");
         b.put(",\"presentationHidden\":"); b.put(r.presentationHidden ? "true" : "false");
@@ -1302,4 +1503,45 @@ unittest {
     const encoded = parseJSON(encodeAlternateRepresentationEvidence(onlyLiteral));
     assert(encoded["representations"].array[1]["payloadFormat"].str == "plainText" &&
         encoded["representations"].array[1]["sourceOwnerEvidence"].str == "declaredPostIdentifier");
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum canonical = "https://publisher.example/story";
+    enum link = "<link rel='canonical' href='" ~ canonical ~ "'>";
+    enum base = `{"@context":"https://schema.org","@type":"Article","url":"` ~ canonical ~ `","articleBody":"One source paragraph.\nCorrection is preserved."}`;
+    auto run(string body, string identityLink = link, bool head = true, bool enabled = true) {
+        auto script = "<script type='application/ld+json'>" ~ body ~ "</script>";
+        auto p = parseHtml(cast(const(ubyte)[])("<html><head>" ~ identityLink ~
+            (head ? script : "") ~ "</head><body>" ~ (head ? "" : script) ~
+            "<article><p>One source paragraph.</p></article></body></html>"));
+        assert(p.isParsed);
+        size_t roots;
+        foreach (i, ref const n; p.tree.nodes) if (n.name == "article") roots = i;
+        return collectAlternateRepresentations(p.tree,[roots],enabled);
+    }
+    auto r = run(base);
+    assert(r.records.length == 1 && r.records[0].sourceArticleRoot == size_t.max);
+    assert(r.records[0].sourcePageCanonicalNode != size_t.max && r.records[0].sourceObjectType == "Article" && !r.records[0].protectedRoutingEligible);
+    auto wire = parseJSON(encodeAlternateRepresentationEvidence(r));
+    assert(wire["representations"].array[0]["sourceOwnerEvidence"].str == "declaredCanonicalPage");
+    assert(r.records[0].payload == "One source paragraph.\nCorrection is preserved.");
+    assert(run(base,link,true,false).records.length == 0);
+    assert(run(base,"").records.length == 0);
+    assert(run(base,link ~ link).records.length == 0);
+    assert(run(base,link,false).records.length == 0);
+    assert(run(base,"<link rel='canonical' href='javascript:opaque'>").records.length == 0);
+    assert(run(base,"<link rel='canonical' href='https://host..example/story'>").records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"WebPage","@id":"https://other.example/story","mainEntity":` ~ base ~ `}`).records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"WebPage","@id":"` ~ canonical ~ `#page","mainEntity":` ~ base ~ `}`).records.length == 1);
+    assert(run(`{"@context":"https://foreign.example","@type":"Article","url":"` ~ canonical ~ `","articleBody":"Foreign context."}`).records.length == 0);
+
+    assert(run(`{"@context":"https://schema.org","@type":"Article","articleBody":"No page identity."}`).records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"Article","url":"https://other.example/story","articleBody":"Foreign."}`).records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":["Article","Product"],"url":"` ~ canonical ~ `","articleBody":"Foreign."}`).records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"Article","url":"` ~ canonical ~ `","mainEntityOfPage":"https://other.example/story","articleBody":"Conflict."}`).records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"Article","url":"` ~ canonical ~ `","@id":"https://other.example/story#article","articleBody":"Conflict."}`).records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"BlogPosting","@id":"` ~ canonical ~ `#post","mainEntityOfPage":{"@type":"WebPage","@id":"` ~ canonical ~ `"},"articleBody":"Blog source."}`).records.length == 1);
+    assert(run(`{"@context":"https://schema.org","@type":"Article","mainEntityOfPage":{"@type":"Product","@id":"` ~ canonical ~ `"},"articleBody":"Foreign."}`).records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"Article","url":"` ~ canonical ~ `","https://schema.org/url":"` ~ canonical ~ `","articleBody":"Conflicting spelling."}`).records.length == 0);
 }

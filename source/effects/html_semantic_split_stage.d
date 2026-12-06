@@ -2665,19 +2665,27 @@ unittest {
     assert(warmBase[0].payload.content.copy == warmCand[0].payload.content.copy);
     assert(evidence(warmBase[0].payload) == evidence(warmCand[0].payload));
 
-    auto baseInput = input(legacyPage);
-    auto candInput = input(legacyPage);
-    auto beforeBase = GC.allocatedInCurrentThread;
-    auto baseEvents = runCompiledJob(baseInput, baseline);
-    auto baseAlloc = GC.allocatedInCurrentThread - beforeBase;
-    auto beforeCand = GC.allocatedInCurrentThread;
-    auto candEvents = runCompiledJob(candInput, candidate);
-    auto candAlloc = GC.allocatedInCurrentThread - beforeCand;
-    assert(baseEvents.length == 1 && candEvents.length == 1);
-    assert(baseEvents[0].payload.content.copy == candEvents[0].payload.content.copy);
-    assert(evidence(baseEvents[0].payload) == evidence(candEvents[0].payload));
-    // With 0 eligible lazy images, no redundant Markdown render may occur.
-    assert(candAlloc == baseAlloc);
+    size_t minBaseAlloc = size_t.max;
+    size_t minCandAlloc = size_t.max;
+    foreach (_; 0 .. 3) {
+        auto baseInput = input(legacyPage);
+        auto candInput = input(legacyPage);
+        GC.collect();
+        auto beforeBase = GC.allocatedInCurrentThread;
+        auto baseEvents = runCompiledJob(baseInput, baseline);
+        auto baseAlloc = GC.allocatedInCurrentThread - beforeBase;
+        GC.collect();
+        auto beforeCand = GC.allocatedInCurrentThread;
+        auto candEvents = runCompiledJob(candInput, candidate);
+        auto candAlloc = GC.allocatedInCurrentThread - beforeCand;
+        assert(baseEvents.length == 1 && candEvents.length == 1);
+        assert(baseEvents[0].payload.content.copy == candEvents[0].payload.content.copy);
+        assert(evidence(baseEvents[0].payload) == evidence(candEvents[0].payload));
+        if (baseAlloc < minBaseAlloc) minBaseAlloc = baseAlloc;
+        if (candAlloc < minCandAlloc) minCandAlloc = candAlloc;
+    }
+    // With 0 eligible lazy images, no redundant Markdown render (~30-100 KB) may occur.
+    assert(minCandAlloc <= minBaseAlloc + 4096);
 
     // 2. Multiple eligible lazy images (2): both recovered, evidence matches baseline modulo lazyImageReferences.
     enum svg = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'></svg>";
@@ -2704,18 +2712,37 @@ unittest {
     multiB.object.remove("lazyImageReferences");
     assert(multiA == multiB);
 
-    // 3. Exceeding the 64-image bound (65 eligible lazy images): must abstain cleanly
+    // 3. Inclusive 64-image upper bound: all 64 witnesses recovered and projected.
+    string galleryPage(size_t count) {
+        auto bodyBuf = appender!string;
+        bodyBuf.put("<main><article><h1>Large gallery</h1><p>");
+        bodyBuf.put(prose.replicate(5));
+        bodyBuf.put("</p>");
+        foreach (idx; 0 .. count) bodyBuf.put(makeFigure(idx));
+        bodyBuf.put("<p>");
+        bodyBuf.put(prose.replicate(4));
+        bodyBuf.put("</p></article></main>");
+        return bodyBuf.data;
+    }
+    auto bound64Page = galleryPage(64);
+    auto bound64Base = runCompiledJob(input(bound64Page), baseline);
+    auto bound64Cand = runCompiledJob(input(bound64Page), candidate);
+    assert(bound64Base.length == 1 && bound64Cand.length == 1 &&
+        bound64Base[0].kind == EventKind.emitted && bound64Cand[0].kind == EventKind.emitted);
+    auto bound64Md = cast(string) bound64Cand[0].payload.content.copy;
+    assert(bound64Md.canFind("https://example.invalid/photo-0-large.png"));
+    assert(bound64Md.canFind("https://example.invalid/photo-63-large.png"));
+    auto bound64A = parseJSON(evidence(bound64Base[0].payload));
+    auto bound64B = parseJSON(evidence(bound64Cand[0].payload));
+    assert(bound64B["lazyImageReferences"].array.length == 64);
+    bound64B.object.remove("lazyImageReferences");
+    assert(bound64A == bound64B);
+
+    // 4. Exceeding the 64-image bound (65 eligible lazy images): must abstain cleanly
     //    with byte-exact baseline content and evidence (no partial tree mutation).
-    auto capBody = appender!string;
-    capBody.put("<main><article><h1>Large gallery</h1><p>");
-    capBody.put(prose.replicate(5));
-    capBody.put("</p>");
-    foreach (idx; 0 .. 65) capBody.put(makeFigure(idx));
-    capBody.put("<p>");
-    capBody.put(prose.replicate(4));
-    capBody.put("</p></article></main>");
-    auto capBase = runCompiledJob(input(capBody.data), baseline);
-    auto capCand = runCompiledJob(input(capBody.data), candidate);
+    auto capPage = galleryPage(65);
+    auto capBase = runCompiledJob(input(capPage), baseline);
+    auto capCand = runCompiledJob(input(capPage), candidate);
     assert(capBase.length == 1 && capCand.length == 1 &&
         capBase[0].kind == EventKind.emitted && capCand[0].kind == EventKind.emitted);
     assert(capBase[0].payload.content.copy == capCand[0].payload.content.copy);

@@ -53,7 +53,7 @@ CycloneDX 1.5 SBOM.
 
 - **PII detection and redaction (`pii-four-class`)**: `scrubbed` provides
   deterministic, pattern-based L1 PII detection and redaction (email addresses,
-  phone numbers, IP addresses, and structured ID patterns). It is **not** a
+  phone numbers, payment card numbers, and IPv4 addresses). It is **not** a
   machine-learning NER system and is **not** a HIPAA, GDPR, or PCI-DSS
   compliance guarantee. Do not rely on it alone where zero false negatives on
   free-form personal names, street addresses, or unstructured medical/financial

@@ -41,6 +41,17 @@ COPY parquet-d ./parquet-d
 
 RUN dub build --compiler=ldc2 --build=release
 
+RUN set -eux; \
+    mkdir -p /staging/doc/scrubbed; \
+    install -m 0644 LICENSE /staging/doc/scrubbed/LICENSE; \
+    install -m 0644 THIRD_PARTY_NOTICES.md /staging/doc/scrubbed/THIRD_PARTY_NOTICES.md; \
+    find third_party parquet-d/third_party -type f \( \
+        -name 'LICENSE' -o -name 'LICENSE.txt' \
+        -o -name 'NOTICE' -o -name 'NOTICE.txt' \
+        -o -name 'README.md' -o -name '*-LICENSE.txt' \
+        -o -name 'Apache-2.0.txt' \
+    \) -exec sh -c 'for f; do install -D -m 0644 "$f" "/staging/doc/scrubbed/$f"; done' _ {} +
+
 FROM debian:12-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -50,8 +61,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /src/scrubbed /usr/local/bin/scrubbed
-COPY --from=builder /src/LICENSE /usr/share/doc/scrubbed/LICENSE
-COPY --from=builder /src/THIRD_PARTY_NOTICES.md /usr/share/doc/scrubbed/THIRD_PARTY_NOTICES.md
+COPY --from=builder /staging/doc/scrubbed/ /usr/share/doc/scrubbed/
 
 USER 65532:65532
 

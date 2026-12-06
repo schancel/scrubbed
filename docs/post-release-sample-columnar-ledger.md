@@ -29,3 +29,5 @@ package cannot prove it. User authorization is improving code and testing,
 not production ingestion, deployment, release or changing defaults.
 Preserve rejected prototypes and measure independent validation; coordinator
 owns exact final freeze and no post-final tuning.
+
+Tracker: [#679](https://github.com/schancel/scrubbed/issues/679).

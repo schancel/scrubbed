@@ -30,6 +30,11 @@ struct AlternateTextSpan {
     size_t witnessNode = size_t.max; // independently visible source paragraph, when matched
 }
 
+struct AlternateTypedTextSpan {
+    size_t begin, end, witnessNode;
+    string sourceBlockKind, payloadBlockKind;
+}
+
 struct AlternatePayloadRange {
     size_t begin;
     size_t end;
@@ -45,6 +50,7 @@ struct AlternateEvidence {
     size_t sourceArticleRoot = size_t.max; // separate independently declared source owner, never similarity derived
     string payload; // verbatim parser-observed control value / articleBody string; inert
     AlternateTextSpan[] paragraphSpans; // unmatched and matched spans, never deletion directives
+    AlternateTypedTextSpan[] typedTextSpans; // observations only; do not remove from paragraph residual
     AlternatePayloadRange[] uncorroboratedRanges; // complete complement of matched byte ranges
     bool projectionIncomplete; // opaque/unparsed markup or uncovered text
     bool presentationHidden; // explicitly identified alternate UI, never visible witness
@@ -683,6 +689,7 @@ private string normalize(string value) pure {
 private struct Paragraph {
     string text;
     size_t begin, end;
+    string kind = "p";
 }
 
 private struct Projection {
@@ -926,7 +933,7 @@ private bool appendStrictSerializedText(T)(ref T output, string raw) pure {
 /// attributes carrying hidden/foreign context, malformed tags, or text
 /// outside recognized paragraphs are not counted as matching evidence.
 /// The verbatim source payload remains intact regardless.
-private Projection paragraphProjection(string payload, bool decodedMarkup = false, bool observeShape = false) pure {
+private Projection paragraphProjection(string payload, bool decodedMarkup = false, bool observeShape = false, bool typedBlocks = false) pure {
     Projection outp;
     auto text = appender!string;
     auto shapeText = appender!string;
@@ -935,6 +942,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
     Outer[] outer;
     size_t opaqueOuter, forbiddenOuter;
     size_t begin;
+    string blockKind;
     bool inParagraph, paragraphOpaque, paragraphNested, paragraphShapeUnsafe;
     size_t p;
     static bool knownInline(string name) pure {
@@ -983,7 +991,8 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
         // Allow known ordinary inline attributes without reading them as
         // editorial evidence. Hidden/style/foreign attributes cannot prove
         // a matching visible paragraph. Do not decode unknown attributes.
-        if (decodedMarkup) suspiciousAttributes = !transparentSerializedAttributes(attrs,name,closing);
+        if (typedBlocks) suspiciousAttributes = !safeShapeAttributes(attrs,name,closing);
+        else if (decodedMarkup) suspiciousAttributes = !transparentSerializedAttributes(attrs,name,closing);
         else {
             import std.ascii : toLower;
             auto folded = attrs.dup;
@@ -1011,18 +1020,21 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                     paragraphShapeUnsafe=true;
             }
         }
-        if (asciiEqualIgnoreCase(name,"p")) {
+        const typedHeading=typedBlocks && name.length==2 && (name[0]=='h' || name[0]=='H') && name[1]>='1' && name[1]<='6';
+        const typedCaption=typedBlocks && asciiEqualIgnoreCase(name,"figcaption");
+        if (asciiEqualIgnoreCase(name,"p") || typedHeading || typedCaption) {
             if (!closing) {
                 if (inParagraph) { outp.incomplete = true; paragraphOpaque = true; paragraphNested=true; }
                 else {
                     paragraphNested=false; paragraphShapeUnsafe=forbiddenOuter!=0 || unsafeShapeAttrs; shapeStack.length=0;
                     inParagraph = true; begin = tagStart; text = appender!string;
                     if (observeShape) shapeText=appender!string;
-                    paragraphOpaque = suspiciousAttributes || opaqueOuter; stack.length = 0;
+                    blockKind=name;
+                    paragraphOpaque = suspiciousAttributes || opaqueOuter || (typedCaption && (!outer.length || !asciiEqualIgnoreCase(outer[$-1].name,"figure"))); stack.length = 0;
                 }
             } else {
                 if (!inParagraph) { outp.incomplete = true; continue; }
-                if (decodedMarkup && suspiciousAttributes) paragraphOpaque = true;
+                if (decodedMarkup && suspiciousAttributes || (typedBlocks && !asciiEqualIgnoreCase(blockKind,name))) paragraphOpaque = true;
                 auto normalized = normalize(text.data);
                 if (observeShape && !paragraphNested && !paragraphShapeUnsafe && !shapeStack.length &&
                         outp.observedParagraphs < maxAlternateParagraphs) {
@@ -1040,7 +1052,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 if (paragraphOpaque || stack.length) outp.incomplete = true;
                 if (normalized.length && !paragraphOpaque && !stack.length) {
                     if (outp.paragraphs.length >= maxAlternateParagraphs) { outp.incomplete = true; break; }
-                    outp.paragraphs ~= Paragraph(normalized, begin, p);
+                    outp.paragraphs ~= Paragraph(normalized, begin, p, typedBlocks ? blockKind : "p");
                 }
                 inParagraph = false;
             }
@@ -1067,6 +1079,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 bool transparent;
                 foreach (wrapper; ["html","body","article","main","section","div"])
                     if (asciiEqualIgnoreCase(name,wrapper)) transparent = true;
+                if (typedBlocks && asciiEqualIgnoreCase(name,"figure")) transparent=true;
                 bool voidTag;
                 foreach (tag; ["br","hr","img","input","meta","link","source","wbr"])
                     if (asciiEqualIgnoreCase(name,tag)) voidTag = true;
@@ -1308,6 +1321,81 @@ private void compareDecodedMarkup(ref AlternateEvidence rec, scope const Witness
     rec.relation=next.relation;
     rec.projectionIncomplete=next.projectionIncomplete;
     rec.decodedSerializedComparison=true;
+}
+
+/// Exact cross-structure observations only within an independently declared
+/// editorial owner. A native heading/caption is not a paragraph, so keep
+/// its raw bytes in the paragraph residual and never adjust relation/routing.
+private void compareTypedSourceBlocks(ref AlternateEvidence rec, const ref HtmlTree tree,
+        const ref SemanticAnalysis a, size_t root) pure {
+    if (!rec.declaredPostIdentifier || rec.sourceArticleRoot!=root ||
+            rec.comparedRoot!=root || rec.kind!=AlternateRepresentationKind.republishControl || rec.plainTextPayload) return;
+    size_t oldProofs;
+    foreach (ref const p; rec.paragraphSpans) oldProofs+=p.witnessNode!=size_t.max;
+    if (oldProofs<2) return;
+    auto projection=paragraphProjection(rec.payload,true,false,true);
+    bool incomplete;
+    auto sourceParagraphs=witnesses(tree,a,root,incomplete,true,true);
+    if (incomplete || root>=tree.nodes.length) return;
+    struct TypedWitness { size_t node; string kind,text; }
+    TypedWitness[] typed;
+    bool typedPath(size_t at) pure {
+        if (!witnessPath(tree,a,at,root,true,true)) return false;
+        for (size_t p=at; p!=root; p=tree.nodes[p].parentIndex) {
+            const ref n=tree.nodes[p];
+            if (n.kind!=HtmlNodeKind.element) continue;
+            if (hasAttribute(n,"itemscope") || hasAttribute(n,"itemtype") || hasAttribute(n,"itemprop") ||
+                    hasAttribute(n,"role") || hasAttribute(n,"contenteditable")) return false;
+        }
+        return true;
+    }
+    const end=a.nodes[root].subtreeEnd;
+    for (size_t i=root+1; i<end; ++i) {
+        const ref n=tree.nodes[i];
+        if (n.kind!=HtmlNodeKind.element) continue;
+        const caption=n.name=="figcaption";
+        const heading=n.name.length==2 && n.name[0]=='h' && n.name[1]>='1' && n.name[1]<='6';
+        if (!caption && !heading) continue;
+        if (caption && (n.parentIndex>=i || tree.nodes[n.parentIndex].name!="figure" ||
+                !typedPath(n.parentIndex))) continue;
+        if (!typedPath(i)) continue;
+        const blockRoot=i;
+        const blockEnd=a.nodes[i].subtreeEnd;
+        if (blockEnd<=i || blockEnd>end) return;
+        bool safe=true; auto text=appender!string;
+        for (size_t j=i+1; j<blockEnd; ++j) {
+            const ref child=tree.nodes[j];
+            if (!typedPath(j)) { safe=false; break; }
+            if (child.kind==HtmlNodeKind.text) { text.put(child.text); continue; }
+            if (child.name=="br") { text.put(' '); continue; }
+            bool inlineNode;
+            foreach (name; ["a","span","em","strong","b","i","u","s","small","sub","sup","mark","abbr","cite","q"])
+                if (child.name==name) inlineNode=true;
+            if (!inlineNode || hasAttribute(child,"role")) { safe=false; break; }
+        }
+        i=blockEnd-1;
+        if (!safe) continue;
+        auto value=normalize(text.data);
+        if (!value.length) continue;
+        if (typed.length>=maxAlternateWitnesses) return;
+        typed~=TypedWitness(blockRoot,n.name,value);
+    }
+    foreach (ref const p; projection.paragraphs) {
+        bool inherited;
+        foreach (ref const old; rec.paragraphSpans)
+            if (old.witnessNode!=size_t.max && old.begin==p.begin && old.end==p.end) inherited=true;
+        if (inherited) continue;
+        size_t payloadCount, sourceCount;
+        foreach (ref const q; projection.paragraphs) if (q.text==p.text) ++payloadCount;
+        foreach (ref const q; sourceParagraphs) if (q.text==p.text) ++sourceCount;
+        if (payloadCount!=1 || sourceCount) continue;
+        size_t matching=size_t.max;
+        foreach (j, ref const q; typed) if (q.text==p.text) { ++sourceCount; matching=j; }
+        if (sourceCount!=1) continue;
+        const ref q=typed[matching];
+        if (!asciiEqualIgnoreCase(p.kind,"p") && !asciiEqualIgnoreCase(p.kind,q.kind)) continue;
+        rec.typedTextSpans~=AlternateTypedTextSpan(p.begin,p.end,q.node,q.kind,p.kind);
+    }
 }
 
 /// Retain the byte complement of matched paragraph spans, not a claim
@@ -1678,7 +1766,7 @@ private bool compatibleFacts(const ref HtmlTree source, const ref SemanticAnalys
 package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref HtmlTree source,
         const ref SemanticAnalysis analysis, scope const size_t[] editorialRoots,
         bool generalizeDeclaredControls = false, bool generalizeStructuredBodies = false,
-        bool corroborateMarkupEntities = false, bool generalizeUiControls = false) pure {
+        bool corroborateMarkupEntities = false, bool generalizeUiControls = false, bool corroborateTypedBlocks = false) pure {
     AlternateEvidenceResult result;
     if (!compatibleFacts(source,analysis)) return result;
     if (editorialRoots.length > maxAlternateEditorialRoots) { result.limitExceeded = true; return result; }
@@ -1747,6 +1835,8 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
                 compareDecodedMarkup(rec,strictGroups);
             }
         }
+        if (corroborateTypedBlocks && rec.declaredPostIdentifier)
+            compareTypedSourceBlocks(rec,source,analysis,declaredOwner);
         locateUncorroborated(rec);
         result.records ~= rec;
         return true;
@@ -1846,9 +1936,9 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
 /// Internal effects stage may share its verified same-parse facts.
 AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree source,
         scope const size_t[] editorialRoots, bool generalizeDeclaredControls = false, bool generalizeStructuredBodies = false,
-        bool corroborateMarkupEntities = false, bool generalizeUiControls = false) pure {
+        bool corroborateMarkupEntities = false, bool generalizeUiControls = false, bool corroborateTypedBlocks = false) pure {
     auto analysis = analyzeSemanticHtml(source);
-    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots,generalizeDeclaredControls,generalizeStructuredBodies,corroborateMarkupEntities,generalizeUiControls);
+    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots,generalizeDeclaredControls,generalizeStructuredBodies,corroborateMarkupEntities,generalizeUiControls,corroborateTypedBlocks);
 }
 
 private string quoted(string value) pure {
@@ -1895,6 +1985,18 @@ string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult r
             b.put(to!string(r.sourceControlModuleNode));
             b.put(",\"sourceControlTriggerNode\":"); b.put(to!string(r.sourceControlTriggerNode));
             b.put(",\"sourceControlContainerNode\":"); b.put(to!string(r.sourceControlContainerNode));
+        }
+        if (r.typedTextSpans.length) {
+            b.put(",\"typedTextSpans\":[");
+            foreach (j, ref const p; r.typedTextSpans) {
+                if (j) b.put(',');
+                b.put("{\"begin\":"); b.put(to!string(p.begin));
+                b.put(",\"end\":"); b.put(to!string(p.end));
+                b.put(",\"witnessNode\":"); b.put(to!string(p.witnessNode));
+                b.put(",\"sourceBlockKind\":"); b.put(quoted(p.sourceBlockKind));
+                b.put(",\"payloadBlockKind\":"); b.put(quoted(p.payloadBlockKind)); b.put('}');
+            }
+            b.put(']');
         }
         b.put(",\"projectionIncomplete\":"); b.put(r.projectionIncomplete ? "true" : "false");
         b.put(",\"presentationHidden\":"); b.put(r.presentationHidden ? "true" : "false");
@@ -2371,4 +2473,47 @@ unittest {
 
 
 
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.array : replace;
+    enum article = "<article id='post-42'><p>Source paragraph one.</p><p>Source paragraph two.</p>" ~
+        "<h3>Independent heading text.</h3><figure><img src='example.png'><figcaption>Independent caption text.</figcaption></figure></article>";
+    enum controls =
+        "<div id='republication-tracker-tool-modal' style='display:none' role='dialog' aria-modal='true' aria-labelledby='republish-modal-label' data-postid='42'>" ~
+        "<div id='republication-tracker-tool-modal-content' style='display:none'>" ~
+        "<h2 id='republish-modal-label'>Republish this article</h2>" ~
+        "<textarea id='republication-tracker-tool-shareable-content' readonly>&lt;p&gt;Source paragraph one.&lt;/p&gt;&lt;p&gt;Source paragraph two.&lt;/p&gt;&lt;p&gt;Independent heading text.&lt;/p&gt;&lt;p&gt;Independent caption text.&lt;/p&gt;</textarea>" ~
+        "</div></div>";
+    auto run(string owner, bool enabled=true, string alternate=controls) {
+        auto p=parseHtml(cast(const(ubyte)[])("<main>"~owner~alternate~"</main>"));
+        size_t[] roots;
+        foreach (i,ref const n;p.tree.nodes) if (n.name=="article") roots~=i;
+        auto r=collectAlternateRepresentations(p.tree,roots,true,false,true,false,enabled);
+        assert(r.records.length==1);
+        return r.records[0];
+    }
+    auto base=run(article,false), candidate=run(article);
+    assert(base.typedTextSpans.length==0 && candidate.typedTextSpans.length==2);
+    assert(candidate.typedTextSpans[0].sourceBlockKind=="h3" && candidate.typedTextSpans[1].sourceBlockKind=="figcaption");
+    assert(candidate.payload==base.payload && candidate.paragraphSpans==base.paragraphSpans &&
+        candidate.uncorroboratedRanges==base.uncorroboratedRanges && candidate.relation==base.relation &&
+        candidate.sourceArticleRoot==base.sourceArticleRoot && !candidate.protectedRoutingEligible);
+    foreach (bad; ["<h3 hidden>","<h3 role='navigation'>","<h3 itemprop='comment'>"])
+        assert(run(article.replace("<h3>",bad)).typedTextSpans.length==1);
+    assert(run(article.replace("<h3>Independent heading text.</h3>",
+        "<h3>Independent heading text.</h3><h2>Independent heading text.</h2>")).typedTextSpans.length==1);
+    assert(run(article.replace("<figcaption>","<figcaption hidden>")).typedTextSpans.length==1);
+    assert(run(article.replace("<figure>","<div>").replace("</figure>","</div>")).typedTextSpans.length==1);
+    assert(run(article.replace("<h3>","<span>").replace("</h3>","</span>")).typedTextSpans.length==1);
+    assert(run(article.replace("<h3>","<div itemprop='relatedLink'><h3>").replace("</h3>","</h3></div>")).typedTextSpans.length==1);
+    auto typedPayload=controls.replace("&lt;p&gt;Independent heading text.&lt;/p&gt;",
+        "&lt;h3&gt;Independent heading text.&lt;/h3&gt;").replace("&lt;p&gt;Independent caption text.&lt;/p&gt;",
+        "&lt;figure&gt;&lt;figcaption&gt;Independent caption text.&lt;/figcaption&gt;&lt;/figure&gt;");
+    auto sameTyped=run(article,true,typedPayload);
+    assert(sameTyped.typedTextSpans.length==2 && sameTyped.typedTextSpans[0].payloadBlockKind=="h3" &&
+        sameTyped.typedTextSpans[1].payloadBlockKind=="figcaption");
+    assert(run(article,true,typedPayload.replace("&lt;h3&gt;","&lt;h2&gt;").replace("&lt;/h3&gt;","&lt;/h2&gt;")).typedTextSpans.length==1);
+    assert(run(article,true,typedPayload.replace("&lt;h3&gt;","&lt;h3 hidden&gt;")).typedTextSpans.length==1);
 }

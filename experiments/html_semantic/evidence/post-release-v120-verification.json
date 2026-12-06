@@ -1,0 +1,37 @@
+{
+  "tag": "v1.2.0",
+  "source_commit": "6ee56064ec72394d6288608ffb031edc62208dee",
+  "workflow_run": 47592786090,
+  "manifest_sha256": "b4b2a07ab436f1e88c813af47500c9d735f2eed9531bc6efbc8d6c9b7ff2be66",
+  "buildinfo_sha256": "77349e0b7d3a5d8f4e1f9ac337c79957c5423c387c912c47cf3785112c2ba77a",
+  "macos_archive_sha256": "5dbfa283c66b3612609973202d9411601f11f579b998361f5a7144d69a533dff",
+  "macos_binary_sha256": "fc8ca4d553b43274c562721a66868ddedb926325ba2bd8b2197eadc75c2615d8",
+  "manifest_entries": 6,
+  "attestation_checks": {
+    "manifest": {
+      "verification_result_count": 1,
+      "signed_subjects": 7,
+      "source_commit": "6ee56064ec72394d6288608ffb031edc62208dee",
+      "target_sha256": "b4b2a07ab436f1e88c813af47500c9d735f2eed9531bc6efbc8d6c9b7ff2be66"
+    },
+    "macos": {
+      "verification_result_count": 1,
+      "signed_subjects": 7,
+      "source_commit": "6ee56064ec72394d6288608ffb031edc62208dee",
+      "target_sha256": "5dbfa283c66b3612609973202d9411601f11f579b998361f5a7144d69a533dff"
+    }
+  },
+  "internal_checksums_passed": 16,
+  "published_version": "scrubbed 1.2.0",
+  "published_shared_cli": {
+    "stages": 2,
+    "success_cli_runs": 8,
+    "selector_quarantine_cli_runs": 4,
+    "parity_verified": true
+  },
+  "published_ownership_mask": 511,
+  "published_ownership_cli_checks": [
+    "html-ownership-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+    "html-ownership-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS"
+  ]
+}

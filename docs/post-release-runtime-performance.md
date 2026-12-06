@@ -143,3 +143,24 @@ shared-machine p95 outlier 1.61 despite exact events; the aggregate is not
 interpreted as a production tail latency bound. All options remain opt-in.
 Full aggregate artifact/plan and paired observations:
 `experiments/html_semantic/evidence/post-release-provisional-dc965f1.json`.
+
+## Exact eight-option native MinHash proof (9c60052)
+
+Fresh admitted DEVELOPMENT only: 70 source HTML captures. Independently
+compiled exact released and candidate stages plus the real native
+`similarity-signature-annotate` stage. Each mode replayed twice, checks content
+length and native signature envelope; private per-source hash rows are held
+only transiently by the aggregate comparator. Source inputs have identical
+SHA-256, and matching emitted content always has an exactly equal native
+MinHash payload. For mask0 and mask511, 70/70 sources have exact emitted event
+identity/content/signature and failure cardinality across revisions. The new
+mask131071 has 61/70 exact all-event/signature source comparisons and 64
+matching-content events with native signature invariance; eight sources
+change primary fallback bytes/cardinality and one failure count changes.
+Five forum events are newly emitted. The synthetic capture locator cohort has
+no strict `article` role (69 prior `other` and two discussion events), so
+primary *fallback* and source-owned article are counted separately. Primary
+fallback is invariant on 69/69 old profiles and 61/69 full profile; no strict
+article-role claim is made from this cohort. Independent authored article
+mutation/comment-removal compatibility tests cover strict article cases.
+Aggregate: `experiments/html_semantic/evidence/post-release-final-fingerprint-9c60052.json`.

@@ -342,10 +342,10 @@ private OwnedEditorialProjection selectWorking(const ref HtmlTree source,
     return result;
 }
 
-/// Recover an omitted native header only when an already retained data cell
-/// explicitly names it in its same-table `headers` IDREF set. Physical table
-/// membership, global unique ID and exact retained row/source paths jointly
-/// establish authority. Generic class/id scoring cannot override that
+/// Recover an omitted native header only through explicit same-table
+/// `headers` IDREF or a native column scope in a retained thead and a
+/// separately retained data cell. Physical table membership, exact retained
+/// row/source paths, and global unique ID where supplied establish authority. Generic class/id scoring cannot override that
 /// relationship. This does not broaden article selection or reclassify a
 /// compatibility fallback. It never inserts a row, table or data cell.
 package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
@@ -466,13 +466,16 @@ package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
     }
     bool changed;
     size_t restored;
+    auto hasRetainedData = new bool[n];
     foreach (src; region.sourceNodes) {
         const ref cell = source.nodes[src];
         if (cell.kind != HtmlNodeKind.element || cell.name != "td") continue;
         auto table = tableFor[src];
         auto references = attribute(cell, "headers");
-        if (!references.length || table == none || !keep[table] ||
-                !ownedTable(table) || !physicalCell(src, table) || !safeCellPath(src, table)) continue;
+        if (table == none || !keep[table] || !ownedTable(table) ||
+                !physicalCell(src, table) || !safeCellPath(src, table)) continue;
+        hasRetainedData[table] = true;
+        if (!references.length) continue;
         size_t at;
         while (at < references.length) {
             while (at < references.length && white(references[at])) ++at;
@@ -485,6 +488,32 @@ package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
             keep[*found .. facts.nodes[*found].subtreeEnd] = true;
             changed = true;
         }
+    }
+    // HTML also supplies explicit ordinary column ownership without IDREFs:
+    // a native scope=col header in its own retained thead row, with a
+    // retained data-cell witness in that same physical table. Restrict this
+    // route to one source slot; ambiguous/group/multislot scope is not inferred.
+    foreach (src; region.sourceRoot .. end) {
+        const ref cell = source.nodes[src];
+        if (cell.name != "th" || keep[src] || !equalAscii(attribute(cell,"scope"),"col")) continue;
+        auto table = tableFor[src];
+        if (table == none || !hasRetainedData[table] || !safeHeader(src,table)) continue;
+        auto row = cell.parentIndex;
+        auto group = source.nodes[row].parentIndex;
+        if (group == none || source.nodes[group].name != "thead" || source.nodes[group].parentIndex != table)
+            continue;
+        bool single = true;
+        foreach (ref const a; cell.attributes)
+            if ((a.name == "colspan" || a.name == "rowspan") && a.value != "1") single = false;
+        if (!single) continue;
+        auto id = attribute(cell,"id");
+        if (id.length) {
+            auto found = id in ids;
+            if (found is null || *found != src) continue;
+        }
+        if (++restored > 8192) return false;
+        keep[src .. facts.nodes[src].subtreeEnd] = true;
+        changed = true;
     }
     if (!changed) return false;
 
@@ -741,6 +770,24 @@ unittest {
         auto r = baseline(bad.tree);
         assert(!repairSelectedTableHeadersFromFacts(bad.tree,f,r));
     }
+    auto scopedPage = prefix ~ table.replace("headers='header-year'","headers='missing'")
+        .replace("id='header-year'","id='header-year' scope='col'") ~ suffix;
+    auto scoped = parseHtml(cast(const(ubyte)[])scopedPage);
+    const scopedFacts = analyzeSemanticHtml(scoped.tree);
+    auto scopedRegion = baseline(scoped.tree);
+    assert(repairSelectedTableHeadersFromFacts(scoped.tree,scopedFacts,scopedRegion));
+    assert(parseJSON(projectRegionEvidence(scoped.tree,scopedRegion).json)["tables"][0]["status"].str == "complete");
+    foreach (invalidScope; ["scope='colgroup'", "scope='row'", "scope='col colgroup'",
+            "scope='col' colspan='2'", "scope='col' rowspan='0'", "scope='col' colspan='bad'"]) {
+        auto bad = parseHtml(cast(const(ubyte)[])scopedPage.replace("scope='col'",invalidScope));
+        auto r = baseline(bad.tree);
+        const f = analyzeSemanticHtml(bad.tree);
+        assert(!repairSelectedTableHeadersFromFacts(bad.tree,f,r));
+    }
+    auto wrongGroup = parseHtml(cast(const(ubyte)[])scopedPage.replace("<thead>","<tbody>").replace("</thead>","</tbody>"));
+    auto wrongRegion = baseline(wrongGroup.tree);
+    const wrongFacts = analyzeSemanticHtml(wrongGroup.tree);
+    assert(!repairSelectedTableHeadersFromFacts(wrongGroup.tree,wrongFacts,wrongRegion));
     auto excluded = baseline(parsed.tree);
     size_t headerRoot = none;
     foreach (i, ref const n; parsed.tree.nodes)

@@ -1120,7 +1120,10 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
             }
         }
     }
-    if (inParagraph || outer.length) outp.incomplete = true;
+    if (inParagraph || outer.length) {
+        outp.incomplete = true;
+        if (typedBlocks) outp.paragraphs=null; // no typed proof from unclosed enclosing grammar
+    }
     return outp;
 }
 
@@ -1344,6 +1347,10 @@ private void compareTypedSourceBlocks(ref AlternateEvidence rec, const ref HtmlT
         for (size_t p=at; p!=root; p=tree.nodes[p].parentIndex) {
             const ref n=tree.nodes[p];
             if (n.kind!=HtmlNodeKind.element) continue;
+            foreach (opaque; ["canvas","svg","math","iframe","noscript","xmp","textarea","script","template","object","embed"])
+                if (n.name==opaque) return false;
+            foreach (hiddenMarker; ["hidden","hide","mfp-hide","sr-only","visually-hidden","screen-reader-text"])
+                if (marker(n,hiddenMarker)) return false;
             if (hasAttribute(n,"itemscope") || hasAttribute(n,"itemtype") || hasAttribute(n,"itemprop") ||
                     hasAttribute(n,"role") || hasAttribute(n,"contenteditable")) return false;
         }
@@ -2508,6 +2515,9 @@ unittest {
     assert(run(article.replace("<figure>","<div>").replace("</figure>","</div>")).typedTextSpans.length==1);
     assert(run(article.replace("<h3>","<span>").replace("</h3>","</span>")).typedTextSpans.length==1);
     assert(run(article.replace("<h3>","<div itemprop='relatedLink'><h3>").replace("</h3>","</h3></div>")).typedTextSpans.length==1);
+    assert(run(article.replace("<h3>","<canvas><h3>").replace("</h3>","</h3></canvas>")).typedTextSpans.length==1);
+    assert(run(article.replace("<h3>","<h3 class='hidden'>")).typedTextSpans.length==1);
+    assert(run(article.replace("<h3>","<div class='screen-reader-text'><h3>").replace("</h3>","</h3></div>")).typedTextSpans.length==1);
     auto typedPayload=controls.replace("&lt;p&gt;Independent heading text.&lt;/p&gt;",
         "&lt;h3&gt;Independent heading text.&lt;/h3&gt;").replace("&lt;p&gt;Independent caption text.&lt;/p&gt;",
         "&lt;figure&gt;&lt;figcaption&gt;Independent caption text.&lt;/figcaption&gt;&lt;/figure&gt;");
@@ -2516,4 +2526,5 @@ unittest {
         sameTyped.typedTextSpans[1].payloadBlockKind=="figcaption");
     assert(run(article,true,typedPayload.replace("&lt;h3&gt;","&lt;h2&gt;").replace("&lt;/h3&gt;","&lt;/h2&gt;")).typedTextSpans.length==1);
     assert(run(article,true,typedPayload.replace("&lt;h3&gt;","&lt;h3 hidden&gt;")).typedTextSpans.length==1);
+    assert(run(article,true,typedPayload.replace("&lt;/figure&gt;","")).typedTextSpans.length==0);
 }

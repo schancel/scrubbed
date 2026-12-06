@@ -368,3 +368,62 @@ Receipt SHA-256
 runtime, binary and harness source hashes. No release was performed.
 Full balanced final resource campaign follows separately on 46 fresh
 development captures (14 small, 32 medium); no final source cases admitted.
+
+## Final measured resource outcome
+
+Full exact frozen campaign completed: **105,800 actual native timed
+attempts** (52,900 ordinary plus 52,900 separately counted), with 52
+matched mode/worker full-event instrumentation parity checks. The six
+prior-option candidate/reference worker-mode event identities are exact,
+including failed metadata and output lineage. All 46 admitted dev
+captures are independently approved; 43 reached the native parser,
+86 parses on the sequential reference, exactly 43 in every ownership
+profile. Native requested allocation bytes/attempt halve
+3,179,621→1,589,810 compared to the sequential pipeline.
+
+Ordinary core latency/throughput are summarized below; full generated
+tables, individual option ablations, output/allocator counts, per-size
+slices, observed ratio ranges and exact aggregate hashes are in
+[the final native resource report](generalization-native-resource-final.md)
+and `experiments/html_semantic/evidence/generalization-runtime-b34b951/`.
+
+| Actual profile | Median trial p95 ms 1/4 workers | Median trial throughput docs/s 1/4 |
+|---|---:|---:|
+| Prior sequential metadata/discussion | 9.280/11.467 | 213/625 |
+| Current fused no-extra-evidence | 5.292/7.965 | 342/904 |
+| Current old full option profile | 6.845/9.244 | 282/781 |
+| Current all-nine generalized | 8.609/12.424 | 234/604 |
+| Current all-nine + explicit source/render | 7.609/13.049 | 254/586 |
+
+Full generalized vs current old full matched p95 1.302/1.254,
+throughput .823/.796 and stage GC bytes/doc 1.305/1.310. Against the
+older sequential pipeline, generalized p95 .905/1.029, throughput
+1.150/1.002 and stage GC bytes/doc 1.041/1.038. Thus added ownership
+evidence has real cost compared to the already optimized fused route,
+but full ordinary performance remains comparable to the older two-parse
+pipeline. Full ordinary peak RSS remained near previous full, although
+individual fragmented and discussion options showed single-worker heap
+shifts (matched peak RSS 1.566 and 1.459); conventional discussion also
+raised four-worker p95 ~46% and stage allocation ~25%. These are
+experimental options, not an argument for production adoption absent
+independent quality benefit. Explicit full source/render has +22%/+43%
+matched p95 vs its old source/render profile. No universal speed claim.
+
+Compiler-entry profile independently verifies ordinary full event
+identity. Previous full→current old-option full pruning calls 394→320,
+sibling indexes 386→312, consent 390→316 across two complete 46-input
+passes, confirming integrated R1. Fused control counts unchanged.
+Generalized modes alter selection and have 268/268/312; do not count
+these as pure refactor savings. Six ordinary wall-stack profiles show
+parser/tree remains the largest surviving category, ~41% full generalized;
+legacy selector ~19%, alternate extraction ~8%. Allocator/copy stack
+observations are overlapping approximate sampled stacks, not total copy
+calls or bytes. Backing lifetime is independently verified by native gate.
+
+Final receipt SHA-256
+`a3b036891bd2c7f7e56efc44a63f558497e66f6a69baa4c8b92b6b83d3a90dec`.
+All receipt artifact hashes and plan digest reverified; generated report
+reproduced byte-identically. Across historical reference, R1/refinement,
+rejected R2a/b, provisional and final resource campaigns, 252,480 timed
+attempts were recorded; the final exact total is 105,800. No final corpus
+access, release, default switch, or FairGazette deployment.

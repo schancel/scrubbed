@@ -132,7 +132,6 @@ def write_profiles(directory, receipt):
             text = ", ".join(f"{phase} {count/total:.1%}" for phase, count in phases)
             print(f"| {mode} | {total:,} | {text} | {sum(row['allocator_stack_observations'].values()):,} | "
                   f"{sum(row['copy_stack_observations'].values()):,} |")
-        print()
 
 
 def main():

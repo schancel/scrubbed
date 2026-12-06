@@ -52,7 +52,7 @@ import domain.frontier_contract : CandidateInput, CandidateKey, CandidateState,
 import domain.job_queue : JobQueue;
 import effects.html_discovery : DiscoveryScopeKind, DiscoveryScopePolicy,
     discoverHtmlLinks;
-import effects.html_tree : defaultExtractHtmlBytes, parseHtml;
+import effects.html_tree : HtmlFailure, HtmlTree, defaultExtractHtmlBytes, withParsedHtml;
 import effects.http_fetch : defaultMaxConcurrentFetches, FetchFailureCategory,
     FetchRequest, fetchHttp;
 import effects.web_url : WebUrl, resolveWebUrl;
@@ -204,15 +204,17 @@ private CandidateInput[] discoverCandidates(WebUrl finalUrl, string shardPath,
     try raw = cast(const(ubyte)[]) read(shardPath);
     catch (Exception) return null;
 
-    auto parsed = parseHtml(raw, null, finalUrl.canonical, defaultExtractHtmlBytes);
-    if (!parsed.isParsed) return null;
-
-    auto discovered = discoverHtmlLinks(parsed.tree, finalUrl.canonical, policy);
-    CandidateInput[] discoveries;
-    foreach (candidate; discovered.candidates)
-        discoveries ~= CandidateInput(crawlPolicyId, candidate.locator.canonical,
-            candidate.locator.origin, depth + 1, finalUrl.canonical);
-    return discoveries;
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            auto discovered = discoverHtmlLinks(tree, finalUrl.canonical, policy);
+            CandidateInput[] discoveries;
+            foreach (candidate; discovered.candidates)
+                discoveries ~= CandidateInput(crawlPolicyId, candidate.locator.canonical.idup,
+                    candidate.locator.origin.idup, depth + 1, finalUrl.canonical);
+            return discoveries;
+        },
+        (HtmlFailure) => cast(CandidateInput[]) null
+    )(raw, null, finalUrl.canonical, defaultExtractHtmlBytes);
 }
 
 /// A process kill can leave a durable (SQLite) frontier with candidates

@@ -368,7 +368,7 @@ private void observeBorrowed(NativeNode* first, size_t parent, size_t depth,
 /// Callers MUST copy (`.idup`) any strings that escape `onParsed`.
 auto withParsedHtml(alias onParsed, alias onFailed)(const(ubyte)[] raw,
         string declaredCharset = null, string source = "",
-        size_t byteLimit = maxRawBytes) pure {
+        size_t byteLimit = maxRawBytes) {
     checkedHtmlByteLimit(byteLimit);
     if (raw.length > byteLimit)
         return onFailed(HtmlFailure(HtmlFailureReason.rawLimit));

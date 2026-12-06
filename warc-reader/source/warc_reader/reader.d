@@ -70,10 +70,11 @@ final class WarcReader {
     private size_t completed;
     private bool stopped;
     private bool inCallback;
+    private bool singleRecord;
     private string key;
     private WarcVisit visit;
 
-    this(string sourceKey, WarcVisit onRecord) {
+    this(string sourceKey, WarcVisit onRecord, bool singleRecord = false) {
         if (sourceKey.length == 0 || sourceKey.length > warcSourceKeyLimit ||
             onRecord is null)
             throw new WarcError("source key byte cap and callback required");
@@ -83,6 +84,7 @@ final class WarcReader {
             if (c == 0) throw new WarcError("NUL source key");
         key = sourceKey.idup;
         visit = onRecord;
+        this.singleRecord = singleRecord;
     }
 
     size_t completedRecords() const { return completed; }
@@ -93,6 +95,8 @@ final class WarcReader {
         try {
             size_t at;
             while (at < bytes.length) {
+                if (singleRecord && completed > 0)
+                    fail("bytes after WARC record in member");
                 final switch (phase) {
                     case Phase.header:
                         if (header.length >= warcHeaderLimit) fail("header cap");

@@ -26,6 +26,7 @@ version (OSX) {
 
 private alias InflateInit2 = extern(C) int function(z_stream*, int, const(char)*, int);
 private alias Inflate = extern(C) int function(z_stream*, int);
+private alias InflateReset = extern(C) int function(z_stream*);
 private alias InflateEnd = extern(C) int function(z_stream*);
 private alias ZlibVersion = extern(C) const(char)* function();
 
@@ -67,6 +68,7 @@ final class WarcCompressedReader {
     private void* zlibHandle;
     private InflateInit2 zInflateInit;
     private Inflate zInflate;
+    private InflateReset zInflateReset;
     private InflateEnd zInflateEnd;
     private ZlibVersion zVersion;
     private ZstdDStream* zstd;
@@ -133,6 +135,7 @@ final class WarcCompressedReader {
                 wasEmpty ? "empty compressed archive" : "truncated compressed member");
         }
         stopped = true;
+        releaseNative();
         closeZlib();
     }
 
@@ -152,10 +155,11 @@ final class WarcCompressedReader {
             fail(CompressedReason.unsupported, "system libz unavailable");
         zInflateInit = cast(InflateInit2) dlsym(zlibHandle, "inflateInit2_");
         zInflate = cast(Inflate) dlsym(zlibHandle, "inflate");
+        zInflateReset = cast(InflateReset) dlsym(zlibHandle, "inflateReset");
         zInflateEnd = cast(InflateEnd) dlsym(zlibHandle, "inflateEnd");
         zVersion = cast(ZlibVersion) dlsym(zlibHandle, "zlibVersion");
-        if (zInflateInit is null || zInflate is null || zInflateEnd is null ||
-            zVersion is null) {
+        if (zInflateInit is null || zInflate is null || zInflateReset is null ||
+            zInflateEnd is null || zVersion is null) {
             closeZlib();
             fail(CompressedReason.unsupported, "system libz ABI unavailable");
         }
@@ -174,13 +178,22 @@ final class WarcCompressedReader {
             staged = record;
             hasStaged = true;
             return true;
-        });
+        }, true);
         compressed = expanded = 0;
         active = true;
         if (format == Compression.gzip) {
-            gzip = z_stream.init;
-            if (zInflateInit(&gzip, 31, zVersion(), cast(int) z_stream.sizeof) != Z_OK)
-                fail(CompressedReason.unsupported, "system zlib initialization failed");
+            if (gzip.state is null) {
+                gzip = z_stream.init;
+                if (zInflateInit(&gzip, 31, zVersion(), cast(int) z_stream.sizeof) != Z_OK)
+                    fail(CompressedReason.unsupported, "system zlib initialization failed");
+            } else {
+                gzip.next_in = null;
+                gzip.avail_in = 0;
+                gzip.next_out = null;
+                gzip.avail_out = 0;
+                if (zInflateReset(&gzip) != Z_OK)
+                    fail(CompressedReason.unsupported, "system zlib reset failed");
+            }
         } else {
             zstdHeader = [];
             zstdHeaderReady = false;
@@ -301,14 +314,13 @@ final class WarcCompressedReader {
         expanded += bytes.length;
         if (expanded > compressed * expansionRatioLimit)
             fail(CompressedReason.ratio, "compressed expansion ratio cap");
-        // The plain reader permits adjacent records. Feed one byte at a time
-        // here so no second record/header can grow beside the staged first.
-        foreach (at; 0 .. bytes.length) {
-            if (hasStaged)
-                fail(CompressedReason.invalidWarc, "bytes after WARC record in member");
-            try parser.feed(bytes[at .. at + 1]);
-            catch (WarcError error) fail(CompressedReason.invalidWarc, error.msg);
-        }
+        // Single-record WarcReader rejects the very first byte after the
+        // staged record's terminator, so feeding the whole decompressed chunk
+        // preserves strict one-record-per-member framing without per-byte calls.
+        if (hasStaged)
+            fail(CompressedReason.invalidWarc, "bytes after WARC record in member");
+        try parser.feed(bytes);
+        catch (WarcError error) fail(CompressedReason.invalidWarc, error.msg);
     }
 
     private void completeMember() {
@@ -318,7 +330,14 @@ final class WarcCompressedReader {
         if (completed == size_t.max) fail(CompressedReason.overCap, "record ordinal overflow");
         auto record = staged;
         record.ordinal = completed + 1;
-        releaseNative();
+        // Keep the gzip z_stream allocated across members so beginMember can
+        // reuse it via inflateReset; releaseNative() ends it on finish/close.
+        if (zstd !is null) {
+            ZSTD_freeDStream(zstd);
+            zstd = null;
+        }
+        zstdHeader = null;
+        zstdHeaderReady = false;
         active = false;
         parser = null;
         staged = WarcRecord.init;
@@ -348,6 +367,7 @@ final class WarcCompressedReader {
         staged = WarcRecord.init;
         hasStaged = active = false;
         stopped = true;
+        releaseNative();
         closeZlib();
     }
 

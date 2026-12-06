@@ -8,7 +8,7 @@ import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructure
 import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1,
     extractGeneralizedDiscussionBlocksFromFacts;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
-import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts;
+import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts, expandSelectedDocumentSupportFromFacts;
 import effects.html_editorial_clusters : selectFragmentedEditorialClusterFromFacts, selectUnclassifiedEditorialClusterFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, SelectedContentWithSourceNodes;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
@@ -72,10 +72,13 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool repairSourceTableHeaders;
     bool recoverFragmentedEditorial;
     bool recoverUnclassifiedEditorial;
+    bool includeDocumentSupport;
+    bool includePrimaryColumnSupport;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
             bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeDiscussion, bool repairSourceTableHeaders,
-            bool recoverFragmentedEditorial, bool recoverUnclassifiedEditorial) immutable {
+            bool recoverFragmentedEditorial, bool recoverUnclassifiedEditorial,
+            bool includeDocumentSupport, bool includePrimaryColumnSupport) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -91,6 +94,8 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.repairSourceTableHeaders = repairSourceTableHeaders;
         this.recoverFragmentedEditorial = recoverFragmentedEditorial;
         this.recoverUnclassifiedEditorial = recoverUnclassifiedEditorial;
+        this.includeDocumentSupport = includeDocumentSupport;
+        this.includePrimaryColumnSupport = includePrimaryColumnSupport;
     }
 }
 
@@ -709,8 +714,13 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
                     foreach (ref src; region.sourceNodes) src = projected.origins[src];
             }
             markdown = primary.markdown;
-            if (ownership !is null && ownership.repairSourceTableHeaders &&
-                    repairSelectedTableHeadersFromFacts(source, analysis, region, exclusions)) {
+            bool supportChanged;
+            bool headersChanged;
+            if (ownership !is null && ownership.includeDocumentSupport && !protectedAlternateReroute)
+                supportChanged = expandSelectedDocumentSupportFromFacts(source, analysis, region, exclusions, ownership.includePrimaryColumnSupport);
+            if (ownership !is null && ownership.repairSourceTableHeaders)
+                headersChanged = repairSelectedTableHeadersFromFacts(source, analysis, region, exclusions);
+            if (supportChanged || headersChanged) {
                 auto tree = region.tree;
                 tree.nodes = tree.nodes.dup;
                 foreach (ref node; tree.nodes)
@@ -832,6 +842,14 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto repairSourceHeaders = "repair-source-table-headers" in options;
     auto recoverFragmented = "recover-fragmented-editorial" in options;
     auto recoverUnclassified = "recover-unclassified-editorial" in options;
+    auto support = "include-document-support" in options;
+    auto columnSupport = "include-primary-column-support" in options;
+    bool enableSupport = support !is null && support.asBoolean;
+    bool enableColumnSupport = columnSupport !is null && columnSupport.asBoolean;
+    enforce(!enableSupport || ((editorial !is null && editorial.asBoolean) && (evidence !is null && evidence.asBoolean)),
+        "include-document-support requires owned-editorial and include-region-evidence");
+    enforce(!enableColumnSupport || enableSupport,
+        "include-primary-column-support requires include-document-support");
     bool enableRecoverFragmented = recoverFragmented !is null && recoverFragmented.asBoolean;
     bool enableRecoverUnclassified = recoverUnclassified !is null && recoverUnclassified.asBoolean;
     enforce(!(enableRecoverFragmented || enableRecoverUnclassified) || (editorial !is null && editorial.asBoolean),
@@ -860,7 +878,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
             editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeDiscussion, enableRepairHeaders,
-            enableRecoverFragmented, enableRecoverUnclassified));
+            enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -931,7 +949,9 @@ static this() {
          OptionDeclaration("generalize-alternates", OptionType.boolean),
          OptionDeclaration("owned-editorial", OptionType.boolean),
          OptionDeclaration("recover-fragmented-editorial", OptionType.boolean),
-         OptionDeclaration("recover-unclassified-editorial", OptionType.boolean)],
+         OptionDeclaration("recover-unclassified-editorial", OptionType.boolean),
+         OptionDeclaration("include-document-support", OptionType.boolean),
+         OptionDeclaration("include-primary-column-support", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
@@ -2026,4 +2046,101 @@ unittest {
     assert(deniedBefore[0].payload.content.copy==deniedAfter[0].payload.content.copy);
     assert(sectionPayload(deniedBefore[0].payload,ownershipRegionSectionV1)==
         sectionPayload(deniedAfter[0].payload,ownershipRegionSectionV1));
+    // The explicit scope route is legal only when retained data supplies
+    // the actual physical column. A retained other-column cell alone is
+    // not permission to restore an omitted heading.
+    auto scopedPage=deniedPage.replace("id='header-ref'","id='header-ref' scope='col'");
+    auto scopedInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])scopedPage)]));
+    auto scoped=runCompiledJob(scopedInput,newPlan);
+    assert(scoped.length==1 && scoped[0].kind==EventKind.emitted);
+    assert((cast(string)scoped[0].payload.content.copy).canFind("Measured year"));
+    auto scopedRowPage=scopedPage.replace("<td headers='missing-ref'>2042</td>","<th scope='row'>2042</th>");
+    auto rowInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])scopedRowPage)]));
+    auto row=runCompiledJob(rowInput,newPlan);
+    assert(row.length==1 && row[0].kind==EventKind.emitted &&
+        (cast(string)row[0].payload.content.copy).canFind("Measured year"));
+    assert(parseJSON(sectionPayload(row[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="complete");
+    auto wrongColumn= scopedPage.replace("<td headers='missing-ref'>2042</td>","<td id='header-pruned'>2042</td>");
+    auto wrongColumnInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])wrongColumn)]));
+    auto wrongBefore=runCompiledJob(wrongColumnInput,oldPlan);
+    auto wrongAfter=runCompiledJob(wrongColumnInput,newPlan);
+    assert(wrongBefore.length==1 && wrongAfter.length==1 &&
+        wrongBefore[0].kind==EventKind.emitted && wrongAfter[0].kind==EventKind.emitted);
+    assert(wrongBefore[0].payload.content.copy==wrongAfter[0].payload.content.copy);
+    assert(!(cast(string)wrongAfter[0].payload.content.copy).canFind("Measured year"));
+    assert(parseJSON(sectionPayload(wrongAfter[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="incomplete");
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.array : replace, replicate;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import std.exception : assertThrown;
+    enum text = "The engineers examined recorded water levels for several weeks after the regional safety consultation. ";
+    enum second = "These separate explanatory notes belong to the document but are not part of the selected compatibility body. A different observer recorded additional context.";
+    enum table = "<table><thead><tr><th>Depth</th><th>Count</th></tr></thead><tbody><tr><td>14</td><td>18</td></tr></tbody></table>";
+    auto body = "<h1>Annual report</h1><ul><li>" ~ text.replicate(8) ~ "</li></ul><p>" ~ second ~ "</p>" ~ table;
+    auto nativePage="<main>"~body~"</main>";
+    auto columnPage="<div class='main_col'>"~body~"</div>";
+    enum jobPrefix = "{\"version\":3,\"stages\":[{\"id\":\"owned\",\"implementation\":\"html-ownership-split\",\"options\":";
+    enum jobSuffix = ",\"filters\":[]}]}";
+    enum oldOpts = "{\"owned-editorial\":true,\"include-region-evidence\":true}";
+    enum nativeOpts = "{\"owned-editorial\":true,\"include-region-evidence\":true,\"include-document-support\":true}";
+    enum columnOpts = "{\"owned-editorial\":true,\"include-region-evidence\":true,\"include-document-support\":true,\"include-primary-column-support\":true}";
+    auto invalid=parseJobJson(jobPrefix~"{\"include-document-support\":true}"~jobSuffix);
+    auto invalidColumn=parseJobJson(jobPrefix~"{\"owned-editorial\":true,\"include-region-evidence\":true,\"include-primary-column-support\":true}"~jobSuffix);
+    assertThrown(compileJob(invalid)); assertThrown(compileJob(invalidColumn));
+    auto oldSpec=parseJobJson(jobPrefix~oldOpts~jobSuffix);
+    auto nativeSpec=parseJobJson(jobPrefix~nativeOpts~jobSuffix);
+    auto columnSpec=parseJobJson(jobPrefix~columnOpts~jobSuffix);
+    auto oldPlan=compileJob(oldSpec); auto nativePlan=compileJob(nativeSpec); auto columnPlan=compileJob(columnSpec);
+    auto doc=Document(SourceLocator("synthetic","fixture","document-support"),OutputName("document-support.html"));
+    StageDocument input(string page) {
+        return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])page)]));
+    }
+    string sectionPayload(const ref StageDocument d,string id) {
+        foreach(ref s;d.metadata.structuredSections) if(s.sectionId==id) return cast(string)s.payload;
+        return null;
+    }
+    foreach (i,page; [nativePage,columnPage]) {
+        auto before=runCompiledJob(input(page),oldPlan);
+        auto native=runCompiledJob(input(page),nativePlan);
+        auto withColumn=runCompiledJob(input(page),columnPlan);
+        assert(before.length==1 && native.length==1 && withColumn.length==1 &&
+            before[0].kind==EventKind.emitted && native[0].kind==EventKind.emitted && withColumn[0].kind==EventKind.emitted);
+        auto after=i==0?native:withColumn;
+        if(i==0) assert(native[0].payload.content.copy==withColumn[0].payload.content.copy);
+        if(i==1) assert(before[0].payload.content.copy==native[0].payload.content.copy);
+        auto prior=cast(string)before[0].payload.content.copy;
+        auto result=cast(string)after[0].payload.content.copy;
+        assert(!prior.canFind("Depth") && result.canFind("Depth"));
+        assert(result.canFind("recorded water levels") && !result.canFind("separate explanatory notes"));
+        auto source=parseJSON(sectionPayload(after[0].payload,semanticSplitSectionV1));
+        assert(source["kind"].str=="other" && source["selection"].str=="compatibility-fallback");
+        auto evidence=parseJSON(sectionPayload(after[0].payload,ownershipRegionSectionV1));
+        assert(evidence["role"].str=="other" && evidence["tables"].array.length==1 &&
+            evidence["tables"][0]["status"].str=="complete" && evidence["tables"][0]["anchors"].array.length==4);
+        foreach(inactive; [
+            page.replace(table,"<div role='tabpanel'>"~table~"</div>"),
+            page.replace(table,"<dialog open>"~table~"</dialog>"),
+            page.replace(table,"<div popover>"~table~"</div>"),
+            page.replace(table,"<div class='right-column'>"~table~"</div>"),
+            page.replace(table,"<div class='related-content'>"~table~"</div>"),
+            page.replace(table,"<div aria-label='Related content'>"~table~"</div>"),
+            page.replace("<td>14</td>","<td><span role='checkbox'>14</span></td>")
+        ]) {
+            auto negativeBase=runCompiledJob(input(inactive),oldPlan);
+            auto negative=runCompiledJob(input(inactive),columnPlan);
+            assert(negativeBase.length==1 && negative.length==1 &&
+                negativeBase[0].kind==EventKind.emitted && negative[0].kind==EventKind.emitted);
+            assert(negativeBase[0].payload.content.copy==negative[0].payload.content.copy);
+            assert(sectionPayload(negativeBase[0].payload,ownershipRegionSectionV1)==
+                sectionPayload(negative[0].payload,ownershipRegionSectionV1));
+        }
+    }
 }

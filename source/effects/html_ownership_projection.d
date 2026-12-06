@@ -294,9 +294,9 @@ private bool grid(const ref HtmlTree source, const ref SemanticAnalysis facts,
 /// Trusted source-owned geometry witness for a narrow missing native
 /// scope=col header repair. This computes physical source geometry only;
 /// it is not an emitted grid, does not expand the selected map, and never
-/// licenses a header solely because some unrelated data cell was retained.
+/// licenses a header solely because some unrelated cell was retained.
 /// A malformed, hidden, bounded or incomplete source grid earns no scope
-/// witness. The caller independently proves each selected data cell's path
+/// witness. The caller independently proves each retained body cell's path
 /// and each candidate header's source ownership and visibility.
 package bool sourceTableColumnWitnessesFromFacts(const ref HtmlTree source,
         const ref SemanticAnalysis facts, size_t table,
@@ -312,9 +312,12 @@ package bool sourceTableColumnWitnessesFromFacts(const ref HtmlTree source,
     size_t anchors;
     if (!grid(source,facts,null,table,structure,anchors,true) || structure.status != "complete") return false;
     auto covered = new bool[structure.columns];
-    foreach (const ref a; structure.anchors)
-        if (!a.header && retainedData[a.node])
-            covered[a.column .. a.column+a.columnSpan] = true;
+    foreach (const ref a; structure.anchors) {
+        if (!retainedData[a.node]) continue;
+        if (a.header && (a.groupNode == none || source.nodes[a.groupNode].name != "tbody" ||
+                attribute(source.nodes[a.node],"scope") != "row")) continue;
+        covered[a.column .. a.column+a.columnSpan] = true;
+    }
     foreach (const ref a; structure.anchors)
         if (a.header && a.columnSpan == 1 && covered[a.column]) witnessedHeaders[a.node] = true;
     return true;

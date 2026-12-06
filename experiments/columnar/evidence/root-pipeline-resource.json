@@ -1,0 +1,20 @@
+[
+  {
+    "roots": 256,
+    "seconds": 0.1918663749966072,
+    "rows_per_second": 1334.2619310159319,
+    "max_rss_bytes": 28606464,
+    "input_bytes": 13871,
+    "output_bytes": 24468,
+    "output_groups": 1
+  },
+  {
+    "roots": 2048,
+    "seconds": 1.1770760000072187,
+    "rows_per_second": 1739.9046450589767,
+    "max_rss_bytes": 37388288,
+    "input_bytes": 104975,
+    "output_bytes": 163729,
+    "output_groups": 3
+  }
+]

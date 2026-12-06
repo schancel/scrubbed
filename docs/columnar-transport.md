@@ -126,13 +126,39 @@ Native Arrow IPC decoding/encoding, Arrow C Data ABI, streaming untrusted IPC
 budgets and nested normalized child relations remain separately scoped; do
 not market the external interoperability proof as a native IPC adapter.
 
+## Root CLI integration
+
+The same native effects adapter is integrated into the root executable as two
+explicit experimental commands. This does not change the existing default
+pipeline, generic filters, JSONL, or V3/V4 composition contracts. DUB builds
+the independent local parquet-d package as a dependency.
+
+```sh
+./scrubbed columnar-export --input approved-input.parquet --output events.parquet \
+  --profile licensed-main-content-markdown:v1 \
+  --producer-commit "$APPROVED_COMMIT" --approval-id "$APPROVAL_ID"
+./scrubbed columnar-verify --input events.parquet \
+  --profile licensed-main-content-markdown:v1 \
+  --producer-commit "$APPROVED_COMMIT" --approval-id "$APPROVAL_ID" \
+  --producer-executable-sha256 "$APPROVED_BINARY_SHA256"
+```
+
+Operator-verified pins and approval are mandatory. Optional `--source-authors`
+and `--source-region` explicitly enable the respective metadata categories and
+must match on export and verify. Unknown and duplicate flags fail without
+routing to generic error journals or repeating private path arguments. Neither
+command accepts arbitrary filters or a generic job; use the profiles described
+above. Neither command reads Arrow IPC directly.
+
 ## Reproduction
 
-Standalone prototype (from repository root; macOS arm64):
+Root CLI plus independent native standalone reference (macOS arm64):
+
 
 ```sh
 (cd parquet-d && dub test --compiler=ldc2)
-# Build the root Lexbor once (e.g. by dub build), then:
+dub build --compiler=ldc2 --build=release
+# Optionally build the thin standalone experiment wrapper, then:
 ldc2 -O2 -preview=dip1000 -i -I. -Isource -Iparquet-d/source -Iparquet-d/third_party \
   -of=/tmp/columnar experiments/columnar/columnar_tool.d \
   .dub/lexbor/liblexbor_static.a parquet-d/.dub/thrift/libthrift_compact.a \
@@ -144,7 +170,7 @@ ldc2 -O2 -preview=dip1000 -i -I. -Isource -Iparquet-d/source -Iparquet-d/third_p
 uv venv /tmp/columnar-python
 uv pip install --python /tmp/columnar-python/bin/python pyarrow==25.0.1 duckdb==1.5.6
 /tmp/columnar-python/bin/python experiments/columnar/verify_interop.py \
-  /tmp/columnar /tmp/columnar-reference "$(git rev-parse HEAD)"
+  ./scrubbed /tmp/columnar-reference "$(git rev-parse HEAD)" --root-cli
 ```
 
 All data in the tests and performance probe is authored, synthetic; no
@@ -181,3 +207,32 @@ but streaming avoids full serialized-file retention. Actual input/reader
 and full pipeline additional resource evidence is measured separately. This
 result does not justify a speculative allocator rewrite. See
 [stream aggregate](../experiments/columnar/evidence/package-stream.json).
+
+## Root CLI evidence
+
+Runtime/test candidate: `12afa2f0639bc61cb6c7ad1cb98470f3c150982c`.
+Tested macOS arm64 native release executable SHA-256:
+`ba0915df5acd183b69a49116fa51666cdc18e652b3e01bc54bb1c63582599cc8`.
+Four independent V3 native reference comparisons, 16 reciprocal Parquet
+files, four external Arrow IPC stream conversions, four DuckDB checks and
+27 negative/collision/strict-flag cases passed. Additional negatives verify
+that the wrong generic journal option cannot route into another command and
+a retained event cannot be missing its native signature. New command help
+is independently checked. See [root CLI evidence](../experiments/columnar/evidence/root-interop.json).
+
+The actual root CLI benchmark includes the native HTML extractor, native
+signature, Parquet writer, output fsync and full native verification (authored
+repeated editorial-only fixture, Snappy input). Measured wall time and maximum
+RSS on macOS arm64:
+
+| Roots | Time s | Roots/s | Peak RSS MiB | Output bytes | Groups |
+|---:|---:|---:|---:|---:|---:|
+| 256 | 0.192 | 1,334 | 27.28 | 24,468 | 1 |
+| 2048 | 1.177 | 1,740 | 35.66 | 163,729 | 3 |
+
+These are authored repeated-input throughput observations, not corpus quality
+or extrapolated production latency claims. Reproduce using
+`experiments/columnar/benchmark_pipeline.py ./scrubbed "$(git rev-parse HEAD)" --root-cli`.
+See [raw resource totals](../experiments/columnar/evidence/root-pipeline-resource.json).
+The package's standalone eight native module tests and root module-layer
+checker both pass. No native Arrow IPC support, release or deployment claimed.

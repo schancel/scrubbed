@@ -2395,3 +2395,64 @@ unittest {
             sectionPayload(after[0].payload,ownershipRegionSectionV1));
     }
 }
+
+// Package recovery helpers must also activate on real compiled V3 stage
+// jobs. The source region stays unclassified; no provenance promotion is
+// justified by duplicate equivalence or list completeness.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    enum prefix = `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"owned-editorial":true,"include-region-evidence":true`;
+    enum suffix = `},"filters":[]}]}`;
+    auto base = compileJob(parseJobJson(prefix ~ suffix));
+    auto tiePlan = compileJob(parseJobJson(prefix ~ `,"recover-equivalent-editorial-ties":true` ~ suffix));
+    auto listPlan = compileJob(parseJobJson(prefix ~ `,"recover-complete-native-list":true` ~ suffix));
+    auto doc = Document(SourceLocator("synthetic","fixture","post-editorial"),OutputName("page.html"));
+    StageDocument input(string source) {
+        return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])source)]));
+    }
+    string role(const ref StageDocument d) {
+        foreach(ref s;d.metadata.structuredSections)
+            if(s.sectionId==semanticSplitSectionV1) return parseJSON(cast(string)s.payload)["kind"].str;
+        return null;
+    }
+    enum title="Municipal infrastructure review";
+    enum head="<title>"~title~" _ Public Record</title><meta name='description' content='"~title~"'>"~
+        "<meta name='publishdate' content='2026-12-05'>";
+    enum first="First, the independent engineering team presented the preliminary cost estimates to residents. "~
+        "The minutes contain the detailed schedule and the date for a follow-up public hearing. "~
+        "The report is available for review at the local archive.";
+    enum second="Second, residents asked how the proposed repairs would affect the surrounding neighborhood. "~
+        "The committee will discuss traffic access, school schedules and the timetable for public updates. "~
+        "Additional observations will be recorded in the next engineering inspection.";
+    enum body="<div class='document-copy'><p>"~first~"</p><p>"~second~"</p></div>";
+    enum page="<html lang='en'><head>"~head~"</head><body><div><form method='post' action='/print'><h1>"~title~
+        "</h1>"~body~"<textarea name='request'></textarea></form></div><section><h2>"~title~"</h2>"~body~"</section></body></html>";
+    auto prior=runCompiledJob(input(page),base);
+    auto tied=runCompiledJob(input(page),tiePlan);
+    assert(prior.length==1 && prior[0].kind!=EventKind.emitted);
+    assert(tied.length==1 && tied[0].kind==EventKind.emitted && role(tied[0].payload)=="other");
+    assert((cast(string)tied[0].payload.content.copy).canFind(first) &&
+        (cast(string)tied[0].payload.content.copy).canFind(second));
+    enum zhTitle="社区道路工程进度公告";
+    enum zhFirst="市民代表在公开会议上讨论道路工程进度，工程团队公布阶段性检查记录和后续工作安排。";
+    enum zhSecond="有关部门将继续记录现场测量结果，并在完成临时设施设置后更新交通组织方案。";
+    enum zhThird="公共会议记录明确列出了各项工程的职责、审查程序与预计完成时间，后续报告会向社区公开。";
+    enum listPage="<html lang='zh'><head><meta property='og:type' content='article'><meta property='og:title' content='"~
+        zhTitle~"'></head><body><form><div><h3>"~zhTitle~"</h3><div><p><span><ol><li>"~
+        zhFirst~zhFirst~zhFirst~"</li><li>"~zhSecond~zhSecond~zhSecond~"</li><li>"~zhThird~zhThird~
+        "</li></ol></span></p></div></div></form></body></html>";
+    auto incomplete=runCompiledJob(input(listPage),base);
+    auto complete=runCompiledJob(input(listPage),listPlan);
+    assert(incomplete.length==1 && incomplete[0].kind==EventKind.emitted);
+    assert(complete.length==1 && complete[0].kind==EventKind.emitted && role(complete[0].payload)=="other");
+    auto oldText=cast(string)incomplete[0].payload.content.copy;
+    auto newText=cast(string)complete[0].payload.content.copy;
+    assert(!oldText.canFind(zhSecond) || !oldText.canFind(zhThird));
+    assert(newText.canFind(zhFirst) && newText.canFind(zhSecond) && newText.canFind(zhThird));
+}

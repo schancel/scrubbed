@@ -60,10 +60,14 @@ def main():
                     graph['outside_bodies'] += bool(v.get('outsideBodyText'))
         metrics_by_mode.append(rows)
         summaries[mode] = {'metrics': aggregate(rows), 'graph': dict(graph)}
+    families = len(set(c['publisher_family'] for c in cases))
+    difference = paired_ci(*metrics_by_mode)
+    if families < 2:
+        difference['ci95'] = None
+        difference['interval_unavailable'] = 'fewer than two independent publisher families'
     print(json.dumps({'manifest_sha256': args.seal, 'probe_sha256': sha(args.probe),
-                      'pages': len(cases), 'families': len(set(c['publisher_family'] for c in cases)),
-                      'profiles': summaries, 'paired': paired_ci(*metrics_by_mode)},
-                     sort_keys=True))
+                      'pages': len(cases), 'families': families,
+                      'profiles': summaries, 'paired': difference}, sort_keys=True))
 
 
 if __name__ == '__main__':

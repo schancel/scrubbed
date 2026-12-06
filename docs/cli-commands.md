@@ -2,11 +2,11 @@
 
 `scrubbed run` (alias `clean`) and `scrubbed repair` (alias `fix`) execute the
 existing bounded filter pipeline. A verb is always required: there is no bare
-no-verb form. `--list-filters`, `--validate`, `--dry-run` and `--explain` are
-still available, but must follow one of the four verbs. Omitting the verb
-entirely, or giving one that isn't recognized, prints help (the same output as
-`scrubbed --help`) and exits 2 -- it does not run any pipeline. Failure exits
-follow the policy below. Use `scrubbed --help` or `<verb> --help` for
+no-verb form. `--list-filters`, `--list-stages`, `--validate`, `--dry-run` and
+`--explain` are still available, but must follow one of the four verbs. Omitting
+the verb entirely, or giving one that isn't recognized, prints help (the same
+output as `scrubbed --help`) and exits 2 -- it does not run any pipeline. Failure
+exits follow the policy below. Use `scrubbed --help` or `<verb> --help` for
 argparse-generated help and option names.
 
 ```sh
@@ -14,6 +14,7 @@ scrubbed run --input input.txt --output clean.txt --filters normalize-line-endin
 scrubbed repair -i input.txt -o clean.txt --dry-run --explain
 scrubbed clean --input input.txt --output clean.txt --validate
 scrubbed run --list-filters
+scrubbed run --list-stages
 scrubbed            # no verb: prints help and exits 2, does not run
 scrubbed --input input.txt --output clean.txt   # also prints help and exits 2
 ```
@@ -29,8 +30,37 @@ Ordinary local file/tree runs also accept ordered v3 composition:
 ```sh
 scrubbed run -i input.txt -o clean.txt \
   --stage clean=text-transform --filter normalize-line-endings
+scrubbed run -i input.txt -o clean.txt \
+  --stage pii=pii-four-class --stage-option mode=redact
 scrubbed run -i input.txt -o clean.txt --config job-v3.json
 ```
+
+`--stage-option` accepts either untyped `KEY=VALUE` (inferred from the preceding
+stage's declared option type, including values containing `:`) or explicit
+`KEY=TYPE:VALUE` (`text:`, `integer:`, `boolean:`). Both forms compile to the
+exact same canonical v3 job.
+
+### WARC/1.1 archive input on `scrubbed run`
+
+When `--input` names a regular file ending in `.warc`, `.warc.gz`, or
+`.warc.zst`, `scrubbed run` (and `clean`/`repair`/`fix`) streams WARC/1.1
+records directly through the compiled pipeline (with elevated 4 MiB record /
+8 MiB compressed-member limits), converts `response`/`resource`/`conversion`
+records while skipping non-content record types (`warcinfo`, `request`,
+`metadata`, `revisit`), and attaches `WARC-Target-URI` and `WARC-Date` to
+document metadata:
+
+```sh
+# Write one sanitized output file per record into an output directory:
+scrubbed run --input shard.warc.gz --output outdir/ --stage main=html-main-content
+
+# Stream one JSONL record per emitted document to stdout or a .jsonl file:
+scrubbed run --input shard.warc.gz --output - --stage main=html-main-content
+scrubbed run --input shard.warc.gz --output out.jsonl --stage main=html-main-content
+```
+
+Each JSONL line carries `source_key`, `target_uri`, `warc_date`, `output_name`,
+and `text`. `--sidecar-output` is supported in both directory and JSONL modes.
 
 Composition tokens are mutually exclusive with `--filters` and `--config`.
 Equivalent v3 tokens and JSON compile once to the same job. Selected-field

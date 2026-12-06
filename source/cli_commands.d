@@ -40,7 +40,7 @@ mixin template ProcessingOptions() {
     string config;
     @(NamedArgument("stage").Description("Ordered stage ID=IMPLEMENTATION"))
     string[] stages;
-    @(NamedArgument("stage-option").Description("Typed option KEY=TYPE:VALUE for the preceding stage"))
+    @(NamedArgument("stage-option").Description("Option KEY=VALUE (or typed KEY=TYPE:VALUE) for the preceding stage"))
     string[] stageOptions;
     @(NamedArgument("filter").Description("Filter for the preceding stage"))
     string[] stageFilters;
@@ -72,6 +72,8 @@ mixin template ProcessingOptions() {
     string maxOpenInputs;
     @(NamedArgument("list-filters").Description("List registered filters and exit"))
     bool listFilters;
+    @(NamedArgument("list-stages").Description("List registered stages and exit"))
+    bool listStages;
     @(NamedArgument.Description("Validate without processing"))
     bool validate;
     @(NamedArgument("dry-run").Description("Run filters without writing output"))
@@ -415,6 +417,7 @@ private int process(T)(ref T options, const string[] original) {
     if (present(original, "--max-open-inputs"))
         forwarded ~= ["--max-open-inputs", sanitizedNumericToken(options.maxOpenInputs)];
     if (options.listFilters) forwarded ~= "--list-filters";
+    if (options.listStages) forwarded ~= "--list-stages";
     if (options.validate) forwarded ~= "--validate";
     if (options.dryRun) forwarded ~= "--dry-run";
     if (options.explain) forwarded ~= "--explain";
@@ -1384,4 +1387,29 @@ unittest {
             flag ~ " overflow must produce the exact existing 0-value message, got: " ~
             overflow.msg);
     }
+}
+
+// --list-stages mirrors --list-filters on run/repair and is documented in run --help.
+unittest {
+    import std.algorithm.sorting : isSorted;
+    import std.array : split;
+
+    foreach (verb; ["run", "repair"]) {
+        auto result = runCommandsCapturingStdout(["scrubbed", verb, "--list-stages"]);
+        assert(result[0] == 0, verb ~ " --list-stages must exit 0");
+        assert(result[1].startsWith("registered stages: "),
+            verb ~ " --list-stages must print 'registered stages: ...', got: " ~ result[1]);
+        auto listPart = result[1]["registered stages: ".length .. $].strip;
+        auto names = listPart.split(", ");
+        assert(names.length >= 5, "expected multiple registered stages");
+        assert(names.isSorted, "registered stages must be sorted: " ~ listPart);
+        assert(names.canFind("html-main-content"));
+        assert(names.canFind("html-structured-extract"));
+        assert(names.canFind("pii-four-class"));
+        assert(names.canFind("text-transform"));
+    }
+
+    auto help = runCommandsCapturingStdout(["scrubbed", "run", "--help"]);
+    assert(help[0] == 0);
+    assert(help[1].canFind("--list-stages"), "run --help must document --list-stages");
 }

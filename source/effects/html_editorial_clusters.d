@@ -598,6 +598,26 @@ private bool titleWithSuffix(string title,string description) pure {
             (suffix[0..3]=="—" || suffix[0..3]=="–")));
 }
 
+/// A title claim cannot borrow a byline, date, unrelated microdata role or
+/// interactive/independent semantic role merely because its string matches.
+private bool titleClaimRoleSafe(const ref HtmlNode node, bool heading) pure {
+    const item=attribute(node,"itemprop"),role=attribute(node,"role");
+    if(item.length && !(heading&&asciiEqual(item,"headline")))return false;
+    if(role.length && !(heading&&asciiEqual(role,"heading")))return false;
+    foreach(ref const a;node.attributes)
+        if(a.name=="itemscope" || a.name=="itemtype" || a.name=="itemref" ||
+           a.name=="itemid")return false;
+    return true;
+}
+
+private bool publicationMetaRoleSafe(const ref HtmlNode node,bool byProperty) pure {
+    // A single element with contradictory metadata roles is not two
+    // independent corroborating witnesses. Do not interpret arbitrary dual
+    // property/name declarations, even when one value matches the title.
+    return titleClaimRoleSafe(node,false) &&
+        !attribute(node,byProperty?"name":"property").length;
+}
+
 private string duplicatePublicationTitle(const ref HtmlTree source,
         const ref SemanticAnalysis facts) pure {
     string title,description,ogTitle;
@@ -605,7 +625,7 @@ private string duplicatePublicationTitle(const ref HtmlTree source,
     foreach(i,ref const n;source.nodes) {
         if((n.name!="title" && n.name!="meta") || !inDocumentHead(source,i))continue;
         if(n.name=="title"){
-            if(sawTitle)return null;
+            if(sawTitle || !titleClaimRoleSafe(n,false))return null;
             sawTitle=true;
             auto end=facts.nodes[i].subtreeEnd;
             if(end<=i || end>source.nodes.length)return null;
@@ -619,17 +639,18 @@ private string duplicatePublicationTitle(const ref HtmlTree source,
         }
         const name=attribute(n,"name"),prop=attribute(n,"property"),value=attribute(n,"content");
         if(asciiEqual(prop,"og:type")){
-            if(sawOgType)return null;
+            if(sawOgType || !publicationMetaRoleSafe(n,true))return null;
             sawOgType=true;articleType=asciiEqual(value,"article");
         }else if(asciiEqual(prop,"og:title")){
-            if(sawOgTitle)return null;
+            if(sawOgTitle || !publicationMetaRoleSafe(n,true))return null;
             sawOgTitle=true;ogTitle=normalizedTitle(value);
         }else if(asciiEqual(name,"description")){
-            if(sawDescription)return null;
+            if(sawDescription || !publicationMetaRoleSafe(n,false))return null;
             sawDescription=true;description=normalizedTitle(value);
         }else if(asciiEqual(prop,"article:published_time") || asciiEqual(name,"publishdate") ||
                 asciiEqual(name,"datePublished")){
-            if(sawDate || !publicationDateLiteral(value))return null;
+            if(sawDate || !publicationMetaRoleSafe(n,asciiEqual(prop,"article:published_time")) ||
+                    !publicationDateLiteral(value))return null;
             sawDate=true;
         }
     }
@@ -652,6 +673,7 @@ private string duplicateVisibleHeading(const ref HtmlTree source,
         const ref SemanticAnalysis facts,size_t heading) pure {
     const end=facts.nodes[heading].subtreeEnd;
     if(end<=heading || end>source.nodes.length ||
+            !titleClaimRoleSafe(source.nodes[heading],true) ||
             facts.nodes[heading].has(SemanticNodeFlag.hidden) ||
             !facts.nodes[heading].visibleTextBytes ||
             facts.nodes[heading].linkTextBytes*2UL>=facts.nodes[heading].visibleTextBytes)return null;
@@ -660,6 +682,7 @@ private string duplicateVisibleHeading(const ref HtmlTree source,
             !facts.nodes[i].has(SemanticNodeFlag.hidden)){
         for(size_t p=source.nodes[i].parentIndex;p!=heading;){
             if(p<=heading || p>=i || blocked(source,facts,p,none,true) ||
+                !titleClaimRoleSafe(source.nodes[p],false) ||
                 facts.nodes[p].has(SemanticNodeFlag.articleBody) ||
                 responsiveVisibilityAmbiguity(source.nodes[p]))return null;
             auto next=source.nodes[p].parentIndex;if(next>=p)return null;p=next;
@@ -676,6 +699,16 @@ private bool uniqueLocalDuplicateHeadline(const ref HtmlTree source,
     foreach(i,ref const n;source.nodes){
         if(n.name!="h1" && n.name!="h2")continue;
         if(!closeTitleContext(source,facts,root,i))continue;
+        bool safePath=true;
+        for(size_t p=source.nodes[i].parentIndex;p!=none;){
+            if(!titleClaimRoleSafe(source.nodes[p],false) || responsiveVisibilityAmbiguity(source.nodes[p])){
+                safePath=false;break;
+            }
+            const next=source.nodes[p].parentIndex;
+            if(next!=none&&next>=p){safePath=false;break;}
+            p=next;
+        }
+        if(!safePath)continue;
         auto text=duplicateVisibleHeading(source,facts,i);
         if(text!=title)continue;
         if(++matches>1)return false;
@@ -688,6 +721,8 @@ private bool duplicatePathSafe(const ref HtmlTree source,const ref SemanticAnaly
     for(size_t p=root;p!=none;){
         if(blocked(source,facts,p,none,false,allowFormAncestor && p!=root) ||
                 facts.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                responsiveVisibilityAmbiguity(source.nodes[p]) ||
+                attribute(source.nodes[p],"itemprop").length ||
                 hasToken(attribute(source.nodes[p],"role"),"form"))return false;
         auto next=source.nodes[p].parentIndex;if(next!=none&&next>=p)return false;p=next;
     }
@@ -776,6 +811,7 @@ private bool listPathSafe(const ref HtmlTree source,const ref SemanticAnalysis f
         if(blocked(source,facts,p,none,false,outerForm) ||
            facts.nodes[p].has(SemanticNodeFlag.articleBody) ||
            responsiveVisibilityAmbiguity(source.nodes[p]) ||
+           attribute(source.nodes[p],"itemprop").length ||
            attribute(source.nodes[p],"role").length)return false;
         if(next!=none && next>=p)return false;
         p=next;
@@ -793,10 +829,10 @@ private bool localListPublicationWitness(const ref HtmlTree source,
         if(n.name!="meta" || !inDocumentHead(source,i))continue;
         const prop=attribute(n,"property");
         if(asciiEqual(prop,"og:type")){
-            if(declared||!asciiEqual(attribute(n,"content"),"article"))return false;
+            if(declared||!publicationMetaRoleSafe(n,true)||!asciiEqual(attribute(n,"content"),"article"))return false;
             declared=true;
         }else if(asciiEqual(prop,"og:title")){
-            if(sawTitle)return false;
+            if(sawTitle||!publicationMetaRoleSafe(n,true))return false;
             sawTitle=true;title=normalizedTitle(attribute(n,"content"));
         }
     }
@@ -1228,6 +1264,10 @@ unittest {
     // Exact equivalent bodies cannot borrow identity from separate semantic
     // article scopes, dialogs, Product or reader contexts.
     foreach(bad;[
+        page(head,formOpen,body,formClose,"<div class='d-none d-md-block'>"~safeOpen,body,safeClose~"</div>"),
+        page(head,formOpen,body,formClose,"<section><h2 itemprop='author'>"~title~"</h2>",body,safeClose),
+        page("<meta property='og:type' content='article'><meta property='og:title' itemprop='author' content='"~title~"'>",
+            formOpen,body,formClose,safeOpen,body,safeClose),
         page(head,"<article><h1>"~title~"</h1>",body,"</article>",safeOpen,body,safeClose),
         page(head,"<dialog open><h1>"~title~"</h1>",body,"</dialog>",safeOpen,body,safeClose),
         page(head,"<div itemscope itemtype='https://schema.org/Product'><h1>"~title~"</h1>",
@@ -1297,6 +1337,9 @@ unittest {
     }
     assert(!completeSelectedNativeListFromFacts(good.tree,facts,old.status,old.node,[old.node]).sourceNodes.length);
     foreach(bad;[
+        page("<meta property='og:type' content='article'><meta property='og:title' itemprop='author' content='"~title~"'>",h,list),
+        page(head,"<h3 itemprop='author'>"~title~"</h3>",list),
+        page(head,"<h3><span itemprop='author'>"~title~"</span></h3>",list),
         page("",h,list),
         page(head,"<h3>Other title</h3>",list),
         page(head,h~h,list),

@@ -200,3 +200,42 @@ terminal, JSONL, V4 and collision refusals. Zero-mask alias outputs match
 prior profile digests in actual native executor. This is preflight proof,
 not evidence about future generalized flags; final gates must rerun exact
 accepted runtime and mask. Evidence: `gen-resource-native-preflight.json`.
+
+R2a `5a41a4c53d1a80cb99205af109f4aa71d9f6591c`: targeted all
+47 native modules pass, including a real generic short-winner early
+recovery (top candidate 84 bytes, untyped and zero-keyword winner) and
+exact mapped versus separate projection, precision abstention reset.
+Fresh cohort now all 43 separately approved development captures; 13,760
+ordinary and 13,760 counted timed attempts across full, full-source,
+region-only and fused-control same-path comparisons. Every whole emitted
+and failed event digest and total identical.
+
+| Mode candidate/reference | Matched p95 ratio 1/4 | Throughput ratio 1/4 | GC bytes/doc ratio 1/4 | Ordinary RSS ratio 1/4 |
+|---|---:|---:|---:|---:|
+| Full | 1.136/1.039 | .954/1.028 | .988/.983 | 1.486/1.138 |
+| Region-only | 1.049/.702 | .937/1.240 | .973/.991 | 1.025/.971 |
+| Fused control | 1.003/.916 | .985/1.010 | 1.000/1.003 | .995/.998 |
+| Explicit full-source | .891/1.142 | 1.086/.892 | .982/.981 | 1.006/1.009 |
+
+Compiler direct counts, 43 documents twice, verify ordinary event identity:
+full and full-source sibling links 282→204, consent indexes 286→208;
+region-only sibling 156→78, consent 158→80. Exact final retained subtree
+pruning calls unchanged (290 full; 160 region), as intended. Fused has no
+changes to any tracked entry. Counted GC allocation requests change only
+~0.1%, consistent with avoiding three whole-document arrays but preserving
+substantive projection/attribute work.
+
+**Reject R2a as-is:** ordinary full-profile peak RSS shows a repeatable
+material adverse shift within this session (all eight single-worker
+reference trials 34–36 MiB vs candidate 52–53 MiB). The separately
+instrumented run's full reference itself consumed ~52 MiB; full-source
+ordinary and counted profiles were near parity. This is not evidence of
+a universally higher RSS or a proved root cause. It does establish an
+unnecessary risk absent a quality gain. The plausible lifetime issue is
+constructing the final mapped subtree inside the selector while scoring
+arrays still live, instead of after the original selection returns. R2b
+`68fa1be12d783d4ece6d6a21a0f959afc405aa0e` returns only the private
+sibling/consent index slices from selected paths and materializes the map
+after the selector returns, retaining no scoring or speculative trees.
+Targeted 47 modules pass; matched fresh remeasurement in progress.
+Preserve R2a evidence `gen-resource-r2a-{normal,counted,parity,profile}.*`.

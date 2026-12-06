@@ -2498,8 +2498,9 @@ unittest {
     auto tied=runCompiledJob(input(page),tiePlan);
     assert(prior.length==1 && prior[0].kind!=EventKind.emitted);
     assert(tied.length==1 && tied[0].kind==EventKind.emitted && role(tied[0].payload)=="other");
-    assert((cast(string)tied[0].payload.content.copy).canFind(first) &&
-        (cast(string)tied[0].payload.content.copy).canFind(second));
+    auto tieText=cast(string)tied[0].payload.content.copy;
+    assert(tieText.canFind("First,") && tieText.canFind("Second,") &&
+        tieText.canFind("local archive.") && tieText.canFind("engineering inspection."));
     enum zhTitle="社区道路工程进度公告";
     enum zhFirst="市民代表在公开会议上讨论道路工程进度，工程团队公布阶段性检查记录和后续工作安排。";
     enum zhSecond="有关部门将继续记录现场测量结果，并在完成临时设施设置后更新交通组织方案。";

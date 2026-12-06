@@ -994,7 +994,9 @@ private ConventionalPost tablePost(const ref HtmlTree source,const ref SemanticA
     for(size_t i=row+1;i<facts.nodes[row].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
         if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
         const ref child=source.nodes[i];
-        if(child.name!="td" || foreignScope(child,facts,i)) return ConventionalPost.init;
+        if(child.name!="td" || foreignScope(child,facts,i) ||
+                (hasAttribute(child,"rowspan") && attr(child,"rowspan")!="1") ||
+                (hasAttribute(child,"colspan") && attr(child,"colspan")!="1")) return ConventionalPost.init;
         if(classRole(child,"author") && authorCell==discussionNoSource) authorCell=i;
         else if(classRole(child,"post") && postCell==discussionNoSource) postCell=i;
         else return ConventionalPost.init;
@@ -1021,15 +1023,31 @@ private ConventionalPost tablePost(const ref HtmlTree source,const ref SemanticA
         }
     }
     if(author==discussionNoSource) return ConventionalPost.init;
-    size_t body=discussionNoSource,info=discussionNoSource;
+    size_t body=discussionNoSource,info=discussionNoSource,attachmentHeading=discussionNoSource,
+        attachmentList=discussionNoSource;
     for(size_t i=postCell+1;i<facts.nodes[postCell].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
         if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
         const ref child=source.nodes[i];
-        if(child.name!="div" || foreignScope(child,facts,i)) return ConventionalPost.init;
-        if(classRole(child,"text") && body==discussionNoSource) body=i;
-        else if(classRole(child,"postinfo") && info==discussionNoSource) info=i;
-        else return ConventionalPost.init;
+        if(foreignScope(child,facts,i)) return ConventionalPost.init;
+        if(child.name=="div" && classRole(child,"text") && body==discussionNoSource) body=i;
+        else if(child.name=="div" && classRole(child,"postinfo") && info==discussionNoSource) info=i;
+        else if(body!=discussionNoSource && classRole(child,"forum-post-attachment") &&
+                child.name=="h3" && attachmentHeading==discussionNoSource &&
+                attachmentList==discussionNoSource) attachmentHeading=i;
+        else if(attachmentHeading!=discussionNoSource && classRole(child,"forum-post-attachment") &&
+                child.name=="ul" && attachmentList==discussionNoSource) {
+            attachmentList=i;
+            // Preserve visible source-declared attachment context outside
+            // authored body. No remote fetch/identity or date inference.
+            for(size_t j=i+1;j<facts.nodes[i].subtreeEnd;++j)
+                if(!facts.nodes[j].has(SemanticNodeFlag.hidden) &&
+                        (foreignScope(source.nodes[j],facts,j) ||
+                         facts.nodes[j].has(SemanticNodeFlag.heading) ||
+                         (source.nodes[j].name=="tr" && hasAttribute(source.nodes[j],"id"))))
+                    return ConventionalPost.init;
+        } else return ConventionalPost.init;
     }
+    if((attachmentHeading==discussionNoSource)!=(attachmentList==discussionNoSource)) return ConventionalPost.init;
     if(info==discussionNoSource || body==discussionNoSource || info>=body ||
             !authoredBodyScope(source,facts,body,false)) return ConventionalPost.init;
     size_t quoteLink=discussionNoSource,permalink=discussionNoSource,posted=discussionNoSource;
@@ -1124,8 +1142,12 @@ private SemanticExtraction tableDiscussionForum(const ref HtmlTree source,const 
     // Every accepted visible context branch is retained as unassigned.
     size_t topContexts;
     for(size_t i=main+1;i<facts.nodes[main].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
-        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
         const ref node=source.nodes[i];
+        if(facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(!facts.nodes[i].visibleTextBytes) {
+            if(node.kind==HtmlNodeKind.element && node.name!="hr") return none;
+            continue;
+        }
         if(node.name=="table" && classRole(node,"topic")) {
             if(table!=discussionNoSource || foreignScope(node,facts,i)) return none;
             table=i;
@@ -1139,7 +1161,11 @@ private SemanticExtraction tableDiscussionForum(const ref HtmlTree source,const 
     if(table==discussionNoSource || topContexts!=1 || outsidePrimaryEvidence(source,facts,main)) return none;
     size_t rows=discussionNoSource;
     for(size_t i=table+1;i<facts.nodes[table].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
-        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(!facts.nodes[i].visibleTextBytes) {
+            if(source.nodes[i].kind==HtmlNodeKind.element) return none;
+            continue;
+        }
         if(source.nodes[i].name!="tbody" || rows!=discussionNoSource ||
                 foreignScope(source.nodes[i],facts,i)) return none;
         rows=i;
@@ -1148,7 +1174,11 @@ private SemanticExtraction tableDiscussionForum(const ref HtmlTree source,const 
     ConventionalPost[] posts;
     string route;bool hasRoute;
     for(size_t i=rows+1;i<facts.nodes[rows].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
-        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(!facts.nodes[i].visibleTextBytes) {
+            if(source.nodes[i].kind==HtmlNodeKind.element) return none;
+            continue;
+        }
         auto post=tablePost(source,facts,ids,i,route,hasRoute);
         if(post.root==discussionNoSource || posts.length==maxSemanticReplies) return none;
         posts~=post;
@@ -1983,5 +2013,72 @@ unittest {
         assert(oldBad.regions.length==newBad.regions.length);
         foreach(i,ref r;oldBad.regions)
             assert(r.sourceRoot==newBad.regions[i].sourceRoot && r.tree.nodes==newBad.regions[i].tree.nodes);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_markdown : renderMarkdown;
+    import std.algorithm.searching : canFind;
+    import std.array : replace;
+    string row(string id,string extra="",string machineDate="") {
+        auto root="https://example.test/post/"~id~"/";
+        return "<tr id='post-"~id~"'><td class='author'><p class='username'><a href='/user/individual'>Reader "~id~
+            "</a></p><p>Unassigned author profile context.</p></td><td class='post'>"~
+            "<div class='postinfo'><a class='action action_quote' href='"~root~"quote/'>Quote</a>"~
+            "<a href='"~root~"' title='Post'>Display time yesterday</a>"~machineDate~"</div>"~
+            "<div class='text'><p>Independently authored reader body "~id~".</p><blockquote>Quoted source prose.</blockquote></div>"~
+            extra~"</td></tr>";
+    }
+    enum pfx="<body><main id='main'><div class='topic_box'><h2>Discussion topic title</h2>"~
+        "<div class='topic_box_content'>Unassigned topic context.</div></div><table class='topic'><tbody>";
+    enum tail="</tbody></table><div class='topic_box'><div class='topic_box_content'>Source forum context.</div></div>"~
+        "<div class='pathbar'><div class='pagination'>Source navigation.</div></div></main></body>";
+    enum attach="<h3 class='forum-post-attachment'>Recorded attachments</h3><ul class='forum-post-attachment'>"~
+        "<li><a href='/file/attachment'>Meaningful source attachment caption.</a></li></ul>";
+    auto markup=pfx~row("31",attach)~row("32","",
+        "<time itemprop='datePublished' datetime='2026-03-01T10:00:00Z'>March 1</time>")~tail;
+    auto parsed=parseHtml(cast(const(ubyte)[])markup);
+    auto facts=analyzeSemanticHtml(parsed.tree);
+    auto old=extractGeneralizedDiscussionBlocksFromFacts(parsed.tree,facts);
+    bool admitted;
+    auto result=extractGeneralizedDiscussionBlocksFromFacts(parsed.tree,facts,&admitted,true);
+    assert(!old.regions.length && admitted && result.regions.length==1 &&
+        result.regions[0].kind==SemanticRegionKind.forum && result.regions[0].replies.length==2);
+    auto g=buildDiscussionGraph(parsed.tree,result.regions[0].sourceRoot,true,true,true);
+    assert(g.valid && g.vertices.length==2);
+    assert(g.vertices[0].sourceId=="post-31" && g.vertices[0].author.value=="Reader 31" &&
+        g.vertices[0].posted.state==DiscussionFieldState.unknown &&
+        g.vertices[1].posted.value=="2026-03-01T10:00:00Z");
+    foreach(ref v;g.vertices) {
+        assert(v.body==v.explicitBody && v.body.canFind("Quoted source prose.") && v.parentOrdinal==discussionNoSource);
+        assert(v.outsideBodyText.canFind("Unassigned author profile context.") &&
+            !v.body.canFind("Unassigned author profile context."));
+    }
+    assert(g.vertices[0].outsideBodyText.canFind("Meaningful source attachment caption.") &&
+        !g.vertices[0].body.canFind("Meaningful source attachment caption."));
+    auto markdown=renderMarkdown(result.regions[0].tree);
+    assert(markdown.canFind("Meaningful source attachment caption") && markdown.canFind("Unassigned topic context"));
+    foreach(bad; [
+        markup.replace("/post/31/quote/","/post/32/quote/"),
+        markup.replace("https://example.test/post/31/quote/","https://foreign.test/post/31/quote/"),
+        markup.replace("https://example.test/post/32/","https://foreign.test/post/32/"),
+        markup.replace("id='post-31'","id='post-32'"),
+        markup.replace("<td class='author'>","<td class='author' rowspan='2'>"),
+        markup.replace("class='username'","class='profile'"),
+        markup.replace("<p>Independently authored","<div role='feed'>Independent feed text.</div><p>Independently authored"),
+        markup.replace("<p>Independently authored","<div popover>Independent popup text.</div><p>Independently authored"),
+        markup.replace("<ul class='forum-post-attachment'>","<ul role='feed' class='forum-post-attachment'>"),
+        markup.replace("<h3 class='forum-post-attachment'>Recorded attachments</h3>",""),
+        markup.replace("</main>","<p>Independent editorial source unrelated to discussion.</p></main>"),
+        markup.replace("</body>","<div>Independent investigation outside topic source.</div></body>"),
+        markup.replace("</tbody>","<tr id='post-33'><td><img src='/meaningful.png' alt='Image-only post'></td></tr></tbody>"),
+        pfx~row("31")~tail
+    ]) {
+        auto p=parseHtml(cast(const(ubyte)[])bad);auto f=analyzeSemanticHtml(p.tree);
+        auto prior=extractGeneralizedDiscussionBlocksFromFacts(p.tree,f);
+        admitted=true;
+        auto next=extractGeneralizedDiscussionBlocksFromFacts(p.tree,f,&admitted,true);
+        assert(!admitted && next.regions.length==prior.regions.length);
     }
 }

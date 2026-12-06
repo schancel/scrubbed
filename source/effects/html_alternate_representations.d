@@ -806,6 +806,49 @@ private struct CanonicalPage {
     string url;
 }
 
+private int hexDigit(char c) pure nothrow @nogc {
+    if (c >= '0' && c <= '9') return c-'0';
+    if (c >= 'a' && c <= 'f') return c-'a'+10;
+    if (c >= 'A' && c <= 'F') return c-'A'+10;
+    return -1;
+}
+
+private bool uriSyntax(string value) pure {
+    import std.uni : isControl, isFormat;
+    try {
+        foreach (dchar c; value) {
+            if (isWhite(c) || isControl(c) || isFormat(c) || c == '#' || c == '\\' ||
+                    c == '<' || c == '>' || c == '"' || c == '{' || c == '}' ||
+                    c == '|' || c == '^' || c == 96) return false;
+        }
+    } catch (UTFException) return false;
+    for (size_t i=0; i<value.length; ++i) {
+        if (value[i] != '%') continue;
+        if (i+2 >= value.length || hexDigit(value[i+1]) < 0 || hexDigit(value[i+2]) < 0) return false;
+        i += 2;
+    }
+    return true;
+}
+
+private bool meaningfulUriFragment(string source) pure {
+    if (!uriSyntax(source)) return false;
+    auto decoded = appender!string;
+    for (size_t i=0; i<source.length; ++i) {
+        if (source[i] != '%') { decoded.put(source[i]); continue; }
+        decoded.put(cast(char)(16*hexDigit(source[i+1])+hexDigit(source[i+2])));
+        i += 2;
+    }
+    import std.uni : isAlpha, isMark, isNumber, isControl, isFormat;
+    bool meaningful;
+    try {
+        foreach (dchar c; decoded.data) {
+            if (isControl(c) || isFormat(c)) return false;
+            meaningful |= (isAlpha(c) && !isMark(c)) || isNumber(c);
+        }
+    } catch (UTFException) return false;
+    return meaningful;
+}
+
 private bool canonicalUrl(string value) pure {
     import std.algorithm.searching : startsWith;
     size_t start;
@@ -813,11 +856,7 @@ private bool canonicalUrl(string value) pure {
     else if (value.startsWith("http://")) start = 7;
     else return false;
     if (value.length > 4096 || value.length <= start) return false;
-    import std.uni : isControl, isFormat;
-    try {
-        foreach (dchar c; value)
-            if (isWhite(c) || isControl(c) || isFormat(c) || c == '#' || c == '\\') return false;
-    } catch (UTFException) return false;
+    if (!uriSyntax(value)) return false;
     size_t end = start;
     while (end < value.length && value[end] != '/' && value[end] != '?') ++end;
     if (end == start) return false;
@@ -921,6 +960,7 @@ private bool pageEntityReference(const ref JSONValue value, string page, bool co
         if (ctx.type != JSONType.string || !schemaContext(ctx.str)) return false;
         compact = true;
     }
+    if (!compact && ("url" in value.object) !is null) return false;
     auto type = "@type" in value.object;
     if (type !is null && (type.type != JSONType.string || !schemaTerm(type.str,compact) ||
             schemaName(type.str) != "WebPage")) return false;
@@ -939,11 +979,7 @@ private bool articleIdentifier(string id, string page) pure {
     if (id == page) return true;
     if (id.length <= page.length+1 || id.length > page.length+257 || id[0 .. page.length] != page ||
             id[page.length] != '#') return false;
-    try {
-        foreach (dchar c; id[page.length+1 .. $])
-            if (isWhite(c) || c < 0x20 || c == 0x7f || c == '#' || c == '\\') return false;
-    } catch (UTFException) return false;
-    return true;
+    return meaningfulUriFragment(id[page.length+1 .. $]);
 }
 
 private bool exactCanonicalBinding(const ref JSONValue node, bool compact, string page,
@@ -1533,6 +1569,17 @@ unittest {
     assert(run(base,link,false).records.length == 0);
     assert(run(base,"<link rel='canonical' href='javascript:opaque'>").records.length == 0);
     assert(run(base,"<link rel='canonical' href='https://host..example/story'>").records.length == 0);
+    import std.array : replace;
+    foreach (bad; ["https://publisher.example/story%zz","https://publisher.example/<opaque>"]) {
+        assert(run(base.replace(canonical,bad),"<link rel='canonical' href='" ~ bad ~ "'>").records.length == 0);
+    }
+    enum query = canonical ~ "?name=word%20word&cat=one";
+    assert(run(base.replace(canonical,query),"<link rel='canonical' href='" ~ query ~ "'>").records.length == 1);
+    assert(run(`{"@type":"https://schema.org/Article","https://schema.org/mainEntityOfPage":{"@type":"https://schema.org/WebPage","@id":"` ~ canonical ~ `","url":"https://other.example/story"},"https://schema.org/articleBody":"Foreign unmapped page."}`).records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"Article","@id":"` ~ canonical ~ `#%E2%80%8B","articleBody":"Invisible fragment."}`).records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"Article","@id":"` ~ canonical ~ `#​","articleBody":"Invisible fragment."}`).records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"Article","@id":"` ~ canonical ~ `#%D9%82%D8%B3%D9%85","articleBody":"Visible localized fragment."}`).records.length == 1);
+
     assert(run(`{"@context":"https://schema.org","@type":"WebPage","@id":"https://other.example/story","mainEntity":` ~ base ~ `}`).records.length == 0);
     assert(run(`{"@context":"https://schema.org","@type":"WebPage","@id":"` ~ canonical ~ `#page","mainEntity":` ~ base ~ `}`).records.length == 1);
     assert(run(`{"@context":"https://foreign.example","@type":"Article","url":"` ~ canonical ~ `","articleBody":"Foreign context."}`).records.length == 0);

@@ -7,7 +7,8 @@ import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxN
 import effects.html_tree_walk : attribute, hiddenTag;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml;
 import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind;
-import effects.html_main_content : selectedContentTreeWithSourceNodes, explicitEditorialRecoveryVisibilityBoundary;
+import effects.html_main_content : selectedContentTreeWithSourceNodes, explicitEditorialRecoveryVisibilityBoundary,
+    MainContentStatus, MainContentCandidate, SelectedContentWithSourceNodes;
 import effects.html_owned_regions : isOwnedEditorialSelectionFromFacts;
 
 private enum none = size_t.max;
@@ -71,7 +72,7 @@ private bool ambiguousLanguage(const ref HtmlTree source, size_t i, string prima
 }
 
 private bool blocked(const ref HtmlTree source, const ref SemanticAnalysis facts,
-        size_t i, size_t owner, bool titlePath = false) pure {
+        size_t i, size_t owner, bool titlePath = false, bool duplicateFormAncestor = false) pure {
     const ref n = source.nodes[i];
     const ref f = facts.nodes[i];
     if (f.has(SemanticNodeFlag.hidden) || f.has(SemanticNodeFlag.nav) ||
@@ -83,7 +84,8 @@ private bool blocked(const ref HtmlTree source, const ref SemanticAnalysis facts
     }
     foreach (tag; ["aside", "header", "footer", "nav", "form", "textarea", "button",
             "select", "input", "iframe", "dialog", "menu"])
-        if (n.name == tag && !(titlePath && tag == "header")) return true;
+        if (n.name == tag && !(titlePath && tag == "header") &&
+                !(duplicateFormAncestor && tag == "form")) return true;
     foreach (role; ["dialog", "alertdialog", "feed", "toolbar", "menu", "menubar",
             "tablist", "listbox", "application", "navigation", "complementary",
             "search", "banner", "contentinfo"])
@@ -528,6 +530,243 @@ package SemanticRegion selectUnclassifiedEditorialClusterFromFacts(
     return recoverClusterFromFacts(source, facts, legacyRoot, excludedRoots, true);
 }
 
+/// Tie-only duplicate-body recovery is an experimental compatibility
+/// selection, not an ownership claim. Exact equivalence cannot be inferred
+/// from similarity or presentation class names.
+private bool equalMappedBody(const ref SelectedContentWithSourceNodes a,
+        const ref SelectedContentWithSourceNodes b) pure {
+    if (!a.tree.nodes.length || a.tree.nodes.length!=b.tree.nodes.length) return false;
+    foreach (i, ref const x; a.tree.nodes) {
+        const ref y=b.tree.nodes[i];
+        if (x.kind!=y.kind || x.name!=y.name || x.parentIndex!=y.parentIndex ||
+                x.text!=y.text || x.attributes!=y.attributes) return false;
+    }
+    return true;
+}
+
+private bool identicalSourceBody(const ref HtmlTree source,const ref SemanticAnalysis facts,
+        size_t left,size_t right) pure {
+    const le=facts.nodes[left].subtreeEnd,re=facts.nodes[right].subtreeEnd;
+    if(le<=left||re<=right||le>source.nodes.length||re>source.nodes.length||
+        le-left!=re-right)return false;
+    foreach(i;0..le-left){
+        const ref a=source.nodes[left+i];const ref b=source.nodes[right+i];
+        if(a.kind!=b.kind||a.name!=b.name||a.text!=b.text||a.attributes!=b.attributes)
+            return false;
+        if(i&&(a.parentIndex<left||b.parentIndex<right||
+            a.parentIndex>=left+i||b.parentIndex>=right+i||
+            a.parentIndex-left!=b.parentIndex-right))return false;
+    }
+    return true;
+}
+
+private bool publicationDateLiteral(string value) pure nothrow @nogc {
+    // Only an explicit source calendar-day declaration, not a derived date.
+    if(value.length!=10||value[4]!='-'||value[7]!='-')return false;
+    foreach(i;[0,1,2,3,5,6,8,9])if(value[i]<'0'||value[i]>'9')return false;
+    const year=(value[0]-'0')*1000+(value[1]-'0')*100+(value[2]-'0')*10+value[3]-'0';
+    const month=(value[5]-'0')*10+value[6]-'0';
+    const day=(value[8]-'0')*10+value[9]-'0';
+    if(!year||month<1||month>12||day<1)return false;
+    const int[12] days=[31,28,31,30,31,30,31,31,30,31,30,31];
+    int limit=days[month-1];
+    if(month==2&&year%4==0&&(year%100!=0||year%400==0))++limit;
+    return day<=limit;
+}
+
+private bool inDocumentHead(const ref HtmlTree source, size_t i) pure {
+    for (size_t p=source.nodes[i].parentIndex;p!=none;) {
+        if(p>=i)return false;
+        if(source.nodes[p].name=="head")return true;
+        if(source.nodes[p].name=="body")return false;
+        auto next=source.nodes[p].parentIndex;
+        if(next!=none && next>=p)return false;
+        p=next;
+    }
+    return false;
+}
+
+private bool titleWithSuffix(string title,string description) pure {
+    if(title==description)return true;
+    if(!description.length || description.length>=title.length ||
+            title[0..description.length]!=description)return false;
+    auto suffix=title[description.length..$];
+    while(suffix.length && suffix[0]==' ')suffix=suffix[1..$];
+    // Require a real delimiter, not a shared prefix of two titles.
+    return suffix.length>1 && (suffix[0]=='_' || suffix[0]=='-' ||
+        suffix[0]=='|' || suffix[0]==':' || (suffix.length>3 &&
+            (suffix[0..3]=="—" || suffix[0..3]=="–")));
+}
+
+private string duplicatePublicationTitle(const ref HtmlTree source,
+        const ref SemanticAnalysis facts) pure {
+    string title,description,ogTitle;
+    bool sawTitle,sawDescription,sawOgType,sawOgTitle,sawDate,articleType;
+    foreach(i,ref const n;source.nodes) {
+        if((n.name!="title" && n.name!="meta") || !inDocumentHead(source,i))continue;
+        if(n.name=="title"){
+            if(sawTitle)return null;
+            sawTitle=true;
+            auto end=facts.nodes[i].subtreeEnd;
+            if(end<=i || end>source.nodes.length)return null;
+            string raw;
+            foreach(j;i+1..end)if(source.nodes[j].kind==HtmlNodeKind.text){
+                if(raw.length+source.nodes[j].text.length>4096)return null;
+                raw~=source.nodes[j].text;
+            }
+            title=normalizedTitle(raw);
+            continue;
+        }
+        const name=attribute(n,"name"),prop=attribute(n,"property"),value=attribute(n,"content");
+        if(asciiEqual(prop,"og:type")){
+            if(sawOgType)return null;
+            sawOgType=true;articleType=asciiEqual(value,"article");
+        }else if(asciiEqual(prop,"og:title")){
+            if(sawOgTitle)return null;
+            sawOgTitle=true;ogTitle=normalizedTitle(value);
+        }else if(asciiEqual(name,"description")){
+            if(sawDescription)return null;
+            sawDescription=true;description=normalizedTitle(value);
+        }else if(asciiEqual(prop,"article:published_time") || asciiEqual(name,"publishdate") ||
+                asciiEqual(name,"datePublished")){
+            if(sawDate || !publicationDateLiteral(value))return null;
+            sawDate=true;
+        }
+    }
+    if(sawOgType && !articleType)return null;
+    if(articleType && sawOgTitle && ogTitle.length){
+        // Conflicting explicit document title is not alternate authority.
+        if(sawTitle && !titleWithSuffix(title,ogTitle))return null;
+        return ogTitle;
+    }
+    // Older publication templates can declare a literal page title,
+    // matching description and explicit published day, without OG.
+    // Require the exact title-prefix delimiter and an independent local
+    // visible heading before using this only as compatibility evidence.
+    if(sawOgTitle&&ogTitle.length&&ogTitle!=description)return null;
+    return sawTitle && sawDescription && sawDate && description.length &&
+        titleWithSuffix(title,description) ? description : null;
+}
+
+private string duplicateVisibleHeading(const ref HtmlTree source,
+        const ref SemanticAnalysis facts,size_t heading) pure {
+    const end=facts.nodes[heading].subtreeEnd;
+    if(end<=heading || end>source.nodes.length ||
+            facts.nodes[heading].has(SemanticNodeFlag.hidden) ||
+            !facts.nodes[heading].visibleTextBytes ||
+            facts.nodes[heading].linkTextBytes*2UL>=facts.nodes[heading].visibleTextBytes)return null;
+    string text;
+    foreach(i;heading+1..end)if(source.nodes[i].kind==HtmlNodeKind.text &&
+            !facts.nodes[i].has(SemanticNodeFlag.hidden)){
+        for(size_t p=source.nodes[i].parentIndex;p!=heading;){
+            if(p<=heading || p>=i || blocked(source,facts,p,none,true) ||
+                facts.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                responsiveVisibilityAmbiguity(source.nodes[p]))return null;
+            auto next=source.nodes[p].parentIndex;if(next>=p)return null;p=next;
+        }
+        if(text.length+source.nodes[i].text.length>4096)return null;
+        text~=source.nodes[i].text;
+    }
+    return normalizedTitle(text);
+}
+
+private bool uniqueLocalDuplicateHeadline(const ref HtmlTree source,
+        const ref SemanticAnalysis facts,size_t root,string title) pure {
+    size_t matches;
+    foreach(i,ref const n;source.nodes){
+        if(n.name!="h1" && n.name!="h2")continue;
+        if(!closeTitleContext(source,facts,root,i))continue;
+        auto text=duplicateVisibleHeading(source,facts,i);
+        if(text!=title)continue;
+        if(++matches>1)return false;
+    }
+    return matches==1;
+}
+
+private bool duplicatePathSafe(const ref HtmlTree source,const ref SemanticAnalysis facts,
+        size_t root,bool allowFormAncestor) pure {
+    for(size_t p=root;p!=none;){
+        if(blocked(source,facts,p,none,false,allowFormAncestor && p!=root) ||
+                facts.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                hasToken(attribute(source.nodes[p],"role"),"form"))return false;
+        auto next=source.nodes[p].parentIndex;if(next!=none&&next>=p)return false;p=next;
+    }
+    return true;
+}
+
+private bool duplicateBodySafe(const ref HtmlTree source,const ref SemanticAnalysis facts,
+        size_t root,const ref SelectedContentWithSourceNodes map) pure {
+    if(!map.sourceNodes.length || map.sourceNodes[0]!=root)return false;
+    const end=facts.nodes[root].subtreeEnd;
+    size_t units,links,paragraphs;
+    auto language=nearestLanguage(source,root);
+    foreach(j,i;map.sourceNodes){
+        if(i<root||i>=end||(j&&i<=map.sourceNodes[j-1]))return false;
+        if(rendererHiddenPath(source,i,root))continue;
+        if(blocked(source,facts,i,none) || facts.nodes[i].has(SemanticNodeFlag.articleBody) ||
+            hasToken(attribute(source.nodes[i],"role"),"form") ||
+            ambiguousLanguage(source,i,language,false) ||
+            (facts.nodes[i].visibleTextBytes>=80&&responsiveVisibilityAmbiguity(source.nodes[i])))
+            return false;
+        if(source.nodes[i].name=="p" && facts.nodes[i].visibleTextBytes)++paragraphs;
+        if(source.nodes[i].kind==HtmlNodeKind.text){
+            const n=unicodeUnits(source.nodes[i].text);units+=n;
+            if(facts.nodes[i].has(SemanticNodeFlag.inLink))links+=n;
+        }
+    }
+    return paragraphs>=2 && units>=200 && links*5<=units;
+}
+
+/// Separate opt-in for an otherwise unselected exact two-body tie. Both
+/// retained trees must be byte/attribute/structure equivalent. One and
+/// only one noninteractive source path with a local headline matching
+/// explicit document publication metadata may carry the unclassified
+/// projection. A second identical body inside a generic form may witness
+/// equivalence but cannot lend title/owner metadata; do not choose it.
+/// No prior selected content is replaced; no CSS visibility is guessed,
+/// no body is merged, and no source article identity is asserted.
+package SemanticRegion selectEquivalentEditorialTieFromFacts(const ref HtmlTree source,
+        const ref SemanticAnalysis facts,MainContentStatus priorStatus,
+        scope const(MainContentCandidate)[] candidates,bool candidatesOverflow,
+        scope const(size_t)[] excludedRoots=null) pure {
+    const n=source.nodes.length;
+    if(priorStatus!=MainContentStatus.abstainedTie || excludedRoots.length ||
+        !facts.valid || !n || n>maxNodes || facts.nodes.length!=n || candidates.length<2)
+        return SemanticRegion.init;
+    if(candidates[0].score!=candidates[1].score ||
+        (candidates.length>2&&candidates[2].score==candidates[0].score) ||
+        (candidatesOverflow&&candidates[$-1].score==candidates[0].score))
+        return SemanticRegion.init;
+    const left=candidates[0].node,right=candidates[1].node;
+    if(left>=n||right>=n||left==right ||
+        (left<right && right<facts.nodes[left].subtreeEnd) ||
+        (right<left && left<facts.nodes[right].subtreeEnd))return SemanticRegion.init;
+    foreach(root;[left,right]){
+        if(source.nodes[root].name!="div" && source.nodes[root].name!="section")return SemanticRegion.init;
+        if(!duplicatePathSafe(source,facts,root,true))return SemanticRegion.init;
+    }
+    if(!identicalSourceBody(source,facts,left,right))return SemanticRegion.init;
+    auto title=duplicatePublicationTitle(source,facts);
+    if(!title.length)return SemanticRegion.init;
+    bool leftCarrier=duplicatePathSafe(source,facts,left,false) &&
+        uniqueLocalDuplicateHeadline(source,facts,left,title);
+    bool rightCarrier=duplicatePathSafe(source,facts,right,false) &&
+        uniqueLocalDuplicateHeadline(source,facts,right,title);
+    if(leftCarrier==rightCarrier)return SemanticRegion.init;
+    auto a=selectedContentTreeWithSourceNodes(source,left);
+    auto b=selectedContentTreeWithSourceNodes(source,right);
+    if(!duplicateBodySafe(source,facts,left,a) || !duplicateBodySafe(source,facts,right,b) ||
+        !equalMappedBody(a,b))return SemanticRegion.init;
+    auto chosen=leftCarrier?a:b;
+    SemanticRegion output;
+    output.kind=SemanticRegionKind.other;
+    output.compatibilityFallback=true;
+    output.sourceRoot=leftCarrier?left:right;
+    output.tree=chosen.tree;
+    output.sourceNodes=chosen.sourceNodes;
+    return output;
+}
+
 unittest {
     import effects.html_tree : parseHtml;
     import effects.html_main_content_markdown : extractMainContentMarkdown;
@@ -776,5 +1015,102 @@ unittest {
         auto fs=analyzeSemanticHtml(page.tree);
         auto legacy=extractMainContentMarkdown(page.tree);
         assert(!selectUnclassifiedEditorialClusterFromFacts(page.tree,fs,legacy.node).tree.nodes.length);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import effects.html_markdown : renderMarkdownFrom;
+    import std.algorithm.searching : canFind;
+    enum title="Municipal infrastructure review";
+    enum head="<title>"~title~" _ Public Record</title><meta name='description' content='"~title~"'>"~
+        "<meta name='publishdate' content='2026-12-05'>";
+    enum first="First, the independent engineering team presented the preliminary cost estimates to residents. "~
+        "The minutes contain the detailed schedule and the date for a follow-up public hearing. "~
+        "The report is available for review at the local archive.";
+    enum second="Second, residents asked how the proposed repairs would affect the surrounding neighborhood. "~
+        "The committee will discuss traffic access, school schedules and the timetable for public updates. "~
+        "Additional observations will be recorded in the next engineering inspection.";
+    enum body="<div class='document-copy'><p>"~first~"</p><p>"~second~"</p></div>";
+    enum formOpen="<div><form method='post' action='/print'><h1>"~title~"</h1>";
+    enum formClose="<textarea name='request'></textarea></form></div>";
+    enum safeOpen="<section><h2>"~title~"</h2>";
+    enum safeClose="</section>";
+    string page(string metadata,string leftOpen,string leftBody,string leftClose,
+            string rightOpen,string rightBody,string rightClose) {
+        return "<html lang='en'><head>"~metadata~"</head><body>"~
+            leftOpen~leftBody~leftClose~rightOpen~rightBody~rightClose~"</body></html>";
+    }
+    auto good=parseHtml(cast(const(ubyte)[])page(head,formOpen,body,formClose,safeOpen,body,safeClose));
+    assert(good.isParsed);
+    auto facts=analyzeSemanticHtml(good.tree);
+    auto prior=extractMainContentMarkdown(good.tree);
+    assert(prior.status==MainContentStatus.abstainedTie,"actual legacy duplicate tie must be reproduced");
+    auto recovered=selectEquivalentEditorialTieFromFacts(good.tree,facts,prior.status,
+        prior.candidates,prior.candidatesOverflow);
+    assert(recovered.sourceNodes.length && recovered.kind==SemanticRegionKind.other &&
+        recovered.compatibilityFallback);
+    foreach(p;recovered.sourceNodes)
+        assert(good.tree.nodes[p].name!="form" && good.tree.nodes[p].name!="textarea");
+    foreach(i,ref const n;recovered.tree.nodes) {
+        const src=recovered.sourceNodes[i];
+        assert(n.kind==good.tree.nodes[src].kind && n.name==good.tree.nodes[src].name &&
+            n.text==good.tree.nodes[src].text && n.attributes==good.tree.nodes[src].attributes);
+        if(i)assert(recovered.sourceNodes[n.parentIndex]==good.tree.nodes[src].parentIndex);
+        else assert(src==recovered.sourceRoot && n.parentIndex==size_t.max);
+    }
+    auto outp=renderMarkdownFrom(recovered.tree,0);
+    assert(outp.canFind("First,") && outp.canFind("Second,") && !outp.canFind(title));
+    enum zhTitle="社区道路工程进度公告";
+    enum zhHead="<title>"~zhTitle~" _ 公开资料</title><meta name='description' content='"~zhTitle~"'>"~
+        "<meta name='publishdate' content='2026-12-05'>";
+    enum zhFirst="市民代表在公开会议上讨论道路工程进度，工程团队公布阶段性检查记录和后续工作安排。"~
+        "详细资料将在公共档案室开放查询，居民可以提出书面意见并了解下一次会议的具体时间。";
+    enum zhSecond="有关部门将继续记录现场测量结果，并在完成临时设施设置后更新交通组织方案。"~
+        "公共会议记录明确列出了各项工程的职责、审查程序与预计完成时间，后续报告会向社区公开。";
+    enum zhBody="<div><p>"~zhFirst~zhFirst~"</p><p>"~zhSecond~zhSecond~"</p></div>";
+    auto translated=parseHtml(cast(const(ubyte)[])("<html lang='zh'><head>"~zhHead~
+        "</head><body><form method='post' action='/print'><h1>"~zhTitle~"</h1>"~
+        zhBody~"</form><section><h2>"~zhTitle~"</h2>"~zhBody~"</section></body></html>"));
+    assert(translated.isParsed);
+    auto zf=analyzeSemanticHtml(translated.tree);auto zp=extractMainContentMarkdown(translated.tree);
+    assert(zp.status==MainContentStatus.abstainedTie);
+    auto zr=selectEquivalentEditorialTieFromFacts(translated.tree,zf,zp.status,zp.candidates,zp.candidatesOverflow);
+    assert(zr.sourceNodes.length && renderMarkdownFrom(zr.tree,0).canFind(zhSecond));
+    assert(!selectEquivalentEditorialTieFromFacts(good.tree,facts,MainContentStatus.selected,
+        prior.candidates,prior.candidatesOverflow).sourceNodes.length);
+    assert(!selectEquivalentEditorialTieFromFacts(good.tree,facts,prior.status,
+        prior.candidates,prior.candidatesOverflow,[prior.candidates[0].node]).sourceNodes.length);
+    // Exact equivalent bodies cannot borrow identity from separate semantic
+    // article scopes, dialogs, Product or reader contexts.
+    foreach(bad;[
+        page(head,"<article><h1>"~title~"</h1>",body,"</article>",safeOpen,body,safeClose),
+        page(head,"<dialog open><h1>"~title~"</h1>",body,"</dialog>",safeOpen,body,safeClose),
+        page(head,"<div itemscope itemtype='https://schema.org/Product'><h1>"~title~"</h1>",
+             body,"</div>",safeOpen,body,safeClose),
+        page(head,formOpen,body,formClose,"<section><h2><span role='toolbar'>"~title~"</span></h2>",body,safeClose),
+        page(head,formOpen,body,formClose,"<section><h2><span itemscope itemtype='https://schema.org/Product'>"~title~"</span></h2>",body,safeClose),
+        page(head,"<section><h1>"~title~"</h1>",body,"</section>",safeOpen,body,safeClose),
+        page("<title>"~title~"</title><meta name='description' content='"~title~"'>",
+             formOpen,body,formClose,safeOpen,body,safeClose),
+        page("<title>"~title~"</title><meta name='description' content='"~title~"'><meta name='publishdate' content='2026-02-30'>",
+             formOpen,body,formClose,safeOpen,body,safeClose),
+        page(head~"<meta property='og:title' content='Other title'>",formOpen,body,formClose,safeOpen,body,safeClose),
+        page(head~"<meta name='description' content='"~title~"'>",formOpen,body,formClose,safeOpen,body,safeClose),
+        page(head,formOpen,body,formClose,safeOpen~body,body,safeClose),
+        page(head,formOpen,body,formClose,safeOpen,"<div class='document-copy'><p>"~
+             first~"</p><p>"~second[0..$-1]~"!</p></div>",safeClose),
+        page(head,formOpen,"<div class='document-copy'><p>"~first~"</p><p>"~second~
+             "</p><nav>Other A</nav></div>",formClose,safeOpen,
+             "<div class='document-copy'><p>"~first~"</p><p>"~second~
+             "</p><nav>Other B</nav></div>",safeClose),
+        page(head,formOpen,body,formClose,safeOpen,
+             "<div class='document-copy'><p>"~first~"</p><p><a href='/other'>"~second~"</a></p></div>",safeClose)]){
+        auto invalid=parseHtml(cast(const(ubyte)[])bad);
+        assert(invalid.isParsed);
+        auto fs=analyzeSemanticHtml(invalid.tree);auto base=extractMainContentMarkdown(invalid.tree);
+        assert(!selectEquivalentEditorialTieFromFacts(invalid.tree,fs,base.status,
+            base.candidates,base.candidatesOverflow).sourceNodes.length);
     }
 }

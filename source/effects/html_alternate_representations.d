@@ -365,6 +365,10 @@ private bool trackerScopePath(const ref HtmlTree tree, const ref SemanticAnalysi
         bool sidebar = passedModal && scope_.sidebar != size_t.max &&
             (p == scope_.sidebar || (n.name == "div" && inside(a,p,scope_.sidebar) &&
                 marker(n,"sidebar") && !attribute(n,"role").length));
+        // The presentation waiver never also waives a separately
+        // typed/dependent Microdata claim on that aside or wrapper.
+        if (sidebar && (hasAttribute(n,"itemscope") || hasAttribute(n,"itemtype") ||
+                hasAttribute(n,"itemprop"))) return false;
         if (trackerForeign(n,modal,header,sidebar) || a.nodes[p].has(SemanticNodeFlag.discussion) ||
                 a.nodes[p].has(SemanticNodeFlag.reply) || a.nodes[p].has(SemanticNodeFlag.nav) ||
                 (n.name != "html" && n.name != "body" && a.nodes[p].has(SemanticNodeFlag.chrome) && !sidebar) ||
@@ -1536,6 +1540,11 @@ unittest {
     assert(run("<main>" ~ ownedSidebar.replace("class='sidebar'","class='sidebar advertising'") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ ownedSidebar.replace("class='sidebar'","class='sidebar comments'") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ ownedSidebar.replace("class='sidebar'","class='sidebar' itemscope itemtype='https://schema.org/Product'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ ownedSidebar.replace("role='complementary'",
+        "role='complementary' itemprop='relatedLink' itemscope itemtype='https://schema.org/WebPage'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ ownedSidebar.replace("class='sidebar'",
+        "class='sidebar' itemprop='relatedLink' itemscope itemtype='https://schema.org/WebPage'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ ownedSidebar.replace("class='sidebar'","class='sidebar' itemprop='comment'") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ ownedSidebar.replace(sidebar,"<aside role='complementary'>" ~ sidebar ~ "</aside>") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ ownedSidebar.replace("data-postid='42'","data-postid='43'") ~ "<article id='post-43'></article></main>").records.length == 0);
 

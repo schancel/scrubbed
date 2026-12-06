@@ -1,0 +1,58 @@
+# syntax=docker/dockerfile:1
+
+ARG LDC_VERSION=1.43.0
+
+FROM debian:12-slim AS builder
+
+ARG LDC_VERSION
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        cmake \
+        curl \
+        g++ \
+        gcc \
+        libcurl4-openssl-dev \
+        make \
+        xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    case "${arch}" in \
+        x86_64|aarch64) ;; \
+        *) echo "Unsupported architecture: ${arch}" >&2; exit 1 ;; \
+    esac; \
+    url="https://github.com/ldc-developers/ldc/releases/download/v${LDC_VERSION}/ldc2-${LDC_VERSION}-linux-${arch}.tar.xz"; \
+    curl -fsSL "${url}" -o /tmp/ldc2.tar.xz; \
+    mkdir -p /opt/ldc2; \
+    tar -xJf /tmp/ldc2.tar.xz -C /opt/ldc2 --strip-components=1; \
+    rm -f /tmp/ldc2.tar.xz
+
+ENV PATH="/opt/ldc2/bin:${PATH}"
+
+WORKDIR /src
+
+COPY dub.json dub.selections.json VERSION LICENSE THIRD_PARTY_NOTICES.md ./
+COPY source ./source
+COPY third_party ./third_party
+COPY warc-reader ./warc-reader
+COPY parquet-d ./parquet-d
+
+RUN dub build --compiler=ldc2 --build=release
+
+FROM debian:12-slim AS runtime
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        libcurl4 \
+        zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /src/scrubbed /usr/local/bin/scrubbed
+COPY --from=builder /src/LICENSE /usr/share/doc/scrubbed/LICENSE
+COPY --from=builder /src/THIRD_PARTY_NOTICES.md /usr/share/doc/scrubbed/THIRD_PARTY_NOTICES.md
+
+USER 65532:65532
+
+ENTRYPOINT ["scrubbed"]

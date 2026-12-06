@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use scrubbed in academic or research work, please cite it using the metadata below."
+type: software
+title: "scrubbed"
+abstract: "A single native D binary for web and corpus text sanitization, combining mojibake repair, HTML main-content and structured extraction, deterministic PII scanning and redaction, language identification, and near-duplicate detection."
+authors:
+  - family-names: Chancellor
+    given-names: Shammah
+repository-code: "https://github.com/schancel/scrubbed"
+url: "https://github.com/schancel/scrubbed"
+license: MIT
+version: "1.5.0"
+date-released: "2026-12-06"
+keywords:
+  - text-sanitization
+  - html-extraction
+  - mojibake
+  - corpus-cleaning
+  - pii-redaction
+  - warc
+  - parquet
+  - dlang

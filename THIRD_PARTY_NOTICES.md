@@ -59,9 +59,9 @@ and [pin README](parquet-d/third_party/zstd/README.md).
 
 ## Lexbor
 
-The pinned Lexbor v3.0.0 source builds as a static archive, and the FFI/ABI
-unit-test binary links it. The shipping CLI does not yet link Lexbor; that
-awaits the restricted production wrapper in the next slice. Lexbor is
+The pinned Lexbor v3.0.0 source builds as a static archive
+(`.dub/lexbor/liblexbor_static.a`) and is statically linked into both the
+shipping `scrubbed` CLI (for HTML parsing) and the unit-test binary. Lexbor is
 copyright 2018–2026 Alexander Borisov and licensed under Apache 2.0. The complete
 upstream [`LICENSE`](third_party/lexbor/LICENSE) and
 [`NOTICE`](third_party/lexbor/NOTICE) are bundled. Exact commit, source-tree

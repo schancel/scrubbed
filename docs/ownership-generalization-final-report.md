@@ -205,3 +205,67 @@ on consumed cases. The final candidate remains a draft, not a release
 candidate or automatic FairGazette ingestion policy. Exact lane commits,
 review counterexamples, rejected variants, and all aggregate results are
 preserved; the final corpus is permanently consumed.
+
+## Exact final native resource measurement
+
+[Full resource report](generalization-native-resource-final.md), experimental
+mask511; 46 hash-verified development-only inputs, 32 medium/14 small.
+Balanced actual registered stages with one/four workers, 105,800 final
+timed attempts (52,900 ordinary and 52,900 separately count-instrumented);
+52 matched mode/worker complete event identities. Whole prior option
+profiles exactly match prior reference emitted and failed events.
+Earlier measured trials including rejected alternatives total another
+146,680 attempts; do not combine them with the exact final timings.
+
+| Actual mode | p50 ms 1/4 | p95 ms 1/4 | Docs/s 1/4 | Peak RSS MiB 1/4 |
+|---|---:|---:|---:|---:|
+| Prior sequential metadata pipeline | 4.636/6.403 | 9.280/11.467 | 213/625 | 52.2/75.6 |
+| Candidate fused only | 2.691/4.408 | 5.292/7.965 | 342/904 | 52.7/70.9 |
+| Candidate, previous full options | 3.144/4.807 | 6.845/9.244 | 282/781 | 52.5/70.8 |
+| Candidate, all nine new flags | 3.925/6.599 | 8.609/12.424 | 234/604 | 52.1/70.7 |
+| Candidate, all nine + source/render options | 3.900/6.583 | 7.609/13.049 | 254/586 | 51.2/69.7 |
+
+Absolute trial latency reflects host contention; throughput includes event
+verification. Matched full-generalized vs previous full p95 ratios
+1.302/1.254, GC allocated bytes/doc 1.305/1.310; against old sequential
+p95 0.905/1.029 and throughput 1.150/1.002. 43 of 46 attempts enter
+Lexbor, 86 prior sequential calls vs 43 each fused/all option path;
+requested native bytes/attempt 3,179,621→1,589,810, native allocation
+requests 318→159. Distinct pre-native failures disclosed. Full generalized
+single-worker D GC requests −19.3% compared to sequential, but stage GC
+allocated bytes +3.7%; preserving evidence is not free. Isolated strict
+fragment and conventional discussion showed +56.6% and +45.9% single-worker
+RSS ratios; not a universal overhead claim, and no automatic adoption.
+Further selector-index reuse R2a/R2b rejected after replicated RSS tradeoff.
+Compiler direct profile confirms previous-full trim/sibling/consent entry
+counts 394/386/390 → 320/312/316 with exact old output; generalized
+profile changes selection behavior and is not a pure speed comparison.
+Native wall-stack samples put full generalized parser/tree at 41.0%,
+legacy selection 19.4%, alternates 8.3%; samples are approximate.
+
+Exact native gate receipt SHA `73e14140d675677a5ebe93c0a1ae07d08de55ea2bb9f09d7c2e8b51cb156696b`:
+34/34 resource tests, six native compatibility configurations, all nine
+individual positive native stage witnesses, seven actual released-shape
+CLI and separate ManifestCliHarness recovery configurations passed.
+Native/CLI tests include content and metadata independence, fingerprints,
+malformed-next-source isolation, backing lifetime, cancellation, V4/JSONL/
+terminal, crash-after-first-child/retry, replay, collision and atomic
+failure. Full receipt SHA `a3b036891bd2c7f7e56efc44a63f558497e66f6a69baa4c8b92b6b83d3a90dec`.
+Exact aggregate data independently audited (all file hashes, medians,
+matched ratios, parser counters, output parity, compiler and sampled-stack
+profiles, generated report byte-for-byte). See evidence tip `9c2c78c`.
+
+## Verification summary
+
+- Exact integrated b34 full native release-unittest suite: **112 modules passed**.
+- Python evaluation/resource discovery: **130 tests, nine skipped**, no failures.
+- One-shot exact final public evidence `60a85bb` independently audited:
+  all hashes, 1,688 aggregate rows, all 408 evidence uncertainty rows and
+  single exclusive admission verified without any case access.
+- Exact prospective public evidence `5c5c570` hashes match admitted dev
+  and independent validation aggregate outputs (2,507 and 1,906 rows).
+- Exact G native/resource/CLI local receipt passed; independent resource
+  aggregate audit passed. FairGazette offline test branch independently
+  reviewed and pushed, no production files/deployment.
+- Draft #677's runtime-equal preliminary evidence head `1247722` passed all
+  five applicable GitHub Actions; migration comparison intentionally skipped.

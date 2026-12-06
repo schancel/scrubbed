@@ -240,6 +240,38 @@ private bool validLegacyMap(const ref HtmlTree source,const ref SelectedContentW
     }
     return true;
 }
+private bool cardTimeLiteral(string value) pure nothrow @nogc {
+    // A native time label may supply compact contextual metadata only with
+    // a valid literal calendar date/local timestamp/offset. Never infer a
+    // date from its visible text or a malformed datetime attribute.
+    if(value.length<10||value.length>64||!publicationDateLiteral(value[0..10]))return false;
+    if(value.length==10)return true;
+    if(value.length<16||(value[10]!='T'&&value[10]!=' ')||value[13]!=':')return false;
+    bool digit(char c){return c>='0'&&c<='9';}
+    int pairAt(size_t i){return (value[i]-'0')*10+value[i+1]-'0';}
+    foreach(i;[11,12,14,15])if(!digit(value[i]))return false;
+    if(pairAt(11)>23||pairAt(14)>59)return false;
+    size_t at=16;
+    if(at<value.length&&value[at]==':'){
+        if(value.length<at+3||!digit(value[at+1])||!digit(value[at+2])||
+            pairAt(at+1)>59)return false;
+        at+=3;
+        if(at<value.length&&value[at]=='.'){
+            const start=++at;
+            while(at<value.length&&digit(value[at]))++at;
+            if(at==start)return false;
+        }
+    }
+    if(at==value.length)return true;
+    if(value[at]=='Z')return at+1==value.length;
+    if(value[at]!='+'&&value[at]!='-')return false;
+    const remaining=value.length-at;
+    if(remaining!=5&&remaining!=6)return false;
+    size_t minute=at+3;
+    if(remaining==6&&value[minute++]!=':')return false;
+    foreach(i;[at+1,at+2,minute,minute+1])if(!digit(value[i]))return false;
+    return pairAt(at+1)<=23&&pairAt(minute)<=59;
+}
 private DetachedNativeArticleCard cardFromSource(const ref HtmlTree source,const ref SemanticAnalysis facts,
         const ref SelectedContentWithSourceNodes legacy,size_t root,size_t outer,
         UrlIdentity canonical) pure {
@@ -310,8 +342,7 @@ private DetachedNativeArticleCard cardFromSource(const ref HtmlTree source,const
             if(p<root||p>=i)return DetachedNativeArticleCard.init;
             if(source.nodes[p].name=="time"){
                 const date=attribute(source.nodes[p],"datetime");
-                if(date.length>=10&&publicationDateLiteral(date[0..10])&&
-                    (date.length==10||date[10]=='T'||date[10]==' '))timeMarker=true;
+                if(cardTimeLiteral(date))timeMarker=true;
             }
             bylineMarker|=facts.nodes[p].has(SemanticNodeFlag.byline);
             const q=source.nodes[p].parentIndex;if(q>=p)return DetachedNativeArticleCard.init;p=q;
@@ -579,6 +610,7 @@ unittest {
         page(head,heading,card(aurl,alabel,"","<span>Substantive unlinked span report contains local facts and testimony.</span>")~second),
         page(head,heading,card(aurl,alabel,"","<span class='byline'>Substantive unlinked report disguised as a byline.</span>")~second),
         page(head,heading,card(aurl,alabel,"","<time datetime='nonsense'>Substantive unlinked report</time>")~second),
+        page(head,heading,card(aurl,alabel,"","<time datetime='2026-12-05Tgarbage'>Substantive unlinked report</time>")~second),
         page(head,heading,card(aurl,alabel,"<p>Substantive independent report.</p>")~second),
         page(head,heading,card(aurl,alabel,"<div itemprop='author'>Foreign metadata</div>")~second),
         page(head,heading,card(aurl,alabel,"<div hidden>Unrelated hidden text</div>")~second),

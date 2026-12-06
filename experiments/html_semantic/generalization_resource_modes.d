@@ -16,8 +16,17 @@ private immutable string[] generalizedFlags = [
     `,"repair-source-table-headers":true`,
     `,"generalize-alternates":true`,
     `,"generalize-discussion":true`,
-    `,"reconcile-source-evidence":true`
+    `,"reconcile-source-evidence":true`,
+    `,"recover-unclassified-editorial":true`,
+    `,"include-document-support":true`,
+    `,"include-primary-column-support":true`
 ];
+
+// Primary-column support is a separate opt-in of document support, not a
+// universal replacement for the source region projection.
+private bool validMask(uint mask) pure nothrow @nogc {
+    return mask < (1u << generalizedFlags.length) && (!(mask & 128) || (mask & 64));
+}
 
 /// Return empty only for aliases not understood here. A selected generalized
 /// full mode begins with all prior architecture options, then independently
@@ -34,6 +43,12 @@ string generalizationModeOptions(string aliasName) pure {
         case "ownership-generalized-metadata": return annotate ~ generalizedFlags[4];
         case "ownership-generalized-metadata-source":
             return annotate ~ sourceRender ~ generalizedFlags[4];
+        case "ownership-generalized-unclassified":
+            return owned ~ generalizedFlags[5];
+        case "ownership-generalized-document-support":
+            return owned ~ region ~ generalizedFlags[6];
+        case "ownership-generalized-primary-column-support":
+            return owned ~ region ~ generalizedFlags[6] ~ generalizedFlags[7];
         default: break;
     }
     enum fullPrefix = "ownership-gen-all-";
@@ -43,13 +58,13 @@ string generalizationModeOptions(string aliasName) pure {
     if (withSource) suffix = aliasName[sourcePrefix.length .. $];
     else if (aliasName.startsWith(fullPrefix)) suffix = aliasName[fullPrefix.length .. $];
     else return null;
-    if (!suffix.length || suffix.length > 2 || (suffix.length > 1 && suffix[0] == '0')) return null;
+    if (!suffix.length || suffix.length > 3 || (suffix.length > 1 && suffix[0] == '0')) return null;
     uint mask;
     foreach (ch; suffix) {
         if (ch < '0' || ch > '9') return null;
         mask = mask * 10 + cast(uint)(ch - '0');
     }
-    if (mask >= (1u << generalizedFlags.length)) return null;
+    if (!validMask(mask)) return null;
     string options = annotate ~ owned ~ alternates ~ region ~ graph;
     if (withSource) options ~= sourceRender;
     return options ~ generalizedFlagOptions(mask);
@@ -59,7 +74,7 @@ string generalizationModeOptions(string aliasName) pure {
 /// already enable and verify every prerequisite option.
 string generalizedFlagOptions(uint mask) pure {
     import std.exception : enforce;
-    enforce(mask < (1u << generalizedFlags.length), "generalization mask out of range");
+    enforce(validMask(mask), "invalid generalization mask");
     string options;
     foreach (i, flag; generalizedFlags)
         if (mask & (1u << i)) options ~= flag;
@@ -73,13 +88,17 @@ unittest {
     assert(generalizationModeOptions("ownership-gen-source-0") == old ~ sourceRender);
     auto one = generalizationModeOptions("ownership-gen-all-1");
     assert(one == old ~ generalizedFlags[0]);
-    auto all = generalizationModeOptions("ownership-gen-all-31");
+    auto all = generalizationModeOptions("ownership-gen-all-255");
     foreach (flag; generalizedFlags) assert(all.canFind(flag));
     assert(generalizationModeOptions("ownership-generalized-tables") ==
         owned ~ region ~ generalizedFlags[1]);
     assert(generalizationModeOptions("ownership-generalized-metadata-source") ==
         annotate ~ sourceRender ~ generalizedFlags[4]);
-    foreach (invalid; ["ownership-default", "ownership-gen-all-32",
+    assert(generalizationModeOptions("ownership-generalized-primary-column-support") ==
+        owned ~ region ~ generalizedFlags[6] ~ generalizedFlags[7]);
+    assert(generalizationModeOptions("ownership-gen-all-192") ==
+        old ~ generalizedFlags[6] ~ generalizedFlags[7]);
+    foreach (invalid; ["ownership-default", "ownership-gen-all-256", "ownership-gen-all-128",
             "ownership-gen-all-01", "ownership-gen-all-", "ownership-gen-source-abc",
             "ownership-gen-source-999"])
         assert(!generalizationModeOptions(invalid).length);

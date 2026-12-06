@@ -172,3 +172,31 @@ early selected return independently so its mapping cannot be omitted.
 Measure actual full event parity, compiler invocation counts and fresh
 same-stage resource cost before deciding; if no practical gain or contract
 complexity outweighs it, preserve rejection and retain R1 alone.
+
+## Exact generalization mode harness
+
+The final cost campaign does not silently enable every experimental route.
+Each specific stage alias supplies the precise registered V3 prerequisites;
+the combined mask aliases `ownership-gen-all-MASK` and
+`ownership-gen-source-MASK` enable all five previously experimental
+architecture options plus only the separately accepted new flags. Source
+variant also enables explicit source identity and all renderer options.
+Bit assignments (decimal): 1 fragmented editorial, 2 table-header repair,
+4 alternate discovery, 8 discussion discovery, 16 metadata reconciliation,
+32 unclassified editorial, 64 document support, 128 primary-column
+support (requires bit64). Mask0 is exact prior full profile; D runtime and
+Python admission checks enforce these finite bounds. Unsupported stage
+options fail through actual compileJob, not fallback. The final mask is
+chosen by coordinator after independent quality/review evidence.
+
+The exact local authored gate runner builds runtime from an immutable Git
+archive, not a mutable worker checkout. It separately compiles ordinary,
+counted, native evidence/MinHash and release-shaped CLI/manifest-hook
+binaries; pins tool/fixture source hashes and checks each gate. Harness
+preflight against corrected R1 `757259f` with mask0 passed 30 resource tests
+(no skips), five real native evidence configurations, and six actual
+CLI configurations including manifest crash after first child/replay and
+terminal, JSONL, V4 and collision refusals. Zero-mask alias outputs match
+prior profile digests in actual native executor. This is preflight proof,
+not evidence about future generalized flags; final gates must rerun exact
+accepted runtime and mask. Evidence: `gen-resource-native-preflight.json`.

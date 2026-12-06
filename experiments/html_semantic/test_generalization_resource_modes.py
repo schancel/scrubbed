@@ -11,14 +11,15 @@ from generalization_resource_modes import (
 class GeneralizationModeTests(unittest.TestCase):
     def test_mask_only_accepts_finitely_named_meaningful_options(self):
         self.assertEqual(flags_for_mask(0), ())
-        self.assertEqual(flags_for_mask(31), GENERALIZED_FLAGS)
+        self.assertEqual(flags_for_mask(255), GENERALIZED_FLAGS)
         self.assertEqual(flags_for_mask(5), (GENERALIZED_FLAGS[0], GENERALIZED_FLAGS[2]))
-        for invalid in (-1, 32, True, "5", None):
+        self.assertEqual(flags_for_mask(192), GENERALIZED_FLAGS[6:])
+        for invalid in (-1, 256, 128, True, "5", None):
             with self.assertRaises(ValueError):
                 flags_for_mask(invalid)
-        for stage in [*GENERALIZATION_ALIASES, "ownership-gen-all-0", "ownership-gen-source-31"]:
+        for stage in [*GENERALIZATION_ALIASES, "ownership-gen-all-0", "ownership-gen-source-255", "ownership-gen-all-192"]:
             self.assertTrue(generalized_stage_allowed(stage), stage)
-        for stage in ["ownership-all", "ownership-gen-all-32", "ownership-gen-all-01",
+        for stage in ["ownership-all", "ownership-gen-all-256", "ownership-gen-all-128", "ownership-gen-all-01",
                       "ownership-gen-source-999", "ownership-gen-all-", "ownership-gen-unknown-0"]:
             self.assertFalse(generalized_stage_allowed(stage), stage)
 

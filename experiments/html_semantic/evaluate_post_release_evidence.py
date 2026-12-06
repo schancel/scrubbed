@@ -31,7 +31,17 @@ def alternate_witness_metrics(case, docs):
 
 def evidence_metrics(case, row, root=None):
     out = Counter(prior_metrics(case, row, root))
-    out.update(alternate_witness_metrics(case, row.get('documents', [])))
+    docs = row.get('documents', [])
+    out.update(alternate_witness_metrics(case, docs))
+    if 'meaningful_lazy_images' in case.get('structure', {}):
+        expected = Counter((v['raw_src'], v['meaningful_src'])
+                           for v in case['structure']['meaningful_lazy_images'])
+        observed = Counter((v.get('placeholder'), v.get('target'))
+                           for d in docs for v in d.get('ownership-region:v1', {}).get('lazyImageReferences', []))
+        out['lazy_source_reference'] = sum(expected.values())
+        out['lazy_source_exact'] = sum((expected & observed).values())
+        out['lazy_source_emitted'] = sum(observed.values())
+        out['lazy_source_unmatched'] = sum((observed - expected).values())
     return out
 
 

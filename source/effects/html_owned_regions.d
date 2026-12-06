@@ -471,14 +471,22 @@ package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
     auto retainedData = new bool[n];
     foreach (src; region.sourceNodes) {
         const ref cell = source.nodes[src];
-        if (cell.kind != HtmlNodeKind.element || cell.name != "td") continue;
+        if (cell.kind != HtmlNodeKind.element || (cell.name != "td" && cell.name != "th")) continue;
         auto table = tableFor[src];
         auto references = attribute(cell, "headers");
         if (table == none || !keep[table] || !ownedTable(table) ||
                 !physicalCell(src, table) || !safeCellPath(src, table)) continue;
+        // A retained explicit body row label is a physical column anchor,
+        // independently of a td. Header-to-header IDREF recovery remains
+        // disallowed; only the geometry-checked scope route uses this proof.
+        if (cell.name == "th") {
+            auto group=source.nodes[cell.parentIndex].parentIndex;
+            if (group == none || source.nodes[group].name != "tbody" ||
+                    attribute(cell,"scope") != "row") continue;
+        }
         hasRetainedData[table] = true;
         retainedData[src] = true;
-        if (!references.length) continue;
+        if (cell.name!="td" || !references.length) continue;
         size_t at;
         while (at < references.length) {
             while (at < references.length && white(references[at])) ++at;
@@ -494,7 +502,7 @@ package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
     }
     // HTML also supplies explicit ordinary column ownership without IDREFs:
     // a native scope=col header in its own retained thead row, with a
-    // retained data-cell witness spanning its exact physical source column.
+    // retained body-cell (data or explicit tbody row label) witness spanning its exact physical source column.
     // Restrict this route to one source slot; malformed or hidden source
     // geometry and ambiguous/group/multislot scope are not inferred.
     auto builtScopeWitness = new bool[n];
@@ -816,6 +824,24 @@ unittest {
     const spanFacts = analyzeSemanticHtml(spanning.tree);
     auto spanRegion = baseline(spanning.tree);
     assert(repairSelectedTableHeadersFromFacts(spanning.tree,spanFacts,spanRegion));
+    // A native tbody row header explicitly labels the retained source
+    // row and therefore witnesses the physical column it occupies.
+    auto rowScopePage=scopedPage.replace("<td headers='missing'>2042</td>","<th scope='row'>2042</th>");
+    auto rowScope=parseHtml(cast(const(ubyte)[])rowScopePage);
+    const rowFacts=analyzeSemanticHtml(rowScope.tree);
+    auto rowRegion=baseline(rowScope.tree);
+    assert(repairSelectedTableHeadersFromFacts(rowScope.tree,rowFacts,rowRegion));
+    foreach (invalidRow; ["<th>2042</th>","<th scope='col'>2042</th>",
+            "<th scope='rowgroup'>2042</th>","<th id='header-pruned' scope='row'>2042</th>"]) {
+        auto bad=parseHtml(cast(const(ubyte)[])rowScopePage.replace("<th scope='row'>2042</th>",invalidRow));
+        const badFacts=analyzeSemanticHtml(bad.tree);
+        auto b=baseline(bad.tree);
+        assert(!repairSelectedTableHeadersFromFacts(bad.tree,badFacts,b));
+    }
+    auto outsideBody=parseHtml(cast(const(ubyte)[])rowScopePage.replace("<tbody>","<tfoot>").replace("</tbody>","</tfoot>"));
+    const outsideFacts=analyzeSemanticHtml(outsideBody.tree);
+    auto outsideRegion=baseline(outsideBody.tree);
+    assert(!repairSelectedTableHeadersFromFacts(outsideBody.tree,outsideFacts,outsideRegion));
     auto wrongGroup = parseHtml(cast(const(ubyte)[])scopedPage.replace("<thead>","<tbody>").replace("</thead>","</tbody>"));
     auto wrongRegion = baseline(wrongGroup.tree);
     const wrongFacts = analyzeSemanticHtml(wrongGroup.tree);

@@ -1912,6 +1912,12 @@ unittest {
     auto scoped=runCompiledJob(scopedInput,newPlan);
     assert(scoped.length==1 && scoped[0].kind==EventKind.emitted);
     assert((cast(string)scoped[0].payload.content.copy).canFind("Measured year"));
+    auto scopedRowPage=scopedPage.replace("<td headers='missing-ref'>2042</td>","<th scope='row'>2042</th>");
+    auto rowInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])scopedRowPage)]));
+    auto row=runCompiledJob(rowInput,newPlan);
+    assert(row.length==1 && row[0].kind==EventKind.emitted &&
+        (cast(string)row[0].payload.content.copy).canFind("Measured year"));
+    assert(parseJSON(sectionPayload(row[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="complete");
     auto wrongColumn= scopedPage.replace("<td headers='missing-ref'>2042</td>","<td id='header-pruned'>2042</td>");
     auto wrongColumnInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])wrongColumn)]));
     auto wrongBefore=runCompiledJob(wrongColumnInput,oldPlan);

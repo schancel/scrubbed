@@ -42,6 +42,21 @@ warranty; redistributors must not misrepresent origin, must mark altered
 source, and must preserve the notice in source distributions. This project
 does not copy or modify zlib source.
 
+## Apache Thrift (native Parquet)
+
+The root CLI's native Parquet adapter links the six-file unmodified Apache
+Thrift D compact-protocol and memory transport subset from the Parquet
+package. Apache Thrift is copyright The Apache Software Foundation and is
+licensed under Apache License 2.0. Complete upstream
+[LICENSE](parquet-d/third_party/thrift/LICENSE) and
+[NOTICE](parquet-d/third_party/thrift/NOTICE), exact commit and per-file
+provenance in [the pin README](parquet-d/third_party/thrift/README.md), are
+included in the root binary distribution. No libevent or OpenSSL code from
+the full Apache Thrift package is linked by this subset. The Parquet package
+also builds its copy of the exact Zstandard v1.5.7 subset under the same
+BSD-style alternative, with its own [LICENSE](parquet-d/third_party/zstd/LICENSE)
+and [pin README](parquet-d/third_party/zstd/README.md).
+
 ## Lexbor
 
 The pinned Lexbor v3.0.0 source builds as a static archive, and the FFI/ABI

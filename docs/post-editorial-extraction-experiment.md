@@ -21,6 +21,7 @@ or private corpus paths appear in the aggregate evidence.
 | Fresh A | 19 | three local news/Africa families | f20e976b039f06c6874639cf7c8fbd6cc8c40151a7f3c13c5272b1a491de819b |
 | Fresh B | 16 | nine Arabic longform, seven Chinese civic | cd900145ddec0107bc342b5123cc6030e95705b8131f73fb7b1dc806c40a4b03 |
 | Fresh C | 18 | nine statistical and nine local-news articles | fcf1754e160b9fe8f372fa46959194e12ff79f38cf15f5363f4fb2dcea871102 |
+| Fresh D | 6 | additional independent local newsroom | 91a64d389fa246232fccd16c6f9b8f01fd4c999cc47932b9f3ac8d0091837328 |
 
 The standalone native probe performs the real HTML parse, legacy selection,
 semantic feature analysis, candidate source-map validation and Markdown rendering.
@@ -41,6 +42,7 @@ results are in the JSONL evidence.
 | Fresh 19 | 82.942 / 96.237 / 88.182 | 88.182 | 88.182 | 92.374 |
 | Fresh 16 | 99.974 / 96.235 / 97.296 | 97.296 | 99.985 (1 activation) | 81.955 |
 | Fresh 18 | 90.845 / 99.496 / 94.693 | 94.693 | 94.693 | 96.917 |
+| Fresh 6 | 82.760 / 100 / 90.479 | 90.479 | 90.479 | 97.153 |
 
 ## Iteration ledger
 
@@ -55,7 +57,7 @@ results are in the JSONL evidence.
    nor source ownership is inferred. No prior selected document is replaced.
    All 17 recover exact gold content, yielding +1.786 macro F1 percentage
    points over 952, clustered confidence interval [0, 5.070]. No fresh
-   53-page activation: no independent positive generalization claim.
+   59-page activation: no independent positive generalization claim.
 2. **Native same-list completeness** (aa98398; repairs 5109dc3, 01b0fef).
    One fresh civic notice malformed paragraph/span/list nesting, repaired
    by HTML5 into an intact native list; legacy selects only one li. Native
@@ -70,7 +72,7 @@ results are in the JSONL evidence.
    corroboration and card-veto; retired in favor of R2. Fresh Chinese P
    stays 100%, macro recall 91.405->100%, F1 93.853->100%; fresh 16 overall
    +2.689 pp, CI [0,6.147], exact list items 52->55/91. No other activation in
-   989 documents. Only one positive family; independent validation required.
+   1,010 documents (952 historical + 59 fresh minus the one positive). Only one positive family; independent validation required.
 3. **Rejected destructive republish reroute**: six historical Arabic pages
    selected mutable textarea republish representation. Scratch actual native
    rerun excluding only textarea produced 6/6 exact extraction (prior F1

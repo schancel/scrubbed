@@ -1374,3 +1374,48 @@ ledger](extraction-optimization-ledger.md), and
 [explicit metadata audit](explicit-metadata-development-audit.md) describe the
 measured rationale and remaining limitations. They do not claim that source
 metadata is fully complete or that static extraction computes browser layout.
+
+## Shared source parsing (explicit V3 stage option)
+
+Both `html-main-content` and `html-main-content-markdown` accept
+`annotate-source-metadata=boolean:true`. This reuses their one parsed source
+tree for the same source metadata selection formerly supplied by an adjacent
+`html-metadata-annotate` stage. It preserves the existing selectors/renderers;
+it does not introduce semantic document splitting or experimental ownership
+features.
+
+For example, the explicit pipeline
+
+```sh
+scrubbed run --input page.html --output page.md --sidecar-output page.metadata.json \
+  --stage extract=html-main-content-markdown \
+  --stage-option annotate-source-metadata=boolean:true \
+  --stage publish=document-metadata-publish
+```
+
+replaces a two-stage annotation-plus-extraction sequence when its parser
+settings match. Both `charset` and `max-html-bytes` are shared by the fused
+operation. Other extraction-specific options retain their meanings. Do not
+use the fused option as a pass-through substitute for a sequence with an
+intervening transformation or different parser settings; do not also run
+the separate annotator for the same selected metadata fields.
+
+The option defaults to false. Existing presets, command aliases, V4
+registrations, and default metadata behavior are unchanged. Source annotation
+still uses the original metadata-selection rules, same selected-only writes
+and field provenance `html-metadata-annotate`, without overriding already
+set fields. A selected field collision is an error before extraction, as
+with separate stages. No new metadata format is introduced.
+
+The fused operation is atomic at the existing V3 stage boundary. On success
+it produces exactly the same content and metadata bytes as the two
+operations with equal settings, including existing comment handling for
+plain text. On selector abstention both routes retain the same source
+content and quarantine reason; however, the fused stage retains *original*
+metadata, while the sequential route already committed annotation in its
+previous stage. This is an intentional scope difference. Where callers need
+annotation on a failed extraction or stage-level independent replay, retain
+the separate stages. No successful extraction payload borrows tree storage.
+
+See [shared parsing verification](html-shared-parse-evidence.md) for actual
+native stage parity and parse counts, rather than inferred parse savings.

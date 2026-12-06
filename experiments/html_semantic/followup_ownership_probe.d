@@ -24,7 +24,7 @@ import effects.html_tree : HtmlTree, parseHtml;
 import std.stdio : writeln;
 
 private auto planFor(string stage, bool sourceIdentity = false, bool structureAll = false,
-        bool fused = false, bool ownershipAll = false) {
+        bool fused = false, bool ownershipAll = false, uint generalizedMask = 0) {
     string sourceOptions, extractionOptions;
     if (sourceIdentity) sourceOptions = `,"source-url-from-record-key":true,"include-source-identity":true`;
     if (structureAll) extractionOptions = `,"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true`;
@@ -32,8 +32,11 @@ private auto planFor(string stage, bool sourceIdentity = false, bool structureAl
     string metadataPrefix;
     if (fusedStage) {
         extractionOptions ~= `,"annotate-source-metadata":true` ~ sourceOptions;
-        if (ownershipAll)
+        if (ownershipAll) {
             extractionOptions ~= `,"owned-editorial":true,"include-alternates":true,"include-region-evidence":true,"include-discussion-graph":true`;
+            import experiments.html_semantic.generalization_resource_modes : generalizedFlagOptions;
+            extractionOptions ~= generalizedFlagOptions(generalizedMask);
+        }
     } else {
         metadataPrefix = `{"id":"source-meta","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ sourceOptions ~ `},"filters":[]},`;
     }
@@ -266,14 +269,28 @@ void main(string[] args) {
         args[1] == "html-ownership-split"),
         "specify experiment stage");
     auto flags = args[2 .. $];
-    foreach (flag; flags) enforce(flag == "--source-identity" || flag == "--structure-all" ||
-        flag == "--fused" || flag == "--ownership-all", "unknown test option");
+    import std.algorithm : startsWith;
+    import std.conv : to;
+    import experiments.html_semantic.generalization_resource_modes : generalizedFlagOptions;
+    enum maskPrefix = "--generalized-mask=";
+    uint generalizedMask;
+    bool hasMask;
+    foreach (flag; flags) {
+        if (flag.startsWith(maskPrefix)) {
+            enforce(!hasMask, "duplicate generalization mask");
+            hasMask = true;
+            generalizedMask = flag[maskPrefix.length .. $].to!uint;
+            generalizedFlagOptions(generalizedMask); // validate even if no full stage
+        } else enforce(flag == "--source-identity" || flag == "--structure-all" ||
+            flag == "--fused" || flag == "--ownership-all", "unknown test option");
+    }
     bool sourceIdentity = flags.canFind("--source-identity");
     bool structureAll = flags.canFind("--structure-all");
     bool ownershipAll = flags.canFind("--ownership-all");
     bool fused = flags.canFind("--fused") || ownershipAll;
     enforce(!fused || args[1] == "html-ownership-split", "ownership flags require ownership registration");
-    auto stage = planFor(args[1], sourceIdentity, structureAll, fused, ownershipAll);
+    enforce(!hasMask || ownershipAll, "generalization mask requires all prior ownership options");
+    auto stage = planFor(args[1], sourceIdentity, structureAll, fused, ownershipAll, generalizedMask);
     auto legacy = planFor("html-main-content-markdown", sourceIdentity, structureAll);
     auto root = Document(SourceLocator("synthetic", "proof", sourceIdentity ?
         "https://resource.invalid/capture/original.html" : "same-source.html"),
@@ -428,5 +445,6 @@ void main(string[] args) {
         "fused":JSONValue(fused), "ownership_all":JSONValue(ownershipAll),
         "atomic_failed_metadata_checked":JSONValue(fused),
         "integrated_architecture_evidence_checked":JSONValue(ownershipAll),
+        "generalized_mask":JSONValue(generalizedMask),
         "released_source_ownership":JSONValue(true)]).toString);
 }

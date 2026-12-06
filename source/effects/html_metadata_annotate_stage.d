@@ -84,12 +84,14 @@ private class HtmlMetadataAnnotateConfiguration : StageConfiguration {
     size_t byteLimit;
     bool sourceUrlFromRecordKey;
     bool includeSourceIdentity;
+    bool reconcileSourceEvidence;
     this(string charset, size_t byteLimit, bool sourceUrlFromRecordKey = false,
-            bool includeSourceIdentity = false) immutable {
+            bool includeSourceIdentity = false, bool reconcileSourceEvidence = false) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.sourceUrlFromRecordKey = sourceUrlFromRecordKey;
         this.includeSourceIdentity = includeSourceIdentity;
+        this.reconcileSourceEvidence = reconcileSourceEvidence;
     }
 }
 
@@ -134,7 +136,7 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
         return StageDecision.quarantine(reason);
     }
     return StageDecision.map(annotateHtmlMetadataFromTree(input, outcome.tree,
-        configured.sourceUrlFromRecordKey, configured.includeSourceIdentity));
+        configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence));
 }
 
 /// Reused by explicit single-parse extraction paths. The tree is a borrowed,
@@ -144,9 +146,9 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
 /// owned DocumentMetadata contract; no HtmlTree or parser handle is retained.
 package StageDocument annotateHtmlMetadataFromTree(StageDocument input,
         const ref HtmlTree tree, bool sourceUrlFromRecordKey = false,
-        bool includeSourceIdentity = false) pure {
+        bool includeSourceIdentity = false, bool reconcileSourceEvidence = false) pure {
     auto trustedSourceUrl = sourceUrlFromRecordKey ? input.document.source.recordKey : null;
-    auto extracted = extractHtmlMetadata(tree, trustedSourceUrl);
+    auto extracted = extractHtmlMetadata(tree, trustedSourceUrl, reconcileSourceEvidence);
     auto metadata = input.metadata;
     metadata = annotateSelected(metadata, StandardMetadataKey.title, extracted.title);
     metadata = annotateSelected(metadata, StandardMetadataKey.author, extracted.author);
@@ -179,10 +181,12 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
         checkedHtmlByteLimit(configuredLimit.asInteger());
     auto sourceContext = "source-url-from-record-key" in options;
     auto sourceIdentity = "include-source-identity" in options;
+    auto reconcileSource = "reconcile-source-evidence" in options;
     return ConfiguredStageTransform(&applyHtmlMetadataAnnotate,
         new immutable HtmlMetadataAnnotateConfiguration(charset, byteLimit,
             sourceContext !is null && sourceContext.asBoolean,
-            sourceIdentity !is null && sourceIdentity.asBoolean));
+            sourceIdentity !is null && sourceIdentity.asBoolean,
+            reconcileSource !is null && reconcileSource.asBoolean));
 }
 
 static this() {
@@ -197,7 +201,8 @@ static this() {
         [OptionDeclaration("charset", OptionType.text),
          OptionDeclaration("max-html-bytes", OptionType.integer),
          OptionDeclaration("source-url-from-record-key", OptionType.boolean),
-         OptionDeclaration("include-source-identity", OptionType.boolean)], null, null, &factory,
+         OptionDeclaration("include-source-identity", OptionType.boolean),
+         OptionDeclaration("reconcile-source-evidence", OptionType.boolean)], null, null, &factory,
         FilterPlacement.none, StageCardinality.oneToOne, SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.rawHtml;
@@ -560,10 +565,10 @@ unittest {
     import stages.contract : EventKind;
 
     auto doc = Document(SourceLocator("fixture:v1", "source", "https://example.invalid/read?x=1"), OutputName("page"));
-    enum html = `<html lang="fa"><head><title>Editorial article</title><link rel="canonical" href="/story"><meta property="og:site_name" content="Gazette"><meta property="article:published_time" content="2026-01-01"><script type="application/ld+json">{"@type":"NewsArticle","publisher":{"@type":"Organization","name":"Source Publisher"}}</script></head><article><h1>Editorial article</h1><p>Fresh report with sufficient text for the native extractor.</p></article><section class="comments"><h1>Reader heading</h1><span class="author">Reader</span></section></html>`;
-    foreach (sourceContext; [false, true]) foreach (identity; [false, true]) {
+    enum html = `<html lang="fa"><head><title>Editorial article</title><meta property="og:title" content="Editorial article - portal"><link rel="canonical" href="/story"><meta property="og:site_name" content="Gazette"><meta property="article:published_time" content="2026-01-01"><script type="application/ld+json">{"@type":"NewsArticle","publisher":{"@type":"Organization","name":"Source Publisher"}}</script></head><article><h1>Editorial article</h1><p>Fresh report with sufficient text for the native extractor.</p></article><section class="comments"><h1>Reader heading</h1><span class="author">Reader</span></section></html>`;
+    foreach (sourceContext; [false, true]) foreach (identity; [false, true]) foreach (reconcile; [false, true]) {
         auto spec = parseJobJson(`{"version":3,"stages":[{"id":"annotate","implementation":"html-metadata-annotate","options":{"charset":"UTF-8","source-url-from-record-key":` ~
-            sourceContext.to!string ~ `,"include-source-identity":` ~ identity.to!string ~ `},"filters":[]}]}`);
+            sourceContext.to!string ~ `,"include-source-identity":` ~ identity.to!string ~ `,"reconcile-source-evidence":` ~ reconcile.to!string ~ `},"filters":[]}]}`);
         auto plan = compileJob(spec);
         auto input = StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[])html)]));
         input.metadata = input.metadata.withExtensionField("fixture", cast(immutable(ubyte)[]) "retained", "fixture");
@@ -574,12 +579,12 @@ unittest {
             auto bytes = cast(ubyte[]) html.dup;
             auto analysis = parseHtmlDocument(bytes, "UTF-8", doc.source.recordKey);
             assert(analysis.isParsed && analysis.semantic.valid);
-            fused = annotateHtmlMetadataFromTree(input, analysis.tree, sourceContext, identity);
+            fused = annotateHtmlMetadataFromTree(input, analysis.tree, sourceContext, identity, reconcile);
             bytes[] = 0;
         } // parse-owned analysis unavailable after this point
         assert(encodeDocumentMetadataV2(doc.id, fused.metadata) == encodeDocumentMetadataV2(doc.id, events[0].payload.metadata));
         assert(fused.content.copy() == events[0].payload.content.copy());
-        assert(fused.metadata.standardValue(StandardMetadataKey.title) == "Editorial article");
+        assert(fused.metadata.standardValue(StandardMetadataKey.title) == (reconcile ? "Editorial article" : "Editorial article - portal"));
         assert(fused.metadata.standardSourceStage(StandardMetadataKey.title) == htmlMetadataAnnotateStageKeyV1);
     }
 }

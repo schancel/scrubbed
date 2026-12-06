@@ -202,7 +202,8 @@ private bool captureText(const ref HtmlTree source, const ref SemanticAnalysis f
 }
 
 private bool grid(const ref HtmlTree source, const ref SemanticAnalysis facts,
-        const size_t[] retained, size_t root, ref Grid result, ref size_t anchorCount) pure {
+        const size_t[] retained, size_t root, ref Grid result, ref size_t anchorCount,
+        bool geometryOnly = false) pure {
     result.root = root;
     SourceRow[] rows;
     bool incomplete;
@@ -212,17 +213,17 @@ private bool grid(const ref HtmlTree source, const ref SemanticAnalysis facts,
         if (node.name == "table") { i = facts.nodes[i].subtreeEnd; continue; }
         if (node.kind != HtmlNodeKind.element) { ++i; continue; }
         if (node.name == "caption" && node.parentIndex == root) {
-            if (retained[i] != none && !facts.nodes[i].has(SemanticNodeFlag.hidden)) result.captions ~= i;
+            if (!geometryOnly && retained[i] != none && !facts.nodes[i].has(SemanticNodeFlag.hidden)) result.captions ~= i;
         }
         if (node.name != "tr") { ++i; continue; }
         SourceRow row;
         row.node = i;
         if (!rowGroup(source, root, i, row.group)) malformed = true;
-        if (retained[i] == none || facts.nodes[i].has(SemanticNodeFlag.hidden)) incomplete = true;
+        if ((!geometryOnly && retained[i] == none) || facts.nodes[i].has(SemanticNodeFlag.hidden)) incomplete = true;
         for (size_t j = i+1; j < facts.nodes[i].subtreeEnd; j = facts.nodes[j].subtreeEnd) {
             const ref cell = source.nodes[j];
             if (cell.parentIndex != i || (cell.name != "td" && cell.name != "th")) continue;
-            if (retained[j] == none || facts.nodes[j].has(SemanticNodeFlag.hidden)) { incomplete = true; continue; }
+            if ((!geometryOnly && retained[j] == none) || facts.nodes[j].has(SemanticNodeFlag.hidden)) { incomplete = true; continue; }
             if (++anchorCount > maxProjectedAnchors) return false;
             Anchor a;
             a.node = j; a.rowNode = i; a.groupNode = row.group;
@@ -238,7 +239,7 @@ private bool grid(const ref HtmlTree source, const ref SemanticAnalysis facts,
             if (!span(attribute(cell, "colspan"), colSpanPresent, 1000, false, a.columnSpan)) {
                 a.columnSpan = none; malformed = true;
             }
-            if (!captureText(source, facts, retained, a)) return false;
+            if (!geometryOnly && !captureText(source, facts, retained, a)) return false;
             row.anchors ~= result.anchors.length;
             result.anchors ~= a;
         }
@@ -287,6 +288,38 @@ private bool grid(const ref HtmlTree source, const ref SemanticAnalysis facts,
         result.rows = result.columns = 0;
         foreach (ref a; result.anchors) a.row = a.column = a.effectiveRows = none;
     }
+    return true;
+}
+
+/// Trusted source-owned geometry witness for a narrow missing native
+/// scope=col header repair. This computes physical source geometry only;
+/// it is not an emitted grid, does not expand the selected map, and never
+/// licenses a header solely because some unrelated cell was retained.
+/// A malformed, hidden, bounded or incomplete source grid earns no scope
+/// witness. The caller independently proves each retained body cell's path
+/// and each candidate header's source ownership and visibility.
+package bool sourceTableColumnWitnessesFromFacts(const ref HtmlTree source,
+        const ref SemanticAnalysis facts, size_t table,
+        scope const(bool)[] retainedData, scope bool[] witnessedHeaders) pure {
+    if (!facts.valid || source.nodes.length != facts.nodes.length ||
+            source.nodes.length != retainedData.length || source.nodes.length != witnessedHeaders.length ||
+            table >= source.nodes.length || source.nodes[table].name != "table" ||
+            source.nodes[table].kind != HtmlNodeKind.element ||
+            facts.nodes[table].has(SemanticNodeFlag.hidden) ||
+            facts.nodes[table].subtreeEnd <= table || facts.nodes[table].subtreeEnd > source.nodes.length)
+        return false;
+    Grid structure;
+    size_t anchors;
+    if (!grid(source,facts,null,table,structure,anchors,true) || structure.status != "complete") return false;
+    auto covered = new bool[structure.columns];
+    foreach (const ref a; structure.anchors) {
+        if (!retainedData[a.node]) continue;
+        if (a.header && (a.groupNode == none || source.nodes[a.groupNode].name != "tbody" ||
+                attribute(source.nodes[a.node],"scope") != "row")) continue;
+        covered[a.column .. a.column+a.columnSpan] = true;
+    }
+    foreach (const ref a; structure.anchors)
+        if (a.header && a.columnSpan == 1 && covered[a.column]) witnessedHeaders[a.node] = true;
     return true;
 }
 

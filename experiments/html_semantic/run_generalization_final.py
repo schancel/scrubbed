@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Source-sealed ownership generalization; private, one-shot final admission."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import run_architecture_final as old
+from evaluate_generalization_editorial import article_metrics
+from generalization_smoke import verify_activation_positive
+from generalization_uncertainty import evidence_uncertainty
+from evaluate_generalization_evidence import metrics as evidence_metrics
+from run_parallel_final import admit, summarize_cohorts, verified_cohorts
+from run_followup_final import git, pin, sha, verify_case_bytes
+
+PRIOR = '5eb24db6abfe59112c043c47b4f8d6ea3fa6ca49'
+FULL = dict.fromkeys((*sorted(old.FLAGS), 'source-url-from-record-key', 'include-source-identity'), True)
+DEPENDENCIES = {
+    'recover-fragmented-editorial': (),
+    'recover-unclassified-editorial': (),
+    'repair-source-table-headers': (),
+    'include-document-support': (),
+    'include-primary-column-support': ('include-document-support',),
+    'generalize-alternates': (),
+    'generalize-structured-alternates': (),
+    'generalize-discussion': (),
+    'reconcile-source-evidence': (),
+}
+SEALS = old.HERE / 'generalization-corpus-seals.json'
+
+
+def validate_plan(plan):
+    if set(plan) != {'candidate_commit', 'enabled_flags', 'preserve_join_controls'}:
+        raise ValueError('exact reviewed plan fields required')
+    candidate = plan['candidate_commit']
+    if len(candidate) != 40 or pin(candidate) != candidate:
+        raise ValueError('exact candidate required')
+    git(['merge-base', '--is-ancestor', PRIOR, candidate])
+    flags = plan['enabled_flags']
+    if (not isinstance(flags, list) or len(set(flags)) != len(flags)
+            or not set(flags) <= DEPENDENCIES.keys()
+            or any(not set(DEPENDENCIES[f]) <= set(flags) for f in flags)):
+        raise ValueError('unsupported activation set')
+    joins = plan['preserve_join_controls']
+    if not isinstance(joins, bool):
+        raise ValueError('explicit matched renderer profile required')
+    full = {**FULL, **({'preserve-join-controls': True} if joins else {})}
+
+    def mode(commit, options):
+        return dict(commit=commit, route='ownership', options=options)
+
+    modes = {
+        'legacy': dict(commit=old.BASE, route='legacy', options={}),
+        'prior': mode(PRIOR, full),
+        'candidate-old-options': mode(candidate, full),
+    }
+    for flag in sorted(flags):
+        modes['only-' + flag] = mode(candidate, {**full, **dict.fromkeys((*DEPENDENCIES[flag], flag), True)})
+    modes['combined'] = mode(candidate, {**full, **dict.fromkeys(flags, True)})
+    return modes
+
+
+def load_partition(config, partition):
+    seals = json.loads(SEALS.read_bytes())[partition]
+    expected = {name: (v['kind'], v['sha256']) for name, v in seals.items()}
+    if partition == 'final':
+        return verified_cohorts(config, expected)
+    items = json.loads(config.read_bytes())
+    if not isinstance(items, list) or len(items) != len(expected):
+        raise ValueError('wrong validation cohort count')
+    result = {}
+    seen = set()
+    families = {}
+    for item in items:
+        name = item['name']
+        kind, digest = expected[name]
+        path = Path(item['manifest']).resolve(strict=True)
+        if (name in result or item['kind'] != kind or item['manifest_sha256'] != digest or sha(path) != digest):
+            raise ValueError('validation seal mismatch')
+        cases = json.loads(path.read_bytes())
+        if not cases:
+            raise ValueError('empty validation cohort')
+        for c in cases:
+            if c['partition'] != 'validation' or (kind == 'mixed' and c.get('discussion_scope') != 'complete-visible-capture'):
+                raise ValueError('invalid validation partition or scope')
+            verify_case_bytes(c, path.parent, kind == 'mixed')
+            f = c['publisher_family']
+            if c['sha256'] in seen or (f in families and families[f] != name):
+                raise ValueError('cross-cohort duplicate or publisher family')
+            seen.add(c['sha256'])
+            families[f] = name
+        result[name] = dict(root=path.parent, kind=kind, digest=digest, cases=cases)
+    return result
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--cohorts', type=Path, required=True)
+    p.add_argument('--plan', type=Path, required=True)
+    p.add_argument('--plan-sha', required=True)
+    p.add_argument('--lexbor', type=Path, required=True)
+    p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--partition', choices=['validation', 'final'], required=True)
+    p.add_argument('--acknowledge-converged', action='store_true')
+    a = p.parse_args()
+    os.umask(0o077)
+    raw = a.plan.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != a.plan_sha or git(['status', '--porcelain']):
+        raise ValueError('sealed clean evaluator required')
+    evaluator_commit = pin('HEAD')
+    if a.partition == 'final' and not a.acknowledge_converged:
+        raise ValueError('explicit exact final freeze required')
+    modes = validate_plan(json.loads(raw))
+    cohorts = load_partition(a.cohorts, a.partition)
+    summary = summarize_cohorts(cohorts)
+    out, lexbor = a.out.resolve(), a.lexbor.resolve(strict=True)
+    if out.is_relative_to(old.REPO):
+        raise ValueError('private output outside checkout required')
+    out.mkdir(mode=0o700, parents=False, exist_ok=False)
+    built, binaries = {}, {}
+    for label, mode in modes.items():
+        commit = mode['commit']
+        if commit not in built:
+            built[commit] = old.build(label, mode, out, lexbor)
+        binaries[label] = built[commit]
+    old.article_metrics = article_metrics
+    old.evidence_metrics = evidence_metrics
+    smoke = old.authored_smoke(modes, binaries, out)
+    activation = verify_activation_positive(modes, binaries, out)
+    current = load_partition(a.cohorts, a.partition)
+    if summary != summarize_cohorts(current) or pin('HEAD') != evaluator_commit or git(['status', '--porcelain']):
+        raise ValueError('sealed inputs changed after build')
+    frozen = dict(input_seals=sorted(v['digest'] for v in current.values()), cohorts=summary,
+                  corpus_registry_sha=sha(SEALS), plan_sha=a.plan_sha, modes=modes, lexbor_sha=sha(lexbor),
+                  binaries={k: sha(v) for k, v in binaries.items()}, evaluation_commit=evaluator_commit,
+                  projection_evaluator_commit=old.PROJECTION_EVALUATOR, smoke_rows=smoke, activation_smoke=activation)
+    (out / 'freeze.json').write_text(json.dumps(frozen, indent=2))
+    if a.partition == 'final':
+        admit(frozen, Path.home() / 'Library/Caches/scrubd-gen-private/final-run-admissions')
+    rows = list(old.evaluate(current, modes, binaries))
+    with (out / 'aggregate.jsonl').open('x') as f:
+        for row in (*rows, *evidence_uncertainty(rows)):
+            f.write(json.dumps(row, sort_keys=True) + '\n')
+    digest = sha(out / 'aggregate.jsonl')
+    (out / 'SUCCESS.json').write_text(json.dumps(dict(frozen=frozen, aggregate_sha=digest), indent=2))
+    print(json.dumps(dict(status='complete', partition=a.partition, aggregate_sha=digest, cohorts=summary), sort_keys=True))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError, KeyError, TypeError):
+        raise SystemExit('private generalization campaign failed; no source diagnostics emitted') from None

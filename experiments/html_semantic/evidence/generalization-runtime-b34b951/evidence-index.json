@@ -1,0 +1,12 @@
+{
+  "runtime": "b34b951037d4b382ec0486130d827344b183014a",
+  "mask": 511,
+  "harness_commit": "16f21ca6b682f7967c9d474ffe4193cce1fc16d4",
+  "ordinary_timed_attempts": 52900,
+  "counted_timed_attempts": 52900,
+  "native_gate_sha256": "73e14140d675677a5ebe93c0a1ae07d08de55ea2bb9f09d7c2e8b51cb156696b",
+  "resource_receipt_sha256": "a3b036891bd2c7f7e56efc44a63f558497e66f6a69baa4c8b92b6b83d3a90dec",
+  "resource_plan_sha256": "2ffc7085677c3d0b5a3f513c5f4b024977287e98354ff17c90fc1548047ef08e",
+  "generated_report_sha256": "3dcb6257e2ce48dedeab4b6760dcfac712f10b8168b57c25734170407e6b303e",
+  "report_generator_sha256": "bb35d351080733f58db78deee60a13e409accd660abdac61922deec71c9a5546"
+}

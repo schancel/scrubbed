@@ -8,6 +8,7 @@ import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxN
 import effects.html_tree_walk : attribute, white;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml;
 import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind;
+import effects.html_ownership_projection : sourceTableColumnWitnessesFromFacts;
 import effects.html_main_content : extractMainContent, MainContentStatus, ExtractionMode,
     selectedContentTreeWithSourceNodes;
 
@@ -342,6 +343,451 @@ private OwnedEditorialProjection selectWorking(const ref HtmlTree source,
     return result;
 }
 
+/// Recover an omitted native header only through explicit same-table
+/// `headers` IDREF or a native column scope in a retained thead and a
+/// separately retained data cell. Physical table membership, exact retained
+/// row/source paths, and global unique ID where supplied establish authority. Generic class/id scoring cannot override that
+/// relationship. This does not broaden article selection or reclassify a
+/// compatibility fallback. It never inserts a row, table or data cell.
+package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
+        const ref SemanticAnalysis facts, ref SemanticRegion region,
+        scope const(size_t)[] excludedRoots = null) pure {
+    if (!validFacts(source, facts) || region.kind == SemanticRegionKind.discussion ||
+            region.kind == SemanticRegionKind.forum ||
+            !region.sourceNodes.length || region.sourceRoot != region.sourceNodes[0] ||
+            region.sourceNodes.length != region.tree.nodes.length ||
+            region.sourceRoot >= source.nodes.length) return false;
+    const n = source.nodes.length;
+    const end = facts.nodes[region.sourceRoot].subtreeEnd;
+    auto keep = new bool[n];
+    bool hasTable;
+    foreach (i, src; region.sourceNodes) {
+        if (src < region.sourceRoot || src >= end || (i && src <= region.sourceNodes[i-1])) return false;
+        const ref a = source.nodes[src];
+        const ref b = region.tree.nodes[i];
+        if (a.kind != b.kind || a.name != b.name || a.text != b.text || a.attributes != b.attributes ||
+                (!i && b.parentIndex != none) ||
+                (i && (b.parentIndex >= i || region.sourceNodes[b.parentIndex] != a.parentIndex))) return false;
+        keep[src] = true;
+        hasTable |= a.kind == HtmlNodeKind.element && a.name == "table";
+    }
+    if (!hasTable) return false;
+
+    // IDs are case-sensitive and unique within the document, not merely
+    // within this selected table. Duplicate or foreign IDs convey no proof.
+    size_t[string] ids;
+    auto tableFor = new size_t[n];
+    auto excluded = new bool[n];
+    size_t previousEnd;
+    foreach (root; excludedRoots) {
+        if (root >= n || root < previousEnd) return false;
+        previousEnd = facts.nodes[root].subtreeEnd;
+        excluded[root .. previousEnd] = true;
+    }
+    size_t retainedTables;
+    foreach (i, ref const node; source.nodes) {
+        const p = node.parentIndex;
+        tableFor[i] = node.kind == HtmlNodeKind.element && node.name == "table" ? i :
+            p == none ? none : tableFor[p];
+        if (node.kind != HtmlNodeKind.element) continue;
+        const id = attribute(node, "id");
+        if (id.length) {
+            auto existing = id in ids;
+            if (existing !is null) *existing = none;
+            else ids[id] = i;
+        }
+        if (tableFor[i] == i && keep[i] && ++retainedTables > 256) return false;
+    }
+
+    bool physicalCell(size_t i, size_t table) pure {
+        auto row = source.nodes[i].parentIndex;
+        if (row == none || source.nodes[row].name != "tr") return false;
+        auto group = source.nodes[row].parentIndex;
+        if (group == table) return true;
+        if (group == none) return false;
+        const tag = source.nodes[group].name;
+        return (tag == "thead" || tag == "tbody" || tag == "tfoot") && source.nodes[group].parentIndex == table;
+    }
+    // The selected table must itself be in an unambiguous explicit article
+    // owner. Source-role proof does not borrow from a nearby independent
+    // article, nested table in a reply, or a generic page layout grid.
+    auto tableAuthority = new ubyte[n]; // 0 unknown, 1 no, 2 yes
+    bool ownedTable(size_t table) pure {
+        if (tableAuthority[table]) return tableAuthority[table] == 2;
+        tableAuthority[table] = 1;
+        const role = attribute(source.nodes[table], "role");
+        if (excluded[table] || (role.length && role != "table")) return false;
+        size_t owner = none;
+        for (auto p = table; p != none; p = source.nodes[p].parentIndex) {
+            if (articleOwner(source.nodes[p])) {
+                if (owner != none || blockedPathNode(source, facts, p, p)) return false;
+                owner = p;
+            } else if (blockedPathNode(source, facts, p, p) || scopePresent(source.nodes[p])) return false;
+        }
+        if (owner == none) return false;
+        tableAuthority[table] = 2;
+        return true;
+    }
+    bool safeCellPath(size_t i, size_t table) pure {
+        for (auto p = i; p != table; p = source.nodes[p].parentIndex)
+            if (excluded[p] || blockedPathNode(source, facts, p, table)) return false;
+        return true;
+    }
+    bool interactive(const ref HtmlNode node) pure {
+        foreach (ref const a; node.attributes) {
+            if (a.name == "contenteditable" || a.name == "tabindex" || a.name == "aria-haspopup" ||
+                    (a.name.length > 2 && a.name[0..2] == "on")) return true;
+        }
+        return false;
+    }
+    // An IDREF is not permission to restore an interactive/foreign or
+    // hidden subtree; permit plain text and a narrowly bounded inline
+    // source label only. Refusal leaves geometry incomplete as before.
+    bool safeHeader(size_t i, size_t table) pure {
+        const ref cell = source.nodes[i];
+        if (cell.kind != HtmlNodeKind.element || cell.name != "th" || keep[i] ||
+                tableFor[i] != table || !physicalCell(i, table) ||
+                !keep[cell.parentIndex] || !safeCellPath(i, table) ||
+                !facts.nodes[i].visibleTextBytes || interactive(cell)) return false;
+        foreach (j; i+1 .. facts.nodes[i].subtreeEnd) {
+            const ref node = source.nodes[j];
+            if (keep[j] || excluded[j] || blockedPathNode(source, facts, j, table)) return false;
+            if (node.kind == HtmlNodeKind.text) continue;
+            bool inlineLabel;
+            foreach (tag; ["span", "strong", "em", "b", "i", "u", "small", "sup", "sub",
+                    "abbr", "dfn", "code", "br", "wbr", "s", "mark", "a"])
+                if (node.name == tag) { inlineLabel = true; break; }
+            if (!inlineLabel) return false;
+            // A link can carry a label, not an independent action control.
+            auto role = attribute(node,"role");
+            if (role.length && (role != "link" || node.name != "a")) return false;
+            if (interactive(node)) return false;
+        }
+        return !attribute(cell,"role").length;
+    }
+    bool changed;
+    size_t restored;
+    auto hasRetainedData = new bool[n];
+    auto retainedData = new bool[n];
+    foreach (src; region.sourceNodes) {
+        const ref cell = source.nodes[src];
+        if (cell.kind != HtmlNodeKind.element || (cell.name != "td" && cell.name != "th")) continue;
+        auto table = tableFor[src];
+        auto references = attribute(cell, "headers");
+        if (table == none || !keep[table] || !ownedTable(table) ||
+                !physicalCell(src, table) || !safeCellPath(src, table)) continue;
+        // A retained explicit body row label is a physical column anchor,
+        // independently of a td. Header-to-header IDREF recovery remains
+        // disallowed; only the geometry-checked scope route uses this proof.
+        if (cell.name == "th") {
+            auto group=source.nodes[cell.parentIndex].parentIndex;
+            if (group == none || source.nodes[group].name != "tbody" ||
+                    attribute(cell,"scope") != "row") continue;
+        }
+        hasRetainedData[table] = true;
+        retainedData[src] = true;
+        if (cell.name!="td" || !references.length) continue;
+        size_t at;
+        while (at < references.length) {
+            while (at < references.length && white(references[at])) ++at;
+            const begin = at;
+            while (at < references.length && !white(references[at])) ++at;
+            if (begin == at) break;
+            const found = references[begin..at] in ids;
+            if (found is null || *found == none || !safeHeader(*found, table)) continue;
+            if (++restored > 8192) return false; // same physical-anchor cap as source projection
+            keep[*found .. facts.nodes[*found].subtreeEnd] = true;
+            changed = true;
+        }
+    }
+    // HTML also supplies explicit ordinary column ownership without IDREFs:
+    // a native scope=col header in its own retained thead row, with a
+    // retained body-cell (data or explicit tbody row label) witness spanning its exact physical source column.
+    // Restrict this route to one source slot; malformed or hidden source
+    // geometry and ambiguous/group/multislot scope are not inferred.
+    auto builtScopeWitness = new bool[n];
+    auto witnessedHeaders = new bool[n];
+    foreach (src; region.sourceRoot .. end) {
+        const ref cell = source.nodes[src];
+        if (cell.name != "th" || keep[src] || !equalAscii(attribute(cell,"scope"),"col")) continue;
+        auto table = tableFor[src];
+        if (table == none || !hasRetainedData[table] || !safeHeader(src,table)) continue;
+        auto row = cell.parentIndex;
+        auto group = source.nodes[row].parentIndex;
+        if (group == none || source.nodes[group].name != "thead" || source.nodes[group].parentIndex != table)
+            continue;
+        bool single = true;
+        foreach (ref const a; cell.attributes)
+            if ((a.name == "colspan" || a.name == "rowspan") && a.value != "1") single = false;
+        if (!single) continue;
+        auto id = attribute(cell,"id");
+        if (id.length) {
+            auto found = id in ids;
+            if (found is null || *found != src) continue;
+        }
+        if (!builtScopeWitness[table]) {
+            builtScopeWitness[table] = true;
+            sourceTableColumnWitnessesFromFacts(source,facts,table,retainedData,witnessedHeaders);
+        }
+        if (!witnessedHeaders[src]) continue;
+        if (++restored > 8192) return false;
+        keep[src .. facts.nodes[src].subtreeEnd] = true;
+        changed = true;
+    }
+    if (!changed) return false;
+
+    HtmlTree repaired;
+    repaired.observedBytes = region.tree.observedBytes;
+    size_t[] repairedNodes;
+    auto remap = new size_t[n];
+    foreach (i; region.sourceRoot .. end) if (keep[i]) {
+        const ref node = source.nodes[i];
+        if (i != region.sourceRoot && !keep[node.parentIndex]) return false;
+        remap[i] = repaired.nodes.length;
+        repaired.nodes ~= HtmlNode(node.kind, i == region.sourceRoot ? none : remap[node.parentIndex],
+            node.name, node.text, node.attributes.dup);
+        repairedNodes ~= i;
+    }
+    region.tree = repaired;
+    region.sourceNodes = repairedNodes;
+    return true;
+}
+
+/// An unclassified compatibility selection can retain independently declared
+/// source-document support without claiming it is an article. This path
+/// expands only full disjoint native data tables within a single source
+/// document landmark, never arbitrary sibling prose.
+package bool expandSelectedDocumentSupportFromFacts(const ref HtmlTree source,
+        const ref SemanticAnalysis facts, ref SemanticRegion region,
+        scope const(size_t)[] excludedRoots = null, bool allowPrimaryColumn = false) pure {
+    if (!validFacts(source, facts) || region.kind != SemanticRegionKind.other ||
+            !region.compatibilityFallback || !region.sourceNodes.length ||
+            region.sourceRoot >= source.nodes.length || region.sourceNodes[0] != region.sourceRoot ||
+            region.sourceNodes.length != region.tree.nodes.length ||
+            region.explicitEditorialOwner != none) return false;
+    const n = source.nodes.length;
+    const originalRoot = region.sourceRoot;
+    const originalEnd = facts.nodes[originalRoot].subtreeEnd;
+    auto retained = new bool[n];
+    foreach (i, src; region.sourceNodes) {
+        if (src < originalRoot || src >= originalEnd || (i && src <= region.sourceNodes[i-1])) return false;
+        const ref from = source.nodes[src]; const ref held = region.tree.nodes[i];
+        if (from.kind != held.kind || from.name != held.name || from.text != held.text || from.attributes != held.attributes ||
+                (!i && held.parentIndex != none) ||
+                (i && (held.parentIndex >= i || region.sourceNodes[held.parentIndex] != from.parentIndex))) return false;
+        retained[src] = true;
+    }
+
+    auto excluded = new bool[n];
+    size_t previousEnd;
+    foreach (root; excludedRoots) {
+        if (root >= n || root < previousEnd) return false;
+        previousEnd = facts.nodes[root].subtreeEnd;
+        excluded[root .. previousEnd] = true;
+    }
+    // We do not compute CSS/JS visibility. Explicit tabs/panels, ambiguous
+    // collapsed UI and common hidden-presentation markers withhold authority
+    // for *new* tables; they cannot expand a compatibility selection.
+    bool ambiguousPresentation(const ref HtmlNode node) pure {
+        foreach (role; ["tabpanel", "tab", "tablist", "dialog", "menu", "presentation", "none"])
+            if (token(attribute(node,"role"),role)) return true;
+        foreach (marker; ["tab", "tabs", "tabpanel", "tab-panel", "tab_panel", "tab-content", "tab_content",
+                "tab-pane", "tab_pane", "page-tabs", "page_tabs", "collapse", "collapsed", "hidden",
+                "is-hidden", "visually-hidden", "sr-only", "display-none", "d-none",
+                "side-col", "side_col", "side-column", "side_column", "sidebar", "right-col", "right_col",
+                "right-column", "right_column", "related-content", "related_content", "related-links",
+                "related-articles", "related_articles", "recommended-content", "recommendations",
+                "sponsored", "advertisement", "popover", "modal", "dialog"])
+            if (token(attribute(node,"class"),marker) || token(attribute(node,"id"),marker)) return true;
+        const label=attribute(node,"aria-label");
+        foreach (marker; ["sidebar","related","recommended","recommendations","sponsored","advertisement"])
+            if (token(label,marker)) return true;
+        if (token(label,"column") && (token(label,"side") || token(label,"right"))) return true;
+        foreach (tag; ["dialog","summary","object","embed","canvas","video","audio","label"])
+            if (node.name==tag) return true;
+        foreach (ref const a; node.attributes)
+            if (a.name=="popover" || a.name=="popovertarget" || a.name=="aria-modal" ||
+                    a.name=="aria-controls" || a.name=="aria-haspopup" || a.name=="contenteditable" ||
+                    a.name=="tabindex" || (a.name=="aria-expanded" && equalAscii(a.value,"false")) ||
+                    (a.name.length>2 && a.name[0..2]=="on")) return true;
+        const id = attribute(node,"id");
+        if (id.length > 5 && equalAscii(id[0..5],"tabs-")) return true;
+        if (node.name == "details") {
+            bool open;
+            foreach (ref const a; node.attributes) if (a.name == "open") open = true;
+            if (!open) return true;
+        }
+        foreach (ref const a; node.attributes)
+            if (a.name == "role" && (a.value == "button" || a.value == "switch")) return true;
+        return false;
+    }
+    bool pathRole(const ref HtmlNode node, bool owner) pure {
+        const role=attribute(node,"role");
+        if (!role.length || (owner && equalAscii(role,"main")) ||
+                (node.name=="table" && equalAscii(role,"table"))) return true;
+        foreach (allowed; ["region","group","document","list","listitem","heading","paragraph","note"])
+            if (equalAscii(role,allowed)) return true;
+        return false;
+    }
+    bool allowedPath(size_t i, size_t root) pure {
+        for (auto p=i; p!=none; p=source.nodes[p].parentIndex) {
+            if (excluded[p] || blockedPathNode(source,facts,p,root) || ambiguousPresentation(source.nodes[p]) ||
+                    !pathRole(source.nodes[p],p==root))
+                return false;
+            if (p==root) return true;
+        }
+        return false;
+    }
+    bool visibleLandmark(size_t i) pure {
+        for (auto p=i; p!=none; p=source.nodes[p].parentIndex)
+            if (facts.nodes[p].has(SemanticNodeFlag.hidden) || excluded[p] ||
+                    ambiguousPresentation(source.nodes[p])) return false;
+        return true;
+    }
+    bool nativeMain(const ref HtmlNode node) pure {
+        if (node.kind != HtmlNodeKind.element) return false;
+        auto role = attribute(node,"role");
+        return (node.name == "main" && (!role.length || equalAscii(role,"main"))) || equalAscii(role,"main");
+    }
+    bool primaryColumn(const ref HtmlNode node) pure {
+        if (node.kind != HtmlNodeKind.element || (node.name != "div" && node.name != "section") ||
+                attribute(node,"role").length) return false;
+        foreach (marker; ["main-col","main_col","main-column","main_column",
+                          "primary-col","primary_col","primary-column","primary_column"])
+            if (token(attribute(node,"class"),marker)) return true;
+        return false;
+    }
+    size_t owner = none;
+    bool column;
+    foreach (i, ref const node; source.nodes) {
+        if (!nativeMain(node) || !visibleLandmark(i)) continue;
+        if (owner != none) return false;
+        owner = i;
+    }
+    if (owner == none && allowPrimaryColumn) {
+        foreach (i, ref const node; source.nodes) {
+            if (!primaryColumn(node) || !visibleLandmark(i)) continue;
+            if (owner != none) return false;
+            owner = i;
+        }
+        column = owner != none;
+    }
+    if (owner == none || owner >= originalRoot || originalEnd > facts.nodes[owner].subtreeEnd ||
+            scopePresent(source.nodes[owner]) || articleOwner(source.nodes[owner]) ||
+            !allowedPath(originalRoot,owner)) return false;
+    for (size_t p=owner; p!=none; p=source.nodes[p].parentIndex)
+        if (excluded[p] || blockedPathNode(source,facts,p,owner) || ambiguousPresentation(source.nodes[p]) ||
+                !pathRole(source.nodes[p],p==owner)) return false;
+    const end = facts.nodes[owner].subtreeEnd;
+    // A document landmark with another explicit article/typed editorial
+    // region is not authority to join that independent publication.
+    foreach (i; owner+1 .. end)
+        if (!facts.nodes[i].has(SemanticNodeFlag.hidden) &&
+                (articleOwner(source.nodes[i]) || facts.nodes[i].has(SemanticNodeFlag.articleBody))) return false;
+
+    if (column) {
+        // A layout class is not a standardized landmark. Its narrower trial
+        // requires independent document structure: direct visible h1 plus
+        // multiple substantial low-link prose/list siblings; the existing
+        // primary must belong to one of those content branches.
+        uint headings, branches;
+        bool baselineBranch;
+        for (size_t i=owner+1; i<end; i=facts.nodes[i].subtreeEnd) {
+            const ref node=source.nodes[i];
+            const ref fact=facts.nodes[i];
+            if (node.kind != HtmlNodeKind.element || !allowedPath(i,owner)) continue;
+            if (node.name=="h1" && fact.visibleTextBytes && !fact.linkTextBytes) ++headings;
+            if ((node.name=="p" || node.name=="ul" || node.name=="ol") &&
+                    fact.visibleTextBytes>=80 && cast(ulong)fact.linkTextBytes*4<=fact.visibleTextBytes) {
+                ++branches;
+                baselineBranch |= originalRoot>=i && originalEnd<=fact.subtreeEnd;
+            }
+        }
+        if (headings != 1 || branches < 2 || !baselineBranch) return false;
+    }
+
+    void preserveAncestors(size_t p) pure {
+        for (; p!=none && !retained[p]; p=source.nodes[p].parentIndex) {
+            retained[p] = true;
+            if (p==owner) break;
+        }
+    }
+    bool tableRole(const ref HtmlNode node) pure {
+        auto role=attribute(node,"role");
+        if (!role.length) return true;
+        if (node.name=="table") return equalAscii(role,"table");
+        if (node.name=="tr") return equalAscii(role,"row");
+        if (node.name=="thead" || node.name=="tbody" || node.name=="tfoot") return equalAscii(role,"rowgroup");
+        if (node.name=="th") return equalAscii(role,"columnheader") || equalAscii(role,"rowheader");
+        if (node.name=="td") return equalAscii(role,"cell");
+        if (node.name=="a") return equalAscii(role,"link");
+        if (node.name=="img") return equalAscii(role,"img");
+        return false; // arbitrary interactive or foreign roles cannot lend support authority
+    }
+    bool nativeDataTable(size_t root) pure {
+        const role=attribute(source.nodes[root],"role");
+        if (role.length && role!="table") return false;
+        const ref f=facts.nodes[root];
+        if (f.visibleTextBytes == 0 || cast(ulong)f.linkTextBytes*3>f.visibleTextBytes) return false;
+        uint rows, heads, data;
+        bool headGroup, caption;
+        foreach (i; root .. f.subtreeEnd) {
+            const ref node=source.nodes[i];
+            if (retained[i] || excluded[i] || blockedPathNode(source,facts,i,owner) ||
+                    ambiguousPresentation(node) || (i!=root && node.name=="table")) return false;
+            if (node.kind!=HtmlNodeKind.element) continue;
+            if (!tableRole(node)) return false;
+            if (node.name=="caption" && node.parentIndex==root && facts.nodes[i].visibleTextBytes)
+                caption = true;
+            if (node.name=="tr") {
+                auto p=node.parentIndex;
+                if (p!=root && ((source.nodes[p].name!="thead" && source.nodes[p].name!="tbody" &&
+                        source.nodes[p].name!="tfoot") || source.nodes[p].parentIndex!=root)) return false;
+                ++rows;
+            }
+            if (node.name=="td" || node.name=="th") {
+                auto p=node.parentIndex;
+                if (p==none || source.nodes[p].name!="tr") return false;
+                if (node.name=="th" && facts.nodes[i].visibleTextBytes) {
+                    ++heads;
+                    auto group=source.nodes[p].parentIndex;
+                    headGroup |= group!=root && source.nodes[group].name=="thead";
+                } else if (node.name=="td" && facts.nodes[i].visibleTextBytes) ++data;
+            }
+        }
+        return rows>=2 && heads && data && (caption || headGroup);
+    }
+    size_t tables;
+    for (size_t i=owner+1; i<end; ++i) {
+        const ref node=source.nodes[i];
+        if (node.kind!=HtmlNodeKind.element || node.name!="table" || retained[i] ||
+                (column && node.parentIndex!=owner) || !allowedPath(i,owner) || !nativeDataTable(i)) continue;
+        if (++tables>maxOwnedEditorialFragments) return false;
+        preserveAncestors(node.parentIndex);
+        retained[i .. facts.nodes[i].subtreeEnd] = true;
+        i=facts.nodes[i].subtreeEnd-1;
+    }
+    if (!tables) return false;
+    preserveAncestors(source.nodes[originalRoot].parentIndex);
+    if (!retained[owner]) return false;
+    HtmlTree map;
+    map.observedBytes=region.tree.observedBytes;
+    size_t[] mapped;
+    auto remap=new size_t[n];
+    foreach (i; owner .. end) if (retained[i]) {
+        const ref node=source.nodes[i];
+        if (i!=owner && !retained[node.parentIndex]) return false;
+        remap[i]=map.nodes.length;
+        map.nodes~=HtmlNode(node.kind,i==owner?none:remap[node.parentIndex],
+            node.name,node.text,node.attributes.dup);
+        mapped~=i;
+    }
+    region.sourceRoot=owner;
+    region.tree=map;
+    region.sourceNodes=mapped;
+    return true;
+}
+
 /// Borrow facts for this exact parsed source. Excluded roots are supplied
 /// by independently proven owner lanes (discussion or a separately preserved
 /// hidden alternate); sorted disjoint source ordinals only. If expansion does
@@ -486,4 +932,248 @@ unittest {
         foreach (p; i .. f.nodes[i].subtreeEnd) nodes ~= p;
         assert(!isOwnedEditorialSelectionFromFacts(foreign.tree, f, i, nodes));
     }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_markdown : renderMarkdownFrom;
+    import effects.html_ownership_projection : projectRegionEvidence, ProjectionStatus;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    enum p = "Water levels and connected infrastructure are measured every week by the regional council. These observations cover the annual survey and record significant differences between regions. ";
+    enum prefix = "<article><section><p>" ~ p ~ p ~ "</p><p>" ~ p ~ "</p>";
+    enum suffix = "</section></article>";
+    enum header = "<th id='header-year'><span>Reference year</span></th>";
+    enum table = "<table><thead><tr>" ~ header ~ "<th id='site'>Location</th></tr></thead><tbody><tr><td headers='header-year'>2042</td><td headers='site'>North</td></tr></tbody></table>";
+    SemanticRegion baseline(const ref HtmlTree tree) {
+        size_t root = none;
+        foreach (i, ref const n; tree.nodes) if (n.name == "section") { root = i; break; }
+        assert(root != none);
+        auto mapped = selectedContentTreeWithSourceNodes(tree,root);
+        SemanticRegion region;
+        region.kind = SemanticRegionKind.other;
+        region.compatibilityFallback = true;
+        region.sourceRoot = root;
+        region.tree = mapped.tree;
+        region.sourceNodes = mapped.sourceNodes;
+        return region;
+    }
+    auto parsed = parseHtml(cast(const(ubyte)[])(prefix ~ table ~ suffix));
+    assert(parsed.isParsed);
+    const facts = analyzeSemanticHtml(parsed.tree);
+    auto region = baseline(parsed.tree);
+    const originalMap = region.sourceNodes.dup;
+    const originalTree = region.tree.nodes.dup;
+    assert(!renderMarkdownFrom(region.tree,0).canFind("Reference year"));
+    auto prior = projectRegionEvidence(parsed.tree,region);
+    assert(prior.status == ProjectionStatus.projected);
+    assert(parseJSON(prior.json)["tables"][0]["status"].str == "incomplete");
+    assert(repairSelectedTableHeadersFromFacts(parsed.tree, facts, region));
+    assert(region.kind == SemanticRegionKind.other && region.compatibilityFallback);
+    assert(renderMarkdownFrom(region.tree,0).canFind("Reference year"));
+    foreach (j, src; originalMap) {
+        bool found;
+        foreach (i, retained; region.sourceNodes) if (src == retained) {
+            const ref a = originalTree[j]; const ref b = region.tree.nodes[i];
+            assert(a.name == b.name && a.kind == b.kind && a.text == b.text && a.attributes == b.attributes);
+            if (j) assert(originalMap[a.parentIndex] == region.sourceNodes[b.parentIndex]);
+            found = true; break;
+        }
+        assert(found);
+    }
+    auto repaired = projectRegionEvidence(parsed.tree,region);
+    assert(repaired.status == ProjectionStatus.projected);
+    auto grid = parseJSON(repaired.json)["tables"][0];
+    assert(grid["status"].str == "complete" && grid["rows"].integer == 2 && grid["columns"].integer == 2);
+    assert(grid["anchors"][0]["text"].str == "Reference year");
+    assert(grid["anchors"][0]["header"].boolean && grid["anchors"][0]["column"].integer == 0);
+    assert(!repairSelectedTableHeadersFromFacts(parsed.tree,facts,region));
+    // No role/ID inference from duplicate or foreign IDs, absent references,
+    // interactive descendants, hidden/reader content, or independently
+    // excluded subtree. Abstention preserves exact baseline map/payload.
+    enum deniedHeaders = [
+        "<th id='header-year'><button>Reference year</button></th>",
+        "<th id='header-year' role='button'>Reference year</th>",
+        "<th id='header-year' tabindex='0'>Reference year</th>",
+        "<th id='header-year'><span hidden>Private label</span>Reference year</th>",
+        "<th id='header-year'><span class='comments'>Reader text</span>Reference year</th>",
+        "<th id='header-year'><span itemscope itemtype='https://schema.org/Product'>Foreign label</span></th>"
+    ];
+    import std.array : replace;
+    foreach (invalid; deniedHeaders) {
+        auto bad = parseHtml(cast(const(ubyte)[])(prefix ~ table.replace(header,invalid) ~ suffix));
+        assert(bad.isParsed);
+        auto f = analyzeSemanticHtml(bad.tree);
+        auto r = baseline(bad.tree);
+        const map = r.sourceNodes.dup;
+        assert(!repairSelectedTableHeadersFromFacts(bad.tree,f,r));
+        assert(r.sourceNodes == map);
+    }
+    foreach (badText; [
+        prefix ~ table ~ "<div id='header-year'>Foreign duplicate</div>" ~ suffix,
+        prefix ~ table.replace("headers='header-year'", "headers='HEADER-year'") ~ suffix,
+        prefix ~ table.replace("headers='header-year'", "headers='unrelated'") ~ suffix,
+        prefix.replace("article","main") ~ table ~ suffix.replace("article","main"),
+        prefix ~ table.replace("<table>","<table role='presentation'>") ~ suffix,
+        prefix ~ table.replace("headers='header-year'","headers='unrelated'") ~
+            "<table><tr><td headers='header-year'>Outside table</td></tr></table>" ~ suffix
+    ]) {
+        auto bad = parseHtml(cast(const(ubyte)[])badText);
+        assert(bad.isParsed);
+        auto f = analyzeSemanticHtml(bad.tree);
+        auto r = baseline(bad.tree);
+        assert(!repairSelectedTableHeadersFromFacts(bad.tree,f,r));
+    }
+    auto scopedPage = prefix ~ table.replace("headers='header-year'","headers='missing'")
+        .replace("id='header-year'","id='header-year' scope='col'") ~ suffix;
+    auto scoped = parseHtml(cast(const(ubyte)[])scopedPage);
+    const scopedFacts = analyzeSemanticHtml(scoped.tree);
+    auto scopedRegion = baseline(scoped.tree);
+    assert(repairSelectedTableHeadersFromFacts(scoped.tree,scopedFacts,scopedRegion));
+    assert(parseJSON(projectRegionEvidence(scoped.tree,scopedRegion).json)["tables"][0]["status"].str == "complete");
+    foreach (invalidScope; ["scope='colgroup'", "scope='row'", "scope='col colgroup'",
+            "scope='col' colspan='2'", "scope='col' rowspan='0'", "scope='col' colspan='bad'"]) {
+        auto bad = parseHtml(cast(const(ubyte)[])scopedPage.replace("scope='col'",invalidScope));
+        auto r = baseline(bad.tree);
+        const f = analyzeSemanticHtml(bad.tree);
+        assert(!repairSelectedTableHeadersFromFacts(bad.tree,f,r));
+    }
+    // Physical column witness must correspond to a retained data cell, not
+    // merely any data cell elsewhere in a partially pruned grid. Hidden or
+    // malformed whole-source geometry cannot confer an implicit scope.
+    foreach (invalidData; [
+        "<td id='header-pruned' headers='missing'>2042</td>",
+        "<td hidden headers='missing'>2042</td>",
+        "<td colspan='bad' headers='missing'>2042</td>"
+    ]) {
+        auto bad = parseHtml(cast(const(ubyte)[])scopedPage.replace("<td headers='missing'>2042</td>",invalidData));
+        auto r = baseline(bad.tree);
+        const f = analyzeSemanticHtml(bad.tree);
+        assert(!repairSelectedTableHeadersFromFacts(bad.tree,f,r));
+    }
+    // A legitimate spanning retained cell does witness its occupied source
+    // columns; retained geometry includes exact declared spans.
+    auto spanning = parseHtml(cast(const(ubyte)[])scopedPage.replace(
+        "<td headers='missing'>2042</td><td headers='site'>North</td>",
+        "<td colspan='2'>2042 and North</td>"));
+    const spanFacts = analyzeSemanticHtml(spanning.tree);
+    auto spanRegion = baseline(spanning.tree);
+    assert(repairSelectedTableHeadersFromFacts(spanning.tree,spanFacts,spanRegion));
+    // A native tbody row header explicitly labels the retained source
+    // row and therefore witnesses the physical column it occupies.
+    auto rowScopePage=scopedPage.replace("<td headers='missing'>2042</td>","<th scope='row'>2042</th>");
+    auto rowScope=parseHtml(cast(const(ubyte)[])rowScopePage);
+    const rowFacts=analyzeSemanticHtml(rowScope.tree);
+    auto rowRegion=baseline(rowScope.tree);
+    assert(repairSelectedTableHeadersFromFacts(rowScope.tree,rowFacts,rowRegion));
+    foreach (invalidRow; ["<th>2042</th>","<th scope='col'>2042</th>",
+            "<th scope='rowgroup'>2042</th>","<th id='header-pruned' scope='row'>2042</th>"]) {
+        auto bad=parseHtml(cast(const(ubyte)[])rowScopePage.replace("<th scope='row'>2042</th>",invalidRow));
+        const badFacts=analyzeSemanticHtml(bad.tree);
+        auto b=baseline(bad.tree);
+        assert(!repairSelectedTableHeadersFromFacts(bad.tree,badFacts,b));
+    }
+    auto outsideBody=parseHtml(cast(const(ubyte)[])rowScopePage.replace("<tbody>","<tfoot>").replace("</tbody>","</tfoot>"));
+    const outsideFacts=analyzeSemanticHtml(outsideBody.tree);
+    auto outsideRegion=baseline(outsideBody.tree);
+    assert(!repairSelectedTableHeadersFromFacts(outsideBody.tree,outsideFacts,outsideRegion));
+    auto wrongGroup = parseHtml(cast(const(ubyte)[])scopedPage.replace("<thead>","<tbody>").replace("</thead>","</tbody>"));
+    auto wrongRegion = baseline(wrongGroup.tree);
+    const wrongFacts = analyzeSemanticHtml(wrongGroup.tree);
+    assert(!repairSelectedTableHeadersFromFacts(wrongGroup.tree,wrongFacts,wrongRegion));
+    auto excluded = baseline(parsed.tree);
+    size_t headerRoot = none;
+    foreach (i, ref const n; parsed.tree.nodes)
+        if (attribute(n,"id") == "header-year") { headerRoot = i; break; }
+    assert(headerRoot != none);
+    assert(!repairSelectedTableHeadersFromFacts(parsed.tree,facts,excluded,[headerRoot]));
+    auto inconsistent = excluded;
+    inconsistent.tree.nodes = inconsistent.tree.nodes.dup;
+    inconsistent.tree.nodes[0].name = "div";
+    assert(!repairSelectedTableHeadersFromFacts(parsed.tree,facts,inconsistent));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_markdown : renderMarkdownFrom;
+    import effects.html_ownership_projection : projectRegionEvidence, ProjectionStatus;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import std.array : replace;
+    enum observation = "The engineers examined recorded water levels for several weeks after the regional safety consultation. ";
+    enum branch1 = "<ul><li id='chosen'>" ~ observation ~ observation ~ "</li></ul>";
+    enum branch2 = "<p>" ~ observation ~ "Independent body not selected by the baseline.</p>";
+    enum data = "<table><thead><tr><th>Depth</th><th>Count</th></tr></thead><tbody><tr><td>14</td><td>18</td></tr></tbody></table>";
+    enum mainPage = "<main><h1>Measured annual report</h1>" ~ branch1 ~ branch2 ~ data ~ "</main>";
+    SemanticRegion baseline(const ref HtmlTree tree) {
+        size_t root=none;
+        foreach (i,ref const n;tree.nodes)
+            if (attribute(n,"id")=="chosen") { root=i; break; }
+        assert(root!=none);
+        auto held=selectedContentTreeWithSourceNodes(tree,root);
+        SemanticRegion r;
+        r.kind=SemanticRegionKind.other; r.compatibilityFallback=true;
+        r.sourceRoot=root; r.tree=held.tree; r.sourceNodes=held.sourceNodes;
+        return r;
+    }
+    auto parsed=parseHtml(cast(const(ubyte)[])mainPage);
+    const facts=analyzeSemanticHtml(parsed.tree);
+    auto r=baseline(parsed.tree);
+    const original=r.sourceNodes.dup;
+    assert(expandSelectedDocumentSupportFromFacts(parsed.tree,facts,r));
+    assert(r.kind==SemanticRegionKind.other && r.compatibilityFallback && r.explicitEditorialOwner==none);
+    assert(parsed.tree.nodes[r.sourceRoot].name=="main");
+    foreach (src;original) assert(r.sourceNodes.canFind(src));
+    auto markdown=renderMarkdownFrom(r.tree,0);
+    assert(markdown.canFind("recorded water levels") && markdown.canFind("Count") &&
+        !markdown.canFind("Independent body not selected"));
+    auto evidence=projectRegionEvidence(parsed.tree,r);
+    assert(evidence.status==ProjectionStatus.projected);
+    auto grid=parseJSON(evidence.json)["tables"][0];
+    assert(grid["status"].str=="complete" && grid["columns"].integer==2 && grid["rows"].integer==2);
+    auto classPage=mainPage.replace("<main>","<div class='main_col'>").replace("</main>","</div>");
+    auto p=parseHtml(cast(const(ubyte)[])classPage);
+    const f=analyzeSemanticHtml(p.tree);
+    auto c=baseline(p.tree);
+    assert(!expandSelectedDocumentSupportFromFacts(p.tree,f,c));
+    assert(expandSelectedDocumentSupportFromFacts(p.tree,f,c,null,true));
+    assert(c.kind==SemanticRegionKind.other && c.compatibilityFallback && c.explicitEditorialOwner==none);
+    assert(renderMarkdownFrom(c.tree,0).canFind("Count"));
+    foreach (badPage; [
+        mainPage.replace(data,"<section role='tabpanel'>"~data~"</section>"),
+        mainPage.replace(data,"<div class='tab-content'>"~data~"</div>"),
+        mainPage.replace(data,"<div class='visually-hidden'>"~data~"</div>"),
+        mainPage.replace(data,"<div hidden>"~data~"</div>"),
+        mainPage.replace(data,"<aside>"~data~"</aside>"),
+        mainPage.replace(data,"<div itemscope itemtype='https://schema.org/Product'>"~data~"</div>"),
+        mainPage.replace(data,"<article>"~data~"</article>"),
+        mainPage.replace(data,"<details>"~data~"</details>"),
+        mainPage.replace(data,"<dialog open>"~data~"</dialog>"),
+        mainPage.replace(data,"<div popover>"~data~"</div>"),
+        mainPage.replace(data,"<div class='side-col'>"~data~"</div>"),
+        mainPage.replace(data,"<div class='right_column'>"~data~"</div>"),
+        mainPage.replace(data,"<div class='related-content'>"~data~"</div>"),
+        mainPage.replace(data,"<div aria-label='Related content'>"~data~"</div>"),
+        mainPage.replace(data,"<div role='search'>"~data~"</div>"),
+        mainPage.replace("<td>14</td>","<td><span role='checkbox'>14</span></td>"),
+
+        mainPage.replace("<table>","<table role='presentation'>"),
+        mainPage.replace("<th>Depth</th>","<td>Depth</td>").replace("<th>Count</th>","<td>Count</td>"),
+        mainPage~"<main>Conflicting source owner</main>",
+        classPage.replace(data,"<section>"~data~"</section>"), // no class-role nested grid
+        classPage.replace("<h1>Measured annual report</h1>",""),
+        classPage.replace(branch2,""),
+        classPage~"<div class='main_col'>Competing layout</div>"
+    ]) {
+        auto bad=parseHtml(cast(const(ubyte)[])badPage);
+        const badFacts=analyzeSemanticHtml(bad.tree);
+        auto b=baseline(bad.tree); const map=b.sourceNodes.dup;
+        assert(!expandSelectedDocumentSupportFromFacts(bad.tree,badFacts,b,null,true));
+        assert(b.sourceNodes==map);
+    }
+    auto e=baseline(parsed.tree);
+    size_t table=none;
+    foreach(i,ref const n;parsed.tree.nodes) if(n.name=="table"){table=i;break;}
+    assert(table!=none);
+    assert(!expandSelectedDocumentSupportFromFacts(parsed.tree,facts,e,[table]));
 }

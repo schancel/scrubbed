@@ -11,6 +11,8 @@ import sqlite3
 import subprocess
 import tempfile
 
+from generalization_resource_modes import flags_for_mask
+
 HTML = """<article><h1>EDITORIAL HEADLINE</h1>
 <div itemprop="articleBody"><p>Editorial witnesses described the public meeting
 and the proposed change. The local council published the details independently.</p>
@@ -39,11 +41,19 @@ def main():
     parser.add_argument("--fused", action="store_true", help="enable source metadata in the ownership stage")
     parser.add_argument("--ownership-all", action="store_true",
                         help="enable all source-ownership evidence types independently of structure flags")
+    parser.add_argument("--generalized-mask", type=int, default=None,
+                        help="enable selected separately accepted generalization flags; requires --ownership-all")
     parser.add_argument("--stage", choices=("html-semantic-split", "html-discussion-split", "html-ownership-split"),
                         default="html-discussion-split")
     args = parser.parse_args()
     if (args.fused or args.ownership_all) and args.stage != "html-ownership-split":
         parser.error("ownership flags require the ownership stage")
+    if args.generalized_mask is not None and not args.ownership_all:
+        parser.error("generalization mask requires all prior ownership options")
+    try:
+        generalized_flags = flags_for_mask(args.generalized_mask if args.generalized_mask is not None else 0)
+    except ValueError as error:
+        parser.error(str(error))
     binary = str(args.binary.resolve())
     stage = ["--stage", "semantic-v1=" + args.stage]
     html = HTML
@@ -69,8 +79,10 @@ def main():
         config_options.update({
             "owned-editorial": True, "include-alternates": True,
             "include-region-evidence": True, "include-discussion-graph": True})
+    for name in generalized_flags:
+        config_options[name] = True
     for name in ("annotate-source-metadata", "owned-editorial", "include-alternates",
-                 "include-region-evidence", "include-discussion-graph"):
+                 "include-region-evidence", "include-discussion-graph", *generalized_flags):
         if config_options.get(name):
             stage += ["--stage-option", name + "=boolean:true"]
     primary_suffixes = (("-article.md", "-other.md") if args.stage == "html-ownership-split" else

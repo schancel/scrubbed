@@ -1,0 +1,1 @@
+{"documents": 59, "latency_ms": {"baseline": {"median": 17.810834004194476, "p95": 81.74591598799452}, "nested": {"median": 17.93008399545215, "p95": 58.707207994302735}}, "peak_child_rss_bytes_combined": 15515648, "repeats": 3}

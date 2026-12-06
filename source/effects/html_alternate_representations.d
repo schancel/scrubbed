@@ -53,6 +53,7 @@ struct AlternateEvidence {
     bool plainTextPayload; // declared plain text control; never interpret literal markup
     size_t sourcePageCanonicalNode = size_t.max; // self-declared page identity, not trusted URL or DOM ownership
     string sourceObjectType; // explicit typed schema object for additional canonical-bound bodies
+    bool flattenedTextComparison; // exact visible paragraph text spans, source boundaries unknown
 }
 
 struct AlternateEvidenceResult {
@@ -752,6 +753,125 @@ private void comparePayload(ref AlternateEvidence rec, scope const WitnessGroup[
     else rec.relation = AlternateRelation.partialParagraphText;
 }
 
+/// Bounded exact normalized-whitespace text comparison of a flattened
+/// structured body to independently observed visible paragraph witnesses.
+/// The raw source payload and source ownership are unchanged. Inferred
+/// span boundaries are comparison coordinates, not source paragraph
+/// assertions, and ordinary proven paragraph matches always take priority.
+private enum size_t maxFlatProofWork = 16 * 1024 * 1024;
+private enum size_t minFlatWitnessBytes = 100;
+private struct RawTextCoordinate { uint begin, end; }
+private struct MappedText {
+    string normalized;
+    RawTextCoordinate[] coordinates;
+}
+
+private MappedText mapWhitespace(string raw) pure {
+    import std.utf : decode;
+    auto text = appender!string;
+    auto mapped = appender!(RawTextCoordinate[]);
+    size_t p, whiteBegin = size_t.max;
+    try {
+        while (p < raw.length) {
+            const begin = p;
+            const c = decode(raw,p);
+            if (isWhite(c)) {
+                if (text.data.length && whiteBegin == size_t.max) whiteBegin = begin;
+                continue;
+            }
+            if (whiteBegin != size_t.max) {
+                text.put(' ');
+                mapped.put(RawTextCoordinate(cast(uint)whiteBegin,cast(uint)begin));
+                whiteBegin = size_t.max;
+            }
+            text.put(raw[begin .. p]);
+            foreach (_; begin .. p)
+                mapped.put(RawTextCoordinate(cast(uint)begin,cast(uint)p));
+        }
+    } catch (UTFException) return MappedText.init;
+    return MappedText(text.data,mapped.data);
+}
+
+/// Exact UTF-8 byte search with KMP's bounded linear work. Only a unique
+/// occurrence bounded by normalized whitespace or an input edge is proof.
+/// No case folding, punctuation stripping, transliteration or edit distance.
+private size_t uniqueBoundaryOccurrence(string hay, string needle) pure {
+    if (!needle.length || needle.length > hay.length) return size_t.max;
+    auto failure = new uint[needle.length];
+    size_t matched;
+    foreach (i; 1 .. needle.length) {
+        while (matched && needle[i] != needle[matched]) matched = failure[matched-1];
+        if (needle[i] == needle[matched]) ++matched;
+        failure[i] = cast(uint)matched;
+    }
+    matched = 0;
+    size_t found = size_t.max;
+    foreach (i,c; hay) {
+        while (matched && c != needle[matched]) matched = failure[matched-1];
+        if (c == needle[matched]) ++matched;
+        if (matched != needle.length) continue;
+        const end = i+1, begin = end-needle.length;
+        if ((begin == 0 || hay[begin-1] == ' ') &&
+                (end == hay.length || hay[end] == ' ')) {
+            if (found != size_t.max) return size_t.max;
+            found = begin;
+        }
+        matched = failure[matched-1];
+    }
+    return found;
+}
+
+private void compareFlattenedBody(ref AlternateEvidence rec, scope const WitnessGroup[] groups,
+        ref size_t remainingWork) pure {
+    import std.algorithm.searching : canFind;
+    if (rec.kind != AlternateRepresentationKind.structuredNewsBody ||
+            rec.relation != AlternateRelation.unresolved ||
+            rec.payload.canFind('<') || rec.payload.length > maxAlternatePayloadBytes) return;
+    const mapped = mapWhitespace(rec.payload);
+    if (mapped.normalized.length != mapped.coordinates.length ||
+            mapped.normalized.length < minFlatWitnessBytes*2) return;
+    AlternateTextSpan[] best;
+    size_t bestRoot = size_t.max;
+    bool tied;
+    foreach (ref const group; groups) {
+        if (group.incomplete) continue;
+        uint[string] occurrences;
+        foreach (ref const witness; group.paragraphs) occurrences[witness.text]++;
+        AlternateTextSpan[] spans;
+        size_t cursor;
+        bool ordered = true;
+        foreach (ref const witness; group.paragraphs) {
+            const value = witness.text;
+            if (value.length < minFlatWitnessBytes || occurrences[value] != 1 ||
+                    value.length > mapped.normalized.length) continue;
+            // Charge the complete potential match scan before performing it.
+            const cost = mapped.normalized.length + value.length;
+            if (cost > remainingWork) return; // comparison budget abstains atomically
+            remainingWork -= cost;
+            const at = uniqueBoundaryOccurrence(mapped.normalized,value);
+            if (at == size_t.max) continue;
+            if (at < cursor) { ordered = false; break; }
+            const end = at+value.length;
+            const rawBegin = mapped.coordinates[at].begin;
+            const rawEnd = mapped.coordinates[end-1].end;
+            if (rawBegin >= rawEnd || rawEnd > rec.payload.length ||
+                    normalize(rec.payload[rawBegin .. rawEnd]) != value) return; // no proof on a bad map
+            spans ~= AlternateTextSpan(rawBegin,rawEnd,witness.ordinal);
+            cursor = end;
+        }
+        if (!ordered || spans.length < 2) continue;
+        if (spans.length == best.length) tied = true;
+        if (spans.length <= best.length) continue;
+        best = spans; bestRoot = group.root; tied = false;
+    }
+    if (tied || !best.length) return;
+    rec.paragraphSpans = best;
+    rec.comparedRoot = bestRoot;
+    rec.relation = AlternateRelation.partialParagraphText;
+    rec.projectionIncomplete = true;
+    rec.flattenedTextComparison = true;
+}
+
 /// Retain the byte complement of matched paragraph spans, not a claim
 /// of byte-level corroboration of matched markup. This includes
 /// wrappers, opaque markup and unmatched substantive text, so the ranges
@@ -1108,12 +1228,13 @@ private bool compatibleFacts(const ref HtmlTree source, const ref SemanticAnalys
 
 package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref HtmlTree source,
         const ref SemanticAnalysis analysis, scope const size_t[] editorialRoots,
-        bool generalizeDeclaredControls = false, bool generalizeStructuredBodies = false) pure {
+        bool generalizeDeclaredControls = false, bool generalizeStructuredBodies = false,
+        bool reconcileFlattenedBodies = false) pure {
     AlternateEvidenceResult result;
     if (!compatibleFacts(source,analysis)) return result;
     if (editorialRoots.length > maxAlternateEditorialRoots) { result.limitExceeded = true; return result; }
     result.valid = true;
-    size_t total, jsonScanned;
+    size_t total, jsonScanned, flatWork = maxFlatProofWork;
     WitnessGroup[] groups;
     bool compared, trackerScanned, canonicalScanned;
     TrackerScope tracker;
@@ -1153,6 +1274,7 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
                 compared = true;
             }
             comparePayload(rec,groups);
+            if (reconcileFlattenedBodies) compareFlattenedBody(rec,groups,flatWork);
         }
         locateUncorroborated(rec);
         result.records ~= rec;
@@ -1236,9 +1358,10 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
 /// Public library boundary obtains facts from the actual supplied tree.
 /// Internal effects stage may share its verified same-parse facts.
 AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree source,
-        scope const size_t[] editorialRoots, bool generalizeDeclaredControls = false, bool generalizeStructuredBodies = false) pure {
+        scope const size_t[] editorialRoots, bool generalizeDeclaredControls = false, bool generalizeStructuredBodies = false,
+        bool reconcileFlattenedBodies = false) pure {
     auto analysis = analyzeSemanticHtml(source);
-    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots,generalizeDeclaredControls,generalizeStructuredBodies);
+    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots,generalizeDeclaredControls,generalizeStructuredBodies,reconcileFlattenedBodies);
 }
 
 private string quoted(string value) pure {
@@ -1279,6 +1402,7 @@ string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult r
             b.put(",\"sourceObjectType\":"); b.put(quoted(r.sourceObjectType));
         }
         if (r.plainTextPayload) b.put(",\"payloadFormat\":\"plainText\"");
+        if (r.flattenedTextComparison) b.put(",\"comparisonMethod\":\"flattenedExactText\"");
         b.put(",\"projectionIncomplete\":"); b.put(r.projectionIncomplete ? "true" : "false");
         b.put(",\"presentationHidden\":"); b.put(r.presentationHidden ? "true" : "false");
         b.put(",\"payload\":"); b.put(quoted(r.payload));
@@ -1592,4 +1716,37 @@ unittest {
     assert(run(`{"@context":"https://schema.org","@type":"BlogPosting","@id":"` ~ canonical ~ `#post","mainEntityOfPage":{"@type":"WebPage","@id":"` ~ canonical ~ `"},"articleBody":"Blog source."}`).records.length == 1);
     assert(run(`{"@context":"https://schema.org","@type":"Article","mainEntityOfPage":{"@type":"Product","@id":"` ~ canonical ~ `"},"articleBody":"Foreign."}`).records.length == 0);
     assert(run(`{"@context":"https://schema.org","@type":"Article","url":"` ~ canonical ~ `","https://schema.org/url":"` ~ canonical ~ `","articleBody":"Conflicting spelling."}`).records.length == 0);
+}
+
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum p1 = "The first separately published paragraph is intentionally substantial, with independent source wording and exact visible evidence for this experiment.";
+    enum p2 = "The second separately published paragraph is equally substantial, with enough independent source wording to test exact source coordinate preservation.";
+    enum gap = "Independent correction remains only in this alternate payload.";
+    enum raw = p1 ~ "  " ~ gap ~ "　" ~ p2;
+    auto run(string article, string payload, bool enabled=true) {
+        auto data = JSONValue(["@context":JSONValue("https://schema.org"),"@type":JSONValue("NewsArticle"),"articleBody":JSONValue(payload)]).toString;
+        auto html = "<html><head><script type='application/ld+json'>" ~ data ~ "</script></head><body>" ~ article ~ "</body></html>";
+        auto parsed = parseHtml(cast(const(ubyte)[])html);
+        assert(parsed.isParsed);
+        size_t[] roots;
+        foreach (i,ref const n; parsed.tree.nodes) if (n.name=="article") roots ~= i;
+        return collectAlternateRepresentations(parsed.tree,roots,false,false,enabled);
+    }
+    enum article = "<article><p>" ~ p1 ~ "</p><p>" ~ p2 ~ "</p></article>";
+    auto prior = run(article,raw,false).records[0];
+    auto candidate = run(article,raw).records[0];
+    assert(prior.relation == AlternateRelation.unresolved && candidate.flattenedTextComparison &&
+        candidate.relation == AlternateRelation.partialParagraphText && candidate.projectionIncomplete &&
+        candidate.payload == raw && !candidate.protectedRoutingEligible && candidate.sourceArticleRoot == size_t.max);
+    assert(candidate.paragraphSpans.length == 2);
+    assert(candidate.payload[candidate.paragraphSpans[0].begin .. candidate.paragraphSpans[0].end] == p1);
+    assert(candidate.payload[candidate.paragraphSpans[1].begin .. candidate.paragraphSpans[1].end] == p2);
+    assert(candidate.uncorroboratedRanges.length == 1 &&
+        candidate.payload[candidate.uncorroboratedRanges[0].begin .. candidate.uncorroboratedRanges[0].end] == "  " ~ gap ~ "　");
+    assert(!run(article,p1 ~ " " ~ p1 ~ " " ~ p2).records[0].flattenedTextComparison);
+    assert(!run(article,p2 ~ " " ~ p1).records[0].flattenedTextComparison);
+    assert(!run(article ~ article,raw).records[0].flattenedTextComparison);
+    assert(!run("<article><p>" ~ p1 ~ "</p><p hidden>" ~ p2 ~ "</p></article>",raw).records[0].flattenedTextComparison);
 }

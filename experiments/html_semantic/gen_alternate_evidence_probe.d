@@ -10,11 +10,12 @@ import std.stdio : writeln;
 import std.file : read;
 import std.json : JSONValue;
 int main(string[] args) {
-    bool controls, structured;
+    bool controls, structured, flattened;
     size_t first=1;
     while (first < args.length) {
         if (args[first] == "--generalize-declared-controls") controls = true;
         else if (args[first] == "--generalize-structured-bodies") structured = true;
+        else if (args[first] == "--reconcile-flattened-bodies") flattened = true;
         else break;
         ++first;
     }
@@ -38,7 +39,7 @@ int main(string[] args) {
         if (!roots.length)
             foreach (i, ref const n; parsed.tree.nodes)
                 if (analysis.valid && analysis.nodes[i].has(SemanticNodeFlag.main)) roots ~= i;
-        auto result = collectAlternateRepresentationsTrusted(parsed.tree,analysis,roots,controls,structured);
+        auto result = collectAlternateRepresentationsTrusted(parsed.tree,analysis,roots,controls,structured,flattened);
         auto wire = encodeAlternateRepresentationEvidence(result);
         if (!result.valid || result.limitExceeded || !wire.length) writeln("{\"status\":\"abstained\"}");
         else writeln(wire);

@@ -179,3 +179,61 @@ and four expected quarantine runs. Ordinary CLI binary SHA-256
 `2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08`,
 distinct ManifestCliHarness digest in the exact aggregate receipt:
 `experiments/html_semantic/evidence/post-release-final-native-gates-9c60052.json`.
+
+## Exact eight-option matched stage resources (9c60052)
+
+Five phases, 70 newly admitted DEVELOPMENT pages from six sealed manifests,
+ordinary/counted builds, complete balanced rotations, one and four workers.
+266,700 actual timed attempts. Baseline is immutable released tag6ee56064;
+exact candidate 9c60052, mask131071. **All five phase ordinary/counted
+verification gates pass; all 28 unchanged-profile worker comparisons pass
+exact complete event/content/metadata/failure/cardinality/byte parity.**
+All single-pass profiles use exactly one native Lexbor parse per attempt;
+sequential metadata/extraction paths use exactly two, including one
+postparse quarantine per cohort. The combined new option profile emits 72
+child events (previous full mask emits 71 and quarantines one root).
+
+Shared machine was under compiler/other workload contention during much of
+this lengthy run. Absolute p95 fluctuations are large; use the matched
+paired ratios, invariant counters and actual event hashes, not these raw
+wall observations as production latency estimates. Median paired RSS ratios
+for unchanged profiles stay 0.99--1.03 and stage GC bytes ratios 0.99--1.00;
+p50 0.78--1.18, p95 0.45--1.93 across the three unchanged-profile phases.
+
+| Opt-in actual path (one worker) | p50 ms | p95 ms (noisy) | RSS MiB | Stage GC MB/doc | Docs/s incl. verifier |
+|---|---:|---:|---:|---:|---:|
+| Tag mask511 | 6.98 | 128.77 | 50.0 | 4.14 | 33 |
+| Candidate mask511 | 6.74 | 137.59 | 49.4 | 4.14 | 31 |
+| Candidate mask131071 | 8.79 | 194.40 | 50.8 | 6.49 | 26 |
+| Tag source mask511 | 5.44 | 92.73 | 49.8 | 4.16 | 46 |
+| Candidate source mask511 | 6.06 | 179.26 | 49.6 | 4.15 | 28 |
+| Candidate source mask131071 | 10.97 | 153.36 | 51.3 | 6.50 | 24 |
+
+Same-candidate full-versus-mask511 median paired p50 ratios 1.17--1.57,
+p95 1.00--1.55, RSS 1.01--1.03, GC bytes/document 1.55--1.57. This explicit
+mode cost is materially greater even though default resources are stable.
+Individual toggles over source mask511 isolate the allocation source:
+
+| New flag | 1-worker paired p50 ratio | 4-worker paired p50 ratio | GC/doc (both) |
+|---|---:|---:|---:|
+| corroborate-alternate-markup | 0.96 | 1.03 | 1.04--1.05 |
+| generalize-ui-controls | 0.99 | 0.90 | 1.00--1.01 |
+| generalize-conventional-discussion | 0.87 | 0.97 | 1.01 |
+| reconcile-owned-metadata | 0.92 | 1.12 | 1.01 |
+| include-scoped-header-row-support | 1.04 | 1.09 | 1.00 |
+| recover-equivalent-editorial-ties | 0.93 | 1.01 | 1.00 |
+| recover-complete-native-list | 0.94 | 1.10 | 1.00 |
+| recover-source-lazy-images | 1.02 | 1.20 | 1.50 |
+
+The lazy-image path repeats the legacy Markdown render before testing if
+any eligible owned image exists. A next bounded optimization should first
+collect validated image witnesses without any tree mutation, then perform
+legacy equivalence render and exact attr-copy modifications only if a
+nonempty bounded witness set exists. Preserve all source/projection, render
+limits and exact event hashes; no frozen candidate mutation or broad
+allocator rewrite is warranted. This is a measured hotspot hypothesis, not
+an implemented improvement. All profiles remain explicit opt-ins.
+
+Complete ordinary/counted run hashes, input/harness plan, allocation/counter,
+per-mode and paired p50/p95/throughput/RSS evidence:
+`experiments/html_semantic/evidence/post-release-final-resource-9c60052.json`.

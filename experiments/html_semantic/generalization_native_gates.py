@@ -30,6 +30,7 @@ RESOURCE_TESTS = (
     "test_generalization_refactor",
     "test_generalization_resource_modes",
     "test_generalization_resource_plan",
+    "test_post_release_resource_modes",
 )
 NATIVE_CONFIGS = (
     ("html-ownership-split", ()),
@@ -69,7 +70,7 @@ def test_count(report):
     if not match or not re.search(r"^OK\s*$", report, re.M):
         raise ValueError("resource test suite incomplete, skipped or failed")
     count = int(match[1])
-    if count < 34:  # 24 established native/resource tests + 10 new harness tests
+    if count < 36:  # 34 previous resource tests + 2 released one-to-one shared-parser tests
         raise ValueError("missing resource gate coverage")
     return count
 
@@ -138,6 +139,13 @@ def cli_checks(source, output, mask):
     shutil.copy2(source / "scrubbed", hook)
     if sha256file(binary) == sha256file(hook):
         raise ValueError("manifest hook binary lacks distinct test harness")
+    shared_script = PROBE_DIR.parent / "html_main_content" / "check_shared_parse_cli.py"
+    shared_report = command([sys.executable, str(shared_script), str(binary)])
+    shared = json.loads(shared_report.stdout)
+    if (shared.get("stages") != 2 or shared.get("success_cli_runs") != 8 or
+            shared.get("selector_quarantine_cli_runs") != 4 or not shared.get("parity_verified")):
+        raise ValueError("released shared-parser CLI compatibility gate incomplete")
+    shared["binary_sha256"] = sha256file(binary)
     configs = list(CLI_CONFIGS)
     if mask:
         configs.append(("html-ownership-split", ("--ownership-all", "--structure-all",
@@ -157,7 +165,7 @@ def cli_checks(source, output, mask):
             raise ValueError("CLI compatibility proof missing V4 marker")
         result.append({"stage": stage, "flags": list(flags), "checks": checks,
                       "binary_sha256": sha256file(binary), "hook_sha256": sha256file(hook)})
-    return result
+    return result, shared
 
 
 def main():
@@ -185,6 +193,7 @@ def main():
                    "verify_generalization_refactor.py", "generalization_native_gates.py",
                    "run_generalization_resource_campaign.py", "verify_parallel_resource_campaign.py",
                    "parallel_resource_campaign.py", "followup_resource_evaluation.py", "followup_stack_profile.py",
+                   "../html_main_content/check_shared_parse_cli.py",
                    *(name + ".py" for name in RESOURCE_TESTS))
         result = {"runtime": revision, "generalized_mask": args.generalized_mask,
                   "generalized_flags": flags, "lexbor_sha256": sha256file(lexbor),
@@ -192,7 +201,7 @@ def main():
         result["resource"] = resource_tests(ordinary, counted)
         result["native"] = native_checks(source, output / "native-ownership", lexbor, args.generalized_mask)
         result["positive"] = positive_checks(source, output / "native-positive", lexbor, args.generalized_mask)
-        result["cli"] = cli_checks(source, output, args.generalized_mask)
+        result["cli"], result["shared_cli"] = cli_checks(source, output, args.generalized_mask)
         if result["harness_source_sha256"] != {name: sha256file(PROBE_DIR / name) for name in harness}:
             raise ValueError("native gate harness sources changed during execution")
         result["all_passed"] = True

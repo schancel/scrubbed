@@ -9,6 +9,7 @@ import domain.document_metadata : encodeDocumentMetadataV2, StandardMetadataKey;
 // Stage registration is module-initializer driven. Import the reference
 // unconditionally, and opt into the experimental stage in candidate builds.
 import effects.html_main_content_markdown_stage;
+import effects.html_main_content_stage;
 import effects.html_markdown_stage;
 import effects.html_metadata_annotate_stage;
 version (FollowupDiscussionStage) import effects.html_semantic_split_stage;
@@ -77,6 +78,14 @@ private auto planFor(string stage) {
         case "ownership-all-source":
             stage = "html-ownership-split";
             break;
+        case "metadata-plain":
+        case "native-shared-plain":
+            stage = "html-main-content";
+            break;
+        case "native-shared-article":
+        case "native-shared-article-all":
+        case "native-shared-article-auto":
+        case "metadata-article-auto":
         case "metadata-article":
         case "metadata-article-gfm":
         case "metadata-article-spans":
@@ -108,12 +117,20 @@ private auto planFor(string stage) {
             break;
     }
     import std.algorithm : startsWith, endsWith;
+    const automaticCharset = original.endsWith("-auto");
+    string configuredOptions(string flags) {
+        // Every legacy alias continues explicitly UTF-8. Only named -auto
+        // modes omit the charset key, exercising released default detection.
+        if (!automaticCharset) return `"charset":"UTF-8"` ~ flags;
+        return flags.length ? flags[1 .. $] : "";
+    }
     if (original.startsWith("metadata-")) {
         string metadataOptions;
         if (original == "metadata-article-source" || original == "metadata-discussion-source" ||
             original == "metadata-article-source-all" || original == "metadata-discussion-source-all")
             metadataOptions = `,"source-url-from-record-key":true,"include-source-identity":true`;
-        prefix = `{"id":"source-metadata","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ metadataOptions ~ `},"filters":[]},`;
+        prefix = `{"id":"source-metadata","implementation":"html-metadata-annotate","options":{` ~
+            configuredOptions(metadataOptions) ~ `},"filters":[]},`;
     }
     if (!original.startsWith("ownership-") &&
         (original.endsWith("-gfm") || original.endsWith("-spans") || original.endsWith("-all")))
@@ -122,6 +139,8 @@ private auto planFor(string stage) {
         extraOptions ~= `,"gfm-table-spans":true`;
     if (!original.startsWith("ownership-") && original.endsWith("-all"))
         extraOptions ~= `,"preserve-join-controls":true`;
+    if (original.startsWith("native-shared-"))
+        extraOptions ~= `,"annotate-source-metadata":true`;
     // Ownership modes are explicit actual registration/option combinations, never
     // silently fall back to the previous stages. Default/fused comparisons use
     // the same extraction options; independent modes toggle one evidence lane.
@@ -148,7 +167,7 @@ private auto planFor(string stage) {
         extraOptions = generalized;
     }
     auto spec = parseJobJson(`{"version":3,"stages":[` ~ prefix ~ `{"id":"bench","implementation":"` ~ stage ~
-        `","options":{"charset":"UTF-8"` ~ extraOptions ~ `},"filters":[]}]}`);
+        `","options":{` ~ configuredOptions(extraOptions) ~ `},"filters":[]}]}`);
     return compileJob(spec);
 }
 

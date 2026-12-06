@@ -25,7 +25,9 @@ PROBE_DIR = Path(__file__).resolve().parent
 WORKTREE = PROBE_DIR.parent.parent
 PROBE_FILES = ("followup_resource_probe.d", "followup_gc_counter.d", "followup_lexbor_counter.d",
                "parallel_parse_counter.d", "generalization_resource_modes.d")
-ALLOWED_STAGES = {"html-main-content-markdown", "html-discussion-split",
+ALLOWED_STAGES = {"html-main-content", "html-main-content-markdown", "html-discussion-split",
+                  "metadata-plain", "native-shared-plain", "native-shared-article",
+                  "native-shared-article-all", "native-shared-article-auto", "metadata-article-auto",
                   "html-semantic-split", "html-metadata-annotate",
                   "metadata-article", "metadata-discussion", "html-markdown",
                   "metadata-article-gfm", "metadata-article-spans", "html-markdown-gfm", "html-markdown-spans",

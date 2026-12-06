@@ -8,7 +8,7 @@ import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxN
 import effects.html_tree_walk : attribute, white;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml;
 import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind;
-import effects.html_ownership_projection : sourceTableColumnWitnessesFromFacts;
+import effects.html_ownership_projection : sourceTableColumnWitnessesFromFacts, sourceTableScopedHeaderRowFromFacts;
 import effects.html_main_content : extractMainContent, MainContentStatus, ExtractionMode,
     selectedContentTreeWithSourceNodes;
 
@@ -559,7 +559,8 @@ package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
 /// document landmark, never arbitrary sibling prose.
 package bool expandSelectedDocumentSupportFromFacts(const ref HtmlTree source,
         const ref SemanticAnalysis facts, ref SemanticRegion region,
-        scope const(size_t)[] excludedRoots = null, bool allowPrimaryColumn = false) pure {
+        scope const(size_t)[] excludedRoots = null, bool allowPrimaryColumn = false,
+        bool allowScopedHeaderRow = false) pure {
     if (!validFacts(source, facts) || region.kind != SemanticRegionKind.other ||
             !region.compatibilityFallback || !region.sourceNodes.length ||
             region.sourceRoot >= source.nodes.length || region.sourceNodes[0] != region.sourceRoot ||
@@ -755,7 +756,10 @@ package bool expandSelectedDocumentSupportFromFacts(const ref HtmlTree source,
                 } else if (node.name=="td" && facts.nodes[i].visibleTextBytes) ++data;
             }
         }
-        return rows>=2 && heads && data && (caption || headGroup);
+        // Explicit first-row column scope is a native structural proof but
+        // never borrowed by the weaker class-derived primary-column route.
+        return rows>=2 && heads && data && (caption || headGroup ||
+            (allowScopedHeaderRow && !column && sourceTableScopedHeaderRowFromFacts(source,facts,root)));
     }
     size_t tables;
     for (size_t i=owner+1; i<end; ++i) {
@@ -1176,4 +1180,58 @@ unittest {
     foreach(i,ref const n;parsed.tree.nodes) if(n.name=="table"){table=i;break;}
     assert(table!=none);
     assert(!expandSelectedDocumentSupportFromFacts(parsed.tree,facts,e,[table]));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_ownership_projection : projectRegionEvidence, ProjectionStatus;
+    import effects.html_markdown : renderMarkdownFrom;
+    import std.array : replace;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    enum longText="Regional inspectors recorded a series of water measurements and reviewed the results at the public meeting. ";
+    enum prose="<h1>Measurements report</h1><ul><li id='chosen'>"~longText~longText~"</li></ul><p>"~longText~"</p>";
+    enum table="<table><tbody><tr><th scope='col'>&nbsp;</th><th scope='col'>Depth</th><th scope='col'>Count</th></tr>"~
+        "<tr><th scope='row'>North</th><td>14</td><td>18</td><td></td></tr>"~
+        "<tr><th scope='row'>South</th><td>17</td><td>21</td></tr></tbody></table>";
+    enum page="<main>"~prose~table~"</main>";
+    SemanticRegion baseline(const ref HtmlTree tree) {
+        size_t root=none;
+        foreach(i,ref const n;tree.nodes) if(attribute(n,"id")=="chosen"){root=i;break;}
+        assert(root!=none);
+        auto mapped=selectedContentTreeWithSourceNodes(tree,root);
+        SemanticRegion r;
+        r.kind=SemanticRegionKind.other;r.compatibilityFallback=true;
+        r.sourceRoot=root;r.tree=mapped.tree;r.sourceNodes=mapped.sourceNodes;
+        return r;
+    }
+    auto parsed=parseHtml(cast(const(ubyte)[])page);
+    const facts=analyzeSemanticHtml(parsed.tree);
+    auto region=baseline(parsed.tree);
+    const originalMap=region.sourceNodes.dup;
+    assert(!expandSelectedDocumentSupportFromFacts(parsed.tree,facts,region));
+    assert(expandSelectedDocumentSupportFromFacts(parsed.tree,facts,region,null,false,true));
+    assert(region.kind==SemanticRegionKind.other && region.compatibilityFallback && region.explicitEditorialOwner==none);
+    foreach(src;originalMap) assert(region.sourceNodes.canFind(src));
+    auto evidence=projectRegionEvidence(parsed.tree,region);
+    assert(evidence.status==ProjectionStatus.projected);
+    auto grid=parseJSON(evidence.json)["tables"][0];
+    assert(grid["status"].str=="complete" && grid["columns"].integer==4 &&
+        grid["rows"].integer==3 && grid["anchors"].array.length==10);
+    assert(renderMarkdownFrom(region.tree,0).canFind("Depth"));
+    foreach(bad; [
+        page.replace("<main>","<div class='main_col'>").replace("</main>","</div>"),
+        page.replace(table,"<section role='tabpanel'>"~table~"</section>"),
+        page.replace(table,"<dialog open>"~table~"</dialog>"),
+        page.replace(table,"<div class='related-content'>"~table~"</div>"),
+        page.replace("<td></td>","<td>Unlabelled substantive data</td>"),
+        page.replace("<th scope='col'>Depth</th>","<th>Depth</th>")
+    ]) {
+        auto p=parseHtml(cast(const(ubyte)[])bad);
+        const f=analyzeSemanticHtml(p.tree);
+        auto r=baseline(p.tree);
+        const map=r.sourceNodes.dup;
+        assert(!expandSelectedDocumentSupportFromFacts(p.tree,f,r,null,true,true));
+        assert(r.sourceNodes==map);
+    }
 }

@@ -17,6 +17,26 @@ class GeneralizationEvidenceTests(unittest.TestCase):
         self.assertEqual(score(bad)['alternate_format_wrong'],1)
         self.assertEqual(score(bad)['alternate_residual_exact'],0)
 
+    def test_corrobated_source_denominator_independent_of_emission(self):
+        first = 'First witnessed paragraph.'
+        residual = 'A separate correction.'
+        body = first + '\n\n' + residual
+        case = {'alternate_representations': [{'kind': 'republish-control', 'source_payload': body,
+                'source_text': body, 'payload_format': 'plainText', 'residual_paragraphs': [residual]}]}
+        omitted = metrics(case, {'documents': []})
+        self.assertEqual(omitted['alternate_known_corroborated_expected'], 1)
+        self.assertEqual(omitted['alternate_known_corroborated_scored'], 0)
+        # Entire payload is unresolved; one expected known chunk falsely
+        # remains in the conservative complement, not a unique claim.
+        rep = {'kind': 'republishControl', 'payloadFormat': 'plainText', 'payload': body,
+               'paragraphSpans': [], 'uncorroboratedRanges': [{'begin': 0, 'end': len(body.encode())}]}
+        emitted = metrics(case, {'documents': [{'type': 'article',
+            'alternate-representations:v1': {'representations': [rep]}}]})
+        self.assertEqual(emitted['alternate_known_corroborated_expected'], 1)
+        self.assertEqual(emitted['alternate_known_corroborated_scored'], 1)
+        self.assertEqual(emitted['alternate_false_known_residuals'], 1)
+        self.assertEqual(emitted['alternate_residual_exact'], 1)
+
     def test_plain_bad_complement_invalid_even_with_exact_bytes(self):
         payload='Météo <weather>'
         rep={'kind':'republishControl','payloadFormat':'plainText','payload':payload,'paragraphSpans':[{'begin':1,'end':2,'witnessNode':4}],'uncorroboratedRanges':[{'begin':0,'end':len(payload.encode())}]}

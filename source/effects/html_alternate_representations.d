@@ -832,7 +832,7 @@ private bool appendStrictSerializedText(T)(ref T output, string raw) pure {
 /// attributes carrying hidden/foreign context, malformed tags, or text
 /// outside recognized paragraphs are not counted as matching evidence.
 /// The verbatim source payload remains intact regardless.
-private Projection paragraphProjection(string payload, bool decodedMarkup = false) pure {
+private Projection paragraphProjection(string payload, bool decodedMarkup = false, bool observeShape = false) pure {
     Projection outp;
     auto text = appender!string;
     string[] stack;
@@ -915,7 +915,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 if (!inParagraph) { outp.incomplete = true; continue; }
                 if (decodedMarkup && suspiciousAttributes) paragraphOpaque = true;
                 auto normalized = normalize(text.data);
-                if (!paragraphNested && !paragraphShapeUnsafe && !stack.length && normalized.length &&
+                if (observeShape && !paragraphNested && !paragraphShapeUnsafe && !stack.length && normalized.length &&
                         outp.observedParagraphs < maxAlternateParagraphs) {
                     ++outp.observedParagraphs;
                     outp.observedTextBytes += normalized.length;
@@ -943,7 +943,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 asciiEqualIgnoreCase(name,"template"));
             if (inParagraph) {
                 outp.incomplete = true; paragraphOpaque = true;
-                if (forbiddenShapeTag(name)) paragraphShapeUnsafe=true;
+                if (observeShape && forbiddenShapeTag(name)) paragraphShapeUnsafe=true;
             } else if (!rawText) {
                 // Exact paragraph matching is only available through known
                 // transparent wrappers. Unknown/hidden outer scopes are
@@ -957,7 +957,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 if (!closing && !voidTag) {
                     if (outer.length >= maxDepth) { outp.incomplete = true; break; }
                     bool opaque = !transparent || suspiciousAttributes;
-                    const shapeForbidden=forbiddenShapeTag(name);
+                    const shapeForbidden=observeShape && forbiddenShapeTag(name);
                     outer ~= Outer(name,opaque,shapeForbidden);
                     if (shapeForbidden) ++forbiddenOuter;
                     if (opaque) { ++opaqueOuter; outp.incomplete = true; }
@@ -997,7 +997,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
 
 private bool substantialUiPayload(string raw) pure {
     if (raw.length<256) return false;
-    auto shape=paragraphProjection(raw);
+    auto shape=paragraphProjection(raw,false,true);
     return shape.observedParagraphs>=2 && shape.observedTextBytes>=200;
 }
 
@@ -1143,8 +1143,14 @@ private bool sameProof(const ref AlternateTextSpan lhs, const ref AlternateTextS
 /// Add an independently exact text witness, preserving all old proofs.
 /// Only explicitly serialized republish fields, never inferred plain
 /// structured articleBody format. The raw payload is unmodified.
+private bool candidateDecodedMarkup(const ref AlternateEvidence rec) pure {
+    import std.algorithm.searching : canFind;
+    return rec.kind == AlternateRepresentationKind.republishControl && !rec.plainTextPayload &&
+        (rec.payload.canFind('&') || rec.payload.canFind('='));
+}
+
 private void compareDecodedMarkup(ref AlternateEvidence rec, scope const WitnessGroup[] strictGroups) pure {
-    if (rec.kind != AlternateRepresentationKind.republishControl || rec.plainTextPayload) return;
+    if (!candidateDecodedMarkup(rec)) return;
     auto projection = paragraphProjection(rec.payload,true);
     AlternateEvidence next = rec;
     next.paragraphSpans = null;
@@ -1609,7 +1615,7 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
                 compared = true;
             }
             comparePayload(rec,groups);
-            if (corroborateMarkupEntities && kind==AlternateRepresentationKind.republishControl && !plainText) {
+            if (corroborateMarkupEntities && candidateDecodedMarkup(rec)) {
                 if (!strictCompared) {
                     foreach (root; editorialRoots) {
                         bool incomplete;

@@ -7,11 +7,13 @@
 /// C-heap (`malloc`) buffers freed by `scrubbed_free`.
 module ffi.c_api;
 
+import core.memory : GC;
 import core.runtime : rt_init;
 import core.stdc.stdlib : free, malloc;
 import core.stdc.string : memcpy;
-import core.sys.posix.pthread : PTHREAD_ONCE_INIT, pthread_key_create,
-    pthread_key_t, pthread_once, pthread_once_t, pthread_setspecific;
+import core.sys.posix.pthread : PTHREAD_ONCE_INIT, pthread_getspecific,
+    pthread_key_create, pthread_key_t, pthread_once, pthread_once_t,
+    pthread_setspecific;
 import core.thread : Thread, thread_attachThis, thread_detachInstance;
 import domain.language_id : LanguageAbstentionReason, LanguageDetectionStatus,
     detectLanguage;
@@ -27,7 +29,7 @@ import effects.html_structured_extract : CustomFieldSpec,
     StructuredExtractOptions, StructuredExtractOutputLimit,
     extractStructuredFields, parseCustomFieldSpecs;
 import effects.html_tree : HtmlFailure, HtmlFailureReason, HtmlTree,
-    withParsedHtml;
+    defaultExtractHtmlBytes, withParsedHtml;
 import filters.mojibake : fixMojibake;
 import std.conv : to;
 import std.utf : UTFException, validate;
@@ -75,16 +77,19 @@ private extern (C) void initRuntimeOnce() nothrow {
     gInitStatus = SCRUBBED_OK;
 }
 
-private int ensureRuntimeAndThread() nothrow {
-    if (pthread_once(&gInitOnce, &initRuntimeOnce) != 0)
-        return SCRUBBED_ERR_INIT;
-    if (gInitStatus != SCRUBBED_OK)
-        return gInitStatus;
+private int ensureThreadRegistered() nothrow {
+    if (pthread_getspecific(gThreadKey) !is null)
+        return SCRUBBED_OK;
     try {
-        if (Thread.getThis() is null) {
-            auto attached = thread_attachThis();
-            if (pthread_setspecific(gThreadKey, cast(void*) attached) != 0) {
-                thread_detachInstance(attached);
+        Thread self = Thread.getThis();
+        if (self is null) {
+            GC.disable();
+            scope (exit) GC.enable();
+            self = thread_attachThis();
+        }
+        if (self !is null) {
+            if (pthread_setspecific(gThreadKey, cast(void*) self) != 0) {
+                thread_detachInstance(self);
                 return SCRUBBED_ERR_INIT;
             }
         }
@@ -92,6 +97,14 @@ private int ensureRuntimeAndThread() nothrow {
         return SCRUBBED_ERR_INTERNAL;
     }
     return SCRUBBED_OK;
+}
+
+private int ensureRuntimeAndThread() nothrow {
+    if (pthread_once(&gInitOnce, &initRuntimeOnce) != 0)
+        return SCRUBBED_ERR_INIT;
+    if (gInitStatus != SCRUBBED_OK)
+        return gInitStatus;
+    return ensureThreadRegistered();
 }
 
 private int copyOut(const(char)[] data, char** out_ptr, size_t* out_len) nothrow @nogc {
@@ -134,9 +147,7 @@ private int mapHtmlFailure(HtmlFailure f) pure nothrow @nogc {
 
 /// Idempotent, process-lifetime runtime initialization.
 export extern (C) int scrubbed_init() nothrow {
-    if (pthread_once(&gInitOnce, &initRuntimeOnce) != 0)
-        return SCRUBBED_ERR_INIT;
-    return gInitStatus;
+    return ensureRuntimeAndThread();
 }
 
 /// Free a C-heap buffer returned by any `scrubbed_*` function.
@@ -225,7 +236,7 @@ export extern (C) int scrubbed_extract_main_content(
                 }
             },
             (HtmlFailure f) => mapHtmlFailure(f)
-        )(raw);
+        )(raw, null, "", defaultExtractHtmlBytes);
     } catch (Throwable) {
         return SCRUBBED_ERR_INTERNAL;
     }
@@ -276,7 +287,7 @@ export extern (C) int scrubbed_structured_extract(
                 }
             },
             (HtmlFailure f) => mapHtmlFailure(f)
-        )(raw);
+        )(raw, null, "", defaultExtractHtmlBytes);
     } catch (Throwable) {
         return SCRUBBED_ERR_INTERNAL;
     }
@@ -309,9 +320,10 @@ export extern (C) int scrubbed_scan_pii(
         auto findings = scanPii(raw, "US");
         auto policy = redact != 0 ? PiiPolicy.redact : PiiPolicy.report;
         auto res = applyPiiPolicy(raw, findings, policy, redact != 0);
-        if (out_flagged !is null)
+        auto rc = copyOut(cast(const(char)[]) res.output, out_ptr, out_len);
+        if (rc == SCRUBBED_OK && out_flagged !is null)
             *out_flagged = findings.length > 0 ? 1 : 0;
-        return copyOut(cast(const(char)[]) res.output, out_ptr, out_len);
+        return rc;
     } catch (InvalidUtf8ScanException) {
         return SCRUBBED_ERR_INVALID_UTF8;
     } catch (InvalidUtf8PolicyException) {

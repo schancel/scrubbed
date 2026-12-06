@@ -37,11 +37,11 @@ enum scrubbed_status {
  *   are lazily attached to the D runtime on their first call into any
  *   scrubbed_* function and cleanly detached on thread exit via a
  *   pthread_key_create destructor.
- * - The D garbage collector uses SIGUSR1 and SIGUSR2 on POSIX platforms
- *   (Linux / macOS) to suspend and resume attached threads during
- *   stop-the-world collection cycles. Host processes that install custom
- *   handlers for SIGUSR1/SIGUSR2 must not override or block these signals
- *   for threads calling into libscrubbed.
+ * - The D garbage collector suspends and resumes attached threads during
+ *   stop-the-world collection cycles using Mach thread_suspend/thread_resume
+ *   on macOS and real-time signals (SIGRTMIN/SIGRTMIN+1, or SIGUSR1/SIGUSR2
+ *   fallback) on Linux. Host processes on Linux must not override or block
+ *   those GC signals on threads calling into libscrubbed.
  *
  * Returns SCRUBBED_OK (0) on success, or SCRUBBED_ERR_INIT on failure.
  */
@@ -69,6 +69,8 @@ int scrubbed_fix_mojibake(
 /**
  * Extract main content from an HTML document, discarding boilerplate.
  *
+ * Input HTML is bounded to 1 MiB (1,048,576 bytes); larger inputs return
+ * SCRUBBED_ERR_LIMIT.
  * Set as_markdown != 0 to render Markdown; set as_markdown == 0 for plain text.
  *
  * Returns:
@@ -88,6 +90,8 @@ int scrubbed_extract_main_content(
  * Extract structured fields (JSON-LD, Microdata, OpenGraph/meta, heuristics,
  * and optional custom declarative CSS/regex field specs) from an HTML document.
  *
+ * Input HTML is bounded to 1 MiB (1,048,576 bytes); larger inputs return
+ * SCRUBBED_ERR_LIMIT.
  * field_specs_json may be NULL (with field_specs_len == 0) when no custom
  * field specs are needed.
  *

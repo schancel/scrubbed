@@ -1344,15 +1344,17 @@ private void compareTypedSourceBlocks(ref AlternateEvidence rec, const ref HtmlT
     TypedWitness[] typed;
     bool typedPath(size_t at) pure {
         if (!witnessPath(tree,a,at,root,true,true)) return false;
-        for (size_t p=at; p!=root; p=tree.nodes[p].parentIndex) {
+        bool ownerReached;
+        for (size_t p=at; p!=size_t.max; p=tree.nodes[p].parentIndex) {
+            if (p==root) ownerReached=true;
             const ref n=tree.nodes[p];
             if (n.kind!=HtmlNodeKind.element) continue;
             foreach (opaque; ["canvas","svg","math","iframe","noscript","xmp","textarea","script","template","object","embed"])
                 if (n.name==opaque) return false;
             foreach (hiddenMarker; ["hidden","hide","mfp-hide","sr-only","visually-hidden","screen-reader-text"])
                 if (marker(n,hiddenMarker)) return false;
-            if (hasAttribute(n,"itemscope") || hasAttribute(n,"itemtype") || hasAttribute(n,"itemprop") ||
-                    hasAttribute(n,"role") || hasAttribute(n,"contenteditable")) return false;
+            if (!ownerReached && (hasAttribute(n,"itemscope") || hasAttribute(n,"itemtype") || hasAttribute(n,"itemprop") ||
+                    hasAttribute(n,"role") || hasAttribute(n,"contenteditable"))) return false;
         }
         return true;
     }
@@ -2518,6 +2520,9 @@ unittest {
     assert(run(article.replace("<h3>","<canvas><h3>").replace("</h3>","</h3></canvas>")).typedTextSpans.length==1);
     assert(run(article.replace("<h3>","<h3 class='hidden'>")).typedTextSpans.length==1);
     assert(run(article.replace("<h3>","<div class='screen-reader-text'><h3>").replace("</h3>","</h3></div>")).typedTextSpans.length==1);
+    assert(run(article.replace("id='post-42'","id='post-42' class='hidden'")).typedTextSpans.length==0);
+    assert(run("<div class='hidden'>"~article~"</div>").typedTextSpans.length==0);
+    assert(run("<canvas>"~article~"</canvas>").typedTextSpans.length==0);
     auto typedPayload=controls.replace("&lt;p&gt;Independent heading text.&lt;/p&gt;",
         "&lt;h3&gt;Independent heading text.&lt;/h3&gt;").replace("&lt;p&gt;Independent caption text.&lt;/p&gt;",
         "&lt;figure&gt;&lt;figcaption&gt;Independent caption text.&lt;/figcaption&gt;&lt;/figure&gt;");

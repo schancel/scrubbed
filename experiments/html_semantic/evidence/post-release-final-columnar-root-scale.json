@@ -1,0 +1,1043 @@
+{
+  "candidate": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+  "duckdb": "1.5.6",
+  "pyarrow": "25.0.1",
+  "records": [
+    {
+      "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+      "export_median_wall_ns": 482914625,
+      "export_peak_rss_bytes": 38436864,
+      "input_bytes": 182181,
+      "input_sha256": "1dce1c50f0d48ec5f6e7e93138f419203d573555925635429911bc07d12dbfe7",
+      "paragraphs": 4,
+      "producer_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "profile": "licensed-main-content-markdown:v1",
+      "repetitions": 3,
+      "roots": 256,
+      "trials": [
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "6a9b3d907ca6f8830fa60e90137624b073bd534b6cee8fa46118637a394c3415",
+              "withheld": 0
+            },
+            "rss_bytes": 38076416,
+            "wall_ns": 1766644916
+          },
+          "external": {
+            "content_bytes": 840149,
+            "events": 256,
+            "output_bytes": 139896,
+            "row_groups": 1,
+            "sha256": "7e5c3314a29dd2ce2467ce93727ccfc2268840f59c3a707edbe58bb5aef3dfaa"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "6a9b3d907ca6f8830fa60e90137624b073bd534b6cee8fa46118637a394c3415",
+              "withheld": 0
+            },
+            "rss_bytes": 22626304,
+            "wall_ns": 86765000
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "6a9b3d907ca6f8830fa60e90137624b073bd534b6cee8fa46118637a394c3415",
+              "withheld": 0
+            },
+            "rss_bytes": 38436864,
+            "wall_ns": 482914625
+          },
+          "external": {
+            "content_bytes": 840149,
+            "events": 256,
+            "output_bytes": 139896,
+            "row_groups": 1,
+            "sha256": "7e5c3314a29dd2ce2467ce93727ccfc2268840f59c3a707edbe58bb5aef3dfaa"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "6a9b3d907ca6f8830fa60e90137624b073bd534b6cee8fa46118637a394c3415",
+              "withheld": 0
+            },
+            "rss_bytes": 22511616,
+            "wall_ns": 103633958
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "6a9b3d907ca6f8830fa60e90137624b073bd534b6cee8fa46118637a394c3415",
+              "withheld": 0
+            },
+            "rss_bytes": 38289408,
+            "wall_ns": 388947541
+          },
+          "external": {
+            "content_bytes": 840149,
+            "events": 256,
+            "output_bytes": 139896,
+            "row_groups": 1,
+            "sha256": "7e5c3314a29dd2ce2467ce93727ccfc2268840f59c3a707edbe58bb5aef3dfaa"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "6a9b3d907ca6f8830fa60e90137624b073bd534b6cee8fa46118637a394c3415",
+              "withheld": 0
+            },
+            "rss_bytes": 22659072,
+            "wall_ns": 122396334
+          }
+        }
+      ],
+      "verify_median_wall_ns": 103633958,
+      "verify_peak_rss_bytes": 22659072
+    },
+    {
+      "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+      "export_median_wall_ns": 457045416,
+      "export_peak_rss_bytes": 40697856,
+      "input_bytes": 182181,
+      "input_sha256": "1dce1c50f0d48ec5f6e7e93138f419203d573555925635429911bc07d12dbfe7",
+      "paragraphs": 4,
+      "producer_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "profile": "licensed-ownership-all9:v1",
+      "repetitions": 3,
+      "roots": 256,
+      "trials": [
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "9649ae4e1b09c287acef70fd4d2872ad2e4e2b092e7747ac26cbb9976477c743",
+              "withheld": 0
+            },
+            "rss_bytes": 40206336,
+            "wall_ns": 435282459
+          },
+          "external": {
+            "content_bytes": 875989,
+            "events": 256,
+            "output_bytes": 143659,
+            "row_groups": 1,
+            "sha256": "f0ad6c0cde29dfed57f8d66cfe575540d70b5f25c6d3d0f7d99a9181aa588821"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "9649ae4e1b09c287acef70fd4d2872ad2e4e2b092e7747ac26cbb9976477c743",
+              "withheld": 0
+            },
+            "rss_bytes": 29310976,
+            "wall_ns": 136400292
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "9649ae4e1b09c287acef70fd4d2872ad2e4e2b092e7747ac26cbb9976477c743",
+              "withheld": 0
+            },
+            "rss_bytes": 40697856,
+            "wall_ns": 683790292
+          },
+          "external": {
+            "content_bytes": 875989,
+            "events": 256,
+            "output_bytes": 143659,
+            "row_groups": 1,
+            "sha256": "f0ad6c0cde29dfed57f8d66cfe575540d70b5f25c6d3d0f7d99a9181aa588821"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "9649ae4e1b09c287acef70fd4d2872ad2e4e2b092e7747ac26cbb9976477c743",
+              "withheld": 0
+            },
+            "rss_bytes": 29392896,
+            "wall_ns": 202997417
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "9649ae4e1b09c287acef70fd4d2872ad2e4e2b092e7747ac26cbb9976477c743",
+              "withheld": 0
+            },
+            "rss_bytes": 40501248,
+            "wall_ns": 457045416
+          },
+          "external": {
+            "content_bytes": 875989,
+            "events": 256,
+            "output_bytes": 143659,
+            "row_groups": 1,
+            "sha256": "f0ad6c0cde29dfed57f8d66cfe575540d70b5f25c6d3d0f7d99a9181aa588821"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "9649ae4e1b09c287acef70fd4d2872ad2e4e2b092e7747ac26cbb9976477c743",
+              "withheld": 0
+            },
+            "rss_bytes": 29196288,
+            "wall_ns": 126044792
+          }
+        }
+      ],
+      "verify_median_wall_ns": 136400292,
+      "verify_peak_rss_bytes": 29392896
+    },
+    {
+      "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+      "export_median_wall_ns": 583762667,
+      "export_peak_rss_bytes": 40583168,
+      "input_bytes": 182181,
+      "input_sha256": "1dce1c50f0d48ec5f6e7e93138f419203d573555925635429911bc07d12dbfe7",
+      "paragraphs": 4,
+      "producer_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "profile": "licensed-ownership-generalized:v1",
+      "repetitions": 3,
+      "roots": 256,
+      "trials": [
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "2f18ad0cacebcdbc37a2bf95f09edda4cca5fccb244d57710c1c675fb98458ab",
+              "withheld": 0
+            },
+            "rss_bytes": 39469056,
+            "wall_ns": 521012792
+          },
+          "external": {
+            "content_bytes": 875989,
+            "events": 256,
+            "output_bytes": 143671,
+            "row_groups": 1,
+            "sha256": "36b1bf7aa35dbf5d31dea5ea9ddfb15049304fc435c21b3d8d985b553ad4b7b6"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "2f18ad0cacebcdbc37a2bf95f09edda4cca5fccb244d57710c1c675fb98458ab",
+              "withheld": 0
+            },
+            "rss_bytes": 29392896,
+            "wall_ns": 171261917
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "2f18ad0cacebcdbc37a2bf95f09edda4cca5fccb244d57710c1c675fb98458ab",
+              "withheld": 0
+            },
+            "rss_bytes": 40583168,
+            "wall_ns": 1472667667
+          },
+          "external": {
+            "content_bytes": 875989,
+            "events": 256,
+            "output_bytes": 143671,
+            "row_groups": 1,
+            "sha256": "36b1bf7aa35dbf5d31dea5ea9ddfb15049304fc435c21b3d8d985b553ad4b7b6"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "2f18ad0cacebcdbc37a2bf95f09edda4cca5fccb244d57710c1c675fb98458ab",
+              "withheld": 0
+            },
+            "rss_bytes": 29310976,
+            "wall_ns": 125266625
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "2f18ad0cacebcdbc37a2bf95f09edda4cca5fccb244d57710c1c675fb98458ab",
+              "withheld": 0
+            },
+            "rss_bytes": 40288256,
+            "wall_ns": 583762667
+          },
+          "external": {
+            "content_bytes": 875989,
+            "events": 256,
+            "output_bytes": 143671,
+            "row_groups": 1,
+            "sha256": "36b1bf7aa35dbf5d31dea5ea9ddfb15049304fc435c21b3d8d985b553ad4b7b6"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 256,
+              "roots": 256,
+              "rows": 256,
+              "semantic_sha256": "2f18ad0cacebcdbc37a2bf95f09edda4cca5fccb244d57710c1c675fb98458ab",
+              "withheld": 0
+            },
+            "rss_bytes": 29343744,
+            "wall_ns": 112726833
+          }
+        }
+      ],
+      "verify_median_wall_ns": 125266625,
+      "verify_peak_rss_bytes": 29392896
+    },
+    {
+      "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+      "export_median_wall_ns": 4175398542,
+      "export_peak_rss_bytes": 48119808,
+      "input_bytes": 1454810,
+      "input_sha256": "d1298761362ce3c4a9c5ccc7770b8bf1f5a75bf99437ed0d339ff416af8bfcf4",
+      "paragraphs": 4,
+      "producer_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "profile": "licensed-main-content-markdown:v1",
+      "repetitions": 3,
+      "roots": 2048,
+      "trials": [
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "13c991f0edbef249ea3de0c369f978970423fc1deaf63790bfdf202a6375030c",
+              "withheld": 0
+            },
+            "rss_bytes": 46202880,
+            "wall_ns": 4430743125
+          },
+          "external": {
+            "content_bytes": 6728386,
+            "events": 2048,
+            "output_bytes": 1086727,
+            "row_groups": 5,
+            "sha256": "2765989e49b899e6307916437b3f4f2c1f30b84ebcf733ede165b37df880300e"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "13c991f0edbef249ea3de0c369f978970423fc1deaf63790bfdf202a6375030c",
+              "withheld": 0
+            },
+            "rss_bytes": 33751040,
+            "wall_ns": 1453565916
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "13c991f0edbef249ea3de0c369f978970423fc1deaf63790bfdf202a6375030c",
+              "withheld": 0
+            },
+            "rss_bytes": 48119808,
+            "wall_ns": 3526067709
+          },
+          "external": {
+            "content_bytes": 6728386,
+            "events": 2048,
+            "output_bytes": 1086727,
+            "row_groups": 5,
+            "sha256": "2765989e49b899e6307916437b3f4f2c1f30b84ebcf733ede165b37df880300e"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "13c991f0edbef249ea3de0c369f978970423fc1deaf63790bfdf202a6375030c",
+              "withheld": 0
+            },
+            "rss_bytes": 34422784,
+            "wall_ns": 782354333
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "13c991f0edbef249ea3de0c369f978970423fc1deaf63790bfdf202a6375030c",
+              "withheld": 0
+            },
+            "rss_bytes": 47464448,
+            "wall_ns": 4175398542
+          },
+          "external": {
+            "content_bytes": 6728386,
+            "events": 2048,
+            "output_bytes": 1086727,
+            "row_groups": 5,
+            "sha256": "2765989e49b899e6307916437b3f4f2c1f30b84ebcf733ede165b37df880300e"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "13c991f0edbef249ea3de0c369f978970423fc1deaf63790bfdf202a6375030c",
+              "withheld": 0
+            },
+            "rss_bytes": 34340864,
+            "wall_ns": 997159792
+          }
+        }
+      ],
+      "verify_median_wall_ns": 997159792,
+      "verify_peak_rss_bytes": 34422784
+    },
+    {
+      "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+      "export_median_wall_ns": 6424807709,
+      "export_peak_rss_bytes": 45203456,
+      "input_bytes": 1454810,
+      "input_sha256": "d1298761362ce3c4a9c5ccc7770b8bf1f5a75bf99437ed0d339ff416af8bfcf4",
+      "paragraphs": 4,
+      "producer_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "profile": "licensed-ownership-all9:v1",
+      "repetitions": 3,
+      "roots": 2048,
+      "trials": [
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "2a168201edcb8cbbbe2c2028103bc76f8e2fb2d377148183bacebef5ed6dcce2",
+              "withheld": 0
+            },
+            "rss_bytes": 45203456,
+            "wall_ns": 4194594292
+          },
+          "external": {
+            "content_bytes": 7015106,
+            "events": 2048,
+            "output_bytes": 1125877,
+            "row_groups": 7,
+            "sha256": "5c8d93ae6ecc4a47487c755a79eb67d8fa05b7b79f75ffefb05cb3d3df7599b1"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "2a168201edcb8cbbbe2c2028103bc76f8e2fb2d377148183bacebef5ed6dcce2",
+              "withheld": 0
+            },
+            "rss_bytes": 33669120,
+            "wall_ns": 1730692791
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "2a168201edcb8cbbbe2c2028103bc76f8e2fb2d377148183bacebef5ed6dcce2",
+              "withheld": 0
+            },
+            "rss_bytes": 44384256,
+            "wall_ns": 6781963667
+          },
+          "external": {
+            "content_bytes": 7015106,
+            "events": 2048,
+            "output_bytes": 1125877,
+            "row_groups": 7,
+            "sha256": "5c8d93ae6ecc4a47487c755a79eb67d8fa05b7b79f75ffefb05cb3d3df7599b1"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "2a168201edcb8cbbbe2c2028103bc76f8e2fb2d377148183bacebef5ed6dcce2",
+              "withheld": 0
+            },
+            "rss_bytes": 33685504,
+            "wall_ns": 1260082209
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "2a168201edcb8cbbbe2c2028103bc76f8e2fb2d377148183bacebef5ed6dcce2",
+              "withheld": 0
+            },
+            "rss_bytes": 44417024,
+            "wall_ns": 6424807709
+          },
+          "external": {
+            "content_bytes": 7015106,
+            "events": 2048,
+            "output_bytes": 1125877,
+            "row_groups": 7,
+            "sha256": "5c8d93ae6ecc4a47487c755a79eb67d8fa05b7b79f75ffefb05cb3d3df7599b1"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "2a168201edcb8cbbbe2c2028103bc76f8e2fb2d377148183bacebef5ed6dcce2",
+              "withheld": 0
+            },
+            "rss_bytes": 33652736,
+            "wall_ns": 1253166542
+          }
+        }
+      ],
+      "verify_median_wall_ns": 1260082209,
+      "verify_peak_rss_bytes": 33685504
+    },
+    {
+      "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+      "export_median_wall_ns": 4848223084,
+      "export_peak_rss_bytes": 45170688,
+      "input_bytes": 1454810,
+      "input_sha256": "d1298761362ce3c4a9c5ccc7770b8bf1f5a75bf99437ed0d339ff416af8bfcf4",
+      "paragraphs": 4,
+      "producer_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "profile": "licensed-ownership-generalized:v1",
+      "repetitions": 3,
+      "roots": 2048,
+      "trials": [
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "5614c6a4197bbad55e6556f6b247f1650c426b49f007ffefb92a59b7bbc469a1",
+              "withheld": 0
+            },
+            "rss_bytes": 43827200,
+            "wall_ns": 9274752000
+          },
+          "external": {
+            "content_bytes": 7015106,
+            "events": 2048,
+            "output_bytes": 1125947,
+            "row_groups": 7,
+            "sha256": "147418edb4e1904bde01c51998780d4a9bb48c8ae7a7aeab2bad32d465d4cb6a"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "5614c6a4197bbad55e6556f6b247f1650c426b49f007ffefb92a59b7bbc469a1",
+              "withheld": 0
+            },
+            "rss_bytes": 33652736,
+            "wall_ns": 1228268208
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "5614c6a4197bbad55e6556f6b247f1650c426b49f007ffefb92a59b7bbc469a1",
+              "withheld": 0
+            },
+            "rss_bytes": 44040192,
+            "wall_ns": 4848223084
+          },
+          "external": {
+            "content_bytes": 7015106,
+            "events": 2048,
+            "output_bytes": 1125947,
+            "row_groups": 7,
+            "sha256": "147418edb4e1904bde01c51998780d4a9bb48c8ae7a7aeab2bad32d465d4cb6a"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "5614c6a4197bbad55e6556f6b247f1650c426b49f007ffefb92a59b7bbc469a1",
+              "withheld": 0
+            },
+            "rss_bytes": 33046528,
+            "wall_ns": 1318497833
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "5614c6a4197bbad55e6556f6b247f1650c426b49f007ffefb92a59b7bbc469a1",
+              "withheld": 0
+            },
+            "rss_bytes": 45170688,
+            "wall_ns": 4001471959
+          },
+          "external": {
+            "content_bytes": 7015106,
+            "events": 2048,
+            "output_bytes": 1125947,
+            "row_groups": 7,
+            "sha256": "147418edb4e1904bde01c51998780d4a9bb48c8ae7a7aeab2bad32d465d4cb6a"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 2048,
+              "roots": 2048,
+              "rows": 2048,
+              "semantic_sha256": "5614c6a4197bbad55e6556f6b247f1650c426b49f007ffefb92a59b7bbc469a1",
+              "withheld": 0
+            },
+            "rss_bytes": 33619968,
+            "wall_ns": 1256637792
+          }
+        }
+      ],
+      "verify_median_wall_ns": 1256637792,
+      "verify_peak_rss_bytes": 33652736
+    },
+    {
+      "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+      "export_median_wall_ns": 4825471125,
+      "export_peak_rss_bytes": 57327616,
+      "input_bytes": 1236932,
+      "input_sha256": "3c4460347ce6ebb4e11fa7b816af94f9a46f46b364a4698495a2bf93cadd1742",
+      "paragraphs": 64,
+      "producer_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "profile": "licensed-main-content-markdown:v1",
+      "repetitions": 3,
+      "roots": 512,
+      "trials": [
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "28d21db42e36be4ec9e0337476e763f6783131407593a222016ba4342bcdd404",
+              "withheld": 0
+            },
+            "rss_bytes": 57327616,
+            "wall_ns": 6442404042
+          },
+          "external": {
+            "content_bytes": 16159470,
+            "events": 512,
+            "output_bytes": 1686495,
+            "row_groups": 8,
+            "sha256": "0b95d38b27e75de90ea26c6e334f4060c8a6115689305d83ca3236c2027f26c9"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "28d21db42e36be4ec9e0337476e763f6783131407593a222016ba4342bcdd404",
+              "withheld": 0
+            },
+            "rss_bytes": 33964032,
+            "wall_ns": 1304268459
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "28d21db42e36be4ec9e0337476e763f6783131407593a222016ba4342bcdd404",
+              "withheld": 0
+            },
+            "rss_bytes": 55951360,
+            "wall_ns": 4825471125
+          },
+          "external": {
+            "content_bytes": 16159470,
+            "events": 512,
+            "output_bytes": 1686495,
+            "row_groups": 8,
+            "sha256": "0b95d38b27e75de90ea26c6e334f4060c8a6115689305d83ca3236c2027f26c9"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "28d21db42e36be4ec9e0337476e763f6783131407593a222016ba4342bcdd404",
+              "withheld": 0
+            },
+            "rss_bytes": 33423360,
+            "wall_ns": 1179050833
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "28d21db42e36be4ec9e0337476e763f6783131407593a222016ba4342bcdd404",
+              "withheld": 0
+            },
+            "rss_bytes": 55951360,
+            "wall_ns": 4299542291
+          },
+          "external": {
+            "content_bytes": 16159470,
+            "events": 512,
+            "output_bytes": 1686495,
+            "row_groups": 8,
+            "sha256": "0b95d38b27e75de90ea26c6e334f4060c8a6115689305d83ca3236c2027f26c9"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "28d21db42e36be4ec9e0337476e763f6783131407593a222016ba4342bcdd404",
+              "withheld": 0
+            },
+            "rss_bytes": 33914880,
+            "wall_ns": 1267434292
+          }
+        }
+      ],
+      "verify_median_wall_ns": 1267434292,
+      "verify_peak_rss_bytes": 33964032
+    },
+    {
+      "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+      "export_median_wall_ns": 6686816500,
+      "export_peak_rss_bytes": 62423040,
+      "input_bytes": 1236932,
+      "input_sha256": "3c4460347ce6ebb4e11fa7b816af94f9a46f46b364a4698495a2bf93cadd1742",
+      "paragraphs": 64,
+      "producer_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "profile": "licensed-ownership-all9:v1",
+      "repetitions": 3,
+      "roots": 512,
+      "trials": [
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "1ece890591ba98473a312f62175134a6a7aa4b62fa09d923d64fc060e0c06ce2",
+              "withheld": 0
+            },
+            "rss_bytes": 62423040,
+            "wall_ns": 6686816500
+          },
+          "external": {
+            "content_bytes": 16231150,
+            "events": 512,
+            "output_bytes": 1719877,
+            "row_groups": 10,
+            "sha256": "0d0c0ad9090469bf77f219fe852dde0b3e3fde0997fd776c92d55912f623694e"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "1ece890591ba98473a312f62175134a6a7aa4b62fa09d923d64fc060e0c06ce2",
+              "withheld": 0
+            },
+            "rss_bytes": 39174144,
+            "wall_ns": 1327747208
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "1ece890591ba98473a312f62175134a6a7aa4b62fa09d923d64fc060e0c06ce2",
+              "withheld": 0
+            },
+            "rss_bytes": 62226432,
+            "wall_ns": 6035446791
+          },
+          "external": {
+            "content_bytes": 16231150,
+            "events": 512,
+            "output_bytes": 1719877,
+            "row_groups": 10,
+            "sha256": "0d0c0ad9090469bf77f219fe852dde0b3e3fde0997fd776c92d55912f623694e"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "1ece890591ba98473a312f62175134a6a7aa4b62fa09d923d64fc060e0c06ce2",
+              "withheld": 0
+            },
+            "rss_bytes": 39108608,
+            "wall_ns": 1447464292
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "1ece890591ba98473a312f62175134a6a7aa4b62fa09d923d64fc060e0c06ce2",
+              "withheld": 0
+            },
+            "rss_bytes": 62275584,
+            "wall_ns": 6981928750
+          },
+          "external": {
+            "content_bytes": 16231150,
+            "events": 512,
+            "output_bytes": 1719877,
+            "row_groups": 10,
+            "sha256": "0d0c0ad9090469bf77f219fe852dde0b3e3fde0997fd776c92d55912f623694e"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "1ece890591ba98473a312f62175134a6a7aa4b62fa09d923d64fc060e0c06ce2",
+              "withheld": 0
+            },
+            "rss_bytes": 38846464,
+            "wall_ns": 3215340083
+          }
+        }
+      ],
+      "verify_median_wall_ns": 1447464292,
+      "verify_peak_rss_bytes": 39174144
+    },
+    {
+      "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+      "export_median_wall_ns": 6259815292,
+      "export_peak_rss_bytes": 62341120,
+      "input_bytes": 1236932,
+      "input_sha256": "3c4460347ce6ebb4e11fa7b816af94f9a46f46b364a4698495a2bf93cadd1742",
+      "paragraphs": 64,
+      "producer_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "profile": "licensed-ownership-generalized:v1",
+      "repetitions": 3,
+      "roots": 512,
+      "trials": [
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "55ddbe0441f230a870021d662a6da6ba2aa86bce932d23fc3cec66b185d5fe79",
+              "withheld": 0
+            },
+            "rss_bytes": 62341120,
+            "wall_ns": 5770904083
+          },
+          "external": {
+            "content_bytes": 16231150,
+            "events": 512,
+            "output_bytes": 1719979,
+            "row_groups": 10,
+            "sha256": "bdba0e68cdfdd4a0f6923f836b0ecccc8fe34855260cd112e4a53ed8dcee9d67"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "55ddbe0441f230a870021d662a6da6ba2aa86bce932d23fc3cec66b185d5fe79",
+              "withheld": 0
+            },
+            "rss_bytes": 39124992,
+            "wall_ns": 1277794125
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "55ddbe0441f230a870021d662a6da6ba2aa86bce932d23fc3cec66b185d5fe79",
+              "withheld": 0
+            },
+            "rss_bytes": 62324736,
+            "wall_ns": 6259815292
+          },
+          "external": {
+            "content_bytes": 16231150,
+            "events": 512,
+            "output_bytes": 1719979,
+            "row_groups": 10,
+            "sha256": "bdba0e68cdfdd4a0f6923f836b0ecccc8fe34855260cd112e4a53ed8dcee9d67"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "55ddbe0441f230a870021d662a6da6ba2aa86bce932d23fc3cec66b185d5fe79",
+              "withheld": 0
+            },
+            "rss_bytes": 39124992,
+            "wall_ns": 1347789375
+          }
+        },
+        {
+          "export": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "55ddbe0441f230a870021d662a6da6ba2aa86bce932d23fc3cec66b185d5fe79",
+              "withheld": 0
+            },
+            "rss_bytes": 62259200,
+            "wall_ns": 7594421458
+          },
+          "external": {
+            "content_bytes": 16231150,
+            "events": 512,
+            "output_bytes": 1719979,
+            "row_groups": 10,
+            "sha256": "bdba0e68cdfdd4a0f6923f836b0ecccc8fe34855260cd112e4a53ed8dcee9d67"
+          },
+          "verify": {
+            "result": {
+              "null_input": 0,
+              "retained": 512,
+              "roots": 512,
+              "rows": 512,
+              "semantic_sha256": "55ddbe0441f230a870021d662a6da6ba2aa86bce932d23fc3cec66b185d5fe79",
+              "withheld": 0
+            },
+            "rss_bytes": 39141376,
+            "wall_ns": 1302687667
+          }
+        }
+      ],
+      "verify_median_wall_ns": 1302687667,
+      "verify_peak_rss_bytes": 39141376
+    }
+  ],
+  "synthetic": true
+}

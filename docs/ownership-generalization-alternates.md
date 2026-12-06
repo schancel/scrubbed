@@ -220,4 +220,3 @@ Exact guarded aggregate development/historical proof:
 `evidence/gen-alternate-resource-3581a50.json`. No private HTML,
 text, URLs or source identifiers published. The fresh final remains
 sealed and independent custody belongs to the corpus lane.
-

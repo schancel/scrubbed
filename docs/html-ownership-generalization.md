@@ -40,3 +40,55 @@ profile because even additive evidence can change the selected body or source
 metadata. Old producer admission is not permission to accept new source fields.
 FairGazette integration is test-only and will require separate versioned
 admission, privacy, retention/deletion, rollback and operational validation.
+
+## Wire contract and invariants
+
+### Child identity (`child:v1:`)
+Derived child IDs (`Document.derivedChild` / `child:v1:<sha256>`) are computed
+strictly from `(parentId, stageId, ordinal)` and do **not** depend on the stage
+option profile. Running `html-ownership-split` on the same source document with
+the same stage ID under different option profiles yields identical `child:v1:`
+IDs even when the emitted Markdown or structured sections differ. Consumers
+**MUST** key caches, deduplication, and downstream storage on
+`(producerCommit/version, profile/options, childId)` rather than `childId` alone.
+
+### Section `version` typing
+Every opt-in ownership structured section carries its canonical section-ID
+string in the top-level `"version"` field (never an integer), on both full
+payloads and status-only payloads:
+- `semantic-document:v1` -> `"version": "semantic-document:v1"`
+- `ownership-region:v1` -> `"version": "ownership-region:v1"`
+- `alternate-representations:v1` -> `"version": "alternate-representations:v1"`
+- `discussion-graph:v1` -> `"version": "discussion-graph:v1"`
+
+### Status-only section shapes
+When additive evidence abstains or exceeds bounds without quarantining the
+child, the stage emits a canonical two-field status-only JSON object
+`{"version":"<section-id>","status":"<reason>"}`:
+
+| Section ID | Status-only values | Meaning |
+|---|---|---|
+| `ownership-region:v1` | `no-source-map` | Source tree, semantic facts, or region source-node map unavailable |
+| `ownership-region:v1` | `invalid-source-map` | Region source-node map failed strict topology validation |
+| `ownership-region:v1` | `limit-exceeded` | Projection cap (blocks/tables/anchors/payload) or metadata budget exceeded |
+| `alternate-representations:v1` | `unavailable` | Alternate evidence unavailable (invalid/incompatible facts or serialization cap) |
+| `alternate-representations:v1` | `limit-exceeded` | Alternate payload/aggregate/root cap or metadata budget exceeded (non-protected route) |
+| `discussion-graph:v1` | `invalid-source-map` | Discussion graph builder rejected invalid region source map |
+| `discussion-graph:v1` | `unavailable-or-limit` | Source/facts unavailable or graph encoding exceeded remaining metadata budget |
+
+### Empty strings vs `null`
+- Absent or unknown fields in `semantic-document:v1`, `discussion-graph:v1`,
+  and `ownership-region:v1` `regionMetadata` use JSON `null`.
+- `ownership-region:v1` `tables[].anchors[].text` intentionally uses JSON
+  string `""` (never `null`) for empty table cells (`<td></td>` / `<th></th>`),
+  paired with `ownedTextComplete: true|false`. This distinguishes a known empty
+  cell from an absent/unknown coordinate (`row: null`) and is required by
+  `columnar_transport.d`'s strict `inspectRegion` string validation.
+
+### Reply body `<time>` metadata exclusion
+In `semantic-document:v1`, `replies[].body` excludes non-prose `<time>`
+metadata labels (including `itemprop="dateModified"` labels such as `"edited"`),
+even when `bodySource` is `null`, matching `discussion-graph:v1`
+`vertices[].explicitBody`. Inline `<time>` elements inside authored prose
+containers (`<p>`, `<blockquote>`, `<code>`, `<table>`) remain part of the
+reply body.

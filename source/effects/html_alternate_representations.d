@@ -1872,7 +1872,7 @@ private string quoted(string value) pure {
 string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult result) pure {
     if (!result.valid || result.limitExceeded) return null;
     auto b = appender!string;
-    b.put("{\"version\":1,\"representations\":[");
+    b.put("{\"version\":\"" ~ alternateRepresentationSectionV1 ~ "\",\"representations\":[");
     foreach (i, ref const r; result.records) {
         if (i) b.put(',');
         b.put("{\"sourceNode\":"); b.put(to!string(r.sourceNode));
@@ -1950,6 +1950,8 @@ unittest {
     assert(parsed.tree.nodes[r.paragraphSpans[0].witnessNode].name == "p");
     auto wire = encodeAlternateRepresentationEvidence(result);
     auto decoded = parseJSON(wire);
+    assert(decoded["version"].type == JSONType.string &&
+        decoded["version"].str == alternateRepresentationSectionV1);
     assert(decoded["representations"].array[0]["payload"].str == r.payload);
     assert(wire == encodeAlternateRepresentationEvidence(result));
     auto publicResult = collectAlternateRepresentations(parsed.tree,[owner]);

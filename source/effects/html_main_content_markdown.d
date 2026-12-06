@@ -144,6 +144,9 @@ package(effects) MainContentMarkdownResult extractMainContentMarkdownWithSourceN
         const ref HtmlTree tree, const MarkdownRenderOptions options,
         out SelectedContentWithSourceNodes mapped,
         ExtractionMode mode = ExtractionMode.standard) pure {
+    // Rendering can fail after selection (e.g. escaping exceeds its separate
+    // byte bound). Do not expose a successful-looking map on that failure.
+    scope(failure) mapped = SelectedContentWithSourceNodes.init;
     return extractMainContentMarkdownImpl(tree, options, mode, &mapped);
 }
 
@@ -711,4 +714,22 @@ unittest {
     observed = extractMainContentMarkdownWithSourceNodes(empty.tree, MarkdownRenderOptions.init, mapped);
     assert(observed == extractMainContentMarkdown(empty.tree));
     assert(!mapped.tree.nodes.length && !mapped.sourceNodes.length);
+}
+
+unittest {
+    import effects.html_tree : parseHtml, maxConfigurableHtmlBytes;
+    import std.array : replicate;
+    import std.exception : assertThrown;
+    // The plain retained article fits its bound, but escaping Markdown
+    // adds enough bytes to overflow the renderer. A failing renderer
+    // must not leave the caller with a seemingly successful source map.
+    auto html = "<article><p>" ~ "*word ".replicate(600_000) ~ "</p></article>";
+    auto parsed = parseHtml(cast(const(ubyte)[]) html, byteLimit: maxConfigurableHtmlBytes);
+    assert(parsed.isParsed);
+    assert(extractMainContent(parsed.tree).status == MainContentStatus.selected);
+    SelectedContentWithSourceNodes mapped;
+    assertThrown!HtmlMarkdownOutputLimit(
+        extractMainContentMarkdownWithSourceNodes(parsed.tree, MarkdownRenderOptions.init, mapped));
+    assert(!mapped.tree.nodes.length && !mapped.sourceNodes.length &&
+        !mapped.tree.observedBytes);
 }

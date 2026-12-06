@@ -1,0 +1,54 @@
+{
+  "inputs": 59,
+  "modes": [
+    {
+      "admitted": 560,
+      "attempts": 590,
+      "emitted": 0,
+      "mode": 0,
+      "p50_ns": 1467100,
+      "p95_ns": 4561500,
+      "wire_bytes": 0
+    },
+    {
+      "admitted": 560,
+      "attempts": 590,
+      "emitted": 60,
+      "mode": 1,
+      "p50_ns": 1585500,
+      "p95_ns": 6009000,
+      "wire_bytes": 1659890
+    },
+    {
+      "admitted": 560,
+      "attempts": 590,
+      "emitted": 130,
+      "mode": 2,
+      "p50_ns": 1769200,
+      "p95_ns": 6919300,
+      "wire_bytes": 2752830
+    },
+    {
+      "admitted": 560,
+      "attempts": 590,
+      "emitted": 130,
+      "mode": 3,
+      "p50_ns": 1627500,
+      "p95_ns": 6621400,
+      "wire_bytes": 3034620
+    },
+    {
+      "admitted": 560,
+      "attempts": 590,
+      "emitted": 200,
+      "mode": 4,
+      "p50_ns": 2149000,
+      "p95_ns": 8739400,
+      "wire_bytes": 4127560
+    }
+  ],
+  "probe_sha256": "a263fe88daebd9e0ce0be1a8f0024c59b87495218e2b9589a90402c0e87ffc16",
+  "runtime": "4c0ea40a5e0b25b04b3fa7da3df7a22e80e087b0",
+  "skipped": 150,
+  "source_digest": "dfef0c5708583d723f6125c0dd40016e44cd4351d0078b1ff7bbbd7d765ae205"
+}

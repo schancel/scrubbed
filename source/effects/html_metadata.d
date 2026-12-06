@@ -1296,14 +1296,14 @@ private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tr
 // Publication date is a separate, explicit property of the nearest
 // editorial article scope. Never use a comment/event date or dateModified.
 private void offerMicrodataPublicationDate(ref MetadataField field, const ref HtmlTree tree,
-    size_t head) pure {
+    size_t head, bool owned = false) pure {
     if (field.candidates.length) return;
     const headEnd = head == size_t.max ? 0 : endOf(tree, head);
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element ||
             (node.name != "meta" && node.name != "time") ||
             attribute(node, "itemprop") != "datePublished" || hasItemScope(node) ||
-            conflictingDateRoles(node) || foreignMetadataContext(tree, i, false))
+            conflictingDateRoles(node, owned) || foreignMetadataContext(tree, i, false))
             continue;
         auto article = nearestItemScope(tree, i);
         // Explicit document-level head metadata may omit the microdata
@@ -1336,16 +1336,51 @@ private ExplicitDateRole explicitDateRole(string key) pure {
     }
 }
 
-private bool conflictingDateRoles(const ref HtmlNode node) pure {
+private enum DublinCoreRole : ubyte { none, publisher, publication, modification, language }
+
+// Dublin Core literal resource metadata is distinct from inferred site or
+// article identity. Only the explicitly qualified issuance/modification
+// date roles are publication/modified evidence; generic DC.date is not.
+private DublinCoreRole dublinCoreRole(string raw) pure {
+    auto key = asciiMetadataKey(normalized(raw));
+    switch (key) {
+        case "dc.publisher": case "dcterms.publisher":
+        case "http://purl.org/dc/elements/1.1/publisher": case "https://purl.org/dc/elements/1.1/publisher":
+        case "http://purl.org/dc/terms/publisher": case "https://purl.org/dc/terms/publisher":
+            return DublinCoreRole.publisher;
+        case "dc.date.issued": case "dcterms.issued":
+        case "http://purl.org/dc/terms/issued": case "https://purl.org/dc/terms/issued":
+            return DublinCoreRole.publication;
+        case "dc.date.modified": case "dcterms.modified":
+        case "http://purl.org/dc/terms/modified": case "https://purl.org/dc/terms/modified":
+            return DublinCoreRole.modification;
+        case "dc.language": case "dcterms.language":
+        case "http://purl.org/dc/elements/1.1/language": case "https://purl.org/dc/elements/1.1/language":
+        case "http://purl.org/dc/terms/language": case "https://purl.org/dc/terms/language":
+            return DublinCoreRole.language;
+        default: return DublinCoreRole.none;
+    }
+}
+
+private ExplicitDateRole explicitDateRoleIncludingOwned(string raw, bool owned) pure {
+    auto role = explicitDateRole(raw);
+    if (role != ExplicitDateRole.none || !owned) return role;
+    auto dc = dublinCoreRole(raw);
+    if (dc == DublinCoreRole.publication) return ExplicitDateRole.publication;
+    if (dc == DublinCoreRole.modification) return ExplicitDateRole.modification;
+    return ExplicitDateRole.none;
+}
+
+private bool conflictingDateRoles(const ref HtmlNode node, bool owned = false) pure {
     bool publication, modification;
     foreach (attr; ["name", "property"]) {
-        auto role = explicitDateRole(attribute(node, attr));
+        auto role = explicitDateRoleIncludingOwned(attribute(node, attr), owned);
         publication |= role == ExplicitDateRole.publication;
         modification |= role == ExplicitDateRole.modification;
     }
     import std.string : split;
     foreach (property; attribute(node, "itemprop").split()) {
-        auto role = explicitDateRole(property);
+        auto role = explicitDateRoleIncludingOwned(property, owned);
         publication |= role == ExplicitDateRole.publication;
         modification |= role == ExplicitDateRole.modification;
     }
@@ -1364,14 +1399,14 @@ private string asciiMetadataKey(string input) pure {
 }
 
 private void offerHeadDateAliases(ref HtmlMetadata result, const ref HtmlTree tree,
-        size_t head) pure {
+        size_t head, bool owned = false) pure {
     if (head == size_t.max) return;
     const wantPublished = !result.date.candidates.length;
     const wantModified = !result.modifiedDate.candidates.length;
     if (!wantPublished && !wantModified) return;
     foreach (i, ref const node; tree.nodes[head .. endOf(tree, head)]) {
         i += head;
-        if (node.kind != HtmlNodeKind.element || node.name != "meta" || conflictingDateRoles(node)) continue;
+        if (node.kind != HtmlNodeKind.element || node.name != "meta" || conflictingDateRoles(node, owned)) continue;
         auto name = attribute(node, "name");
         auto property = attribute(node, "property");
         // A meta element declaring conflicting roles is not supplemental
@@ -1409,6 +1444,63 @@ private void offerHeadDateAliases(ref HtmlMetadata result, const ref HtmlTree tr
     }
 }
 
+private DublinCoreRole compatibleDublinCoreMetaRole(const ref HtmlNode node) pure {
+    if (node.kind != HtmlNodeKind.element || node.name != "meta" ||
+            attribute(node, "http-equiv").length || hasItemScope(node)) return DublinCoreRole.none;
+    auto name = attribute(node, "name");
+    auto property = attribute(node, "property");
+    auto role = dublinCoreRole(name.length ? name : property);
+    if (role == DublinCoreRole.none) return role;
+    if (name.length && property.length && dublinCoreRole(property) != role)
+        return DublinCoreRole.none;
+    auto itemprop = attribute(node, "itemprop");
+    if (itemprop.length) {
+        auto key = asciiMetadataKey(normalized(itemprop));
+        final switch (role) {
+            case DublinCoreRole.publisher: if (key != "publisher") return DublinCoreRole.none; break;
+            case DublinCoreRole.publication: if (key != "datepublished") return DublinCoreRole.none; break;
+            case DublinCoreRole.modification: if (key != "datemodified") return DublinCoreRole.none; break;
+            case DublinCoreRole.language: if (key != "inlanguage") return DublinCoreRole.none; break;
+            case DublinCoreRole.none: return DublinCoreRole.none;
+        }
+    }
+    return role;
+}
+
+// A document-scoped literal DCMI field can fill an unclaimed source role.
+// Do not turn a page publisher into a site display name, derive an author
+// from generic creator, or reinterpret an earlier ambiguous typed role.
+private void offerDublinCoreMetadata(ref HtmlMetadata result, const ref HtmlTree tree,
+        size_t head) pure {
+    if (head == size_t.max) return;
+    const wantPublisher = !result.publisherName.candidates.length && !result.publisherName.invalidEvidence;
+    const wantDate = !result.date.candidates.length && !result.date.invalidEvidence;
+    const wantModified = !result.modifiedDate.candidates.length && !result.modifiedDate.invalidEvidence;
+    const wantLanguage = !result.declaredLanguage.candidates.length && !result.declaredLanguage.invalidEvidence;
+    if (!wantPublisher && !wantDate && !wantModified && !wantLanguage) return;
+    foreach (i; head + 1 .. endOf(tree, head)) {
+        const ref node = tree.nodes[i];
+        if (node.parentIndex != head) continue;
+        auto role = compatibleDublinCoreMetaRole(node);
+        auto content = attribute(node, "content");
+        final switch (role) {
+            case DublinCoreRole.none: break;
+            case DublinCoreRole.publisher:
+                if (wantPublisher) offerAuthor(result.publisherName, content, "dc:publisher", i, 1);
+                break;
+            case DublinCoreRole.publication:
+                if (wantDate) offer(result.date, content, "dc:issued", i, 4, true, false, true);
+                break;
+            case DublinCoreRole.modification:
+                if (wantModified) offer(result.modifiedDate, content, "dc:modified", i, 3, true, false, true);
+                break;
+            case DublinCoreRole.language:
+                if (wantLanguage) offerDeclaredLanguage(result.declaredLanguage, content, "dc:language", i);
+                break;
+        }
+    }
+}
+
 // Preserve the same context-filtered bounded entry rules for both the
 // historical per-script traversal and the new complete direct-head snapshot.
 private JSONValue[] structuredEntries(JSONValue root, bool reconcileSourceEvidence) pure {
@@ -1434,6 +1526,18 @@ private struct HeadStructuredSnapshot {
     size_t bytesScanned;
     size_t editorialEntries;
     bool complete = true;
+}
+
+private bool multipleHeadStructuredBlocks(const ref HtmlTree tree, size_t head) pure {
+    if (head == size_t.max) return false;
+    size_t count;
+    foreach (ref const node; tree.nodes[head + 1 .. endOf(tree, head)]) {
+        if (node.kind != HtmlNodeKind.element || node.parentIndex != head ||
+                node.name != "script" || attribute(node, "type") != "application/ld+json")
+            continue;
+        if (++count == 2) return true;
+    }
+    return false;
 }
 
 // JSON-LD node IDs have document scope; two direct-head scripts may describe
@@ -1534,7 +1638,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
             if (name == "author") offerAuthor(result.author, content, "author", i, 0);
             if (property == "article:author")
                 offerAuthor(result.author, content, "article:author", i, 1);
-            if (conflictingDateRoles(node)) {
+            if (conflictingDateRoles(node, reconcileOwnedMetadata)) {
                 result.date.invalidEvidence = true;
                 result.modifiedDate.invalidEvidence = true;
             } else {
@@ -1650,7 +1754,8 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     HeadStructuredSnapshot headSnapshot;
     ActorIdentity[string] ownedHeadActorMap;
     bool useOwnedHeadActorMap;
-    if (reconcileOwnedMetadata) {
+    const useHeadSnapshot = reconcileOwnedMetadata && multipleHeadStructuredBlocks(tree, head);
+    if (useHeadSnapshot) {
         headSnapshot = snapshotHeadStructured(tree, head);
         ldJsonBytesScanned = headSnapshot.bytesScanned;
         headJsonComplete = headSnapshot.complete;
@@ -1663,7 +1768,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
             const inHead = head != size_t.max && node.parentIndex == head;
             if (!inHead && foreignMetadataContext(tree, i, false)) continue;
             JSONValue[] entries;
-            if (reconcileOwnedMetadata && inHead) {
+            if (useHeadSnapshot && inHead) {
                 auto block = i in headSnapshot.blocks;
                 if (block is null) continue;
                 entries = *block;
@@ -1801,8 +1906,9 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
         result.declaredLanguage.invalidEvidence |= structuredLanguage.invalidEvidence;
     }
     offerMicrodataAuthor(result.author, tree);
-    offerMicrodataPublicationDate(result.date, tree, head);
-    offerHeadDateAliases(result, tree, head);
+    offerMicrodataPublicationDate(result.date, tree, head, reconcileOwnedMetadata);
+    offerHeadDateAliases(result, tree, head, reconcileOwnedMetadata);
+    if (reconcileOwnedMetadata) offerDublinCoreMetadata(result, tree, head);
     decide(result.title);
     decide(result.author, reconcileOwnedMetadata && completeHeadAuthorTier(result.author, tree, head));
     decide(result.date); decide(result.url);
@@ -3016,4 +3122,37 @@ unittest {
     auto saturated = parseHtml(cast(const(ubyte)[]) ("<head>" ~ saturatedHead ~ "</head>")).tree;
     auto overflow = extractHtmlMetadata(saturated, null, true, true);
     assert(overflow.author.status == "overflow" && !overflow.author.value.length);
+}
+
+// Explicit document-scoped Dublin Core roles cover civic/resource pages
+// without confusing publisher/site, creator/author, or generic/event dates.
+unittest {
+    import effects.html_tree : parseHtml;
+    enum source = `<head><title>Civic notice</title><meta name="DC.publisher" content="Civic authority"><meta property="og:site_name" content="Portal display"><meta name="dcterms.issued" content="2026-01-02T10:30:00+00:00"><meta name="DC.date.modified" content="2026-01-03"><meta name="DC.language" content="en-GB"><meta name="DC.creator" content="Resource creator"><meta name="DC.date" content="1999-01-01"></head>`;
+    auto tree = parseHtml(cast(const(ubyte)[])source).tree;
+    auto prior = extractHtmlMetadata(tree, null, true);
+    assert(!prior.publisherName.value.length && !prior.date.value.length && !prior.modifiedDate.value.length);
+    auto m = extractHtmlMetadata(tree, null, true, true);
+    assert(m.publisherName.value == "Civic authority" && m.publisherName.rule == "dc:publisher");
+    assert(m.siteName.value == "Portal display" && !m.author.value.length);
+    assert(m.date.value == "2026-01-02" && m.modifiedDate.value == "2026-01-03");
+    assert(m.declaredLanguage.value == "en-gb");
+    foreach (bad; [
+        `<meta name="DC.publisher" itemprop="author" content="Borrowed writer">`,
+        `<meta name="DC.publisher" http-equiv="refresh" content="Unknown">`,
+        `<meta name="DC.publisher" property="og:title" content="Another title">`,
+        `<meta name="DC.publisher" content="/actor-id">`,
+        `<meta name="dc.publisher" content="First"><meta name="dcterms.publisher" content="Second">`
+    ]) {
+        auto badTree = parseHtml(cast(const(ubyte)[])("<head>" ~ bad ~ "</head>")).tree;
+        assert(!extractHtmlMetadata(badTree, null, true, true).publisherName.value.length);
+    }
+    auto contradictory = parseHtml(cast(const(ubyte)[])`<meta name="dcterms.issued" property="article:modified_time" content="2026-01-01">`).tree;
+    auto rejected = extractHtmlMetadata(contradictory, null, true, true);
+    assert(!rejected.date.value.length && !rejected.modifiedDate.value.length);
+    auto conflictingMicrodata = parseHtml(cast(const(ubyte)[])`<meta name="DC.date.modified" itemprop="datePublished" content="2026-01-01">`).tree;
+    auto rejectedMicrodata = extractHtmlMetadata(conflictingMicrodata, null, true, true);
+    assert(!rejectedMicrodata.date.value.length && !rejectedMicrodata.modifiedDate.value.length);
+    auto explicitPublisher = parseHtml(cast(const(ubyte)[])`<meta name="publisher" content="Article Publisher"><meta name="DC.publisher" content="Different Resource Publisher">`).tree;
+    assert(extractHtmlMetadata(explicitPublisher, null, true, true).publisherName.value == "Article Publisher");
 }

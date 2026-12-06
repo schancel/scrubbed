@@ -1,0 +1,80 @@
+{
+  "binary_sha256": {
+    "candidate": "4d200b15008dab9e2ba752e27daa67238dbdc92a460a915f4051bc3b81f53128",
+    "reference": "97cdf715c2b539cbf458e74ac5a56e4696d57989a25fa600b4fa80c2baa1a498"
+  },
+  "candidate": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+  "cohort": {
+    "cohort": 70,
+    "manifest_sha256": [
+      "f20e976b039f06c6874639cf7c8fbd6cc8c40151a7f3c13c5272b1a491de819b",
+      "8f490fc0e8f8057864cc55380ae11545e1a02e7f50045962abf95fdbb96d4bc5",
+      "cd900145ddec0107bc342b5123cc6030e95705b8131f73fb7b1dc806c40a4b03",
+      "85c7fdebe429d8b3243957374dc4d321c4c9ca4639b5218bfba5015b80526a81",
+      "91a64d389fa246232fccd16c6f9b8f01fd4c999cc47932b9f3ac8d0091837328",
+      "04b259ade943e410c079cf33afa82103480f8ae8f0fc70fd97cb0c042e1740b6"
+    ],
+    "ordered_input_sha256": "e5bcb994cf1734d5ab4efbcbd5592b79f9efb3b3b6dbf537c557c742d887216c",
+    "size_counts": {
+      "medium": 45,
+      "small": 25
+    }
+  },
+  "earlier_article_only_denominator_empty": true,
+  "mask": 131071,
+  "native_signature_stage": true,
+  "pairs": {
+    "full": {
+      "counts": {
+        "exact_all_events_including_signatures": 61,
+        "failure_count_same": 69,
+        "input_same": 70,
+        "same_content_event_signature_invariant": 64,
+        "sources_article_or_fallback_bytes_or_count_changed": 8,
+        "sources_exact_article_or_fallback_bytes_signature_invariant": 61,
+        "sources_with_article_or_fallback_either": 69
+      },
+      "roles": {
+        "candidate:discussion": 2,
+        "candidate:forum": 5,
+        "candidate:other": 65,
+        "prior:discussion": 2,
+        "prior:other": 69
+      }
+    },
+    "mask511": {
+      "counts": {
+        "exact_all_events_including_signatures": 70,
+        "failure_count_same": 70,
+        "input_same": 70,
+        "same_content_event_signature_invariant": 71,
+        "sources_exact_article_or_fallback_bytes_signature_invariant": 69,
+        "sources_with_article_or_fallback_either": 69
+      },
+      "roles": {
+        "candidate:discussion": 2,
+        "candidate:other": 69,
+        "prior:discussion": 2,
+        "prior:other": 69
+      }
+    },
+    "old": {
+      "counts": {
+        "exact_all_events_including_signatures": 70,
+        "failure_count_same": 70,
+        "input_same": 70,
+        "same_content_event_signature_invariant": 71,
+        "sources_exact_article_or_fallback_bytes_signature_invariant": 69,
+        "sources_with_article_or_fallback_either": 69
+      },
+      "roles": {
+        "candidate:discussion": 2,
+        "candidate:other": 69,
+        "prior:discussion": 2,
+        "prior:other": 69
+      }
+    }
+  },
+  "reference": "6ee56064ec72394d6288608ffb031edc62208dee",
+  "repeat_verified": true
+}

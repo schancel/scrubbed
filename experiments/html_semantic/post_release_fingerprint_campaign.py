@@ -56,6 +56,17 @@ def compare(ref, cand):
             result["exact_article_bytes_signature_invariant"] += 1
         elif a or b:
             result["sources_with_article_bytes_or_count_changed"] += 1
+        # Compatibility fallback is a primary extraction result, but is
+        # not source-owned article authority. Keep this denominator distinct.
+        a_primary = [r for r in prior["emitted"] if r["role"] in ("article", "other")]
+        b_primary = [r for r in current["emitted"] if r["role"] in ("article", "other")]
+        if a_primary or b_primary:
+            result["sources_with_article_or_fallback_either"] += 1
+            if [r["content"] for r in a_primary] == [r["content"] for r in b_primary]:
+                assert [r["signature"] for r in a_primary] == [r["signature"] for r in b_primary]
+                result["sources_exact_article_or_fallback_bytes_signature_invariant"] += 1
+            else:
+                result["sources_article_or_fallback_bytes_or_count_changed"] += 1
         # For any same emitted bytes, even if role/child order changed, the
         # native byte-shingle signature must be invariant. Never infer
         # semantic equivalence from matching signature alone.

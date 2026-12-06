@@ -40,6 +40,18 @@
       "sha256": "11c7f7cad355e8638dbdcb35fbec5e85616afaf94e221ed718d6558e1e90ab89",
       "tables": 0
     },
+    "editorial-dev-supplement3": {
+      "alternates": 3,
+      "families": 1,
+      "kind": "editorial",
+      "languages": {
+        "en": 3
+      },
+      "pages": 3,
+      "posts": 0,
+      "sha256": "4fa7e3eabbfa340a127d88de4c4a2ff8b10002607898b51b2dd73666cd932f3c",
+      "tables": 0
+    },
     "forum-dev": {
       "alternates": 0,
       "families": 1,

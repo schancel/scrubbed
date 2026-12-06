@@ -11,6 +11,8 @@ from pathlib import Path
 
 import run_architecture_final as old
 from evaluate_generalization_editorial import article_metrics
+from generalization_smoke import verify_activation_positive
+from generalization_uncertainty import evidence_uncertainty
 from evaluate_generalization_evidence import metrics as evidence_metrics
 from run_parallel_final import admit, summarize_cohorts, verified_cohorts
 from run_followup_final import git, pin, sha, verify_case_bytes
@@ -128,18 +130,20 @@ def main():
     old.article_metrics = article_metrics
     old.evidence_metrics = evidence_metrics
     smoke = old.authored_smoke(modes, binaries, out)
+    activation = verify_activation_positive(modes, binaries, out)
     current = load_partition(a.cohorts, a.partition)
     if summary != summarize_cohorts(current) or pin('HEAD') != evaluator_commit or git(['status', '--porcelain']):
         raise ValueError('sealed inputs changed after build')
     frozen = dict(input_seals=sorted(v['digest'] for v in current.values()), cohorts=summary,
                   corpus_registry_sha=sha(SEALS), plan_sha=a.plan_sha, modes=modes, lexbor_sha=sha(lexbor),
                   binaries={k: sha(v) for k, v in binaries.items()}, evaluation_commit=evaluator_commit,
-                  projection_evaluator_commit=old.PROJECTION_EVALUATOR, smoke_rows=smoke)
+                  projection_evaluator_commit=old.PROJECTION_EVALUATOR, smoke_rows=smoke, activation_smoke=activation)
     (out / 'freeze.json').write_text(json.dumps(frozen, indent=2))
     if a.partition == 'final':
         admit(frozen, Path.home() / 'Library/Caches/scrubd-gen-private/final-run-admissions')
+    rows = list(old.evaluate(current, modes, binaries))
     with (out / 'aggregate.jsonl').open('x') as f:
-        for row in old.evaluate(current, modes, binaries):
+        for row in (*rows, *evidence_uncertainty(rows)):
             f.write(json.dumps(row, sort_keys=True) + '\n')
     digest = sha(out / 'aggregate.jsonl')
     (out / 'SUCCESS.json').write_text(json.dumps(dict(frozen=frozen, aggregate_sha=digest), indent=2))

@@ -34,11 +34,16 @@ string row(string id,string body,string extra="") {
         "<div class='text'><p>"~body~"</p></div>"~extra~"</td></tr>";
 }
 
-void main() {
+void probe(bool full) {
     auto source=Document(SourceLocator("synthetic","fixture","same-source"),OutputName("same-source.html"));
     auto run(string html,bool additional) {
-        auto options="{\"annotate-source-metadata\":true,\"include-discussion-graph\":true,\"generalize-discussion\":true"~
-            (additional?",\"generalize-conventional-discussion\":true}":"}");
+        auto options="{\"annotate-source-metadata\":true,\"include-discussion-graph\":true,\"generalize-discussion\":true";
+        if(full) foreach(flag;["owned-editorial","include-alternates","include-region-evidence","source-url-from-record-key",
+            "include-source-identity","recover-fragmented-editorial","repair-source-table-headers","generalize-alternates",
+            "reconcile-source-evidence","recover-unclassified-editorial","include-document-support",
+            "include-primary-column-support","generalize-structured-alternates"])
+            options~=",\""~flag~"\":true";
+        options ~=(additional?",\"generalize-conventional-discussion\":true}":"}");
         auto job=parseJobJson("{\"version\":3,\"stages\":[{\"id\":\"ownership\",\"implementation\":\"html-ownership-split\",\"options\":"~
             options~",\"filters\":[]},{\"id\":\"native-minhash\",\"implementation\":\"similarity-signature-annotate\",\"options\":{},\"filters\":[]}]}");
         auto plan=compileJob(job);
@@ -112,5 +117,9 @@ void main() {
         }
         assert(foundIndependent);
     }
-    writeln("{\"typed_reader_mutation_native_signature\":true,\"new_conventional_forum_native_stage\":1,\"forum_reader_mutation_changes_signature\":true,\"disjoint_independent_primary_parity\":2}");
+}
+void main() {
+    probe(false);
+    probe(true);
+    writeln("{\"profiles\":2,\"typed_reader_mutation_native_signature\":true,\"new_conventional_forum_native_stage\":2,\"forum_reader_mutation_changes_signature\":true,\"disjoint_independent_primary_parity\":4}");
 }

@@ -220,3 +220,56 @@ Exact guarded aggregate development/historical proof:
 `evidence/gen-alternate-resource-3581a50.json`. No private HTML,
 text, URLs or source identifiers published. The fresh final remains
 sealed and independent custody belongs to the corpus lane.
+
+## R6: source-declared widget in an exact per-post sidebar (experimental)
+
+A second new development publisher family supplied three independently
+source-labeled controls; the exact widget and post ID were present but
+its modal was nested in a complementary sidebar within the owner article.
+The public plugin documents per-post sidebar installation. Sidebar
+presentation alone cannot establish source authority, but an exact source
+owner relation already independently established by the earlier adapter
+can narrowly allow the one enclosing complementary aside and exact
+sidebar div wrappers between the modal and that aside. External/detached
+asides, nested asides, role conflicts, hidden ancestors, another article,
+typed foreign scope, reader/related/advertising markers remain forbidden;
+ordinary selectors and protected primary routing do not change.
+
+Exact `4c0ea40a5e0b25b04b3fa7da3df7a22e80e087b0`: standalone native
+fixture failed before and passes after; nine modules pass, fresh additional
+dev 0→3/3 exact raw and 29/29 residual, zero false-known residuals or
+unmatched/invalid records. Fresh previous dev4/4, historical17/17 and
+structured typed dev7/7 all unchanged. Independent blind replay at exact
+R6 remained 6/14 total exact, eight widget misses and residual12/110,
+31 false-known residuals unchanged, zero matchup or range errors.
+Do not generalize from the two development publisher families; new
+protocol work beyond the explicit source layout evidence would require
+additional independently labeled developer data without leaking blind
+identities.
+
+R4 authority repair `6968e35` additionally rejects mixed canonical rel
+roles, dependent canonical link/script itemprop/categories, conflicting
+mainEntity spellings and unmapped compact articleBody authority; actual
+synthetic negative initially reproduced, then nine native modules pass,
+historical raw/metrics unchanged. Independent review and freeze belong
+to coordinator.
+
+R6 final local ablation: 59 distinct development inputs, ten balanced
+rotations, 590 attempts/mode, 560 admitted/mode (2950 total; 150
+preparse/quarantine outcomes). Same actual parse+facts+collector+
+serializer probe, host contention disclosed.
+
+| Mode | p50 ms | p95 ms | records |
+|---|---:|---:|---:|
+| No evidence | 1.467 | 4.562 | 0 |
+| Old alternate evidence | 1.586 | 6.009 | 60 |
+| Widget only | 1.769 | 6.919 | 130 |
+| Structured only | 1.628 | 6.621 | 130 |
+| Both | 2.149 | 8.739 | 200 |
+
+This is not a performance-equivalence guarantee or an adoption claim;
+independent validation is still the deciding boundary. Exact aggregate
+`evidence/gen-alternate-guarded-4c0ea40.json`, standalone resources
+`evidence/gen-alternate-resource-4c0ea40.json`. No prior or current
+fresh validation/final identity disclosed. The previous consumed final
+appears only in historical regression numbers.

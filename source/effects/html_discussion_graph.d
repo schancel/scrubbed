@@ -1092,6 +1092,41 @@ private ConventionalPost tablePost(const ref HtmlTree source,const ref SemanticA
     return ConventionalPost(row,body,author,posted,authorText,
         posted==discussionNoSource?null:attr(source.nodes[posted],"datetime"),null);
 }
+// Independently repeated topic reply controls provide the collection
+// witness: their exact topic target agrees and uses the same route
+// prefix as both per-row post controls. This prevents a generic table
+// listing unrelated posts acquiring a common thread from its CSS alone.
+private bool tableTopicReplyAddress(string href,out string prefix) pure {
+    if(!href.length || href.length>maxSemanticReplyFieldBytes*4) return false;
+    foreach(c;href) if(c<=' ' || c==0x7f || c=='?' || c=='#' || c==0x5c || c=='%') return false;
+    if(href[$-1]=='/') href=href[0..$-1];
+    enum replySuffix="/reply";
+    if(href.length<=replySuffix.length || href[$-replySuffix.length..$]!=replySuffix) return false;
+    auto topic=href[0..$-replySuffix.length];
+    size_t slash=topic.length;
+    while(slash && topic[slash-1]!='/') --slash;
+    if(!slash || slash==topic.length || topic[slash..$]=="." || topic[slash..$]=="..") return false;
+    auto parent=topic[0..slash-1];
+    enum topicSuffix="/topic";
+    if(parent.length<topicSuffix.length || parent[$-topicSuffix.length..$]!=topicSuffix) return false;
+    prefix=parent[0..$-topicSuffix.length];
+    // Prefix validity is checked by every independently owned post
+    // address. No target is fetched or used as source identity.
+    return true;
+}
+private bool tableTopicWitness(const ref HtmlTree source,const ref SemanticAnalysis facts,size_t root,
+        out string target,out string route) pure {
+    size_t witness;
+    for(size_t i=root+1;i<facts.nodes[root].subtreeEnd;++i) {
+        const ref node=source.nodes[i];
+        if(facts.nodes[i].has(SemanticNodeFlag.hidden)) {i=facts.nodes[i].subtreeEnd-1;continue;}
+        if(node.name!="a" || !visibleElement(source,facts,i) ||
+                !classRole(node,"action") || !classRole(node,"action_reply")) continue;
+        target=attr(node,"href");
+        if(++witness!=1 || !tableTopicReplyAddress(target,route)) return false;
+    }
+    return witness==1;
+}
 private bool tableTopicContext(const ref HtmlTree source,const ref SemanticAnalysis facts,
         size_t root,bool top) pure {
     const ref node=source.nodes[root];
@@ -1111,7 +1146,7 @@ private bool tableTopicContext(const ref HtmlTree source,const ref SemanticAnaly
             const ref nested=source.nodes[j];
             const ref f=facts.nodes[j];
             if(f.has(SemanticNodeFlag.hidden)) continue;
-            if(foreignScope(nested,facts,j) && nested.name!="form") return false;
+            if(foreignScope(nested,facts,j)) return false;
             if(f.has(SemanticNodeFlag.heading) || (classRole(nested,"topic") && nested.name=="table") ||
                     (nested.name=="tr" && attr(nested,"id").length)) return false;
         }
@@ -1140,7 +1175,8 @@ private SemanticExtraction tableDiscussionForum(const ref HtmlTree source,const 
     // The topic heading/context, one native posting table and trailing
     // navigation are disjoint source roles under the same explicit main.
     // Every accepted visible context branch is retained as unassigned.
-    size_t topContexts;
+    size_t topContexts,bottomContexts,navigationContexts;
+    string topReply,bottomReply,topicRoute,bottomRoute;
     for(size_t i=main+1;i<facts.nodes[main].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
         const ref node=source.nodes[i];
         if(facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
@@ -1153,12 +1189,19 @@ private SemanticExtraction tableDiscussionForum(const ref HtmlTree source,const 
             table=i;
         } else {
             bool top=table==discussionNoSource;
-            if(top && ++topContexts!=1) return none;
             if(!tableTopicContext(source,facts,i,top)) return none;
+            if(top) {
+                if(++topContexts!=1 || !tableTopicWitness(source,facts,i,topReply,topicRoute)) return none;
+            } else if(classRole(node,"topic_box")) {
+                if(++bottomContexts!=1 || navigationContexts ||
+                        !tableTopicWitness(source,facts,i,bottomReply,bottomRoute)) return none;
+            } else if(!bottomContexts || ++navigationContexts!=1) return none;
             ancillary~=i;
         }
     }
-    if(table==discussionNoSource || topContexts!=1 || outsidePrimaryEvidence(source,facts,main)) return none;
+    if(table==discussionNoSource || topContexts!=1 || bottomContexts!=1 ||
+            topReply!=bottomReply || topicRoute!=bottomRoute ||
+            outsidePrimaryEvidence(source,facts,main)) return none;
     size_t rows=discussionNoSource;
     for(size_t i=table+1;i<facts.nodes[table].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
         if(facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
@@ -1183,7 +1226,7 @@ private SemanticExtraction tableDiscussionForum(const ref HtmlTree source,const 
         if(post.root==discussionNoSource || posts.length==maxSemanticReplies) return none;
         posts~=post;
     }
-    if(posts.length<2) return none;
+    if(posts.length<2 || !hasRoute || route!=topicRoute) return none;
     SemanticRegion region;
     if(!appendConventionalRegion(source,facts,main,discussionNoSource,posts,ancillary,region)) return none;
     SemanticExtraction found;found.regions=[region];found.discussionEvidence=true;
@@ -2031,8 +2074,8 @@ unittest {
             extra~"</td></tr>";
     }
     enum pfx="<body><main id='main'><div class='topic_box'><h2>Discussion topic title</h2>"~
-        "<div class='topic_box_content'>Unassigned topic context.</div></div><table class='topic'><tbody>";
-    enum tail="</tbody></table><div class='topic_box'><div class='topic_box_content'>Source forum context.</div></div>"~
+        "<div class='topic_box_content'>Unassigned topic context.<a class='action action_reply' href='https://example.test/topic/local-discussion/reply/'>Reply</a></div></div><table class='topic'><tbody>";
+    enum tail="</tbody></table><div class='topic_box'><div class='topic_box_content'>Source forum context.<a class='action action_reply' href='https://example.test/topic/local-discussion/reply/'>Reply again</a></div></div>"~
         "<div class='pathbar'><div class='pagination'>Source navigation.</div></div></main></body>";
     enum attach="<h3 class='forum-post-attachment'>Recorded attachments</h3><ul class='forum-post-attachment'>"~
         "<li><a href='/file/attachment'>Meaningful source attachment caption.</a></li></ul>";
@@ -2061,6 +2104,10 @@ unittest {
     assert(markdown.canFind("Meaningful source attachment caption") && markdown.canFind("Unassigned topic context"));
     foreach(bad; [
         markup.replace("/post/31/quote/","/post/32/quote/"),
+        markup.replace("local-discussion/reply/'>Reply again","another-topic/reply/'>Reply again"),
+        markup.replace("https://example.test/topic/local-discussion/reply/","https://foreign.test/topic/local-discussion/reply/"),
+        markup.replace("class='action action_reply'","class='unrelated'"),
+        markup.replace("Unassigned topic context.","Unassigned topic context.<form role='feed'>Independent form-feed</form>"),
         markup.replace("https://example.test/post/31/quote/","https://foreign.test/post/31/quote/"),
         markup.replace("https://example.test/post/32/","https://foreign.test/post/32/"),
         markup.replace("id='post-31'","id='post-32'"),

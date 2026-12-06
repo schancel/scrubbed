@@ -1158,6 +1158,7 @@ private void reconcileOwnedMicrodataHeadline(ref HtmlMetadata result, const ref 
         headingNode = i;
     }
     if (headingNode == size_t.max || hasItemScope(tree.nodes[headingNode]) ||
+            !titleRoleCompatible(tree.nodes[headingNode]) ||
             !eligibleWitnessSubtree(tree, headingNode) || !primaryHeadlineLandmark(tree, headingNode))
         return;
     const owner = nearestItemScope(tree, headingNode);
@@ -3243,6 +3244,9 @@ unittest {
         `<aside><article itemscope itemtype="https://schema.org/NewsArticle"><h1 itemprop="headline">Local services update</h1></article></aside>`,
         `<main><h1>Local services update</h1><article itemscope itemtype="https://schema.org/NewsArticle"><meta itemprop="headline" content="Local services update"></article></main>`,
         `<main><article itemscope itemtype="https://schema.org/NewsArticle"><h1 itemprop="headline">Local services update</h1><meta itemprop="headline" content="Different title"></article></main>`,
+        `<main><article itemscope itemtype="https://schema.org/NewsArticle"><h1 itemprop="author">Local services update</h1><meta itemprop="headline" content="Local services update"></article></main>`,
+        `<main><article itemscope itemtype="https://schema.org/NewsArticle"><h1 itemprop="publisher">Local services update</h1><meta itemprop="headline" content="Local services update"></article></main>`,
+        `<main><article itemscope itemtype="https://schema.org/NewsArticle"><h1 property="article:published_time">Local services update</h1><meta itemprop="headline" content="Local services update"></article></main>`,
         `<main><article itemscope itemtype="https://schema.org/NewsArticle"><h1>Local services update</h1><span hidden itemprop="headline">Local services update</span></article></main>`,
         `<main><article itemscope itemtype="https://schema.org/Product"><h1 itemprop="headline">Local services update</h1></article></main>`,
         `<main><article itemscope itemtype="https://schema.org/NewsArticle" itemprop="relatedLink"><h1 itemprop="headline">Local services update</h1></article></main>`,

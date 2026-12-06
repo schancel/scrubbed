@@ -8,35 +8,8 @@ from pathlib import Path
 import subprocess
 
 from evaluate_parallel_metadata import field_counts, literal
-from evaluate_parallel_historical_metadata import LEGACY_VALIDATION, paired_intervals
-
-
-def native(binary, options, cases, root, allowed_root):
-    rows = []
-    for start in range(0, len(cases), 16):
-        batch = cases[start:start + 16]
-        args = [str(binary), 'metadata', '{}', json.dumps(options)]
-        for c in batch:
-            p = root / c['path']
-            if p.is_symlink() or not p.resolve().is_relative_to(allowed_root):
-                raise ValueError('unsafe input path')
-            if hashlib.sha256(p.read_bytes()).hexdigest() != c['sha256']:
-                raise ValueError('private input hash mismatch')
-            args.extend([str(p), c.get('final_url') or c.get('url') or 'opaque-record-key'])
-        proc = subprocess.run(args, capture_output=True, check=True, timeout=300)
-        for row in proc.stdout.splitlines():
-            result = json.loads(row)
-            docs = result.get('documents', [])
-            status = result.get('status')
-            if status == 'emitted' and len(docs) == 1:
-                rows.append({**docs[0]['metadata'], '_status': 'emitted'})
-            elif status != 'emitted' and not docs:
-                rows.append({'_status': 'not-emitted'})
-            else:
-                raise ValueError('unexpected native metadata stage output')
-    if len(rows) != len(cases):
-        raise ValueError('native metadata cardinality mismatch')
-    return rows
+from evaluate_parallel_historical_metadata import LEGACY_VALIDATION
+from evaluate_generalized_metadata import native, uncertainty
 
 
 def evaluate(manifests, baseline, candidate, partition, source_identity=True, historical_root=None):
@@ -98,32 +71,6 @@ def evaluate(manifests, baseline, candidate, partition, source_identity=True, hi
     rows = [dict(group=group, mode=mode, **v) for (group, mode), v in sorted(groups.items())]
     rows.append(dict(group="all", mode="family-uncertainty", metrics=uncertainty(rows)))
     return rows
-
-
-def uncertainty(rows):
-    """Paired 2,000-draw family bootstrap using equivalent-known denominators."""
-    families = defaultdict(dict)
-    for row in rows:
-        if row["group"].startswith("family-") and row["mode"] in ("reference", "candidate"):
-            families[row["group"]][row["mode"]] = row
-    clusters = {}
-    for name, modes in families.items():
-        before, after = modes["reference"], modes["candidate"]
-        cluster = {}
-        for key in before.keys() | after.keys():
-            if key.endswith(":literal_exact") or key.endswith(":normalized_exact"):
-                denom = key.split(":")[0] + ":known"
-            elif key.endswith(":day_exact"):
-                denom = key.split(":")[0] + ":day_comparable"
-            else:
-                continue
-            n = before.get(denom, 0)
-            if n != after.get(denom, 0):
-                raise ValueError("candidate changed known-gold denominator")
-            if n:
-                cluster[key] = (after.get(key, 0) - before.get(key, 0), n)
-        clusters[name] = cluster
-    return paired_intervals(clusters)
 
 
 def main():

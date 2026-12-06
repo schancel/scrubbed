@@ -1,0 +1,42 @@
+# Post-v1.2.0 conventional discussion experiment
+
+Baseline: `6ee56064ec72394d6288608ffb031edc62208dee`. The experiment only changes
+an additional opt-in conventional protocol, leaving existing generalized and
+ordinary extraction paths unchanged. No new final or validation samples were
+inspected by this implementation lane.
+
+## Source authority and bounded experiments
+
+A source-owned table-row protocol has independently witnessed `/post/<id>/`
+and `/post/<id>/quote/` links, unique row ID, direct author and post cells,
+and separately marked explicit text. Both surrounding topic controls repeat
+the same `/topic/<opaque>/reply/` address, with the same origin/route prefix
+as post controls. No network request is made to any control link. Parent and
+machine dates remain unknown unless authority exists. Surrounding profile,
+attachment and topic text remains outside explicit body rather than being
+silently discarded. The independent open-source structural reference is the
+[Inyoka topic template](https://github.com/inyokaproject/inyoka/blob/master/inyoka/forum/jinja2/forum/topic.html).
+A new conventional protocol cannot establish a news attribution from these
+roles alone, and ambiguous primary coexistence must abstain.
+
+| Round | Commit | Result | Decision |
+|---|---|---|---|
+| Historical legacy phpBB route hypothesis | `6f7824470e5ead78af87b354c37b94c2d29efb5f` | 0/25 posts on already-consumed historical final; archive disclosure independent of source collection | Reject, do not suppress disclosure |
+| Table row direct roles + exact post route | `11bfbe17c2318dcba6210985e58e0472d63b6121` | 12/17 identified, 8 exact, 80% body macro F1; attachment context causes abstention | Refine |
+| Preserve explicit attachment context, reject geometry ambiguity | `f161df95bdb8a00a4684f59d06473cec47ad9c98` | 17/17 identified, 13 exact, 100% token body macro F1 | Provisional |
+| Double independent topic-route witness and context order | `ded50f5788982f447a8f00e2b55bac103514bb3b` | 17/17, 13 exact, 100% F1; authored negative mismatch/foreign/missing witness | Candidate for integration and independent review |
+
+Fresh development denominator: 5 complete German-language pages / 17 posts
+from one previously unseen publisher family, independently labeled and sealed
+by corpus custody. All 16 independently known authors matched, one unknown
+excluded from exact-match denominator; no independently known machine dates.
+The candidate returns 17 explicit graph bodies and 17 distinct local IDs;
+only independently witnessed relation/author/date is asserted. Exact body
+match is lower than token F1 because spacing/rendering differ; rendered
+visible body F1 is 74.63%, distinct from graph's explicit body F1. This is
+not evidence of cross-family generalization. Historical 30/30 phpBB exact and
+21/21 bbPress identified (18 exact) remain unchanged. The consumed archived
+final is a diagnosis/regression cohort, never a new holdout.
+
+Raw captures, source URLs, and reference content are kept only in the private
+benchmark store, with independent provenance/rights and content-hash custody.

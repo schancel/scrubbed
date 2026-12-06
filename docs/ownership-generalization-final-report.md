@@ -144,3 +144,28 @@ SUCCESS `9ef80c91fb271dadb785cfb9b4078c981e1c21a08a4c02fb8e3c0db7b0551463`;
 aggregate 1,688 rows SHA `6207abefe512c7d398633586b6d1993185cbd3210e7f4cbb29974f5c7f97ecdd`.
 No re-admission, no source modifications or tuning after final. Aggregate
 evidence is published, raw and per-case source evidence stays private.
+
+## FairGazette offline adoption proof (complete)
+
+[Test-only evidence branch](https://github.com/schancel/fairgazette/tree/experiment/reader-reactions-generalization),
+exact `2608f019e8dbe7bc7e6f13324d6f8b8acac07d66`; pinned native Scrubbed b34
+and released v1.1.0 signature reference. 17/17 offline compatibility tests
+passed, independent fresh archive and native bridge rebuild passed all 16
+authored tests (the remaining historical development audit was intentionally
+excluded from independent review). 16/16 terminal envelopes for four authored
+documents × four old profiles are byte-identical against previous b574.
+All-nine fixture proves exact three alternate representations (HTML, plain
+text, canonical structured), reconciled source title, typed and conventional
+graph evidence, unclassified fragment and complete header recovery and actual
+512-byte native MinHash unaffected by reader/alternate mutations. Conventional
+standalone forum graph is rejected by article-associated reaction admission.
+Strict exact producer/profile permit, required-null ownership markers,
+unknown/malformed wire fields, exact root replay binding independent of
+reader revision, expiry/revoke/deletion and stale async CAS held in the
+test-only model; production storage/provider/deletion semantics remain
+separate gates. The normal worker unit suite passed 27 (31 ignored).
+Only test/bridge/docs changed; no production schema, job or deployment.
+The branch's `docs/ownership-reader-adoption.md` contains the staged pinned
+transport/admission, private namespace, sampling, pilot and materialized-read
+migration/rollback contract. This is compatibility proof, not authorization
+to ingest the experimental data in production.

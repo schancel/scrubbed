@@ -125,3 +125,21 @@ will isolate this tradeoff. The PDF/HTML native stage, root adapter and
 Arrow IPC are distinct evaluation targets.
 
 Aggregate evidence: `experiments/html_semantic/evidence/post-release-parquet-stream-candidate.json`.
+
+## Provisional four-new-option stage (dc965f1)
+
+Actual normal and counted native comparisons on the first fresh 58 admitted
+DEVELOPMENT pages (not validation/holdout): 174,000 timed attempts, complete
+balanced label rotation per phase. All unchanged default raw/fused/sequential,
+renderer/auto, ownership default and prior mask-zero profile comparisons have
+exact complete events, content, metadata and failed-payload hashes for both
+one and four workers. The normal and counted events also match exactly.
+The four newly added explicit modes are not treated as unchanged profiles.
+On this provisional revision versus tag mask511, full mask8191 adds 5--7% GC
+bytes per document; observed median p50 paired ratios span 0.78--0.99.
+Comparing full to candidate's own mask511, p50 ratios span 0.93--1.16,
+peak RSS 1.02--1.24. The explicit sequential/renderer timings include a
+shared-machine p95 outlier 1.61 despite exact events; the aggregate is not
+interpreted as a production tail latency bound. All options remain opt-in.
+Full aggregate artifact/plan and paired observations:
+`experiments/html_semantic/evidence/post-release-provisional-dc965f1.json`.

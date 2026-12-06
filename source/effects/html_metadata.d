@@ -1139,6 +1139,72 @@ private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree 
     decide(result.title);
 }
 
+// A visible H1 carrying the headline property of the unique primary
+// typed Article is not a guessed title. Recover its exact declared value
+// when the head title only decorates it, or when no document title was
+// supplied. Never borrow a related article, reader scope or foreign itemid.
+private void reconcileOwnedMicrodataHeadline(ref HtmlMetadata result, const ref HtmlTree tree,
+        size_t head, string source, string origin, bool baseTrusted, string canonicalAlias) pure {
+    const selected = result.title.status == "selected";
+    if ((selected && ((result.title.rule != "og:title" && result.title.rule != "title") ||
+                      !explicitHeadTitleWitness(tree, head, result.title.node))) ||
+            (!selected && result.title.status != "absent") ||
+            result.title.candidates.length == maxMetadataCandidates)
+        return;
+    size_t headingNode = size_t.max;
+    foreach (i, ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element || node.name != "h1" || !headingContext(tree, i)) continue;
+        if (headingNode != size_t.max) return;
+        headingNode = i;
+    }
+    if (headingNode == size_t.max || hasItemScope(tree.nodes[headingNode]) ||
+            !eligibleWitnessSubtree(tree, headingNode) || !primaryHeadlineLandmark(tree, headingNode))
+        return;
+    const owner = nearestItemScope(tree, headingNode);
+    if (owner == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[owner])) ||
+            !headingContext(tree, owner) || !primaryHeadlineLandmark(tree, owner))
+        return;
+    // Primary article ownership must be unique; no source-order choice.
+    foreach (i, ref const node; tree.nodes) {
+        if (i == owner || node.kind != HtmlNodeKind.element || !hasItemScope(node) ||
+                !isEditorialArticleType(schemaItemType(node))) continue;
+        if (headingContext(tree, i) && primaryHeadlineLandmark(tree, i)) return;
+    }
+    const ref item = tree.nodes[owner];
+    auto itemRole = attribute(item, "itemprop");
+    if (itemRole.length && itemRole != "mainEntity" && itemRole != "mainEntityOfPage") return;
+    auto identity = attribute(item, "itemid");
+    if (identity.length) {
+        if (!origin.length || !baseTrusted) return;
+        auto fragment = identity.indexOf("#");
+        auto documentPart = fragment >= 0 ? identity[0 .. fragment] : identity;
+        auto url = resolveStructuredLocator(documentPart, origin, baseTrusted);
+        if (!sourceDocumentUrl(url, source, origin) && !(url.length && url == canonicalAlias)) return;
+    }
+    auto heading = normalized(ownedAuthorText(tree, headingNode));
+    if (!heading.length || (selected && heading == result.title.value)) return;
+    size_t witness = size_t.max;
+    foreach (i; owner + 1 .. endOf(tree, owner)) {
+        const ref node = tree.nodes[i];
+        if (node.kind != HtmlNodeKind.element || attribute(node, "itemprop") != "headline" ||
+                hasItemScope(node) || nearestItemScope(tree, i) != owner) continue;
+        if (!titleRoleCompatible(node) || !eligibleWitnessSubtree(tree, i)) return;
+        auto value = normalized(node.name == "meta" ? attribute(node, "content") : ownedAuthorText(tree, i));
+        if (value != heading) return; // conflicting explicit source headline
+        if (witness == size_t.max) witness = i;
+    }
+    if (witness == size_t.max) return;
+    if (selected) {
+        auto at = result.title.value.indexOf(heading);
+        if (at < 0) return;
+        auto end = cast(size_t)at + heading.length;
+        if ((at > 0 && result.title.value[at - 1] != ' ') ||
+                (end < result.title.value.length && result.title.value[end] != ' ')) return;
+    }
+    offer(result.title, heading, "microdata:owned-headline-confirmed", witness, -1);
+    decide(result.title);
+}
+
 private bool hasItemScope(const ref HtmlNode node) pure {
     foreach (a; node.attributes)
         if (a.name == "itemscope") return true;
@@ -1917,6 +1983,8 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     decide(result.publisherName); decide(result.declaredLanguage);
     reconcileSiteTitle(result, tree);
     if (reconcileSourceEvidence) reconcileDocumentTitle(result, tree, head, trustedSourceUrl, origin, baseTrusted);
+    if (reconcileOwnedMetadata) reconcileOwnedMicrodataHeadline(result, tree, head,
+        trustedSourceUrl, origin, baseTrusted, canonicalAlias);
     return result;
 }
 
@@ -3155,4 +3223,34 @@ unittest {
     assert(!rejectedMicrodata.date.value.length && !rejectedMicrodata.modifiedDate.value.length);
     auto explicitPublisher = parseHtml(cast(const(ubyte)[])`<meta name="publisher" content="Article Publisher"><meta name="DC.publisher" content="Different Resource Publisher">`).tree;
     assert(extractHtmlMetadata(explicitPublisher, null, true, true).publisherName.value == "Article Publisher");
+}
+
+// Explicit scoped Article headline, not CSS or a publisher-specific title
+// heuristic. Maintain prior/default profile and reject competing ownership.
+unittest {
+    import effects.html_tree : parseHtml;
+    enum head = `<head><title>Local services update | Portal name</title></head>`;
+    enum owned = `<main><article itemscope itemtype="https://schema.org/NewsArticle"><h1 itemprop="headline">Local services update</h1><p>Substantive source text.</p></article></main>`;
+    auto parsed = parseHtml(cast(const(ubyte)[]) (head ~ owned)).tree;
+    auto prior = extractHtmlMetadata(parsed, null, true);
+    auto m = extractHtmlMetadata(parsed, null, true, true);
+    assert(prior.title.value == "Local services update | Portal name");
+    assert(m.title.value == "Local services update" && m.title.rule == "microdata:owned-headline-confirmed");
+    assert(m.title.conflict);
+    auto absent = parseHtml(cast(const(ubyte)[]) owned).tree;
+    assert(extractHtmlMetadata(absent, null, true, true).title.value == "Local services update");
+    foreach (bad; [
+        `<aside><article itemscope itemtype="https://schema.org/NewsArticle"><h1 itemprop="headline">Local services update</h1></article></aside>`,
+        `<main><h1>Local services update</h1><article itemscope itemtype="https://schema.org/NewsArticle"><meta itemprop="headline" content="Local services update"></article></main>`,
+        `<main><article itemscope itemtype="https://schema.org/NewsArticle"><h1 itemprop="headline">Local services update</h1><meta itemprop="headline" content="Different title"></article></main>`,
+        `<main><article itemscope itemtype="https://schema.org/NewsArticle"><h1>Local services update</h1><span hidden itemprop="headline">Local services update</span></article></main>`,
+        `<main><article itemscope itemtype="https://schema.org/Product"><h1 itemprop="headline">Local services update</h1></article></main>`,
+        `<main><article itemscope itemtype="https://schema.org/NewsArticle" itemprop="relatedLink"><h1 itemprop="headline">Local services update</h1></article></main>`,
+        `<main><article itemscope itemtype="https://schema.org/NewsArticle" itemid="https://example.invalid/related"><h1 itemprop="headline">Local services update</h1></article></main>`,
+        owned ~ `<main><article itemscope itemtype="https://schema.org/Article"><p>Competing source item</p></article></main>`
+    ]) {
+        auto negative = parseHtml(cast(const(ubyte)[]) (head ~ bad)).tree;
+        auto no = extractHtmlMetadata(negative, "https://example.invalid/notice", true, true);
+        assert(no.title.value == prior.title.value);
+    }
 }

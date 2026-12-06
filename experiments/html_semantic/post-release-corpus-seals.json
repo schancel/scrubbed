@@ -13,6 +13,19 @@
       "sha256": "889d083810e4c2a53bb24dc6d66e978b4dd3cac6565bd13b154524a49899ae3f",
       "tables": 0
     },
+    "editorial-dev-alternate": {
+      "alternates": 6,
+      "families": 1,
+      "kind": "editorial",
+      "languages": {
+        "en": 6
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 6,
+      "posts": 0,
+      "sha256": "91a64d389fa246232fccd16c6f9b8f01fd4c999cc47932b9f3ac8d0091837328",
+      "tables": 0
+    },
     "editorial-dev-supplement": {
       "alternates": 0,
       "families": 2,
@@ -51,6 +64,19 @@
       "pages": 5,
       "posts": 17,
       "sha256": "8f490fc0e8f8057864cc55380ae11545e1a02e7f50045962abf95fdbb96d4bc5",
+      "tables": 0
+    },
+    "forum-dev-conventional": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "mixed",
+      "languages": {
+        "en": 6
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 6,
+      "posts": 16,
+      "sha256": "04b259ade943e410c079cf33afa82103480f8ae8f0fc70fd97cb0c042e1740b6",
       "tables": 0
     }
   },

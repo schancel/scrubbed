@@ -1,5 +1,8 @@
 LIBSCRUBBED_1.0 {
   global:
+    scrubbed_version;
+    scrubbed_get_max_html_bytes;
+    scrubbed_set_max_html_bytes;
     scrubbed_init;
     scrubbed_free;
     scrubbed_fix_mojibake;

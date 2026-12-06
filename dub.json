@@ -69,10 +69,12 @@
 			"sourceFiles": [".dub/lexbor/liblexbor_static.a"],
 			"dflags-ldc": ["-relocation-model=pic", "-link-defaultlib-shared=false"],
 			"dflags-linux-ldc": [
-				"-L-z", "-Lrelro", "-L-z", "-Lnow",
+				"-L-z", "-Lrelro", "-L-z", "-Lnow", "-L-z", "-Lnodelete",
+				"-L-soname=libscrubbed.so",
 				"-L--version-script=source/ffi/libscrubbed.map"
 			],
 			"dflags-osx-ldc": [
+				"-L-install_name", "-L@rpath/libscrubbed.dylib",
 				"-L-exported_symbols_list", "-Lsource/ffi/libscrubbed.exp"
 			],
 			"excludedSourceFiles": [

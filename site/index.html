@@ -3,8 +3,41 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>scrubbed</title>
+    <title>scrubbed — Fast, deterministic HTML, WARC, and text cleaning</title>
     <meta name="description" content="Fast, deterministic, bounded-memory static-HTML, WARC/1.1, and text-cleaning engine — available as a native CLI binary and embeddable C/Rust/Python shared library (libscrubbed).">
+    <link rel="canonical" href="https://schancel.github.io/scrubbed/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="scrubbed">
+    <meta property="og:title" content="scrubbed — Fast, deterministic HTML, WARC, and text cleaning">
+    <meta property="og:description" content="Single native binary and embeddable C/Rust/Python library (libscrubbed) for mojibake repair, boilerplate-stripped HTML/Markdown extraction, WARC/1.1 streaming, structured fields, and L1 PII scanning.">
+    <meta property="og:url" content="https://schancel.github.io/scrubbed/">
+    <meta property="og:image" content="https://schancel.github.io/scrubbed/og-banner.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="scrubbed — Fast, deterministic HTML, WARC and text cleaning CLI and C/Rust/Python library">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="scrubbed — Fast, deterministic HTML, WARC, and text cleaning">
+    <meta name="twitter:description" content="Single native binary and embeddable C/Rust/Python library for mojibake repair, HTML/Markdown extraction, WARC/1.1 streaming, structured fields, and L1 PII scanning.">
+    <meta name="twitter:image" content="https://schancel.github.io/scrubbed/og-banner.png">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "scrubbed",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS, Linux",
+      "url": "https://schancel.github.io/scrubbed/",
+      "codeRepository": "https://github.com/schancel/scrubbed",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "description": "Fast, deterministic, bounded-memory static-HTML, WARC/1.1, and text-cleaning engine shipped as a single native CLI binary and embeddable C/Rust/Python shared library (libscrubbed)."
+    }
+    </script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1a1a1a; line-height: 1.6; background: #fff; }
@@ -355,8 +388,8 @@ docker run --rm -i scrubbed clean-web-document --help</pre>
     --max-jsonl-line-bytes 4194304 --max-jsonl-output-bytes 1048576 \
     --max-jsonl-sidecar-bytes 67108864 \
     --stage own=html-ownership-split \
-    --stage-option owned-editorial=boolean:true \
-    --stage-option include-region-evidence=boolean:true \
+    --stage-option owned-editorial=true \
+    --stage-option include-region-evidence=true \
     --stage publish=document-metadata-publish &lt; input.jsonl &gt; children.jsonl</pre>
     </div>
     <p class="note">Full command and flag reference: <a href="https://github.com/schancel/scrubbed/blob/main/docs/cli-commands.md" target="_blank" rel="noopener">docs/cli-commands.md</a>.</p>

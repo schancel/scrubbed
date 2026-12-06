@@ -15,6 +15,12 @@ pub const SCRUBBED_ERR_INIT: c_int = -6;
 pub const SCRUBBED_ERR_INTERNAL: c_int = -7;
 
 extern "C" {
+    pub fn scrubbed_version() -> *const c_char;
+
+    pub fn scrubbed_get_max_html_bytes() -> usize;
+
+    pub fn scrubbed_set_max_html_bytes(max_bytes: usize) -> c_int;
+
     pub fn scrubbed_init() -> c_int;
 
     pub fn scrubbed_free(ptr: *mut c_void);

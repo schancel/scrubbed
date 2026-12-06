@@ -2,11 +2,12 @@
 //!
 //! Runtime initialization is performed automatically and idempotently on first
 //! use via [`std::sync::Once`]. Foreign OS threads (including `std::thread`,
-//! Tokio, and Rayon workers) are lazily attached to and detached from the
-//! underlying D runtime by `libscrubbed` itself.
+//! Tokio blocking threads via `tokio::task::spawn_blocking`, and Rayon workers)
+//! are lazily attached to and detached from the underlying D runtime by
+//! `libscrubbed` itself.
 
 use std::error::Error;
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_char, c_int, c_void, CStr};
 use std::fmt;
 use std::ptr;
 use std::slice;
@@ -143,6 +144,37 @@ fn ensure_init() -> Result<(), ScrubbedError> {
         INIT_STATUS.store(rc, Ordering::Release);
     });
     let rc = INIT_STATUS.load(Ordering::Acquire);
+    if rc == sys::SCRUBBED_OK {
+        Ok(())
+    } else {
+        Err(status_to_error(rc))
+    }
+}
+
+/// Return the version string compiled into `libscrubbed`.
+pub fn version() -> &'static str {
+    // SAFETY: `scrubbed_version` returns a static NUL-terminated ASCII string.
+    let ptr = unsafe { sys::scrubbed_version() };
+    if ptr.is_null() {
+        ""
+    } else {
+        unsafe { CStr::from_ptr(ptr) }.to_str().unwrap_or("")
+    }
+}
+
+/// Return the current maximum HTML input size (in bytes) accepted by HTML
+/// extraction functions (default: 1 MiB).
+pub fn get_max_html_bytes() -> usize {
+    // SAFETY: atomic read with no preconditions.
+    unsafe { sys::scrubbed_get_max_html_bytes() }
+}
+
+/// Set the maximum HTML input size (in bytes) accepted by HTML extraction
+/// functions. Valid range: `1024..=16_777_216` (1 KiB..16 MiB), or `0` to
+/// reset to the 1 MiB default.
+pub fn set_max_html_bytes(max_bytes: usize) -> Result<(), ScrubbedError> {
+    // SAFETY: atomic store with range validation inside `libscrubbed`.
+    let rc = unsafe { sys::scrubbed_set_max_html_bytes(max_bytes) };
     if rc == sys::SCRUBBED_OK {
         Ok(())
     } else {

@@ -1,3 +1,6 @@
+_scrubbed_version
+_scrubbed_get_max_html_bytes
+_scrubbed_set_max_html_bytes
 _scrubbed_init
 _scrubbed_free
 _scrubbed_fix_mojibake

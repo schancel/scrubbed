@@ -26,6 +26,24 @@ enum scrubbed_status {
 };
 
 /**
+ * Return the NUL-terminated library version string (static storage; do not free).
+ */
+const char* scrubbed_version(void);
+
+/**
+ * Get the current maximum HTML input byte cap for HTML extraction functions
+ * (default: 1 MiB / 1,048,576 bytes).
+ */
+size_t scrubbed_get_max_html_bytes(void);
+
+/**
+ * Set the maximum HTML input byte cap for HTML extraction functions.
+ * Valid range: [1024, 16777216] (1 KiB .. 16 MiB). Pass 0 to reset to 1 MiB.
+ * Returns SCRUBBED_OK (0) on success or SCRUBBED_ERR_INVALID_ARG if out of range.
+ */
+int scrubbed_set_max_html_bytes(size_t max_bytes);
+
+/**
  * Initialize the libscrubbed runtime (idempotent, process-lifetime).
  *
  * Safe to call multiple times or concurrently from multiple threads.
@@ -69,8 +87,9 @@ int scrubbed_fix_mojibake(
 /**
  * Extract main content from an HTML document, discarding boilerplate.
  *
- * Input HTML is bounded to 1 MiB (1,048,576 bytes); larger inputs return
- * SCRUBBED_ERR_LIMIT.
+ * Input HTML is bounded by scrubbed_get_max_html_bytes() (default 1 MiB,
+ * configurable up to 16 MiB via scrubbed_set_max_html_bytes()); larger inputs
+ * return SCRUBBED_ERR_LIMIT.
  * Set as_markdown != 0 to render Markdown; set as_markdown == 0 for plain text.
  *
  * Returns:
@@ -90,8 +109,9 @@ int scrubbed_extract_main_content(
  * Extract structured fields (JSON-LD, Microdata, OpenGraph/meta, heuristics,
  * and optional custom declarative CSS/regex field specs) from an HTML document.
  *
- * Input HTML is bounded to 1 MiB (1,048,576 bytes); larger inputs return
- * SCRUBBED_ERR_LIMIT.
+ * Input HTML is bounded by scrubbed_get_max_html_bytes() (default 1 MiB,
+ * configurable up to 16 MiB via scrubbed_set_max_html_bytes()); larger inputs
+ * return SCRUBBED_ERR_LIMIT.
  * field_specs_json may be NULL (with field_specs_len == 0) when no custom
  * field specs are needed.
  *

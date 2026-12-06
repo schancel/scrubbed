@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Self-contained `libscrubbed` C ABI (`include/scrubbed.h`, `source/ffi/c_api.d`) with 10 exported `scrubbed_*` symbols (`scrubbed_version`, `scrubbed_get_max_html_bytes`, `scrubbed_set_max_html_bytes`, `scrubbed_init`, `scrubbed_free`, `scrubbed_fix_mojibake`, `scrubbed_extract_main_content`, `scrubbed_structured_extract`, `scrubbed_scan_pii`, `scrubbed_detect_language`), SONAME/`install_name`, `-z nodelete`, `packaging/scrubbed.pc.in`, and automatic `pthread_key_create` thread attach/detach (#693).
+- Safe Rust bindings (`bindings/rust/`: `scrubbed-sys` and `scrubbed`) (#695).
+- Zero-dependency Python `ctypes` bindings (`bindings/python/`) with platform-wheel builder (#694).
+- Direct WARC/1.1 archive input (`.warc`, `.warc.gz`, `.warc.zst`) on `scrubbed run`, `--list-stages`, and optional untyped `--stage-option KEY=VALUE` (#691, #696).
+- Minimal non-root `Dockerfile` with verified `ldc2` SHA-256, `SECURITY.md`, CycloneDX 1.5 SBOM generator (`scripts/generate_sbom.d`), `CONTRIBUTING.md`, `CITATION.cff`, and site SEO/GEO metadata (`llms.txt`, `robots.txt`, `sitemap.xml`, OpenGraph, JSON-LD) (#692).
+
+### Changed
+- Overhauled `README.md` and `site/index.html` with explicit "What `scrubbed` IS / is NOT" scope, honest benchmark disclosures, and C/Rust/Python/WARC/Docker usage.
+- Extended `.github/workflows/release.yml` to publish `libscrubbed` SDK archives, CycloneDX 1.5 SBOM, Python platform wheels, and multi-arch GHCR container images.
+
 ## [1.5.0] - 2026-12-06
 
 ### Added

@@ -1,0 +1,28 @@
+# scrubbed
+
+> Fast, deterministic, bounded-memory static-HTML, WARC/1.1, and text-cleaning engine — available as a single native CLI binary (`scrubbed`), a non-root Docker image, and an embeddable C/Rust/Python shared library (`libscrubbed`).
+
+## What scrubbed is
+
+- **Static HTML, WARC/1.1, and text cleaning:** UTF-8 mojibake repair (`fix-mojibake`), boilerplate-stripped main-content extraction (plain text, Markdown, CSV, generic XML, TEI P5 XML), deterministic structured field extraction (`html-structured-extract` across JSON-LD, Microdata, OpenGraph/meta, heuristics, and custom CSS/regex `field-specs`), ownership-aware article vs. comment splitting (`html-ownership-split`), model-free language identification (17 languages), deterministic L1 4-class PII scanning/masking/redaction (email, phone, payment card, IPv4), exact-byte and MinHash deduplication, and bounded native Parquet export/verify.
+- **CLI + Embeddable Library:** Stream local files, directories, JSONL (`--input - --output -`), or `.warc`/`.warc.gz`/`.warc.zst` archives on the CLI, or embed `libscrubbed` in-process from C (`include/scrubbed.h`), Rust (`bindings/rust/`), or Python (`bindings/python/`).
+- **Supply-chain & Security:** MIT licensed, non-root `Dockerfile` (`USER 65532:65532`), `SECURITY.md`, CycloneDX 1.5 SBOM (`scripts/generate_sbom.d`), `THIRD_PARTY_NOTICES.md`, and signed GitHub artifact attestations.
+
+## What scrubbed is NOT
+
+- Not a headless browser or JavaScript renderer (not a Playwright/Firecrawl replacement).
+- Not an OCR or visual PDF layout engine (not a Docling/Unstructured PDF replacement).
+- Not a neural NER or legal HIPAA/GDPR de-identification guarantee (`pii-four-class` is deterministic L1 pattern/checksum matching).
+- Not a distributed cluster scheduler (run inside Ray, DataTrove, Spark, Slurm, or Kubernetes workers).
+
+## Canonical Public Links
+
+- Website: https://schancel.github.io/scrubbed/
+- Source & Releases: https://github.com/schancel/scrubbed
+- CLI Reference: https://github.com/schancel/scrubbed/blob/main/docs/cli-commands.md
+- C ABI Header: https://github.com/schancel/scrubbed/blob/main/include/scrubbed.h
+- Rust Bindings: https://github.com/schancel/scrubbed/tree/main/bindings/rust
+- Python Bindings: https://github.com/schancel/scrubbed/tree/main/bindings/python
+- Benchmarks: https://github.com/schancel/scrubbed/tree/main/examples/pipeline-benchmark
+- Security Policy: https://github.com/schancel/scrubbed/blob/main/SECURITY.md
+- Changelog: https://github.com/schancel/scrubbed/blob/main/CHANGELOG.md

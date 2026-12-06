@@ -7,12 +7,13 @@
 /// C-heap (`malloc`) buffers freed by `scrubbed_free`.
 module ffi.c_api;
 
-import core.memory : GC;
+import core.atomic : atomicLoad, atomicStore;
 import core.runtime : rt_init;
 import core.stdc.stdlib : free, malloc;
 import core.stdc.string : memcpy;
-import core.sys.posix.pthread : PTHREAD_ONCE_INIT, pthread_getspecific,
-    pthread_key_create, pthread_key_t, pthread_once, pthread_once_t,
+import core.sys.posix.pthread : PTHREAD_MUTEX_INITIALIZER, PTHREAD_ONCE_INIT,
+    pthread_getspecific, pthread_key_create, pthread_key_t, pthread_mutex_lock,
+    pthread_mutex_t, pthread_mutex_unlock, pthread_once, pthread_once_t,
     pthread_setspecific;
 import core.thread : Thread, thread_attachThis, thread_detachInstance;
 import domain.language_id : LanguageAbstentionReason, LanguageDetectionStatus,
@@ -44,9 +45,27 @@ enum int SCRUBBED_ERR_OOM          = -5;
 enum int SCRUBBED_ERR_INIT         = -6;
 enum int SCRUBBED_ERR_INTERNAL     = -7;
 
+enum size_t minFfiHtmlBytes = 1024;
+enum size_t maxFfiInputBytes = 16 * 1024 * 1024;
+enum size_t maxFfiFieldSpecsBytes = 64 * 1024;
+
+private string stripAsciiWhitespace(string s) pure nothrow @safe {
+    size_t start = 0;
+    size_t end = s.length;
+    while (start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n'))
+        ++start;
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n'))
+        --end;
+    return s[start .. end];
+}
+
+private immutable string gVersionZ = stripAsciiWhitespace(import("VERSION")) ~ "\0";
+private shared size_t gMaxHtmlBytes = defaultExtractHtmlBytes;
+
 private __gshared pthread_once_t gInitOnce = PTHREAD_ONCE_INIT;
 private __gshared int gInitStatus = SCRUBBED_ERR_INIT;
 private __gshared pthread_key_t gThreadKey;
+private __gshared pthread_mutex_t gAttachMutex = PTHREAD_MUTEX_INITIALIZER;
 
 private extern (C) void detachForeignThread(void* threadPtr) nothrow {
     try {
@@ -83,9 +102,11 @@ private int ensureThreadRegistered() nothrow {
     try {
         Thread self = Thread.getThis();
         if (self is null) {
-            GC.disable();
-            scope (exit) GC.enable();
-            self = thread_attachThis();
+            pthread_mutex_lock(&gAttachMutex);
+            scope (exit) pthread_mutex_unlock(&gAttachMutex);
+            self = Thread.getThis();
+            if (self is null)
+                self = thread_attachThis();
         }
         if (self !is null) {
             if (pthread_setspecific(gThreadKey, cast(void*) self) != 0) {
@@ -145,6 +166,29 @@ private int mapHtmlFailure(HtmlFailure f) pure nothrow @nogc {
     }
 }
 
+/// Return the NUL-terminated library version string (static storage; do not free).
+export extern (C) const(char)* scrubbed_version() nothrow @nogc {
+    return gVersionZ.ptr;
+}
+
+/// Get the current maximum HTML input size (in bytes) for HTML extraction calls.
+export extern (C) size_t scrubbed_get_max_html_bytes() nothrow @nogc {
+    return atomicLoad(gMaxHtmlBytes);
+}
+
+/// Set the maximum HTML input size (in bytes) for HTML extraction calls.
+/// Valid range: [1024, 16_777_216] (1 KiB .. 16 MiB). Passing 0 resets to the 1 MiB default.
+export extern (C) int scrubbed_set_max_html_bytes(size_t max_bytes) nothrow @nogc {
+    if (max_bytes == 0) {
+        atomicStore(gMaxHtmlBytes, defaultExtractHtmlBytes);
+        return SCRUBBED_OK;
+    }
+    if (max_bytes < minFfiHtmlBytes || max_bytes > maxFfiInputBytes)
+        return SCRUBBED_ERR_INVALID_ARG;
+    atomicStore(gMaxHtmlBytes, max_bytes);
+    return SCRUBBED_OK;
+}
+
 /// Idempotent, process-lifetime runtime initialization.
 export extern (C) int scrubbed_init() nothrow {
     return ensureRuntimeAndThread();
@@ -169,6 +213,8 @@ export extern (C) int scrubbed_fix_mojibake(
     *out_len = 0;
     if (input is null && input_len > 0)
         return SCRUBBED_ERR_INVALID_ARG;
+    if (input_len > maxFfiInputBytes)
+        return SCRUBBED_ERR_LIMIT;
 
     auto initErr = ensureRuntimeAndThread();
     if (initErr != SCRUBBED_OK)
@@ -236,7 +282,7 @@ export extern (C) int scrubbed_extract_main_content(
                 }
             },
             (HtmlFailure f) => mapHtmlFailure(f)
-        )(raw, null, "", defaultExtractHtmlBytes);
+        )(raw, null, "", atomicLoad(gMaxHtmlBytes));
     } catch (Throwable) {
         return SCRUBBED_ERR_INTERNAL;
     }
@@ -258,6 +304,8 @@ export extern (C) int scrubbed_structured_extract(
     if ((html is null && html_len > 0) ||
         (field_specs_json is null && field_specs_len > 0))
         return SCRUBBED_ERR_INVALID_ARG;
+    if (field_specs_len > maxFfiFieldSpecsBytes)
+        return SCRUBBED_ERR_LIMIT;
 
     auto initErr = ensureRuntimeAndThread();
     if (initErr != SCRUBBED_OK)
@@ -287,7 +335,7 @@ export extern (C) int scrubbed_structured_extract(
                 }
             },
             (HtmlFailure f) => mapHtmlFailure(f)
-        )(raw, null, "", defaultExtractHtmlBytes);
+        )(raw, null, "", atomicLoad(gMaxHtmlBytes));
     } catch (Throwable) {
         return SCRUBBED_ERR_INTERNAL;
     }
@@ -310,6 +358,8 @@ export extern (C) int scrubbed_scan_pii(
         *out_flagged = 0;
     if (text is null && text_len > 0)
         return SCRUBBED_ERR_INVALID_ARG;
+    if (text_len > maxFfiInputBytes)
+        return SCRUBBED_ERR_LIMIT;
 
     auto initErr = ensureRuntimeAndThread();
     if (initErr != SCRUBBED_OK)
@@ -350,6 +400,8 @@ export extern (C) int scrubbed_detect_language(
     *out_len = 0;
     if (text is null && text_len > 0)
         return SCRUBBED_ERR_INVALID_ARG;
+    if (text_len > maxFfiInputBytes)
+        return SCRUBBED_ERR_LIMIT;
 
     auto initErr = ensureRuntimeAndThread();
     if (initErr != SCRUBBED_OK)

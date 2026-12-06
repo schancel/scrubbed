@@ -1,0 +1,10 @@
+prefix=@PREFIX@
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: scrubbed
+Description: Fast, deterministic static-HTML, WARC, and text-cleaning C library (libscrubbed)
+Version: @VERSION@
+Libs: -L${libdir} -lscrubbed
+Cflags: -I${includedir}

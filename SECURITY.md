@@ -8,8 +8,8 @@ receive backported security patches.
 
 | Version | Supported |
 | --- | --- |
-| `v1.5.x` (latest `v1.x`) | Yes |
-| `< v1.5.0` | No |
+| `v1.6.x` (latest `v1.x`) | Yes |
+| `< v1.6.0` | No |
 
 ## Reporting a Vulnerability
 
@@ -48,6 +48,13 @@ See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for exact pinned
 commits, file hashes, and license provenance, and run
 `ldc2 -run scripts/generate_sbom.d --output sbom.cdx.json` to generate a
 CycloneDX 1.5 SBOM.
+
+## Compiler and Linker Hardening
+
+- **Vendored C libraries (SQLite, Lexbor, Zstandard):** compiled with `-fPIC`, `-fstack-protector-strong`, and `-Wp,-U_FORTIFY_SOURCE,-D_FORTIFY_SOURCE=2`; SQLite is additionally built with `-DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION`.
+- **Linux ELF binaries & `libscrubbed.so`:** linked with Full RELRO (`-z relro -z now`); CLI binaries enable `-pie`, and `libscrubbed.so` enables `-z nodelete`, explicit SONAME (`libscrubbed.so`), and symbol-version hiding (`source/ffi/libscrubbed.map`).
+- **D compiler flags:** `-preview=dip1000` across CLI and FFI targets; `libscrubbed` statically links druntime (`-link-defaultlib-shared=false`) with zero `libcurl` dependency.
+- **Container image:** `Dockerfile` verifies the pinned `ldc2` compiler tarball SHA-256 before extraction and executes the runtime image as non-root `USER 65532:65532`.
 
 ## Security Boundaries and Non-Goals
 

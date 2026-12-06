@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scrubbed"
-version = "0.1.0"
+version = "1.6.0"
 description = "Python ctypes bindings for libscrubbed: mojibake repair, HTML main-content and structured extraction, PII scanning/redaction, and language detection."
 readme = "README.md"
 license = { text = "MIT" }
@@ -13,6 +13,12 @@ authors = [
     { name = "Shammah Chancellor" },
 ]
 dependencies = []
+
+[project.urls]
+Homepage = "https://schancel.github.io/scrubbed/"
+Repository = "https://github.com/schancel/scrubbed"
+Issues = "https://github.com/schancel/scrubbed/issues"
+Changelog = "https://github.com/schancel/scrubbed/blob/main/CHANGELOG.md"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

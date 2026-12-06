@@ -57,6 +57,9 @@ __all__ = [
     "SCRUBBED_ERR_OOM",
     "SCRUBBED_ERR_INIT",
     "SCRUBBED_ERR_INTERNAL",
+    "version",
+    "get_max_html_bytes",
+    "set_max_html_bytes",
     "fix_mojibake",
     "extract_main_content",
     "structured_extract",
@@ -78,6 +81,28 @@ def _as_bytes(value: Union[str, bytes], param_name: str) -> bytes:
     if isinstance(value, bytes):
         return value
     raise TypeError(f"{param_name} must be str or bytes, got {type(value).__name__}")
+
+
+def version() -> str:
+    """Return the version string compiled into ``libscrubbed``."""
+    lib = get_lib()
+    raw = lib.scrubbed_version()
+    return raw.decode("ascii") if raw else ""
+
+
+def get_max_html_bytes() -> int:
+    """Return the current maximum HTML input size (bytes) accepted by HTML extractors."""
+    lib = get_lib()
+    return int(lib.scrubbed_get_max_html_bytes())
+
+
+def set_max_html_bytes(max_bytes: int) -> None:
+    """Set the maximum HTML input size (bytes) for HTML extractors (1 KiB..16 MiB, or 0 for default 1 MiB)."""
+    if max_bytes < 0:
+        raise InvalidArgError("max_bytes must be non-negative", code=SCRUBBED_ERR_INVALID_ARG)
+    lib = get_lib()
+    rc = lib.scrubbed_set_max_html_bytes(max_bytes)
+    raise_for_status(rc, "scrubbed_set_max_html_bytes")
 
 
 def fix_mojibake(text: Union[str, bytes]) -> str:

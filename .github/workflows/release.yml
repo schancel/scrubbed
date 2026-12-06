@@ -68,12 +68,18 @@ jobs:
           - target: macos-arm64
             runner: macos-15
             linux: false
+            lib_name: libscrubbed.dylib
+            wheel_tag: macosx_15_0_arm64
           - target: linux-x86_64
             runner: ubuntu-24.04
             linux: true
+            lib_name: libscrubbed.so
+            wheel_tag: manylinux_2_36_x86_64
           - target: linux-aarch64
             runner: ubuntu-24.04-arm
             linux: true
+            lib_name: libscrubbed.so
+            wheel_tag: manylinux_2_36_aarch64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -103,8 +109,37 @@ jobs:
           echo "version=$version" >> "$GITHUB_ENV"
           echo "Stamped VERSION -> $version"
 
-      - name: Build release binary
-        run: dub build --compiler=ldc2 --build=release
+      - name: Build release binary and libscrubbed FFI shared library
+        run: |
+          dub build --compiler=ldc2 --build=release
+          dub build --compiler=ldc2 --build=release --config=ffi
+          test -f "${{ matrix.lib_name }}"
+
+      - name: Assemble libscrubbed SDK archive and Python platform wheel
+        run: |
+          sdk_dir="/tmp/libscrubbed-sdk"
+          rm -rf "$sdk_dir"
+          mkdir -p "$sdk_dir/lib/pkgconfig" "$sdk_dir/include"
+          install -m 0755 "${{ matrix.lib_name }}" "$sdk_dir/lib/${{ matrix.lib_name }}"
+          install -m 0644 include/scrubbed.h "$sdk_dir/include/scrubbed.h"
+          sed -e "s|@PREFIX@|/usr/local|g" -e "s|@VERSION@|${version}|g" \
+            packaging/scrubbed.pc.in > "$sdk_dir/lib/pkgconfig/scrubbed.pc"
+          install -m 0644 LICENSE "$sdk_dir/LICENSE"
+          install -m 0644 THIRD_PARTY_NOTICES.md "$sdk_dir/THIRD_PARTY_NOTICES.md"
+          sdk_archive="libscrubbed-${version}-${{ matrix.target }}.tar.gz"
+          tar -C "$sdk_dir" -czf "$sdk_archive" .
+          echo "sdk_archive=$sdk_archive" >> "$GITHUB_ENV"
+
+          python3 bindings/python/scripts/build_wheel.py \
+            --version "$version" \
+            --platform-tag "${{ matrix.wheel_tag }}" \
+            --lib "$PWD/${{ matrix.lib_name }}" \
+            --out-dir /tmp/scrubbed-wheels
+          wheel_file="$(ls /tmp/scrubbed-wheels/*.whl)"
+          echo "wheel_file=$wheel_file" >> "$GITHUB_ENV"
+
+          SCRUBBED_LIB_DIR="$PWD" PYTHONPATH="$PWD/bindings/python" \
+            python3 -m unittest discover -s bindings/python/tests -v
 
       - name: Route-metadata path-safety proof (issue #468)
         # macOS-only: the changed-binary scenario ad-hoc-signs a copy of the
@@ -146,11 +181,11 @@ jobs:
           ls -la "$archive"
           sha256sum "$archive"
 
-      - name: Upload archive to draft release
+      - name: Upload archive, libscrubbed SDK, and Python wheel to draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" "$archive" --repo "${{ github.repository }}" --clobber
+        run: gh release upload "$TAG" "$archive" "$sdk_archive" "$wheel_file" --repo "${{ github.repository }}" --clobber
 
   debian-packages:
     name: build Debian package (${{ matrix.arch }})
@@ -209,21 +244,37 @@ jobs:
         run: gh release upload "$TAG" /tmp/debian-package/*.deb --repo "${{ github.repository }}" --clobber
 
   checksums:
-    name: publish checksums, build metadata, and attestations
+    name: publish SBOM, checksums, build metadata, and attestations
     needs: [build, debian-packages]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
+      - name: Check out tagged source for SBOM generation
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Install pinned LDC
+        uses: dlang-community/setup-dlang@2979e3ea011f6a234cd3a47dcbeb60f451c9635f
+        with:
+          compiler: ldc-1.43.0
+
+      - name: Generate CycloneDX 1.5 SBOM
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          printf '%s\n' "$version" > VERSION
+          mkdir -p /tmp/scrubbed-assets
+          ldc2 -run scripts/generate_sbom.d --output "/tmp/scrubbed-assets/scrubbed-${version}.cdx.json"
+
       - name: Download and verify the complete release asset set
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          mkdir -p /tmp/scrubbed-assets
           gh release download "$TAG" --repo "${{ github.repository }}" --dir /tmp/scrubbed-assets
           cd /tmp/scrubbed-assets
           version="${TAG#v}"
@@ -232,8 +283,15 @@ jobs:
             "scrubbed-${version}-macos-arm64.tar.gz"
             "scrubbed-${version}-linux-x86_64.tar.gz"
             "scrubbed-${version}-linux-aarch64.tar.gz"
+            "libscrubbed-${version}-macos-arm64.tar.gz"
+            "libscrubbed-${version}-linux-x86_64.tar.gz"
+            "libscrubbed-${version}-linux-aarch64.tar.gz"
+            "scrubbed-${version}-py3-none-macosx_15_0_arm64.whl"
+            "scrubbed-${version}-py3-none-manylinux_2_36_x86_64.whl"
+            "scrubbed-${version}-py3-none-manylinux_2_36_aarch64.whl"
             "scrubbed_${debian_version}-1_amd64.deb"
             "scrubbed_${debian_version}-1_arm64.deb"
+            "scrubbed-${version}.cdx.json"
           )
           for asset in "${expected[@]}"; do test -f "$asset"; done
           actual_count=$(find . -maxdepth 1 -type f | wc -l)
@@ -254,12 +312,83 @@ jobs:
           EOF
           sha256sum "${expected[@]}" BUILDINFO > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "$TAG" BUILDINFO SHA256SUMS --repo "${{ github.repository }}" --clobber
+          gh release upload "$TAG" "scrubbed-${version}.cdx.json" BUILDINFO SHA256SUMS --repo "${{ github.repository }}" --clobber
 
       - name: Attest every published release file
         uses: actions/attest@a1948c3f048ba23858d222213b7c278aabede763
         with:
           subject-path: /tmp/scrubbed-assets/*
+
+  docker-ghcr:
+    name: publish multi-arch GHCR container image
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Stamp release VERSION from tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: printf '%s\n' "${TAG#v}" > VERSION
+
+      - name: Set up QEMU and Docker Buildx
+        uses: docker/setup-qemu-action@5138f26214adf9d69718655df70f66d2b3c81db3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bf8388060db527dff14f48b6a5fdbe70763c1213
+
+      - name: Log in to GHCR
+        uses: docker/login-action@d0b8297dd55199249f38268efae35fcb03f75aab
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch container image
+        env:
+          TAG: ${{ github.ref_name }}
+        uses: docker/build-push-action@701ce7f32c417b7cd6138a18eb2da89f834fa296
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+            ghcr.io/${{ github.repository }}:latest
+
+  pypi-publish:
+    name: publish Python wheels to PyPI (when configured)
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download release wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p /tmp/dist
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "*.whl" --dir /tmp/dist
+          ls -la /tmp/dist
+
+      - name: Publish wheels to PyPI (OIDC Trusted Publishing or PYPI_API_TOKEN)
+        uses: pypa/gh-action-pypi-publish@291acab77c1c711c0667da4695ad2f428dcf00f3
+        with:
+          packages-dir: /tmp/dist
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: true
 
   publish:
     name: publish release

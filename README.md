@@ -103,7 +103,7 @@ dub build --compiler=ldc2 --build=release --config=ffi
 
 - **Docker**: [Dockerfile](Dockerfile) builds a minimal non-root `debian:12-slim` image with the full third-party license/notice closure.
 - **Security & CVE policy**: [SECURITY.md](SECURITY.md) documents vulnerability reporting, response targets, C/ELF hardening flags, and vendored C dependencies.
-- **SBOM**: `rdmd scripts/generate_sbom.d` generates a CycloneDX 1.5 JSON SBOM covering the binary and vendored dependencies.
+- **SBOM**: `ldc2 -run scripts/generate_sbom.d --output sbom.cdx.json` generates a CycloneDX 1.5 JSON SBOM covering the binary and vendored dependencies.
 - **Project metadata**: [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CITATION.cff](CITATION.cff), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Examples

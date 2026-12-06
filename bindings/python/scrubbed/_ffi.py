@@ -120,6 +120,15 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
     c_size_t_ptr = ctypes.POINTER(ctypes.c_size_t)
     c_int_ptr = ctypes.POINTER(ctypes.c_int)
 
+    lib.scrubbed_version.argtypes = []
+    lib.scrubbed_version.restype = ctypes.c_char_p
+
+    lib.scrubbed_get_max_html_bytes.argtypes = []
+    lib.scrubbed_get_max_html_bytes.restype = ctypes.c_size_t
+
+    lib.scrubbed_set_max_html_bytes.argtypes = [ctypes.c_size_t]
+    lib.scrubbed_set_max_html_bytes.restype = ctypes.c_int
+
     lib.scrubbed_init.argtypes = []
     lib.scrubbed_init.restype = ctypes.c_int
 

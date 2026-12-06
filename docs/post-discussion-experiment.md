@@ -40,3 +40,32 @@ final is a diagnosis/regression cohort, never a new holdout.
 
 Raw captures, source URLs, and reference content are kept only in the private
 benchmark store, with independent provenance/rights and content-hash custody.
+
+### Independent review corrections
+
+- `631ab7636d9bcdbb5cae460c4a50aec628753085`: reject visible
+  context under native control/profile exclusions, nested foreign scopes in
+  author context, malformed authority and opaque path grammar. Prior candidate
+  could silently omit correction text in legacy profile/control classes and
+  accept malformed repeated addresses. All 12 independently authored negative
+  fixtures now abstain; the original positive still emits both posts.
+- `7c4894a6132b47e462d54bc74276db4ab1881a6e`: same conservative guard for
+  native media and horizontal rules under excluded branches even without
+  visible text. Four independent image/widget negative fixtures now abstain;
+  ordinary in-context image positive retains both posts and native image URL.
+  Synthetic unit gate passed ten linked modules. Both corrections preserve
+  the full 17/17 fresh dev explicit body and historical phpBB/bbPress parity.
+
+`experiments/html_semantic/post_discussion_stage_probe.d` runs through the
+actual registered ownership selector and native MinHash annotator. It checks
+unchanged typed editorial bytes, title/date/author and native MinHash when
+reader text and metadata change, changed forum MinHash when its reply changes,
+and exact prior primary bytes and native MinHash on two disjoint independent
+primary variants. A separately supplied exact integration revision is
+required before this authored proof can be called final integrated evidence.
+
+`experiments/html_semantic/evaluate_post_discussion.py` compares two profiles
+through the real registered ownership stage on independently sealed complete
+**development** manifests only, verifying all HTML/reference bytes before
+execution and publishing aggregates only. Validation/final remain in corpus
+custody, and no fresh final was inspected for either correction.

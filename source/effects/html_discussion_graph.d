@@ -998,14 +998,22 @@ private bool tableRoutePrefix(string route) pure {
 // control/profile exclusions belong to older protocols. Never admit a
 // visibly meaningful branch that the common projection would omit.
 private bool tableProjectionSafe(const ref HtmlTree source,const ref SemanticAnalysis facts,size_t root) pure {
+    size_t excludedEnd;
     for(size_t i=root;i<facts.nodes[root].subtreeEnd;++i) {
         const ref f=facts.nodes[i];
         const ref node=source.nodes[i];
         if(f.has(SemanticNodeFlag.hidden)) {i=f.subtreeEnd-1;continue;}
-        if(!f.visibleTextBytes) continue;
         if(classRole(node,"postprofile") || classRole(node,"back2top") ||
             node.name=="button" || node.name=="input" || node.name=="select" ||
-            node.name=="textarea" || node.name=="nav" || foreignUi(node)) return false;
+            node.name=="textarea" || node.name=="nav" || foreignUi(node)) {
+            if(f.visibleTextBytes) return false;
+            if(f.subtreeEnd>excludedEnd) excludedEnd=f.subtreeEnd;
+        }
+        if(i<excludedEnd &&
+            (node.name=="img" || node.name=="picture" || node.name=="svg" ||
+             node.name=="video" || node.name=="audio" || node.name=="object" ||
+             node.name=="embed" || node.name=="hr" || node.name=="canvas" ||
+             node.name=="iframe" || node.name=="source" || node.name=="track")) return false;
     }
     return true;
 }
@@ -2144,6 +2152,14 @@ unittest {
         !g.vertices[0].body.canFind("Meaningful source attachment caption."));
     auto markdown=renderMarkdown(result.regions[0].tree);
     assert(markdown.canFind("Meaningful source attachment caption") && markdown.canFind("Unassigned topic context"));
+    auto imageMarkup=markup.replace("</div><div class='text'>",
+        "<div><img src='/source-image.png' alt=''></div></div><div class='text'>");
+    auto imageParsed=parseHtml(cast(const(ubyte)[])imageMarkup);
+    auto imageFacts=analyzeSemanticHtml(imageParsed.tree);
+    auto imageResult=extractGeneralizedDiscussionBlocksFromFacts(imageParsed.tree,imageFacts,&admitted,true);
+    assert(admitted && imageResult.regions.length==1 &&
+        renderMarkdown(imageResult.regions[0].tree).canFind("/source-image.png"));
+
     foreach(bad; [
         markup.replace("/post/31/quote/","/post/32/quote/"),
         markup.replace("local-discussion/reply/'>Reply again","another-topic/reply/'>Reply again"),
@@ -2161,6 +2177,11 @@ unittest {
         markup.replace("</div><div class='text'>","<button>Substantive independent correction.</button></div><div class='text'>"),
         markup.replace("https://example.test/","https://&lt;opaque&gt;/"),
         markup.replace("local-discussion/reply/","&lt;opaque&gt;/reply/"),
+        markup.replace("<p>Unassigned author profile context.</p>","<p class='postprofile'><img src='/source-image.png' alt=''></p>"),
+        markup.replace("</div><div class='text'>","<div class='back2top'><img src='/source-image.png' alt=''></div></div><div class='text'>"),
+        markup.replace("</div><div class='text'>","<button><img src='/source-image.png' alt=''></button></div><div class='text'>"),
+        markup.replace("</div><div class='text'>","<div class='back2top'><hr></div></div><div class='text'>"),
+        markup.replace("<p>Independently authored","<iframe src='/independent.html'></iframe><p>Independently authored"),
         markup.replace("<p>Independently authored","<div role='feed'>Independent feed text.</div><p>Independently authored"),
         markup.replace("<p>Independently authored","<div popover>Independent popup text.</div><p>Independently authored"),
         markup.replace("<ul class='forum-post-attachment'>","<ul role='feed' class='forum-post-attachment'>"),

@@ -5,6 +5,7 @@ import composition.compiler : compileJob;
 import composition.job_executor : runCompiledJob;
 import content.pieces : Content, ContentPiece;
 import domain.document : Document, SourceLocator, OutputName;
+import domain.document_metadata : StandardMetadataKey;
 import effects.html_semantic_split_stage;
 import job.json : parseJobJson;
 import stages.contract : StageDocument, StageEvent, EventKind;
@@ -199,6 +200,48 @@ private void support(bool column) {
         "document-support exact source grid missing or owner promoted");
 }
 
+private void metadataReconciliation() {
+    enum title = "城市水務報告";
+    enum decorated = title ~ " | 公共服務入口";
+    enum canonical = "https://example.invalid/notice";
+    enum first = "The municipal water services report summarized the independent observations and the inspection committee discussed their implications. Residents may review the complete schedule and submit additional comments to the public planning office.";
+    enum second = "The next meeting will explain the revised timetable and publish updates about the local facilities. The staff also prepared a written record describing the measurements and the expected maintenance procedures.";
+    auto html = "<html lang='zh-Hant'><head><title>" ~ decorated ~ "</title>"
+        ~ "<meta name='og:title' content='" ~ title ~ "'><link rel='canonical' href='/notice'>"
+        ~ "<script type='application/ld+json'>"
+        ~ `{"@context":"https://schema.org","@type":["Article","Report"],"headline":"城市水務報告","author":{"name":"撰寫人"},"datePublished":"2025-04-03T11:30:00+08:00","dateModified":"2025-04-04T11:30:00+08:00","publisher":{"@type":"Organization","name":"Civic publisher"}}`
+        ~ "</script></head><body><main><h1>" ~ title ~ "</h1><p>" ~ first ~ "</p><p>" ~ second ~ "</p></main></body></html>";
+    enum base = `,"annotate-source-metadata":true,"source-url-from-record-key":true,"include-source-identity":true`;
+    auto prior = run(html, base, canonical), after = run(html, base ~ `,"reconcile-source-evidence":true`, canonical);
+    auto a = oneEmitted(prior), b = oneEmitted(after);
+    enforce(text(*a) == text(*b), "source metadata reconciliation changed editorial content");
+    auto old = a.payload.metadata, observed = b.payload.metadata;
+    enforce(old.standardValue(StandardMetadataKey.title) == decorated &&
+        !old.hasStandardField(StandardMetadataKey.author) && !old.hasStandardField(StandardMetadataKey.date),
+        "prior metadata fixture lacks explicit authority contrast");
+    enforce(observed.standardValue(StandardMetadataKey.title) == title &&
+        observed.standardValue(StandardMetadataKey.author) == "撰寫人" &&
+        observed.standardValue(StandardMetadataKey.date) == "2025-04-03" &&
+        observed.standardValue(StandardMetadataKey.url) == canonical &&
+        old.standardValue(StandardMetadataKey.url) == canonical, "reconciled standard source fields differ");
+    foreach (key; [StandardMetadataKey.title, StandardMetadataKey.author, StandardMetadataKey.date, StandardMetadataKey.url])
+        enforce(observed.standardSourceStage(key) == "html-metadata-annotate", "standard source attribution changed");
+    string value(const ref typeof(observed) meta, string key) {
+        foreach (ref field; meta.extensionFields) if (field.key == key) {
+            enforce(field.sourceStage == "html-metadata-annotate", "extension source attribution changed");
+            return cast(string)field.value;
+        }
+        return null;
+    }
+    enforce(!value(old, "publisher-name").length && !value(old, "modified-date").length &&
+        value(observed, "publisher-name") == "Civic publisher" &&
+        value(observed, "modified-date") == "2025-04-04" &&
+        value(observed, "declared-language") == "zh-hant" &&
+        value(old, "declared-language") == "zh-hant" &&
+        old.structuredSections.length == observed.structuredSections.length,
+        "reconciled extension metadata borrowed or omitted exact source evidence");
+}
+
 void main(string[] args) {
     enforce(args.length == 2, "specify finite generalization mask");
     auto mask = args[1].to!uint;
@@ -208,7 +251,7 @@ void main(string[] args) {
     if (mask & 2) { tableRepair(); passed["repair-source-table-headers"] = JSONValue(true); }
     if (mask & 4) { widgetAlternate(); passed["generalize-alternates"] = JSONValue(true); }
     if (mask & 8) { discussion(); passed["generalize-discussion"] = JSONValue(true); }
-    if (mask & 16) enforce(false, "metadata positive fixture pending integrated contract");
+    if (mask & 16) { metadataReconciliation(); passed["reconcile-source-evidence"] = JSONValue(true); }
     if (mask & 32) { editorial(true); passed["recover-unclassified-editorial"] = JSONValue(true); }
     if (mask & 64) { support(false); passed["include-document-support"] = JSONValue(true); }
     if (mask & 128) { support(true); passed["include-primary-column-support"] = JSONValue(true); }

@@ -652,10 +652,10 @@ private struct Witness {
 }
 
 private bool witnessPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
-        size_t at, size_t root, bool trackerEnvelope = false) pure {
+        size_t at, size_t root, bool trackerEnvelope = false, bool flatStrict = false) pure {
     if (!ownedPath(tree,a,at,false,trackerEnvelope)) return false;
     for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
-        if (republishRole(tree.nodes[p]) || tree.nodes[p].name == "textarea" || tree.nodes[p].name == "form")
+        if ((flatStrict && trackerForeign(tree.nodes[p])) || republishRole(tree.nodes[p]) || tree.nodes[p].name == "textarea" || tree.nodes[p].name == "form")
             return false;
         if (p == root) return true;
         // Distinct nested article roots cannot be borrowed from an enclosing
@@ -668,7 +668,7 @@ private bool witnessPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
 }
 
 private Witness[] witnesses(const ref HtmlTree tree, const ref SemanticAnalysis a, size_t root,
-        out bool incomplete, bool trackerEnvelope = false) pure {
+        out bool incomplete, bool trackerEnvelope = false, bool flatStrict = false) pure {
     Witness[] outp;
     if (root >= tree.nodes.length || tree.nodes[root].kind != HtmlNodeKind.element ||
             !ownedPath(tree,a,root,false,trackerEnvelope)) { incomplete = true; return outp; }
@@ -676,7 +676,7 @@ private Witness[] witnesses(const ref HtmlTree tree, const ref SemanticAnalysis 
     if (end <= root || end > tree.nodes.length) { incomplete = true; return outp; }
     for (size_t i = root; i < end; ++i) {
         const ref n = tree.nodes[i];
-        if (n.name != "p" || n.kind != HtmlNodeKind.element || !witnessPath(tree,a,i,root,trackerEnvelope)) continue;
+        if (n.name != "p" || n.kind != HtmlNodeKind.element || !witnessPath(tree,a,i,root,trackerEnvelope,flatStrict)) continue;
         const paragraphRoot = i;
         auto pEnd = a.nodes[i].subtreeEnd;
         if (pEnd <= i || pEnd > end) { incomplete = true; return outp; }
@@ -684,7 +684,7 @@ private Witness[] witnesses(const ref HtmlTree tree, const ref SemanticAnalysis 
         auto b = appender!string;
         for (size_t j = i+1; j < pEnd; ++j) {
             const ref child = tree.nodes[j];
-            if (!witnessPath(tree,a,j,root,trackerEnvelope)) { unsafe = true; break; }
+            if (!witnessPath(tree,a,j,root,trackerEnvelope,flatStrict)) { unsafe = true; break; }
             if (child.kind == HtmlNodeKind.text) b.put(child.text);
             else if (child.name == "br") b.put(' ');
         }
@@ -824,7 +824,7 @@ private size_t uniqueBoundaryOccurrence(string hay, string needle) pure {
 private void compareFlattenedBody(ref AlternateEvidence rec, scope const WitnessGroup[] groups,
         ref size_t remainingWork) pure {
     import std.algorithm.searching : canFind;
-    if (rec.kind != AlternateRepresentationKind.structuredNewsBody ||
+    if (!remainingWork || rec.kind != AlternateRepresentationKind.structuredNewsBody ||
             rec.relation != AlternateRelation.unresolved ||
             rec.payload.canFind('<') || rec.payload.length > maxAlternatePayloadBytes) return;
     const mapped = mapWhitespace(rec.payload);
@@ -1238,8 +1238,8 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
     if (editorialRoots.length > maxAlternateEditorialRoots) { result.limitExceeded = true; return result; }
     result.valid = true;
     size_t total, jsonScanned, flatWork = maxFlatProofWork;
-    WitnessGroup[] groups;
-    bool compared, trackerScanned, canonicalScanned;
+    WitnessGroup[] groups, flatGroups;
+    bool compared, flatCompared, trackerScanned, canonicalScanned;
     TrackerScope tracker;
     CanonicalPage page;
     bool add(AlternateRepresentationKind kind, size_t node, size_t role, size_t ordinal, string raw,
@@ -1277,7 +1277,18 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
                 compared = true;
             }
             comparePayload(rec,groups);
-            if (reconcileFlattenedBodies) compareFlattenedBody(rec,groups,flatWork);
+            if (reconcileFlattenedBodies && rec.kind == AlternateRepresentationKind.structuredNewsBody &&
+                    rec.relation == AlternateRelation.unresolved) {
+                if (!flatCompared) {
+                    foreach (root; editorialRoots) {
+                        bool incomplete;
+                        auto visible = witnesses(source,analysis,root,incomplete,false,true);
+                        flatGroups ~= WitnessGroup(root,visible,incomplete);
+                    }
+                    flatCompared = true;
+                }
+                compareFlattenedBody(rec,flatGroups,flatWork);
+            }
         }
         locateUncorroborated(rec);
         result.records ~= rec;
@@ -1755,4 +1766,7 @@ unittest {
     assert(!run(article,p2 ~ " " ~ p1).records[0].flattenedTextComparison);
     assert(!run(article ~ article,raw).records[0].flattenedTextComparison);
     assert(!run("<article><p>" ~ p1 ~ "</p><p hidden>" ~ p2 ~ "</p></article>",raw).records[0].flattenedTextComparison);
+    assert(!run("<article><p>" ~ p1 ~ "</p><dialog open><p>" ~ p2 ~ "</p></dialog></article>",raw).records[0].flattenedTextComparison);
+    assert(!run("<article><p>" ~ p1 ~ "</p><details><p>" ~ p2 ~ "</p></details></article>",raw).records[0].flattenedTextComparison);
+    assert(!run("<article><p>" ~ p1 ~ "</p><p>" ~ p1 ~ "</p><p>" ~ p2 ~ "</p></article>",raw).records[0].flattenedTextComparison);
 }

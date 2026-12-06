@@ -1,9 +1,10 @@
 /// Bounded local-file transport for the WARC/1.1 readers.
 module effects.warc_file;
 
-import warc_reader : WarcError, WarcReader, WarcRecord, WarcVisit;
+import warc_reader : WarcError, WarcReader, WarcRecord, WarcVisit,
+    warcBlockLimit, warcRecordLimit;
 import effects.warc_compressed : Compression, CompressedWarcError,
-    CompressedReason, WarcCompressedReader;
+    CompressedReason, WarcCompressedReader, compressedMemberLimit;
 import core.sys.posix.fcntl : open, openat, O_RDONLY, O_NOFOLLOW, O_NONBLOCK;
 import core.sys.posix.unistd : read, close;
 import core.sys.posix.sys.stat : fstat, stat_t, S_ISREG;
@@ -13,8 +14,14 @@ import std.string : indexOf, split, toStringz;
 enum WarcFileFormat { plain, gzip, zstd }
 enum WarcFilePhase { path, open, read, parser, cancel, callback }
 enum size_t warcFileChunk = 16_384;
-// Darwin's O_DIRECTORY in the macOS SDK; not exported by this Phobos fcntl.
-private enum int directoryOnly = 0x00100000;
+version (OSX) {
+    // Darwin's O_DIRECTORY in the macOS SDK; not exported by druntime's posix fcntl.
+    private enum int directoryOnly = 0x00100000;
+} else version (linux) {
+    import core.sys.posix.fcntl : O_DIRECTORY;
+    private enum int directoryOnly = O_DIRECTORY;
+} else static assert(0,
+    "O_DIRECTORY is only verified for macOS and Linux");
 
 /// Completed callbacks are never rolled back, including on late errors.
 final class WarcFileError : Exception {
@@ -34,7 +41,9 @@ final class WarcFileError : Exception {
 /// `root` is trusted; `relativePath` must be canonical, nonempty, and below it.
 /// No snapshot is promised if another process mutates an opened regular file.
 size_t readWarcFile(string root, string relativePath, WarcFileFormat format,
-    string sourceKey, WarcVisit visit) {
+    string sourceKey, WarcVisit visit,
+    size_t maxRecordBytes = warcRecordLimit,
+    size_t maxMemberBytes = compressedMemberLimit) {
     if (root.length == 0 || root.indexOf('\0') >= 0 ||
         relativePath.length == 0 || relativePath[0] == '/' ||
         relativePath.indexOf('\0') >= 0)
@@ -84,13 +93,17 @@ size_t readWarcFile(string root, string relativePath, WarcFileFormat format,
     try {
         final switch (format) {
             case WarcFileFormat.plain:
-                plain = new WarcReader(sourceKey, wrapped);
+                auto blockLimit = maxRecordBytes == warcRecordLimit
+                    ? warcBlockLimit : maxRecordBytes;
+                plain = new WarcReader(sourceKey, wrapped, false, blockLimit, maxRecordBytes);
                 break;
             case WarcFileFormat.gzip:
-                compressed = new WarcCompressedReader(Compression.gzip, sourceKey, wrapped);
+                compressed = new WarcCompressedReader(Compression.gzip, sourceKey, wrapped,
+                    maxRecordBytes, maxMemberBytes);
                 break;
             case WarcFileFormat.zstd:
-                compressed = new WarcCompressedReader(Compression.zstd, sourceKey, wrapped);
+                compressed = new WarcCompressedReader(Compression.zstd, sourceKey, wrapped,
+                    maxRecordBytes, maxMemberBytes);
                 break;
         }
         scope(exit) if (compressed !is null) compressed.close();
@@ -123,4 +136,73 @@ size_t readWarcFile(string root, string relativePath, WarcFileFormat format,
         throw new WarcFileError(phase, completed, error.msg,
             callbackError is null ? error : callbackError);
     }
+}
+
+unittest {
+    import std.array : appender;
+    import std.conv : to;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.uuid : randomUUID;
+    import std.zlib : Compress, HeaderFormat;
+
+    auto root = buildPath(tempDir(), "scrubbed-warc-file-test-" ~ randomUUID().toString());
+    auto sub = buildPath(root, "sub");
+    mkdirRecurse(sub);
+    scope(exit) rmdirRecurse(root);
+
+    auto bodyBuf = appender!string;
+    bodyBuf.put("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body>");
+    uint state = 0x55aa_1234;
+    while (bodyBuf.data.length < 110 * 1024) {
+        state = state * 1664525u + 1013904223u;
+        bodyBuf.put("<p>");
+        foreach (_; 0 .. 16) {
+            state = state * 1664525u + 1013904223u;
+            bodyBuf.put(cast(char) ('a' + ((state >> 24) % 26)));
+        }
+        bodyBuf.put("</p>\n");
+    }
+    bodyBuf.put("</body></html>");
+    auto htmlBlock = cast(const(ubyte)[]) bodyBuf.data;
+
+    auto warcHeader = "WARC/1.1\r\nWARC-Type: response\r\n" ~
+        "WARC-Record-ID: <urn:uuid:file-large>\r\n" ~
+        "WARC-Target-URI: https://example.org/file-large\r\n" ~
+        "WARC-Date: 2026-12-06T00:00:00Z\r\n" ~
+        "Content-Type: application/http; msgtype=response\r\n" ~
+        "Content-Length: " ~ htmlBlock.length.to!string ~ "\r\n\r\n";
+    auto rawWarc = (cast(const(ubyte)[]) warcHeader) ~ htmlBlock ~ (cast(const(ubyte)[]) "\r\n\r\n");
+
+    auto compressor = new Compress(HeaderFormat.gzip);
+    auto gzBytes = cast(const(ubyte)[]) (compressor.compress(rawWarc) ~ compressor.flush());
+
+    write(buildPath(sub, "large.warc"), rawWarc);
+    write(buildPath(sub, "large.warc.gz"), gzBytes);
+
+    // Default limit rejects >64 KiB record for both plain and gzip.
+    bool rejectedPlain, rejectedGz;
+    try readWarcFile(root, "sub/large.warc", WarcFileFormat.plain, "sub/large.warc", (WarcRecord r) => true);
+    catch (WarcFileError) { rejectedPlain = true; }
+    assert(rejectedPlain);
+
+    try readWarcFile(root, "sub/large.warc.gz", WarcFileFormat.gzip, "sub/large.warc.gz", (WarcRecord r) => true);
+    catch (WarcFileError) { rejectedGz = true; }
+    assert(rejectedGz);
+
+    // Elevated limit succeeds for both plain and gzip through nested directory (exercises O_DIRECTORY).
+    size_t plainCount, gzCount;
+    assert(readWarcFile(root, "sub/large.warc", WarcFileFormat.plain, "sub/large.warc", (WarcRecord r) {
+        assert(r.block == htmlBlock);
+        ++plainCount;
+        return true;
+    }, 512 * 1024) == 1);
+    assert(plainCount == 1);
+
+    assert(readWarcFile(root, "sub/large.warc.gz", WarcFileFormat.gzip, "sub/large.warc.gz", (WarcRecord r) {
+        assert(r.block == htmlBlock);
+        ++gzCount;
+        return true;
+    }, 512 * 1024, 1024 * 1024) == 1);
+    assert(gzCount == 1);
 }

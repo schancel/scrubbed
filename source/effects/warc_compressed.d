@@ -2,7 +2,7 @@
 module effects.warc_compressed;
 
 import warc_reader : WarcError, WarcReader, WarcRecord, WarcVisit,
-    warcRecordLimit;
+    warcBlockLimit, warcMaxConfiguredLimit, warcRecordLimit;
 import effects.zstd_ffi;
 import etc.c.zlib : z_stream,
     Z_OK, Z_STREAM_END, Z_DATA_ERROR, Z_NO_FLUSH;
@@ -45,6 +45,7 @@ final class CompressedWarcError : Exception {
 }
 
 enum size_t compressedMemberLimit = 1_048_576;
+enum size_t compressedMaxMemberLimit = warcMaxConfiguredLimit;
 enum size_t compressedOutputChunk = 16_384;
 enum size_t zstdWindowLimit = 131_072;
 enum size_t expansionRatioLimit = 64;
@@ -64,6 +65,11 @@ final class WarcCompressedReader {
     private size_t completed;
     private size_t compressed;
     private size_t expanded;
+    private size_t blockLimit;
+    private size_t recordLimit;
+    private size_t memberLimit;
+    private int zstdWindowLog;
+    private size_t effectiveZstdWindowLimit;
     private z_stream gzip;
     private void* zlibHandle;
     private InflateInit2 zInflateInit;
@@ -75,15 +81,31 @@ final class WarcCompressedReader {
     private ubyte[] zstdHeader;
     private bool zstdHeaderReady;
 
-    this(Compression format, string sourceKey, WarcVisit onRecord) {
+    this(Compression format, string sourceKey, WarcVisit onRecord,
+        size_t maxRecordBytes = warcRecordLimit,
+        size_t maxMemberBytes = compressedMemberLimit) {
         if (format != Compression.gzip && format != Compression.zstd)
             fail(CompressedReason.unsupported, "unsupported compression format");
+        if (maxRecordBytes == 0 || maxRecordBytes > warcMaxConfiguredLimit ||
+            maxMemberBytes == 0 || maxMemberBytes > compressedMaxMemberLimit)
+            fail(CompressedReason.overCap, "invalid compressed reader limit");
+        auto innerBlockLimit = maxRecordBytes == warcRecordLimit
+            ? warcBlockLimit : maxRecordBytes;
         // Reuse the uncompressed reader's source-key validation, without
         // starting a member or allocating native state for an empty stream.
-        auto validation = new WarcReader(sourceKey, onRecord);
+        auto validation = new WarcReader(sourceKey, onRecord, false,
+            innerBlockLimit, maxRecordBytes);
         this.format = format;
         key = sourceKey.idup;
         visit = onRecord;
+        this.blockLimit = innerBlockLimit;
+        this.recordLimit = maxRecordBytes;
+        this.memberLimit = maxMemberBytes;
+        int wlog = 17;
+        while ((cast(size_t) 1 << wlog) < maxRecordBytes && wlog < 23)
+            ++wlog;
+        this.zstdWindowLog = wlog;
+        this.effectiveZstdWindowLimit = cast(size_t) 1 << wlog;
         if (format == Compression.gzip) loadSystemZlib();
     }
 
@@ -178,7 +200,7 @@ final class WarcCompressedReader {
             staged = record;
             hasStaged = true;
             return true;
-        }, true);
+        }, true, blockLimit, recordLimit);
         compressed = expanded = 0;
         active = true;
         if (format == Compression.gzip) {
@@ -201,7 +223,7 @@ final class WarcCompressedReader {
     }
 
     private size_t decodeGzip(const(ubyte)[] bytes) {
-        auto room = compressedMemberLimit - compressed;
+        auto room = memberLimit - compressed;
         if (room == 0) fail(CompressedReason.overCap, "gzip member byte cap");
         auto offered = bytes.length < room ? bytes.length : room;
         gzip.next_in = bytes.ptr;
@@ -234,7 +256,7 @@ final class WarcCompressedReader {
                 fail(CompressedReason.unsupported, "gzip decoder made no progress");
             }
         } while (gzip.avail_in != 0 || gzip.avail_out == 0);
-        if (compressed == compressedMemberLimit)
+        if (compressed == memberLimit)
             fail(CompressedReason.overCap, "gzip member byte cap");
         return consumed;
     }
@@ -242,7 +264,7 @@ final class WarcCompressedReader {
     private size_t collectZstdHeader(const(ubyte)[] bytes) {
         size_t used;
         while (used < bytes.length) {
-            if (compressed == compressedMemberLimit)
+            if (compressed == memberLimit)
                 fail(CompressedReason.overCap, "zstd frame byte cap");
             zstdHeader ~= bytes[used++];
             ++compressed;
@@ -255,13 +277,13 @@ final class WarcCompressedReader {
                 header.checksumFlag != 1 || header.frameContentSize == ulong.max ||
                 header.frameContentSize == ulong.max - 1)
                 fail(CompressedReason.unsupported, "unsupported zstd frame metadata");
-            if (header.frameContentSize > warcRecordLimit ||
-                header.windowSize > zstdWindowLimit)
+            if (header.frameContentSize > recordLimit ||
+                header.windowSize > effectiveZstdWindowLimit)
                 fail(CompressedReason.overCap, "zstd declared size or window cap");
             zstdHeaderReady = true;
             zstd = ZSTD_createDStream();
             if (zstd is null) fail(CompressedReason.unsupported, "zstd context allocation failed");
-            if (ZSTD_isError(ZSTD_DCtx_setParameter(zstd, zstdWindowLogMax, 17)) ||
+            if (ZSTD_isError(ZSTD_DCtx_setParameter(zstd, zstdWindowLogMax, zstdWindowLog)) ||
                 ZSTD_isError(ZSTD_initDStream(zstd)))
                 fail(CompressedReason.unsupported, "zstd window setup failed");
             // Header was already counted against the compressed cap.
@@ -274,7 +296,7 @@ final class WarcCompressedReader {
     }
 
     private size_t decodeZstd(const(ubyte)[] bytes, bool countedHeader) {
-        auto room = compressedMemberLimit - compressed;
+        auto room = memberLimit - compressed;
         if (!countedHeader && room == 0) fail(CompressedReason.overCap, "zstd frame byte cap");
         auto offered = countedHeader ? bytes.length : (bytes.length < room ? bytes.length : room);
         ZstdInBuffer input = ZstdInBuffer(bytes.ptr, offered, 0);
@@ -302,14 +324,14 @@ final class WarcCompressedReader {
             }
             if (input.pos == input.size && outBuffer.pos < outBuffer.size) break;
         } while (true);
-        if (!countedHeader && compressed == compressedMemberLimit)
+        if (!countedHeader && compressed == memberLimit)
             fail(CompressedReason.overCap, "zstd frame byte cap");
         return input.pos;
     }
 
     private void appendPlain(const(ubyte)[] bytes) {
         if (bytes.length == 0) return;
-        if (bytes.length > warcRecordLimit - expanded)
+        if (bytes.length > recordLimit - expanded)
             fail(CompressedReason.overCap, "expanded record byte cap");
         expanded += bytes.length;
         if (expanded > compressed * expansionRatioLimit)
@@ -374,4 +396,65 @@ final class WarcCompressedReader {
     private static void fail(CompressedReason reason, string detail) {
         throw new CompressedWarcError(reason, detail);
     }
+}
+
+unittest {
+    import std.array : appender;
+    import std.conv : to;
+    import std.zlib : Compress, HeaderFormat;
+
+    // Build a realistic >100 KiB HTML response payload whose entropy stays
+    // well below the 64x compression ratio cap.
+    auto bodyBuf = appender!string;
+    bodyBuf.put("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body>");
+    uint state = 0x1234_5678;
+    while (bodyBuf.data.length < 120 * 1024) {
+        state = state * 1664525u + 1013904223u;
+        bodyBuf.put("<p>");
+        foreach (_; 0 .. 16) {
+            state = state * 1664525u + 1013904223u;
+            bodyBuf.put(cast(char) ('a' + ((state >> 24) % 26)));
+        }
+        bodyBuf.put("</p>\n");
+    }
+    bodyBuf.put("</body></html>");
+    auto htmlBlock = cast(const(ubyte)[]) bodyBuf.data;
+    assert(htmlBlock.length > 100 * 1024);
+
+    auto warcHeader = "WARC/1.1\r\nWARC-Type: response\r\n" ~
+        "WARC-Record-ID: <urn:uuid:large-gz>\r\n" ~
+        "WARC-Target-URI: https://example.org/large\r\n" ~
+        "WARC-Date: 2026-12-06T00:00:00Z\r\n" ~
+        "Content-Type: application/http; msgtype=response\r\n" ~
+        "Content-Length: " ~ htmlBlock.length.to!string ~ "\r\n\r\n";
+    auto rawWarc = (cast(const(ubyte)[]) warcHeader) ~ htmlBlock ~ (cast(const(ubyte)[]) "\r\n\r\n");
+
+    auto compressor = new Compress(HeaderFormat.gzip);
+    auto gzBytes = cast(const(ubyte)[]) (compressor.compress(rawWarc) ~ compressor.flush());
+
+    // Default limit rejects >64 KiB block / >128 KiB record.
+    bool defaultRejected;
+    try {
+        auto defaultReader = new WarcCompressedReader(Compression.gzip, "archive/large.warc.gz",
+            (WarcRecord r) => true);
+        scope(exit) defaultReader.close();
+        defaultReader.feed(gzBytes);
+        defaultReader.finish();
+    } catch (CompressedWarcError) {
+        defaultRejected = true;
+    }
+    assert(defaultRejected, "default WarcCompressedReader must reject >64 KiB record");
+
+    // Elevated limit parses >100 KiB gzipped HTML record cleanly.
+    WarcRecord[] captured;
+    auto elevated = new WarcCompressedReader(Compression.gzip, "archive/large.warc.gz",
+        (WarcRecord r) {
+            captured ~= r;
+            return true;
+        }, 512 * 1024, 1024 * 1024);
+    scope(exit) elevated.close();
+    elevated.feed(gzBytes);
+    elevated.finish();
+    assert(captured.length == 1);
+    assert(captured[0].block == htmlBlock);
 }

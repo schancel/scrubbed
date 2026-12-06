@@ -170,12 +170,78 @@ enum WarcDocumentOutcome {
     rejectedUnsupportedHttpEncoding,
 }
 
-/// One attempt to convert a single `WarcRecord`. `document`/`content` are
-/// only meaningful when `outcome == WarcDocumentOutcome.converted`.
+/// One attempt to convert a single `WarcRecord`. `document`, `content`,
+/// `targetUri`, and `warcDate` are only meaningful when
+/// `outcome == WarcDocumentOutcome.converted`.
 struct WarcDocumentAttempt {
     WarcDocumentOutcome outcome;
     Document document;
     const(ubyte)[] content;
+    /// Raw `WARC-Target-URI` for CLI metadata attachment.
+    string targetUri;
+    /// Raw `WARC-Date` for CLI metadata attachment.
+    string warcDate;
+}
+
+/// Derives a deterministic, `checkedOutputName`-safe relative filename for a
+/// WARC record from its ordinal and `WARC-Target-URI`. The result is a single
+/// flat filename (`record-000001-<slug>.html`, or `record-000001.html` when no
+/// ASCII alphanumerics remain) containing only `[a-z0-9-]` plus the `.html`
+/// suffix -- never absolute, never containing `//`, `..`, `\`, or control chars.
+string sanitizedWarcOutputName(size_t ordinal, string targetUri) pure {
+    enum size_t maxSlugLength = 80;
+    auto rest = stripUriScheme(targetUri);
+    char[] slug;
+    bool pendingDash = false;
+    foreach (c; rest) {
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            if (pendingDash && slug.length > 0 && slug.length < maxSlugLength)
+                slug ~= '-';
+            pendingDash = false;
+            if (slug.length >= maxSlugLength) break;
+            slug ~= c;
+        } else if (c >= 'A' && c <= 'Z') {
+            if (pendingDash && slug.length > 0 && slug.length < maxSlugLength)
+                slug ~= '-';
+            pendingDash = false;
+            if (slug.length >= maxSlugLength) break;
+            slug ~= cast(char) (c + 32);
+        } else {
+            if (slug.length > 0) pendingDash = true;
+        }
+    }
+    while (slug.length > 0 && slug[$ - 1] == '-')
+        slug = slug[0 .. $ - 1];
+    auto padded = formatOrdinal6(ordinal);
+    if (slug.length == 0)
+        return "record-" ~ padded ~ ".html";
+    return "record-" ~ padded ~ "-" ~ (cast(string) slug) ~ ".html";
+}
+
+private string stripUriScheme(string uri) pure {
+    foreach (i; 0 .. uri.length) {
+        if (i + 3 <= uri.length && uri[i] == ':' && uri[i + 1] == '/' && uri[i + 2] == '/') {
+            if (i == 0) return uri;
+            return uri[i + 3 .. $];
+        }
+        auto c = uri[i];
+        bool validSchemeChar = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'));
+        if (!validSchemeChar) return uri;
+    }
+    return uri;
+}
+
+private string formatOrdinal6(size_t ordinal) pure {
+    char[20] buf;
+    size_t pos = buf.length;
+    do {
+        buf[--pos] = cast(char) ('0' + (ordinal % 10));
+        ordinal /= 10;
+    } while (ordinal != 0);
+    while (buf.length - pos < 6)
+        buf[--pos] = '0';
+    return buf[pos .. $].idup;
 }
 
 /// True for the two WARC/1.1 record types this slice ever produces a
@@ -248,13 +314,15 @@ final class WarcDocumentConverter {
 
         auto locator = buildLocator(record);
         Document document;
-        try document = Document(locator, OutputName(record.targetUri));
+        try document = Document(locator,
+            OutputName(sanitizedWarcOutputName(record.ordinal, record.targetUri)));
         catch (Exception error) {
             throw new WarcDocumentError("invalid WARC record for document identity: " ~
                 error.msg);
         }
         convertedRecordIds[record.recordId] = true;
-        return WarcDocumentAttempt(WarcDocumentOutcome.converted, document, content);
+        return WarcDocumentAttempt(WarcDocumentOutcome.converted, document, content,
+            record.targetUri, record.date);
     }
 
     private SourceLocator buildLocator(WarcRecord record) {
@@ -680,4 +748,70 @@ unittest {
         assert(attempt.outcome == WarcDocumentOutcome.converted);
         assert(cast(string) attempt.content == "plain body");
     }
+}
+
+// Sanitized OutputName derivation and WARC metadata exposure for CLI readiness.
+unittest {
+    import std.conv : to;
+    import std.string : indexOf;
+    import warc_reader : WarcReader;
+
+    assert(sanitizedWarcOutputName(1, "https://example.org/a/b?x=1") ==
+        "record-000001-example-org-a-b-x-1.html");
+    assert(sanitizedWarcOutputName(2, "../../etc/passwd") ==
+        "record-000002-etc-passwd.html");
+    assert(sanitizedWarcOutputName(3, "https://example.org/../../etc/passwd\x00\x1f\r\n") ==
+        "record-000003-example-org-etc-passwd.html");
+    assert(sanitizedWarcOutputName(4, "///...\\\\///") ==
+        "record-000004.html");
+    assert(sanitizedWarcOutputName(1_234_567, "HTTP://Example.ORG/Path") ==
+        "record-1234567-example-org-path.html");
+
+    // Verify all outputs are single safe relative filenames (no '/', '\\', '..', or control chars).
+    foreach (uri; [
+        "https://example.org/a/b?x=1",
+        "../../etc/passwd",
+        "/absolute/path",
+        "C:\\Windows\\System32\\cmd.exe",
+        "https://example.org/" ~ "a".idup ~ "?q=1",
+        "",
+        "...",
+    ]) {
+        auto name = sanitizedWarcOutputName(7, uri);
+        assert(name.length > 0 && name[0] != '/' && name[0] != '.');
+        assert(name.indexOf('/') < 0);
+        assert(name.indexOf('\\') < 0);
+        assert(name.indexOf("..") < 0);
+        foreach (c; name)
+            assert(c >= 32 && c < 127);
+        // Must be accepted by OutputName without throwing.
+        auto checked = OutputName(name);
+        assert(checked.text == name);
+    }
+
+    // Verify WarcDocumentConverter preserves archive path as sourceKey, uses
+    // the sanitized OutputName, and exposes WARC-Target-URI and WARC-Date.
+    auto bodyText = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<p>hi</p>";
+    auto raw = "WARC/1.1\r\nWARC-Type: response\r\n" ~
+        "WARC-Record-ID: <urn:uuid:meta-check>\r\n" ~
+        "WARC-Target-URI: https://example.org/a/b?x=1\r\n" ~
+        "WARC-Date: 2026-12-06T12:34:56Z\r\n" ~
+        "Content-Length: " ~ bodyText.length.to!string ~ "\r\n\r\n" ~
+        bodyText ~ "\r\n\r\n";
+    WarcRecord[] records;
+    auto reader = new WarcReader("corpus/crawl.warc.gz", (WarcRecord r) {
+        records ~= r;
+        return true;
+    });
+    reader.feed(cast(const(ubyte)[]) raw);
+    reader.finish();
+    assert(records.length == 1);
+
+    auto converter = new WarcDocumentConverter("corpus/crawl.warc.gz");
+    auto attempt = converter.convert(records[0]);
+    assert(attempt.outcome == WarcDocumentOutcome.converted);
+    assert(attempt.document.source.sourceKey == "corpus/crawl.warc.gz");
+    assert(attempt.document.outputName.text == "record-000001-example-org-a-b-x-1.html");
+    assert(attempt.targetUri == "https://example.org/a/b?x=1");
+    assert(attempt.warcDate == "2026-12-06T12:34:56Z");
 }

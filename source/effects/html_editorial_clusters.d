@@ -110,18 +110,26 @@ private bool responsiveVisibilityAmbiguity(const ref HtmlNode node) pure {
             const begin=at;
             while (at < value.length && !tokenSpace(value[at])) ++at;
             const token=value[begin..at];
-            bool visibility, device;
+            bool visibility, device, displayUtility, displayValue;
+            size_t segments;
             for (size_t p=0; p<token.length;) {
                 while (p<token.length && (token[p]=='-' || token[p]=='_' || token[p]==':')) ++p;
                 const start=p;
                 while (p<token.length && token[p]!='-' && token[p]!='_' && token[p]!=':') ++p;
                 const part=token[start..p];
-                foreach (marker; ["hidden","hide","visible","show"])
+                if (segments++==0) displayUtility=asciiEqual(part,"d") || asciiEqual(part,"display");
+                foreach (marker; ["none","block","inline","flex","grid","table"])
+                    if (asciiEqual(part,marker)) { displayValue=true; if (asciiEqual(part,"none")) visibility=true; }
+                foreach (marker; ["hidden","hide","visible","show","only"])
                     visibility |= asciiEqual(part,marker);
                 foreach (marker; ["desktop","mobile","tablet","print","responsive","sm","md","lg","xl","2xl"])
                     device |= asciiEqual(part,marker);
             }
-            if (visibility && device) return true;
+            // Utility-style declarations (e.g. display-none / d-md-block)
+            // can represent CSS-only responsive copies. Their spelling is
+            // not proof of which copy is shown; abstain expansion instead.
+            if ((visibility && device) ||
+                    (displayUtility && displayValue && (visibility || device))) return true;
         }
     }
     return false;
@@ -211,9 +219,16 @@ private size_t articleTitleWitness(const ref HtmlTree source, const ref Semantic
     foreach (i; headline+1 .. end) {
         if (source.nodes[i].kind != HtmlNodeKind.text ||
                 facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
-        bool hidden;
-        for (size_t p=source.nodes[i].parentIndex; p>headline && p<i; p=source.nodes[p].parentIndex)
+        bool hidden = false;
+        for (size_t p=source.nodes[i].parentIndex; p!=headline;) {
+            if (p<=headline || p>=i) return none;
             hidden |= explicitEditorialRecoveryVisibilityBoundary(source.nodes[p]);
+            if (blocked(source,facts,p,none,true) || facts.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                    responsiveVisibilityAmbiguity(source.nodes[p])) return none;
+            auto next=source.nodes[p].parentIndex;
+            if (next>=p) return none;
+            p=next;
+        }
         if (hidden) continue;
         if (observed.length + source.nodes[i].text.length > 4096) return none;
         observed ~= source.nodes[i].text;
@@ -564,6 +579,11 @@ unittest {
     auto responsiveFacts = analyzeSemanticHtml(responsive.tree);
     auto responsiveLegacy = extractMainContentMarkdown(responsive.tree);
     assert(!selectFragmentedEditorialClusterFromFacts(responsive.tree,responsiveFacts,responsiveLegacy.node).tree.nodes.length);
+    auto utility = parseHtml(cast(const(ubyte)[])("<article>" ~ fragments[0..$-6] ~
+        "<div class='d-none d-md-block'><p>" ~ p2 ~ "</p></div></div></article>"));
+    auto utilityFacts = analyzeSemanticHtml(utility.tree);
+    auto utilityLegacy = extractMainContentMarkdown(utility.tree);
+    assert(!selectFragmentedEditorialClusterFromFacts(utility.tree,utilityFacts,utilityLegacy.node).tree.nodes.length);
     auto excluded = selectFragmentedEditorialClusterFromFacts(parsed.tree,facts,baseline.node,[excludedCorrection]);
     assert(excluded.tree.nodes.length && !excluded.sourceNodes.canFind(excludedCorrection));
     assert(!selectFragmentedEditorialClusterFromFacts(parsed.tree,facts,baseline.node,[baseline.node]).tree.nodes.length);
@@ -700,6 +720,8 @@ unittest {
             doc(meta,"<div itemscope itemtype='https://schema.org/Product'>" ~ heading ~ "</div>",fragments),
             doc(meta,"<article>" ~ heading ~ "</article>",fragments),
             doc(meta,"<div itemprop='articleBody'>" ~ heading ~ "</div>",fragments),
+            doc(meta,"<h1><span itemscope itemtype='https://schema.org/Product'>" ~ title ~ "</span></h1>",fragments),
+            doc(meta,"<h1><span role='toolbar'>" ~ title ~ "</span></h1>",fragments),
             doc(meta,"<div hidden>" ~ heading ~ "</div>",fragments),
             doc(meta,heading,"<div itemscope itemtype='https://schema.org/Product'>" ~ fragments ~ "</div>"),
             doc(meta,heading,"<div itemprop='articleBody'>" ~ fragments ~ "</div>"),

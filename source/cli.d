@@ -71,6 +71,7 @@ import effects.html_tree_json_stage;
 import effects.html_markdown_stage;
 import effects.html_main_content_markdown_stage;
 import effects.html_semantic_split_stage;
+import effects.html_structured_extract_stage : structuredFieldsSectionKeyV1;
 import effects.extract_formats_stage;
 import stages.contract : EventKind, ResourceDeclaration, StageDeclaration,
     StageDocument, StageEvent, TerminalSideOutput;
@@ -1962,6 +1963,8 @@ private struct JsonlInlineMetaAccumulator {
     string languageStatus = "abstained";
     bool piiFlagged;
     bool quarantined;
+    bool hasStructuredFields;
+    JSONValue structuredFields;
 
     void reset() {
         hasLanguage = false;
@@ -1969,6 +1972,8 @@ private struct JsonlInlineMetaAccumulator {
         languageStatus = "abstained";
         piiFlagged = false;
         quarantined = false;
+        hasStructuredFields = false;
+        structuredFields = JSONValue(null);
     }
 
     void accumulate(DocumentId docId, const ref DocumentMetadata metadata) {
@@ -1994,13 +1999,20 @@ private struct JsonlInlineMetaAccumulator {
             }
         }
         foreach (section; metadata.structuredSections) {
-            if (section.sectionId != piiAuditKeyV1) continue;
-            auto parsed = parseJSON(cast(string) section.payload);
-            if (parsed.type == JSONType.object) {
-                auto unions = "unions" in parsed.object;
-                if (unions !is null && unions.type == JSONType.array &&
-                        unions.array.length > 0)
-                    piiFlagged = true;
+            if (section.sectionId == piiAuditKeyV1) {
+                auto parsed = parseJSON(cast(string) section.payload);
+                if (parsed.type == JSONType.object) {
+                    auto unions = "unions" in parsed.object;
+                    if (unions !is null && unions.type == JSONType.array &&
+                            unions.array.length > 0)
+                        piiFlagged = true;
+                }
+            } else if (section.sectionId == structuredFieldsSectionKeyV1) {
+                auto parsed = parseJSON(cast(string) section.payload);
+                if (parsed.type == JSONType.object) {
+                    structuredFields = parsed;
+                    hasStructuredFields = true;
+                }
             }
         }
     }
@@ -2011,6 +2023,8 @@ private struct JsonlInlineMetaAccumulator {
         obj["language_status"] = JSONValue(languageStatus);
         obj["pii_flagged"] = JSONValue(piiFlagged);
         obj["quarantined"] = JSONValue(quarantined);
+        if (hasStructuredFields)
+            obj["fields"] = structuredFields;
         return obj;
     }
 }
@@ -5224,6 +5238,51 @@ unittest {
         q2["_scrubbed"]["language"].str == "en" &&
         q2["_scrubbed"]["language_status"].str == "detected",
         "subsequent record must process normally after passthrough: " ~ passLines[1]);
+
+    // 7b) Single-pass JSONL streaming with fix-mojibake + html-structured-extract +
+    // html-main-content + language-id-detect + pii-four-class (mode=redact):
+    auto combinedArgs = ["scrubbed", "run", "--input", "-", "--output", "-",
+        "--jsonl-fields", "text", "--jsonl-meta-field", "_scrubbed",
+        "--dataset-namespace", "jobs", "--source-key", "combined-pass",
+        "--max-jsonl-line-bytes", "16384", "--max-jsonl-output-bytes", "32768",
+        "--stage", "clean=text-transform", "--filter", "fix-mojibake",
+        "--stage", "sf=html-structured-extract",
+        "--stage", "main=html-main-content",
+        "--stage", "lang=language-id-detect",
+        "--stage", "pii=pii-four-class", "--stage-option", "mode=text:redact"];
+    auto jobHtml =
+        "<article><h1>Senior Platform Engineer â€” Remote</h1>" ~
+        "<p>Weâ€™re hiring a full-time engineer for our infrastructure team. " ~
+        "Compensation is $150,000 - $185,000/yr Â$ bonus eligible. " ~
+        "This role supports critical distributed services across multiple regions and " ~
+        "collaborates closely with product engineering every single week.</p>" ~
+        "<p>Posted Dec 4, 2026. Closes 2026-12-31. Send questions to recruiter@example.com.</p></article>";
+    JSONValue recIn = JSONValue.emptyObject;
+    recIn["id"] = JSONValue(42);
+    recIn["text"] = JSONValue(jobHtml);
+    auto combinedRes = invokeJsonl(combinedArgs, cast(const(ubyte)[]) (recIn.toString() ~ "\n"));
+    requireCli(combinedRes.code == 0,
+        "combined JSONL pipeline should succeed: " ~ combinedRes.stderrText);
+    auto combinedLines = (cast(string) combinedRes.stdoutBytes).splitLines();
+    requireCli(combinedLines.length == 1, "expected 1 combined output line");
+    auto outRec = parseJSON(combinedLines[0]);
+    auto outText = outRec["text"].str;
+    requireCli(outText.canFind("—") && outText.canFind("’"),
+        "fix-mojibake must repair CP1252 sequences even alongside Â$: " ~ outText);
+    requireCli(!outText.canFind("recruiter@example.com"),
+        "pii-four-class mode=redact must scrub email in-place: " ~ outText);
+    auto meta = outRec["_scrubbed"];
+    requireCli(meta["pii_flagged"].boolean && meta["language"].str == "en",
+        "inline meta must record language and pii_flagged: " ~ combinedLines[0]);
+    auto fields = meta["fields"];
+    requireCli(fields["detected_type"].str == "job_posting" &&
+        fields["job_posting"]["compensation"]["value"]["min"].integer == 150000 &&
+        fields["job_posting"]["compensation"]["value"]["max"].integer == 185000 &&
+        fields["job_posting"]["employment_type"]["value"].str == "full_time" &&
+        fields["job_posting"]["remote_policy"]["value"].str == "remote" &&
+        fields["job_posting"]["date_posted"]["value"].str == "2026-12-04" &&
+        fields["job_posting"]["valid_through"]["value"].str == "2026-12-31",
+        "inline _scrubbed.fields must expose structured job_posting fields: " ~ combinedLines[0]);
 }
 
 unittest {

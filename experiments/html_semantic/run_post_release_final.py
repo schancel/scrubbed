@@ -11,11 +11,11 @@ from pathlib import Path
 
 import run_architecture_final as old
 from evaluate_generalization_editorial import article_metrics
-from generalization_smoke import verify_activation_positive as prior_activation_positive
+from post_release_smoke import verify_activation_positive
 from generalization_uncertainty import evidence_uncertainty, RATES
 from evaluate_post_release_evidence import evidence_metrics, structure_metrics
 from run_generalization_final import FULL as PRIOR_FULL, DEPENDENCIES as PRIOR_FLAGS
-from run_parallel_final import admit, summarize_cohorts, verified_cohorts
+from run_parallel_final import summarize_cohorts, verified_cohorts
 from run_followup_final import git, pin, sha, verify_case_bytes
 
 PRIOR = '6ee56064ec72394d6288608ffb031edc62208dee'
@@ -28,7 +28,7 @@ DEPENDENCIES = {
     'include-scoped-header-row-support': ('include-document-support',),
     'recover-equivalent-editorial-ties': ('owned-editorial',),
     'recover-complete-native-list': ('owned-editorial',),
-    'recover-source-lazy-images': ('owned-editorial',),
+    'recover-source-lazy-images': ('owned-editorial', 'include-region-evidence'),
 }
 SEALS = old.HERE / 'post-release-corpus-seals.json'
 
@@ -97,6 +97,16 @@ def load_partition(config, partition):
     return result
 
 
+def admit_once(frozen, cohorts, root):
+    # Immutable source capture identity, independent of a relabelled manifest or
+    # relocated data paths. No case hashes are disclosed in the public report.
+    ids = sorted(c['sha256'] for cohort in cohorts.values() for c in cohort['cases'])
+    identity = hashlib.sha256(('\n'.join(ids)).encode()).hexdigest()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (root / (identity + '.json')).open('x') as marker:
+        json.dump({**frozen, 'source_capture_identity': identity}, marker, indent=2)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--cohorts', type=Path, required=True)
@@ -112,8 +122,6 @@ def main():
     if hashlib.sha256(raw).hexdigest() != a.plan_sha or git(['status', '--porcelain']):
         raise ValueError('sealed clean evaluator required')
     evaluator_commit = pin('HEAD')
-    if a.partition == 'final':
-        raise ValueError('new activation smoke required before final admission')
     if a.partition == 'final' and not a.acknowledge_converged:
         raise ValueError('explicit exact final freeze required')
     modes = validate_plan(json.loads(raw))
@@ -133,8 +141,9 @@ def main():
     old.evidence_metrics = evidence_metrics
     old.structure_metrics = structure_metrics
     RATES['structure'] += (('meaningful_lazy_images_exact', 'meaningful_lazy_images_reference'),)
+    RATES['ownership-evidence'] += (('lazy_source_exact', 'lazy_source_reference'),)
     smoke = old.authored_smoke(modes, binaries, out)
-    activation = {'status': 'provisional-validation-only; new option activation smoke pending'}
+    activation = verify_activation_positive(modes, binaries, out)
     current = load_partition(a.cohorts, a.partition)
     if summary != summarize_cohorts(current) or pin('HEAD') != evaluator_commit or git(['status', '--porcelain']):
         raise ValueError('sealed inputs changed after build')
@@ -144,7 +153,7 @@ def main():
                   projection_evaluator_commit=old.PROJECTION_EVALUATOR, smoke_rows=smoke, activation_smoke=activation)
     (out / 'freeze.json').write_text(json.dumps(frozen, indent=2))
     if a.partition == 'final':
-        admit(frozen, Path.home() / 'Library/Caches/scrubd-post-private/final-run-admissions')
+        admit_once(frozen, current, Path.home() / 'Library/Caches/scrubd-post-private/final-run-admissions')
     rows = list(old.evaluate(current, modes, binaries))
     with (out / 'aggregate.jsonl').open('x') as f:
         for row in (*rows, *evidence_uncertainty(rows)):

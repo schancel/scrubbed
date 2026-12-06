@@ -1,11 +1,12 @@
 # parquet-d
 
 A native D Parquet writer and reader for flat tables.
-`parquet.writer.ParquetWriter` buffers rows in memory and serializes one
-complete Parquet file, flushing a row group once its buffered data crosses
-`WriterOptions.rowGroupTargetBytes` (default 128 MiB) so peak memory stays
-bounded for large exports; a corpus smaller than the target still produces
-a single row group. `parquet.reader.ParquetReader`
+`parquet.writer.ParquetWriter` buffers one row group at a time and supports both the existing full-file
+in-memory API and an explicit streamed file sink. Groups flush when their
+buffered data crosses `WriterOptions.rowGroupTargetBytes` (default 128 MiB)
+or the row-count threshold. The default memory API still retains serialized
+output; use the File constructor and finishStream for bounded streamed
+output. A corpus smaller than the target still produces a single row group. `parquet.reader.ParquetReader`
 reads flat Parquet files produced by other writers -- in particular the
 pyarrow/parquet-cpp output that Hugging Face Hub corpora (FineWeb, C4, HF
 `datasets` exports) are published as. The package has zero dependency on
@@ -30,9 +31,11 @@ w.writeFile("out.parquet");                              // or: ubyte[] bytes = 
 - `PAR1` framing, Thrift compact-protocol footer (`FileMetaData` /
   `RowGroup` / `ColumnChunk` / `ColumnMetaData`), 4-byte little-endian footer
   length, trailing `PAR1`.
-- One row group; one v1 data page per column.
+- Multiple row groups; one v1 data page per column in a row group.
 - Column types: `string_` (`BYTE_ARRAY` + `STRING`/`UTF8`, UTF-8 validated on
-  append), `int32`, `int64`, `double_`, `boolean`. Each column is `REQUIRED`
+  append), unannotated `binary` (arbitrary BYTE_ARRAY), `int32`, `int64`,
+  `timestampMicrosUtc` (signed int64 UTC microseconds with both TIMESTAMP and
+  TIMESTAMP_MICROS annotations), `double_`, `boolean`. Each column is `REQUIRED`
   or `OPTIONAL`; nested and repeated columns are not supported.
 - `PLAIN` values. Nullable columns carry definition levels in the
   RLE/bit-packing hybrid encoding (bit-packed LSB-first), so a null and an
@@ -41,11 +44,28 @@ w.writeFile("out.parquet");                              // or: ubyte[] bytes = 
 - zstd (default, level 3) or uncompressed pages.
 - No dictionary encoding, no statistics, no page index, no Snappy.
 
-Because footer offsets depend on the final compressed page sizes, the whole
-row group is buffered until `finish()`: memory use is proportional to the
-table. A column's page is limited to the Thrift `i32` page-size field
-(< 2 GiB) and a table to `int.max` rows; both are checked with an exception
-rather than overflowing.
+A row group is buffered before its compressed page offsets are known.
+With the memory API the serialized file remains retained until finish.
+For a caller-owned new file, stream completed groups directly:
+
+```d
+import std.stdio : File;
+auto sink = File("private-temporary.parquet", "wb");
+auto w = new ParquetWriter([
+    ColumnSpec("observed_at", ColumnType.timestampMicrosUtc, false),
+    ColumnSpec("payload", ColumnType.binary)
+], sink, WriterOptions.init);
+w.addRow([ParquetValue(1700000000000000L), ParquetValue.binary([cast(ubyte) 0xff,cast(ubyte) 0x00])]);
+w.finishStream(); // footer + flush, no full-file buffer
+sink.close();     // caller owns atomic publication and cleanup
+```
+
+The writer checks the page-size/row-count integer limits and optional
+`maxRowGroupRows`, `maxOutputBytes`, and `maxRowGroups` budgets.
+A sink error may leave a partial file; never retry or publish that partial
+file. The stream communicates with a seekable, empty local File; it does
+not implement a distributed commit or an Arrow IPC writer. Footer bookkeeping
+still grows with bounded row-group count.
 
 ## Reading
 
@@ -71,8 +91,9 @@ What it reads:
 - All eight physical types, returned in physical form (`ColumnValues`:
   one typed array plus a per-row null flag). Logical annotations
   (`STRING`, timestamps, ...) are reported on `ColumnDescriptor`, not
-  applied. String bytes are returned exactly as stored, not UTF-8
-  validated.
+  applied. `isTimestampMicrosUtc` distinguishes explicit UTC microseconds
+  from local or other-unit timestamps; signed integers remain raw physical
+  values. String bytes are returned exactly as stored, not UTF-8 validated.
 - Value encodings `PLAIN`, `PLAIN_DICTIONARY`/`RLE_DICTIONARY`, and `RLE`
   booleans; definition levels in the RLE/bit-packing hybrid. Nulls and empty
   strings stay distinct.
@@ -98,7 +119,12 @@ exactly. `FIXED_LEN_BYTE_ARRAY` widths must be positive, so every dictionary
 entry costs page bytes. Pages themselves are not capped by default --
 parquet-cpp checks its ~1 MiB page target only every 1024 values, so corpora
 of long documents contain pages of hundreds of MiB -- but
-`ReaderOptions.maxPageBytes` can impose a ceiling. Malformed input raises `ParquetFormatException`,
+`ReaderOptions.maxPageBytes` can impose a ceiling. Optional `maxColumnPageBytes` checks accumulated
+uncompressed page-header sizes per decoded chunk; with
+`boundColumnPagesByFooter` enabled the footer's advertised uncompressed
+column total is a further cap. Applications should preflight file/footer,
+row/group and aggregate group bytes rather than trust a compression ratio
+alone. Malformed input raises `ParquetFormatException`,
 never a D `Error`. Decoded values never alias the input buffer.
 
 ### Why Snappy is a native decoder
@@ -193,39 +219,14 @@ anything else.
 
 Network access is needed once, for the pinned wheels and the real files.
 
-## Pipeline wiring plan (follow-up, not implemented here)
+## Scrubbed integration (experimental)
 
-The reader is only the format layer; scrubbed cannot yet take a Parquet
-corpus as input. The intended wiring, to be its own ticket:
-
-- **Surface.** `scrubbed run --input corpus.parquet --parquet-fields text`,
-  mirroring the existing `--jsonl-fields` record mode rather than
-  `clean-web-document`'s file-per-document HTML input: a Parquet row is a
-  record, and each selected `STRING` column value is one document sent
-  through the same compiled job as a selected JSONL field
-  (`effects/jsonl_job.d`'s `runJsonlFieldOutcome`). The flag, not the file
-  extension, selects the adapter (as `--jsonl-fields` does today); the
-  adapter also checks the `PAR1` magic and refuses non-string columns.
-  `--dataset-namespace`/`--source-key` identity extends with row group and
-  row index, so manifests and the error journal can address one row.
-- **Semantics.** Null cells pass through as null, never as `""`;
-  unselected columns pass through unchanged; a selected value that is not
-  valid UTF-8 is a per-document failure recorded in the error journal
-  (the reader deliberately does not validate).
-- **Bounded memory.** The adapter streams with `readColumn` one row group
-  at a time and checks the row group's `total_byte_size` against
-  `--max-input-bytes` before decoding it.
-- **Output.** JSONL output works with the existing sinks. Parquet output
-  needs the writer to gain streaming, multi-row-group output (it currently
-  buffers one row group for the whole file), which is a separate
-  prerequisite ticket for FineWeb-sized (2 GB) shards.
-- **Build.** scrubbed and parquet-d both link a vendored zstd v1.5.7
-  archive; adding parquet-d as a path dependency needs one of them to use
-  the other's archive to avoid duplicate symbols.
-- **Preset.** A sealed top-level preset (mojibake repair plus the
-  four-class PII scan on already extracted text, without
-  `clean-web-document`'s HTML stages) is the natural next step once the
-  adapter exists.
+The package remains standalone. The opt-in versioned source-event adapter
+uses this flat reader/writer with strict bounded schemas, a licensed editorial
+field allowlist and binary native evidence. See
+[the columnar transport contract](../docs/columnar-transport.md). This is not a
+generic pass-through of arbitrary Parquet datasets or nested Arrow arrays.
+The existing JSONL/V3/V4 execution surfaces do not implicitly select it.
 
 ## Platform support
 

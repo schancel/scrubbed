@@ -29,6 +29,8 @@ private JSONValue toJson(ref const ParquetValue v) {
     case ParquetValue.Kind.integer: return JSONValue(v.integer);
     case ParquetValue.Kind.real_: return JSONValue(v.real_);
     case ParquetValue.Kind.boolean: return JSONValue(v.boolean);
+    case ParquetValue.Kind.binary:
+        throw new Exception("legacy fixture does not encode binary into JSON");
     }
 }
 

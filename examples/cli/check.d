@@ -148,12 +148,16 @@ int main(string[] args) {
         "                        metadata/main-content/PII stages. Use\n" ~
         "                        'clean-web-document' as a separate later pass over the\n" ~
         "                        raw output.\n" ~
+        "  columnar-export       Explicit licensed source-event Parquet export\n" ~
+        "                        (experimental).\n" ~
+        "  columnar-verify       Verify bounded typed event Parquet against externally\n" ~
+        "                        approved pins.\n" ~
         "  version               Print version and exit (same as --version)\n\n" ~
         "Optional arguments:\n" ~
         "  -h, --help            Show this help message and exit\n\n", "root help golden");
     foreach (verb; ["run", "clean", "repair", "fix", "extract", "x", "completion",
             "errors-init", "errors-copy", "errors-export", "errors-verify", "route-metadata",
-            "clean-web-document", "crawl"]) {
+            "clean-web-document", "crawl", "columnar-export", "columnar-verify"]) {
         auto help = execute([exe, verb, "--help"]);
         auto canonical = verb == "clean" ? "run" : verb == "fix" ? "repair" :
             verb == "x" ? "extract" : verb;
@@ -500,6 +504,12 @@ int main(string[] args) {
             !setup.output.canFind("eval"),
             shell ~ " setup contains only nested self-invocations");
     }
+    auto columnarCommands = execute([exe, "completion", "complete", "--fish", "--", "columnar-"]);
+    check(columnarCommands.status == 0 && columnarCommands.output == "columnar-export\ncolumnar-verify\n",
+        "explicit columnar command completion");
+    auto columnarOptions = execute([exe, "completion", "complete", "--fish", "--", "scrubbed", "columnar-export", "--source"]);
+    check(columnarOptions.status == 0 && columnarOptions.output == "--source-authors\n--source-region\n",
+        "columnar approval option completion");
     auto commands = execute([exe, "completion", "complete", "--fish", "--", "re"]);
     check(commands.status == 0 && commands.output == "repair\n", "command candidate golden");
     foreach (shell; ["bash", "zsh"]) {

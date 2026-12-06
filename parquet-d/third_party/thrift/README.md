@@ -55,10 +55,13 @@ into. `protocol/compact.d` has one unittest that imports the non-vendored
 root modules of a `-unittest` build. Instead, `dub.json`'s pre-build step
 compiles exactly these six files, without `-unittest`, into
 `.dub/thrift/libthrift_compact.a` for direct probes. DUB links its six
-qualified relocatable objects from `.dub/thrift/obj/` individually, so
-the Parquet library's archive members are actual objects rather than a
-nested archive (the GNU linker does not traverse nested archive members).
-`third_party` is only an import path for this package's own sources (template instantiations such as
+qualified relocatable objects from `.dub/thrift/obj/` individually when
+linking the dependent executable. The GNU linker does not traverse nested
+archive members; DUB's Linux library archive alone is not a standalone
+distribution of every dependency. Direct non-DUB consumers must still link
+the Thrift and zstd archives alongside the Parquet library.
+`third_party` is only an import path for this package's own sources
+(template instantiations such as
 `TCompactProtocol!TMemoryBuffer` are emitted in `parquet.thrift_codec`).
 
 ## Verifying the pin

@@ -9,7 +9,8 @@ import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDisc
     extractGeneralizedDiscussionBlocksFromFacts;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
 import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts, expandSelectedDocumentSupportFromFacts;
-import effects.html_editorial_clusters : selectFragmentedEditorialClusterFromFacts, selectUnclassifiedEditorialClusterFromFacts;
+import effects.html_editorial_clusters : selectFragmentedEditorialClusterFromFacts, selectUnclassifiedEditorialClusterFromFacts,
+    selectEquivalentEditorialTieFromFacts, completeSelectedNativeListFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, SelectedContentWithSourceNodes;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, extractMainContentMarkdownWithSourceNodes, independentNewsArticleMarkdown;
@@ -81,12 +82,15 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool generalizeUiControls;
     bool additionalDiscussionProtocols;
     bool reconcileOwnedMetadata;
+    bool recoverEquivalentEditorialTies;
+    bool recoverCompleteNativeList;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
             bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeStructuredAlternates, bool generalizeDiscussion, bool repairSourceTableHeaders,
             bool recoverFragmentedEditorial, bool recoverUnclassifiedEditorial,
             bool includeDocumentSupport, bool includePrimaryColumnSupport, bool reconcileSourceEvidence,
-            bool corroborateMarkupEntities, bool generalizeUiControls, bool additionalDiscussionProtocols, bool reconcileOwnedMetadata, bool includeScopedHeaderRowSupport = false) immutable {
+            bool corroborateMarkupEntities, bool generalizeUiControls, bool additionalDiscussionProtocols, bool reconcileOwnedMetadata, bool includeScopedHeaderRowSupport,
+            bool recoverEquivalentEditorialTies, bool recoverCompleteNativeList) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -111,6 +115,8 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.generalizeUiControls = generalizeUiControls;
         this.additionalDiscussionProtocols = additionalDiscussionProtocols;
         this.reconcileOwnedMetadata = reconcileOwnedMetadata;
+        this.recoverEquivalentEditorialTies = recoverEquivalentEditorialTies;
+        this.recoverCompleteNativeList = recoverCompleteNativeList;
     }
 }
 
@@ -595,7 +601,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     const ref primaryTree = exclusions.length ? projected.tree : source;
     SelectedContentWithSourceNodes primaryMap;
     immutable wantSourceMap = ownership !is null && (ownership.includeRegionEvidence ||
-        ownership.recoverFragmentedEditorial || ownership.recoverUnclassifiedEditorial);
+        ownership.recoverFragmentedEditorial || ownership.recoverUnclassifiedEditorial || ownership.recoverCompleteNativeList);
     auto primary = wantSourceMap ? extractMainContentMarkdownWithSourceNodes(primaryTree, options, primaryMap) :
         extractMainContentMarkdown(primaryTree, options);
     size_t origin = primary.node;
@@ -730,6 +736,28 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
                 if (recovered.sourceNodes.length && recovered.kind == SemanticRegionKind.other &&
                         recovered.compatibilityFallback &&
                         retainsMap(recovered.sourceNodes, primaryMap.sourceNodes, exclusions.length != 0)) {
+                    expanded.region = recovered;
+                    expanded.selected = true;
+                }
+            }
+        }
+        // Do not supersede a proven owner or reinterpret projected/independent
+        // discussion sources. These opt-ins return only an unclassified exact
+        // native map, never inferred editorial authority.
+        if (!expanded.selected && !hasForum && !protectedAlternateReroute && !exclusions.length) {
+            if (ownership.recoverEquivalentEditorialTies && primary.status == MainContentStatus.abstainedTie) {
+                auto recovered = selectEquivalentEditorialTieFromFacts(source, analysis, primary.status,
+                    primary.candidates, primary.candidatesOverflow, exclusions);
+                if (recovered.sourceNodes.length && recovered.kind == SemanticRegionKind.other &&
+                        recovered.compatibilityFallback) {
+                    expanded.region = recovered;
+                    expanded.selected = true;
+                }
+            }
+            if (!expanded.selected && ownership.recoverCompleteNativeList && primary.status == MainContentStatus.selected) {
+                auto recovered = completeSelectedNativeListFromFacts(source, analysis, primary.status, origin, exclusions);
+                if (recovered.sourceNodes.length && recovered.kind == SemanticRegionKind.other &&
+                        recovered.compatibilityFallback && retainsMap(recovered.sourceNodes, primaryMap.sourceNodes)) {
                     expanded.region = recovered;
                     expanded.selected = true;
                 }
@@ -953,6 +981,12 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto reconcileOwnedMetadataOption = "reconcile-owned-metadata" in options;
     bool reconcileOwnedMetadata = reconcileOwnedMetadataOption !is null && reconcileOwnedMetadataOption.asBoolean;
     enforce(!reconcileOwnedMetadata || (enableReconcileSource), "reconcile-owned-metadata requires reconcile-source-evidence");
+    auto equivalentTies = "recover-equivalent-editorial-ties" in options;
+    auto completeList = "recover-complete-native-list" in options;
+    bool recoverEquivalentEditorialTies = equivalentTies !is null && equivalentTies.asBoolean;
+    bool recoverCompleteNativeList = completeList !is null && completeList.asBoolean;
+    enforce(!(recoverEquivalentEditorialTies || recoverCompleteNativeList) || (editorial !is null && editorial.asBoolean),
+        "editorial tie/list recovery requires owned-editorial");
     auto renderOptions = MarkdownRenderOptions(
         gfmHeaderlessTables: headerless !is null && headerless.asBoolean,
         gfmTableSpans: spans !is null && spans.asBoolean,
@@ -964,7 +998,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
             editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeStructured, enableGeneralizeDiscussion, enableRepairHeaders,
             enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport, enableReconcileSource,
-            corroborateMarkupEntities, generalizeUiControls, additionalDiscussionProtocols, reconcileOwnedMetadata, enableScopedSupport));
+            corroborateMarkupEntities, generalizeUiControls, additionalDiscussionProtocols, reconcileOwnedMetadata, enableScopedSupport, recoverEquivalentEditorialTies, recoverCompleteNativeList));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -1044,7 +1078,9 @@ static this() {
          OptionDeclaration("generalize-ui-controls", OptionType.boolean),
          OptionDeclaration("generalize-conventional-discussion", OptionType.boolean),
          OptionDeclaration("reconcile-owned-metadata", OptionType.boolean),
-         OptionDeclaration("include-scoped-header-row-support", OptionType.boolean)],
+         OptionDeclaration("include-scoped-header-row-support", OptionType.boolean),
+         OptionDeclaration("recover-equivalent-editorial-ties", OptionType.boolean),
+         OptionDeclaration("recover-complete-native-list", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
@@ -2248,7 +2284,8 @@ unittest {
             "repair-source-table-headers", "include-document-support", "include-primary-column-support",
             "generalize-alternates", "generalize-structured-alternates",
             "generalize-discussion", "reconcile-source-evidence",
-            "corroborate-alternate-markup", "generalize-ui-controls", "generalize-conventional-discussion", "reconcile-owned-metadata"]) {
+            "corroborate-alternate-markup", "generalize-ui-controls", "generalize-conventional-discussion", "reconcile-owned-metadata",
+            "recover-equivalent-editorial-ties", "recover-complete-native-list"]) {
         auto invalid = parseJobJson(prefix ~ "{\"" ~ flag ~ "\":true}" ~ suffix);
         assertThrown(compileJob(invalid));
         auto explicitOff = parseJobJson(prefix ~ "{\"" ~ flag ~ "\":false}" ~ suffix);

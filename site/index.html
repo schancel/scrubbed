@@ -150,41 +150,61 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
 
     <h2 id="verified">Benchmarks and comparison checks</h2>
     <p class="note">Methods: <a href="https://github.com/schancel/scrubbed/blob/main/benchmarks/ftfy_corpus.d" target="_blank" rel="noopener">ftfy correctness</a>, <a href="https://github.com/schancel/scrubbed/blob/main/benchmarks/external_comparator.d" target="_blank" rel="noopener">language and PII</a>, <a href="https://github.com/schancel/scrubbed/tree/main/examples/pipeline-benchmark" target="_blank" rel="noopener">matched pipeline and extraction</a>, and <a href="https://github.com/schancel/scrubbed/blob/main/benchmarks/mojibake_scale.d" target="_blank" rel="noopener">mojibake speed</a>.</p>
-    <h3 class="comparison-heading">Overall matched pipeline</h3>
+    <h3 class="comparison-heading">Overall matched pipeline &amp; footprint</h3>
     <div class="stats">
         <div class="stat-card">
             <span class="big">~37&times;</span>
-            <span class="label">Matched CPU time vs. warm ftfy → Trafilatura → langdetect → Presidio</span>
-            <p>On an Apple M4, scrubbed used 1.65 CPU-seconds and the warm Python pipeline used 61.12 over 400 files. This is a workload-specific benchmark, not a universal speed claim. <a href="https://github.com/schancel/scrubbed/tree/main/examples/pipeline-benchmark#steady-state-throughput-warm-process-corpus-scale" target="_blank" rel="noopener">Methodology</a>.</p>
+            <span class="label">Matched CPU time vs. warm ftfy &rarr; Trafilatura &rarr; langdetect &rarr; Presidio</span>
+            <p>On an Apple M4, scrubbed used 1.65 CPU-seconds and the warm Python pipeline used 61.12 over 400 files. Workload-specific benchmark, not a universal speed claim. <a href="https://github.com/schancel/scrubbed/tree/main/examples/pipeline-benchmark#steady-state-throughput-warm-process-corpus-scale" target="_blank" rel="noopener">Methodology</a>.</p>
+        </div>
+        <div class="stat-card">
+            <span class="big">26 ms / 11.6 MiB</span>
+            <span class="label">Cold start &amp; install footprint vs. Python stack</span>
+            <p>Full pipeline on 1 HTML doc: scrubbed <strong>26.4&nbsp;ms</strong> cold start, <strong>17.3&nbsp;MiB</strong> RSS, <strong>11.6&nbsp;MiB</strong> binary vs. Python stack (ftfy + Trafilatura + langdetect + Presidio/spaCy&nbsp;sm) at <strong>1,001&nbsp;ms</strong> (37.9&times; slower), <strong>241.6&nbsp;MiB</strong> RSS, and <strong>271.8&nbsp;MiB</strong> venv.</p>
         </div>
     </div>
 
-    <h3 class="comparison-heading">Individual stages</h3>
+    <h3 class="comparison-heading">Individual stages vs. common tools</h3>
     <div class="stats stage-comparisons">
         <div class="stat-card">
-            <span class="big">39/39 + 48/48</span>
-            <span class="label">fix-mojibake vs. ftfy</span>
-            <p>Exact repair and clean-input agreement within scrubbed's Latin-1/Windows-1252 scope. A separate 5.9 MB fixture ran about 25x faster by whole-process wall time.</p>
+            <span class="big">5&ndash;8.6&times;</span>
+            <span class="label">HTML &rarr; Markdown speed vs. Trafilatura, rs-trafilatura &amp; readability</span>
+            <p>400 real web pages (51.9&nbsp;MiB): scrubbed&nbsp;1.4.0 ran in <strong>0.74s</strong> (1t, 44&nbsp;MiB) / <strong>0.43s</strong> (4t, 51&nbsp;MiB) vs. Trafilatura&nbsp;2.4.0 (3.69s, 72&nbsp;MiB), Rust rs-trafilatura&nbsp;0.2.2 (3.61s, 30&nbsp;MiB), and readability-lxml + markdownify (3.41s, 62&nbsp;MiB). C++ Resiliparse&nbsp;2.1.0 plain-text ran in 0.47s (41&nbsp;MiB).</p>
         </div>
         <div class="stat-card">
             <span class="big">83.6% F1</span>
-            <span class="label">525-article held-out eval vs. Trafilatura, Readability &amp; rs-trafilatura</span>
-            <p>Across 525 unseen articles (157 domains): scrubbed <strong>83.61%</strong> macro F1 (<strong>84.71%</strong> precision, up from 71.43% in v1.0) vs. Trafilatura&nbsp;2.2.0 (84.73% F1 / 80.95% P), Readability&nbsp;0.6.0 (81.90% F1), and rs-trafilatura (81.88% F1). <a href="https://github.com/schancel/scrubbed/blob/main/docs/extraction-optimization-final-report.md" target="_blank" rel="noopener">Full report</a>.</p>
+            <span class="label">525-article held-out accuracy vs. Trafilatura, Readability &amp; rs-trafilatura</span>
+            <p>Across 525 unseen articles (157 domains): scrubbed <strong>83.61%</strong> macro F1 (<strong>84.71%</strong> precision, highest of the four) vs. Trafilatura&nbsp;2.2.0 (84.73% F1 / 80.95% P), Readability&nbsp;0.6.0 (81.90% F1), and rs-trafilatura (81.88% F1). <a href="https://github.com/schancel/scrubbed/blob/main/docs/extraction-optimization-final-report.md" target="_blank" rel="noopener">Full report</a>.</p>
         </div>
         <div class="stat-card">
-            <span class="big">11/11</span>
+            <span class="big">92&times;</span>
+            <span class="label">pii-four-class vs. Microsoft Presidio</span>
+            <p>2,000 documents (email, phone, card, IPv4): scrubbed <strong>0.105s</strong> / <strong>26.9&nbsp;MiB</strong> RSS vs. Presidio&nbsp;2.2.366 (spaCy&nbsp;sm) at <strong>9.65s</strong> / <strong>163.7&nbsp;MiB</strong> RSS, with <strong>21/21</strong> exact fixture agreement.</p>
+        </div>
+        <div class="stat-card">
+            <span class="big">8.1&times;</span>
             <span class="label">language-id-detect vs. langdetect</span>
-            <p>Classification agreement on fixtures covering 11 of scrubbed's 17 supported languages.</p>
+            <p>5,000 multilingual docs (11 languages, 0&nbsp;MB model): scrubbed <strong>0.553s</strong> / <strong>27.3&nbsp;MiB</strong> RSS vs. langdetect&nbsp;1.0.9 at <strong>4.455s</strong> / <strong>82.8&nbsp;MiB</strong> RSS, with <strong>11/11</strong> fixture agreement.</p>
         </div>
         <div class="stat-card">
-            <span class="big">21/21</span>
-            <span class="label">pii-four-class vs. Presidio</span>
-            <p>Exact fixture agreement for email, phone, card, and IPv4 detection.</p>
+            <span class="big">4.4&times;</span>
+            <span class="label">MinHash signatures vs. datasketch</span>
+            <p>20,000 documents (JSONL + sidecar): scrubbed <strong>1.315s</strong> / <strong>48.9&nbsp;MiB</strong> RSS vs. datasketch&nbsp;2.0.0 (128-perm MinHash) at <strong>5.851s</strong> / <strong>77.8&nbsp;MiB</strong> RSS.</p>
+        </div>
+        <div class="stat-card">
+            <span class="big">39/39 + 48/48</span>
+            <span class="label">fix-mojibake vs. ftfy</span>
+            <p>Exact repair and clean-input agreement within scrubbed's Latin-1/Windows-1252 scope. A separate 5.9&nbsp;MB fixture ran ~25&times; faster by whole-process wall time.</p>
         </div>
         <div class="stat-card">
             <span class="big">11.9 vs. 82.9 MiB</span>
             <span class="label">Native Parquet streaming write vs. PyArrow &amp; DuckDB</span>
             <p>Writing 100,000 high-entropy ZSTD rows (57.7&nbsp;MB): scrubbed peaked at 11.9&nbsp;MiB RSS (2.13s; 9.0&nbsp;MiB in v1.4.0) vs. PyArrow&nbsp;25.0.1 at 82.9&nbsp;MiB (3.39s, including interpreter startup). Every cell verified reciprocally with PyArrow&nbsp;25.0.1 and DuckDB&nbsp;1.5.6. <a href="https://github.com/schancel/scrubbed/blob/main/docs/post-release-runtime-performance.md" target="_blank" rel="noopener">Methodology</a>.</p>
+        </div>
+        <div class="stat-card">
+            <span class="big">5.5&times; / 11.9 MiB</span>
+            <span class="label">WARC/1.1 extraction (D library) vs. warcio + Trafilatura &amp; fastwarc + Resiliparse</span>
+            <p>400 gzipped WARC/1.1 HTTP records (11.4&nbsp;MiB HTML): scrubbed's <code>warc-reader</code> library ran in <strong>0.248s</strong> / <strong>11.9&nbsp;MiB</strong> RSS vs. warcio&nbsp;1.8.2 + Trafilatura&nbsp;2.4.0 (1.363s / 45.2&nbsp;MiB) and fastwarc&nbsp;2.1.0 + Resiliparse&nbsp;2.1.0 (0.163s / 25.7&nbsp;MiB).</p>
         </div>
     </div>
 

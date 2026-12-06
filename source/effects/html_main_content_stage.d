@@ -96,8 +96,8 @@ import domain.document_metadata : maxExtensionValueBytes;
 import effects.html_main_content : ExtractionMode, extractMainContent,
     HtmlMainContentOutputLimit, MainContentResult, MainContentStatus;
 import effects.html_metadata_annotation : annotateHtmlMetadataFromTree;
-import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
-    defaultExtractHtmlBytes, parseHtml;
+import effects.html_tree : HtmlFailure, HtmlFailureReason, HtmlTree, checkedHtmlByteLimit,
+    defaultExtractHtmlBytes, withParsedHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
     StageDeclaration, StageDocument;
 import stages.registry : ConfiguredStageTransform, FilterPlacement,
@@ -155,48 +155,36 @@ private StageDecision applyHtmlMainContent(StageDocument input,
     if (input.content.size > byteLimit)
         return StageDecision.quarantine("rawLimit");
     auto raw = input.content.copy();
-    auto outcome = parseHtml(raw, charset, input.document.source.recordKey, byteLimit);
-    if (!outcome.isParsed) {
-        auto failure = outcome.failure;
-        auto reason = failure.reason.to!string;
-        if (failure.reason == HtmlFailureReason.decode) {
-            reason ~= ":" ~ failure.decodeReason.to!string;
-            if (failure.hasOffendingOffset)
-                reason ~= "@" ~ failure.offendingOffset.to!string;
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            auto metadata = input.metadata;
+            if (configured.annotateSourceMetadata)
+                metadata = annotateHtmlMetadataFromTree(metadata, tree);
+            MainContentResult result;
+            try result = extractMainContent(tree, configured.includeComments, configured.mode);
+            catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+            if (result.status != MainContentStatus.selected &&
+                    result.status != MainContentStatus.selectedStructuredData)
+                return StageDecision.quarantine(result.status.to!string);
+            input.metadata = metadata;
+            input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) result.text.idup)]);
+            if (result.commentsExtracted && result.comments.length &&
+                    result.comments.length <= maxExtensionValueBytes) {
+                input.metadata = input.metadata.withExtensionField("comments",
+                    cast(immutable(ubyte)[]) result.comments.idup, "html-main-content");
+            }
+            return StageDecision.map(input);
+        },
+        (HtmlFailure failure) {
+            auto reason = failure.reason.to!string;
+            if (failure.reason == HtmlFailureReason.decode) {
+                reason ~= ":" ~ failure.decodeReason.to!string;
+                if (failure.hasOffendingOffset)
+                    reason ~= "@" ~ failure.offendingOffset.to!string;
+            }
+            return StageDecision.quarantine(reason);
         }
-        return StageDecision.quarantine(reason);
-    }
-    // Match the sequential operation order (including annotation errors),
-    // but keep metadata local until extraction succeeds. A quarantine returns
-    // the original stage input rather than partially committed annotation.
-    auto metadata = input.metadata;
-    if (configured.annotateSourceMetadata)
-        metadata = annotateHtmlMetadataFromTree(metadata, outcome.tree);
-    MainContentResult result;
-    try result = extractMainContent(outcome.tree, configured.includeComments, configured.mode);
-    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
-    // Issue #411: `selectedStructuredData` is a second, real success status
-    // (structured-data-fallback content, not one lost to the DOM candidate
-    // pass) -- see `effects.html_main_content`'s own doc comment on that
-    // status for why it is distinct from `selected` rather than reusing it.
-    if (result.status != MainContentStatus.selected &&
-            result.status != MainContentStatus.selectedStructuredData)
-        return StageDecision.quarantine(result.status.to!string);
-    input.metadata = metadata;
-    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) result.text)]);
-    // Issue #475: `input.metadata` (written by any prior stage) otherwise
-    // passes through completely untouched -- the one additive exception is
-    // this bounded "comments" extension field, only ever added, never
-    // replacing or reading anything a prior stage wrote. See this module's
-    // own "Comment-section output" doc comment above for why a real, larger
-    // comment thread is deliberately left unwritten here rather than
-    // truncated to fit.
-    if (result.commentsExtracted && result.comments.length &&
-            result.comments.length <= maxExtensionValueBytes) {
-        input.metadata = input.metadata.withExtensionField("comments",
-            cast(immutable(ubyte)[]) result.comments, "html-main-content");
-    }
-    return StageDecision.map(input);
+    )(raw, charset, input.document.source.recordKey, byteLimit);
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {

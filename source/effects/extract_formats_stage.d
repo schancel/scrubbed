@@ -20,8 +20,8 @@ module effects.extract_formats_stage;
 import content.pieces : Content, ContentPiece;
 import effects.extract_formats : csvRow, ExtractFormatOutputLimit, renderXml, renderXmlTei;
 import effects.html_main_content : HtmlMainContentOutputLimit;
-import effects.html_tree : HtmlFailure, HtmlFailureReason, checkedHtmlByteLimit,
-    defaultExtractHtmlBytes, parseHtml;
+import effects.html_tree : HtmlFailure, HtmlFailureReason, HtmlTree, checkedHtmlByteLimit,
+    defaultExtractHtmlBytes, withParsedHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
     StageDeclaration, StageDocument;
 import stages.registry : ConfiguredStageTransform, HtmlOutputShape,
@@ -93,15 +93,17 @@ private StageDecision applyCsv(StageDocument input,
     enforce(configured !is null, "invalid html-csv configuration");
     if (input.content.size > configured.byteLimit) return StageDecision.quarantine("rawLimit");
     auto raw = input.content.copy();
-    auto outcome = parseHtml(raw, configured.charset, input.document.source.recordKey,
-        configured.byteLimit);
-    if (!outcome.isParsed) return StageDecision.quarantine(failureReason(outcome.failure));
-    string rendered;
-    try rendered = csvRow(outcome.tree, configured.includeComments);
-    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
-    catch (ExtractFormatOutputLimit) return StageDecision.quarantine("outputLimit");
-    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) rendered)]);
-    return StageDecision.map(input);
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            string rendered;
+            try rendered = csvRow(tree, configured.includeComments);
+            catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+            catch (ExtractFormatOutputLimit) return StageDecision.quarantine("outputLimit");
+            input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) rendered)]);
+            return StageDecision.map(input);
+        },
+        (HtmlFailure failure) => StageDecision.quarantine(failureReason(failure))
+    )(raw, configured.charset, input.document.source.recordKey, configured.byteLimit);
 }
 
 private StageDecision applyXml(StageDocument input,
@@ -110,15 +112,17 @@ private StageDecision applyXml(StageDocument input,
     enforce(configured !is null, "invalid html-xml configuration");
     if (input.content.size > configured.byteLimit) return StageDecision.quarantine("rawLimit");
     auto raw = input.content.copy();
-    auto outcome = parseHtml(raw, configured.charset, input.document.source.recordKey,
-        configured.byteLimit);
-    if (!outcome.isParsed) return StageDecision.quarantine(failureReason(outcome.failure));
-    string rendered;
-    try rendered = renderXml(outcome.tree, configured.includeComments);
-    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
-    catch (ExtractFormatOutputLimit) return StageDecision.quarantine("outputLimit");
-    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) rendered)]);
-    return StageDecision.map(input);
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            string rendered;
+            try rendered = renderXml(tree, configured.includeComments);
+            catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+            catch (ExtractFormatOutputLimit) return StageDecision.quarantine("outputLimit");
+            input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) rendered)]);
+            return StageDecision.map(input);
+        },
+        (HtmlFailure failure) => StageDecision.quarantine(failureReason(failure))
+    )(raw, configured.charset, input.document.source.recordKey, configured.byteLimit);
 }
 
 private StageDecision applyXmlTei(StageDocument input,
@@ -127,15 +131,17 @@ private StageDecision applyXmlTei(StageDocument input,
     enforce(configured !is null, "invalid html-xml-tei configuration");
     if (input.content.size > configured.byteLimit) return StageDecision.quarantine("rawLimit");
     auto raw = input.content.copy();
-    auto outcome = parseHtml(raw, configured.charset, input.document.source.recordKey,
-        configured.byteLimit);
-    if (!outcome.isParsed) return StageDecision.quarantine(failureReason(outcome.failure));
-    string rendered;
-    try rendered = renderXmlTei(outcome.tree, configured.includeComments);
-    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
-    catch (ExtractFormatOutputLimit) return StageDecision.quarantine("outputLimit");
-    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) rendered)]);
-    return StageDecision.map(input);
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            string rendered;
+            try rendered = renderXmlTei(tree, configured.includeComments);
+            catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+            catch (ExtractFormatOutputLimit) return StageDecision.quarantine("outputLimit");
+            input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) rendered)]);
+            return StageDecision.map(input);
+        },
+        (HtmlFailure failure) => StageDecision.quarantine(failureReason(failure))
+    )(raw, configured.charset, input.document.source.recordKey, configured.byteLimit);
 }
 
 static this() {

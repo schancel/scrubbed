@@ -85,8 +85,8 @@ import domain.topical_tags : DeclaredCandidate, DeclaredContentSupport,
     Vocabulary, VocabularyTerm, VocabularyTopic, buildAnnotation,
     canonicalDisplay, canonicalKeyOf, canonicalizeDeclared, encodeTopicalTags,
     maxDeclaredCandidates, maxDeclaredContentMatchCount, maxDisplayBytes;
-import effects.html_tree : HtmlFailureReason, HtmlNode, HtmlNodeKind, HtmlTree,
-    checkedHtmlByteLimit, defaultExtractHtmlBytes, maxRawBytes, parseHtml;
+import effects.html_tree : HtmlFailure, HtmlFailureReason, HtmlNode, HtmlNodeKind, HtmlTree,
+    checkedHtmlByteLimit, defaultExtractHtmlBytes, maxRawBytes, parseHtml, withParsedHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
     StageDeclaration, StageDocument;
 import stages.registry : ConfiguredStageTransform, FilterPlacement,
@@ -445,45 +445,46 @@ private StageDecision applyTopicalTagsExtract(StageDocument input,
     if (input.content.size > configured.byteLimit)
         return StageDecision.quarantine("rawLimit");
     auto raw = input.content.copy();
-    auto outcome = parseHtml(raw, configured.charset, input.document.source.recordKey,
-        configured.byteLimit);
-    if (!outcome.isParsed) {
-        auto failure = outcome.failure;
-        auto reason = failure.reason.to!string;
-        if (failure.reason == HtmlFailureReason.decode) {
-            reason ~= ":" ~ failure.decodeReason.to!string;
-            if (failure.hasOffendingOffset) reason ~= "@" ~ failure.offendingOffset.to!string;
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            try {
+                auto extracted = extractDeclaredObservations(tree);
+                auto vocabulary = buildVocabularyPure([VocabularyTopic(placeholderTopicId,
+                    placeholderTopicDisplay, [], [VocabularyTerm(placeholderTermId, [placeholderToken])])]);
+                auto annotation = buildAnnotationPure(input.document.id,
+                    cast(const(ubyte)[]) extracted.pageText, extracted.observations, vocabulary,
+                    placeholderLanguage, MatchOptions(1000, 1));
+                attachContentSupport(annotation, extracted.pageText);
+                auto payload = encodeTopicalTagsPure(annotation);
+                // #300 Slice 4: the annotation no longer becomes its own standalone
+                // `TerminalSideOutput` -- it is written into the shared
+                // `DocumentMetadata` accumulator as a structured section, so a later
+                // `document-metadata-publish` stage in the same job can publish it
+                // alongside whatever other stage (e.g. `pii-four-class`,
+                // `html-metadata-annotate`) already wrote into `input.metadata`.
+                input.metadata = input.metadata.withStructuredSection(topicalTagsSideOutputKeyV1,
+                    cast(immutable(ubyte)[]) payload.idup, topicalTagsExtractStageKeyV1);
+                return StageDecision.map(input);
+            } catch (Exception) {
+                // A genuine internal-invariant failure in this stage's own mapping
+                // code (not a per-item extraction issue -- those are pre-filtered
+                // above and never reach `canonicalizeDeclared`/`checkTopicalTags`),
+                // or a `DocumentMetadata` accumulator invariant already violated by
+                // a prior stage (e.g. the `topical-tags` structured-section identity
+                // already set). Mirrors `html-main-content`'s
+                // `catch (HtmlMainContentOutputLimit)` defensive-quarantine pattern.
+                return StageDecision.quarantine("annotationBuildFailure");
+            }
+        },
+        (HtmlFailure failure) {
+            auto reason = failure.reason.to!string;
+            if (failure.reason == HtmlFailureReason.decode) {
+                reason ~= ":" ~ failure.decodeReason.to!string;
+                if (failure.hasOffendingOffset) reason ~= "@" ~ failure.offendingOffset.to!string;
+            }
+            return StageDecision.quarantine(reason);
         }
-        return StageDecision.quarantine(reason);
-    }
-    try {
-        auto extracted = extractDeclaredObservations(outcome.tree);
-        auto vocabulary = buildVocabularyPure([VocabularyTopic(placeholderTopicId,
-            placeholderTopicDisplay, [], [VocabularyTerm(placeholderTermId, [placeholderToken])])]);
-        auto annotation = buildAnnotationPure(input.document.id,
-            cast(const(ubyte)[]) extracted.pageText, extracted.observations, vocabulary,
-            placeholderLanguage, MatchOptions(1000, 1));
-        attachContentSupport(annotation, extracted.pageText);
-        auto payload = encodeTopicalTagsPure(annotation);
-        // #300 Slice 4: the annotation no longer becomes its own standalone
-        // `TerminalSideOutput` -- it is written into the shared
-        // `DocumentMetadata` accumulator as a structured section, so a later
-        // `document-metadata-publish` stage in the same job can publish it
-        // alongside whatever other stage (e.g. `pii-four-class`,
-        // `html-metadata-annotate`) already wrote into `input.metadata`.
-        input.metadata = input.metadata.withStructuredSection(topicalTagsSideOutputKeyV1,
-            cast(immutable(ubyte)[]) payload, topicalTagsExtractStageKeyV1);
-        return StageDecision.map(input);
-    } catch (Exception) {
-        // A genuine internal-invariant failure in this stage's own mapping
-        // code (not a per-item extraction issue -- those are pre-filtered
-        // above and never reach `canonicalizeDeclared`/`checkTopicalTags`),
-        // or a `DocumentMetadata` accumulator invariant already violated by
-        // a prior stage (e.g. the `topical-tags` structured-section identity
-        // already set). Mirrors `html-main-content`'s
-        // `catch (HtmlMainContentOutputLimit)` defensive-quarantine pattern.
-        return StageDecision.quarantine("annotationBuildFailure");
-    }
+    )(raw, configured.charset, input.document.source.recordKey, configured.byteLimit);
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {

@@ -4,7 +4,7 @@
 module effects.html_document_analysis;
 
 import effects.html_tree : HtmlOutcome, HtmlTree, HtmlFailure, parseHtml,
-    defaultExtractHtmlBytes;
+    withParsedHtml, defaultExtractHtmlBytes;
 import effects.html_semantic_features : SemanticAnalysis, analyzeSemanticHtml;
 import std.exception : enforce;
 
@@ -37,6 +37,22 @@ HtmlDocumentAnalysis parseHtmlDocument(const(ubyte)[] raw,
     if (document.isParsed)
         document.facts = analyzeSemanticHtml(document.tree);
     return document;
+}
+
+/// Scoped zero-copy variant of `parseHtmlDocument` backed by `withParsedHtml`.
+/// `onParsed(const ref HtmlTree, const ref SemanticAnalysis)` borrows both the
+/// Lexbor-backed tree and its semantic facts for the duration of the callback;
+/// neither may escape.
+auto withParsedHtmlDocument(alias onParsed, alias onFailed)(const(ubyte)[] raw,
+        string charset = null, string sourceKey = "",
+        size_t byteLimit = defaultExtractHtmlBytes) {
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            auto facts = analyzeSemanticHtml(tree);
+            return onParsed(tree, facts);
+        },
+        onFailed
+    )(raw, charset, sourceKey, byteLimit);
 }
 
 unittest {

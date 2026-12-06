@@ -1,6 +1,7 @@
 /// Restricted, D-owned HTML tree boundary for validated, bounded input.
 module effects.html_tree;
 
+import core.memory : pureFree, pureRealloc;
 import effects.lexbor_ffi;
 import text.decoding : decodeBytes, QuarantineReason;
 import std.exception : enforce;
@@ -253,6 +254,217 @@ private HtmlOutcome parseImpl(const(ubyte)[] raw, string charset, string source,
 HtmlOutcome parseHtml(const(ubyte)[] raw, string declaredCharset = null,
     string source = "", size_t byteLimit = maxRawBytes) pure {
     return parseImpl(raw, declaredCharset, source, Fault.none, null, byteLimit);
+}
+
+private struct BorrowedBuf(T) {
+    T* ptr;
+    size_t len;
+    size_t cap;
+
+    void grow(size_t need) @trusted pure nothrow {
+        size_t nextCap = cap == 0 ? 256 : cap * 2;
+        while (nextCap < need) nextCap *= 2;
+        auto nextPtr = cast(T*) pureRealloc(ptr, nextCap * T.sizeof);
+        if (nextPtr is null) assert(0, "out of memory");
+        ptr = nextPtr;
+        cap = nextCap;
+    }
+
+    size_t push(T value) @trusted pure nothrow {
+        if (len == cap) grow(len + 1);
+        ptr[len] = value;
+        return len++;
+    }
+
+    T[] slice() @trusted pure nothrow {
+        return ptr is null ? null : ptr[0 .. len];
+    }
+
+    void release() @trusted pure nothrow {
+        if (ptr !is null) {
+            pureFree(ptr);
+            ptr = null;
+            len = 0;
+            cap = 0;
+        }
+    }
+}
+
+private struct AttrRange {
+    size_t start;
+    size_t count;
+}
+
+private string borrowNative(const(ubyte)* value, size_t length,
+        ref size_t observedBytes) @trusted pure {
+    if (length != 0 && value is null)
+        throw new BoundaryFault(HtmlFailureReason.nativeData);
+    if (length > maxObservationBytes - observedBytes)
+        throw new BoundaryFault(HtmlFailureReason.observationLimit);
+    observedBytes += length;
+    if (length == 0) return "";
+    // Borrow directly into Lexbor's document arena; valid only within `withParsedHtml`.
+    auto borrowed = cast(const(char)[]) value[0 .. length];
+    try validate(borrowed);
+    catch (UTFException) throw new BoundaryFault(HtmlFailureReason.nativeData);
+    return cast(string) borrowed;
+}
+
+private void chargeBytes(ref size_t observedBytes, size_t bytes) pure {
+    if (bytes > maxObservationBytes - observedBytes)
+        throw new BoundaryFault(HtmlFailureReason.observationLimit);
+    observedBytes += bytes;
+}
+
+private void observeBorrowed(NativeNode* first, size_t parent, size_t depth,
+        ref size_t visited, ref size_t observedBytes,
+        ref BorrowedBuf!HtmlNode nodes, ref BorrowedBuf!HtmlAttribute attrs,
+        ref BorrowedBuf!AttrRange attrRanges) @trusted pure {
+    for (auto node = first; node !is null; node = node.next) {
+        if (depth > maxDepth) throw new BoundaryFault(HtmlFailureReason.depthLimit);
+        if (++visited > maxNodes) throw new BoundaryFault(HtmlFailureReason.nodeLimit);
+        if (node.type == elementNode && node.ns != 2)
+            continue;
+        size_t childParent = parent;
+        if (node.type == elementNode || node.type == textNode) {
+            chargeBytes(observedBytes, HtmlNode.sizeof);
+            HtmlNode hn;
+            hn.kind = node.type == elementNode ? HtmlNodeKind.element : HtmlNodeKind.text;
+            hn.parentIndex = parent;
+            const attrStart = attrs.len;
+            size_t attrCount = 0;
+            if (node.type == elementNode) {
+                size_t length;
+                auto name = lxb_dom_element_qualified_name(node, &length);
+                hn.name = borrowNative(name, length, observedBytes);
+                for (auto attr = lxb_dom_element_first_attribute_noi(node);
+                     attr !is null; attr = lxb_dom_element_next_attribute_noi(attr)) {
+                    if (++attrCount > maxAttributesPerNode)
+                        throw new BoundaryFault(HtmlFailureReason.attributeLimit);
+                    chargeBytes(observedBytes, HtmlAttribute.sizeof);
+                    auto attrName = lxb_dom_attr_qualified_name(attr, &length);
+                    auto borrowedName = borrowNative(attrName, length, observedBytes);
+                    auto attrValue = lxb_dom_attr_value_noi(attr, &length);
+                    auto borrowedValue = borrowNative(attrValue, length, observedBytes);
+                    attrs.push(HtmlAttribute(borrowedName, borrowedValue));
+                }
+            } else {
+                auto nativeText = cast(NativeText*) node;
+                hn.text = borrowNative(nativeText.data.data, nativeText.data.length, observedBytes);
+            }
+            const index = nodes.push(hn);
+            attrRanges.push(AttrRange(attrStart, attrCount));
+            childParent = index;
+        }
+        if (node.firstChild !is null)
+            observeBorrowed(node.firstChild, childParent, depth + 1, visited,
+                observedBytes, nodes, attrs, attrRanges);
+    }
+}
+
+/// Zero-copy scoped HTML parse: keeps Lexbor's native document alive across
+/// `onParsed` and borrows tag names, text, and attribute slices directly into
+/// Lexbor's arena using flat C-heap node/attribute buffers freed on scope exit.
+/// Callers MUST copy (`.idup`) any strings that escape `onParsed`.
+auto withParsedHtml(alias onParsed, alias onFailed)(const(ubyte)[] raw,
+        string declaredCharset = null, string source = "",
+        size_t byteLimit = maxRawBytes) {
+    checkedHtmlByteLimit(byteLimit);
+    if (raw.length > byteLimit)
+        return onFailed(HtmlFailure(HtmlFailureReason.rawLimit));
+    auto decoded = decodeBytes(raw, declaredCharset, source);
+    if (!decoded.isDecoded) {
+        auto quarantine = decoded.quarantined;
+        return onFailed(HtmlFailure(HtmlFailureReason.decode, quarantine.reason,
+            quarantine.hasOffendingOffset, quarantine.offendingOffset));
+    }
+    auto utf8 = decoded.decoded.text;
+    if (utf8.length > byteLimit)
+        return onFailed(HtmlFailure(HtmlFailureReason.decodedLimit));
+    try validate(utf8);
+    catch (UTFException) return onFailed(HtmlFailure(HtmlFailureReason.invalidUtf8));
+
+    auto document = lxb_html_document_create();
+    if (document is null)
+        return onFailed(HtmlFailure(HtmlFailureReason.nativeCreate));
+    scope(exit) lxb_html_document_destroy(document);
+
+    const status = lxb_html_document_parse(document, cast(const(ubyte)*) utf8.ptr, utf8.length);
+    if (status != 0)
+        return onFailed(HtmlFailure(HtmlFailureReason.nativeParse,
+            QuarantineReason.none, false, 0, status));
+
+    BorrowedBuf!HtmlNode nodes;
+    BorrowedBuf!HtmlAttribute attrs;
+    BorrowedBuf!AttrRange attrRanges;
+    scope(exit) {
+        attrRanges.release();
+        attrs.release();
+        nodes.release();
+    }
+
+    size_t visited = 0;
+    size_t observedBytes = 0;
+    try {
+        observeBorrowed((cast(NativeNode*) document).firstChild, size_t.max, 0,
+            visited, observedBytes, nodes, attrs, attrRanges);
+    } catch (BoundaryFault error) {
+        return onFailed(HtmlFailure(error.reason));
+    }
+
+    auto nodeSlice = nodes.slice();
+    auto attrSlice = attrs.slice();
+    auto rangeSlice = attrRanges.slice();
+    foreach (i; 0 .. nodeSlice.length) {
+        const r = rangeSlice[i];
+        if (r.count != 0)
+            nodeSlice[i].attributes = attrSlice[r.start .. r.start + r.count];
+    }
+
+    HtmlTree tree;
+    tree.nodes = nodeSlice;
+    tree.observedBytes = observedBytes;
+    return onParsed(tree);
+}
+
+unittest {
+    // Parity check: withParsedHtml must yield an identical HtmlTree (nodes,
+    // attributes, observedBytes, and foreign-namespace pruning) as parseHtml,
+    // and identical failure reasons on invalid/over-limit inputs.
+    enum sample = "<!DOCTYPE html><html lang='en'><head><title>Parity</title></head><body>" ~
+        "<nav><svg viewBox='0 0 10 10'><circle cx='5'/></svg><a href='/'>Home</a></nav>" ~
+        "<article data-id='a&amp;b'><h1>Title</h1><p>Hello world &mdash; <b>bold</b></p></article></body></html>";
+    auto owned = parseHtml(cast(const(ubyte)[]) sample);
+    assert(owned.isParsed);
+    bool ran = false;
+    withParsedHtml!(
+        (const ref HtmlTree borrowed) {
+            ran = true;
+            assert(borrowed.observedBytes == owned.tree.observedBytes);
+            assert(borrowed.nodes.length == owned.tree.nodes.length);
+            foreach (i, ref n; borrowed.nodes) {
+                const ref e = owned.tree.nodes[i];
+                assert(n.kind == e.kind);
+                assert(n.parentIndex == e.parentIndex);
+                assert(n.name == e.name);
+                assert(n.text == e.text);
+                assert(n.attributes == e.attributes);
+            }
+            return true;
+        },
+        (HtmlFailure f) {
+            assert(0, "unexpected parse failure");
+            return false;
+        }
+    )(cast(const(ubyte)[]) sample);
+    assert(ran);
+
+    // Over-limit failure parity
+    auto failReason = withParsedHtml!(
+        (const ref HtmlTree) => HtmlFailureReason.none,
+        (HtmlFailure f) => f.reason
+    )(cast(const(ubyte)[]) sample, null, "", 16);
+    assert(failReason == HtmlFailureReason.rawLimit);
 }
 
 unittest {

@@ -40,8 +40,8 @@ import effects.html_main_content_markdown : extractMainContentMarkdown,
     MainContentMarkdownResult;
 import effects.html_markdown : HtmlMarkdownOutputLimit, MarkdownRenderOptions;
 import effects.html_metadata_annotation : annotateHtmlMetadataFromTree;
-import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
-    defaultExtractHtmlBytes, parseHtml;
+import effects.html_tree : HtmlFailure, HtmlFailureReason, HtmlTree, checkedHtmlByteLimit,
+    defaultExtractHtmlBytes, withParsedHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
     StageDeclaration, StageDocument;
 import stages.registry : ConfiguredStageTransform, FilterPlacement,
@@ -78,44 +78,38 @@ private StageDecision applyHtmlMainContentMarkdown(StageDocument input,
     if (input.content.size > byteLimit)
         return StageDecision.quarantine("rawLimit");
     auto raw = input.content.copy();
-    auto outcome = parseHtml(raw, charset, input.document.source.recordKey, byteLimit);
-    if (!outcome.isParsed) {
-        auto failure = outcome.failure;
-        auto reason = failure.reason.to!string;
-        if (failure.reason == HtmlFailureReason.decode) {
-            reason ~= ":" ~ failure.decodeReason.to!string;
-            if (failure.hasOffendingOffset)
-                reason ~= "@" ~ failure.offendingOffset.to!string;
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            // Match the sequential operation order (including annotation errors),
+            // but keep metadata local until extraction succeeds. A quarantine returns
+            // the original stage input rather than partially committed annotation.
+            auto metadata = input.metadata;
+            if (configured.annotateSourceMetadata)
+                metadata = annotateHtmlMetadataFromTree(metadata, tree);
+            MainContentMarkdownResult result;
+            try result = extractMainContentMarkdown(tree, MarkdownRenderOptions(
+                gfmHeaderlessTables: configured.gfmHeaderlessTables,
+                gfmTableSpans: configured.gfmTableSpans,
+                preserveJoinControls: configured.preserveJoinControls));
+            catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+            catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+            if (result.status != MainContentStatus.selected &&
+                    result.status != MainContentStatus.selectedStructuredData)
+                return StageDecision.quarantine(result.status.to!string);
+            input.metadata = metadata;
+            input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) result.markdown.idup)]);
+            return StageDecision.map(input);
+        },
+        (HtmlFailure failure) {
+            auto reason = failure.reason.to!string;
+            if (failure.reason == HtmlFailureReason.decode) {
+                reason ~= ":" ~ failure.decodeReason.to!string;
+                if (failure.hasOffendingOffset)
+                    reason ~= "@" ~ failure.offendingOffset.to!string;
+            }
+            return StageDecision.quarantine(reason);
         }
-        return StageDecision.quarantine(reason);
-    }
-    // Match the sequential operation order (including annotation errors),
-    // but keep metadata local until extraction succeeds. A quarantine returns
-    // the original stage input rather than partially committed annotation.
-    auto metadata = input.metadata;
-    if (configured.annotateSourceMetadata)
-        metadata = annotateHtmlMetadataFromTree(metadata, outcome.tree);
-    MainContentMarkdownResult result;
-    try result = extractMainContentMarkdown(outcome.tree, MarkdownRenderOptions(
-        gfmHeaderlessTables: configured.gfmHeaderlessTables,
-        gfmTableSpans: configured.gfmTableSpans,
-        preserveJoinControls: configured.preserveJoinControls));
-    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
-    catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
-    // Issue #438: accept both success statuses, matching
-    // `html_main_content_stage.d`'s own plain-text-path check
-    // (`result.status != selected && result.status != selectedStructuredData`)
-    // exactly. `extractMainContentMarkdown` now populates `.markdown` for
-    // `selectedStructuredData` too (see that module's doc comment), so
-    // quarantining it here would silently drop real recovered content under
-    // a reason indistinguishable from a genuine abstention -- the bug this
-    // issue reports.
-    if (result.status != MainContentStatus.selected &&
-            result.status != MainContentStatus.selectedStructuredData)
-        return StageDecision.quarantine(result.status.to!string);
-    input.metadata = metadata;
-    input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) result.markdown)]);
-    return StageDecision.map(input);
+    )(raw, charset, input.document.source.recordKey, byteLimit);
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {

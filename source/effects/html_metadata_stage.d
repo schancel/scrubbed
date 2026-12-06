@@ -4,8 +4,8 @@ module effects.html_metadata_stage;
 import content.pieces : Content, ContentPiece;
 import effects.html_metadata : HtmlMetadataOutputLimit, extractHtmlMetadata,
     serializeHtmlMetadata;
-import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
-    defaultExtractHtmlBytes, parseHtml;
+import effects.html_tree : HtmlFailure, HtmlFailureReason, HtmlTree, checkedHtmlByteLimit,
+    defaultExtractHtmlBytes, parseHtml, withParsedHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
     StageDeclaration, StageDocument, TerminalSideOutput;
 import stages.registry : ConfiguredStageTransform, FilterPlacement,
@@ -48,26 +48,28 @@ private StageDecision applyHtmlMetadata(StageDocument input,
     if (input.content.size > byteLimit)
         return StageDecision.quarantine("rawLimit", [quarantinedMetadataSideOutput()]);
     auto raw = input.content.copy();
-    auto outcome = parseHtml(raw, charset, input.document.source.recordKey, byteLimit);
-    if (!outcome.isParsed) {
-        auto failure = outcome.failure;
-        auto reason = failure.reason.to!string;
-        if (failure.reason == HtmlFailureReason.decode) {
-            reason ~= ":" ~ failure.decodeReason.to!string;
-            if (failure.hasOffendingOffset)
-                reason ~= "@" ~ failure.offendingOffset.to!string;
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            string serialized;
+            try serialized = serializeHtmlMetadata(input.document.id,
+                extractHtmlMetadata(tree));
+            catch (HtmlMetadataOutputLimit)
+                return StageDecision.quarantine("outputLimit", [quarantinedMetadataSideOutput()]);
+            auto sideOutput = TerminalSideOutput(htmlMetadataSideOutputKeyV2,
+                htmlMetadataSideOutputSchemaV2, htmlMetadataSideOutputSuffixV2,
+                cast(const(ubyte)[]) serialized.idup);
+            return StageDecision.map(input, [sideOutput]);
+        },
+        (HtmlFailure failure) {
+            auto reason = failure.reason.to!string;
+            if (failure.reason == HtmlFailureReason.decode) {
+                reason ~= ":" ~ failure.decodeReason.to!string;
+                if (failure.hasOffendingOffset)
+                    reason ~= "@" ~ failure.offendingOffset.to!string;
+            }
+            return StageDecision.quarantine(reason, [quarantinedMetadataSideOutput()]);
         }
-        return StageDecision.quarantine(reason, [quarantinedMetadataSideOutput()]);
-    }
-    string serialized;
-    try serialized = serializeHtmlMetadata(input.document.id,
-        extractHtmlMetadata(outcome.tree));
-    catch (HtmlMetadataOutputLimit)
-        return StageDecision.quarantine("outputLimit", [quarantinedMetadataSideOutput()]);
-    auto sideOutput = TerminalSideOutput(htmlMetadataSideOutputKeyV2,
-        htmlMetadataSideOutputSchemaV2, htmlMetadataSideOutputSuffixV2,
-        cast(const(ubyte)[]) serialized);
-    return StageDecision.map(input, [sideOutput]);
+    )(raw, charset, input.document.source.recordKey, byteLimit);
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {

@@ -16,7 +16,7 @@ import effects.html_metadata : HtmlMetadata, MetadataCandidate, MetadataField,
     extractHtmlMetadata, maxMetadataCandidates, maxMetadataJsonBytes,
     maxMetadataValueBytes;
 import effects.html_metadata_annotation : htmlMetadataAnnotateStageKeyV1;
-import effects.html_tree : parseHtml;
+import effects.html_tree : HtmlFailure, HtmlTree, withParsedHtml;
 import parquet.writer : ColumnSpec, ColumnType, ParquetValue, ParquetWriter,
     WriterOptions;
 import core.sys.posix.fcntl : O_CREAT, O_EXCL, O_NOFOLLOW, O_WRONLY, open;
@@ -249,9 +249,9 @@ private void fillFieldSlot(PV[] row, size_t at, ref const MetadataField field, b
     }
     if (field.status == "selected") {
         row[at] = PV("present");
-        row[at + 1] = PV(field.value);
+        row[at + 1] = PV(field.value.idup);
         row[at + 2] = PV(sourceMetadataStageKey);
-        row[at + 3] = PV(field.rule);
+        row[at + 3] = PV(field.rule.idup);
         row[at + 4] = PV(field.conflict);
     } else if (field.status == "ambiguous") {
         row[at] = PV("ambiguous");
@@ -503,38 +503,39 @@ private PV[] projectSourceMetadata(ref const ParsedRootInput root,
     if (root.nullInput)
         return baseMetadataRow(root, context, "null-input");
 
-    auto outcome = parseHtml(root.input, "UTF-8", root.source.recordKey, maxSourceBytes);
-    if (!outcome.isParsed)
-        return baseMetadataRow(root, context, "invalid-input");
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            const reconcileOwned = context.profile == internalOwnedProfile;
+            auto extracted = extractHtmlMetadata(tree, null, true, reconcileOwned);
+            auto row = baseMetadataRow(root, context, "extracted");
 
-    const reconcileOwned = context.profile == internalOwnedProfile;
-    auto extracted = extractHtmlMetadata(outcome.tree, null, true, reconcileOwned);
-    auto row = baseMetadataRow(root, context, "extracted");
+            const MetadataField[4] fields = [
+                extracted.declaredLanguage,
+                extracted.publisherName,
+                extracted.siteName,
+                extracted.modifiedDate,
+            ];
+            foreach (i; 0 .. fields.length) {
+                fillFieldSlot(row, SM.declaredLanguageState + i * 5, fields[i],
+                    context.fieldAllowed(i));
+            }
 
-    const MetadataField[4] fields = [
-        extracted.declaredLanguage,
-        extracted.publisherName,
-        extracted.siteName,
-        extracted.modifiedDate,
-    ];
-    foreach (i; 0 .. fields.length) {
-        fillFieldSlot(row, SM.declaredLanguageState + i * 5, fields[i],
-            context.fieldAllowed(i));
-    }
-
-    if (!context.allowConflictProvenance) {
-        row[SM.conflictProvenanceState] = PV("withheld");
-    } else {
-        auto payload = encodeConflictProvenance(fields, context);
-        if (payload.length > 0) {
-            row[SM.conflictProvenanceState] = PV("present");
-            row[SM.conflictProvenance] = PV.binary(cast(const(ubyte)[]) payload);
-            row[SM.conflictProvenanceStage] = PV(sourceMetadataStageKey);
-        } else {
-            row[SM.conflictProvenanceState] = PV("absent");
-        }
-    }
-    return row;
+            if (!context.allowConflictProvenance) {
+                row[SM.conflictProvenanceState] = PV("withheld");
+            } else {
+                auto payload = encodeConflictProvenance(fields, context);
+                if (payload.length > 0) {
+                    row[SM.conflictProvenanceState] = PV("present");
+                    row[SM.conflictProvenance] = PV.binary(cast(const(ubyte)[]) payload.idup);
+                    row[SM.conflictProvenanceStage] = PV(sourceMetadataStageKey);
+                } else {
+                    row[SM.conflictProvenanceState] = PV("absent");
+                }
+            }
+            return row;
+        },
+        (HtmlFailure) => baseMetadataRow(root, context, "invalid-input")
+    )(root.input, "UTF-8", root.source.recordKey, maxSourceBytes);
 }
 
 /// Execute internal source-metadata extraction over a strict `inputSchema` Parquet

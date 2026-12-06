@@ -2,8 +2,8 @@
 module effects.html_markdown_stage;
 
 import content.pieces : Content, ContentPiece;
-import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
-    defaultExtractHtmlBytes, parseHtml;
+import effects.html_tree : HtmlFailure, HtmlFailureReason, HtmlTree, checkedHtmlByteLimit,
+    defaultExtractHtmlBytes, withParsedHtml;
 import effects.html_markdown : HtmlMarkdownOutputLimit, renderMarkdown, MarkdownRenderOptions;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
     StageDeclaration, StageDocument;
@@ -42,25 +42,27 @@ private StageDecision applyHtmlMarkdown(StageDocument input,
     if (input.content.size > byteLimit)
         return StageDecision.quarantine("rawLimit");
     auto raw = input.content.copy();
-    auto outcome = parseHtml(raw, charset, input.document.source.recordKey, byteLimit);
-    if (!outcome.isParsed) {
-        auto failure = outcome.failure;
-        auto reason = failureReason(failure.reason);
-        if (failure.reason == HtmlFailureReason.decode) {
-            reason ~= ":" ~ failure.decodeReason.to!string;
-            if (failure.hasOffendingOffset)
-                reason ~= "@" ~ failure.offendingOffset.to!string;
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            string markdown;
+            try markdown = renderMarkdown(tree, MarkdownRenderOptions(
+                gfmHeaderlessTables: configured.gfmHeaderlessTables,
+                gfmTableSpans: configured.gfmTableSpans,
+                preserveJoinControls: configured.preserveJoinControls));
+            catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+            input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) markdown)]);
+            return StageDecision.map(input);
+        },
+        (HtmlFailure failure) {
+            auto reason = failureReason(failure.reason);
+            if (failure.reason == HtmlFailureReason.decode) {
+                reason ~= ":" ~ failure.decodeReason.to!string;
+                if (failure.hasOffendingOffset)
+                    reason ~= "@" ~ failure.offendingOffset.to!string;
+            }
+            return StageDecision.quarantine(reason);
         }
-        return StageDecision.quarantine(reason);
-    }
-    string markdown;
-    try markdown = renderMarkdown(outcome.tree, MarkdownRenderOptions(
-        gfmHeaderlessTables: configured.gfmHeaderlessTables,
-        gfmTableSpans: configured.gfmTableSpans,
-        preserveJoinControls: configured.preserveJoinControls));
-    catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
-    input.content = new Content([ContentPiece.own(cast(const(ubyte)[])markdown)]);
-    return StageDecision.map(input);
+    )(raw, charset, input.document.source.recordKey, byteLimit);
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {

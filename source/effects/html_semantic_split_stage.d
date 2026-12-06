@@ -22,12 +22,12 @@ import effects.html_main_content_markdown : extractMainContentMarkdown, extractM
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes, MarkdownRenderOptions;
 import effects.html_semantic_blocks : SemanticExtraction, SemanticRegion, SemanticRegionKind, extractSemanticBlocks, extractDiscussionBlocks, extractDiscussionBlocksArchitectureFromFacts, maxSemanticReplyBodyBytes;
 import effects.html_semantic_features : analyzeSemanticHtml, SemanticAnalysis, SemanticNodeFlag;
-import effects.html_document_analysis : parseHtmlDocument;
+import effects.html_document_analysis : withParsedHtmlDocument;
 import effects.html_metadata_annotate_stage : annotateHtmlMetadataFromTree;
 import effects.html_metadata : extractHtmlMetadata, MetadataField, maxMetadataValueBytes,
     explicitOwnedArticleModificationDate;
 import effects.html_tree_walk : endOf, hiddenTag;
-import effects.html_tree : HtmlNode, HtmlNodeKind, HtmlTree, HtmlFailureReason, checkedHtmlByteLimit, defaultExtractHtmlBytes, parseHtml;
+import effects.html_tree : HtmlFailure, HtmlNode, HtmlNodeKind, HtmlTree, HtmlFailureReason, checkedHtmlByteLimit, defaultExtractHtmlBytes, parseHtml, withParsedHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision, StageDeclaration, StageDocument;
 import stages.registry : ConfiguredStageTransform, FilterPlacement, HtmlOutputShape,
     OptionDeclaration, OptionType, SideOutputCapability, StageCardinality, StageConfiguration,
@@ -1013,46 +1013,48 @@ private StageDecision applySemanticSplit(StageDocument input,
     enforce(configured !is null, "invalid semantic split configuration");
     if (input.content.size > configured.byteLimit)
         return StageDecision.quarantine("rawLimit");
-    auto outcome = parseHtml(input.content.copy(), configured.charset,
-        input.document.source.recordKey, configured.byteLimit);
-    if (!outcome.isParsed) {
-        auto failure = outcome.failure;
-        auto reason = failure.reason.to!string;
-        if (failure.reason == HtmlFailureReason.decode) {
-            reason ~= ":" ~ failure.decodeReason.to!string;
-            if (failure.hasOffendingOffset)
-                reason ~= "@" ~ failure.offendingOffset.to!string;
-        }
-        return StageDecision.quarantine(reason);
-    }
-    SemanticExtraction regions;
-    if (configured.discussionOnly) {
-        try return independentDiscussionSplit(input, outcome.tree, configured.renderOptions);
-        catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
-        catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
-    }
-    try regions = extractSemanticBlocks(outcome.tree);
-    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
-    catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
-    // Overflow is not a statement that the page has no semantic content.
-    // Never mask a selector limit, nor fall back into an observed discussion
-    // scope. In particular, a caller's omit policy is not bypassed.
-    if (regions.abstained && !regions.limitExceeded && !regions.discussionEvidence) {
-        try {
-            auto legacy = extractMainContentMarkdown(outcome.tree);
-            if (legacy.status == MainContentStatus.selected ||
-                legacy.status == MainContentStatus.selectedStructuredData) {
-                SemanticRegion region;
-                region.kind = SemanticRegionKind.other;
-                region.sourceRoot = legacy.node;
-                regions = SemanticExtraction.init;
-                regions.regions = [region];
-                return splitRegions(input, regions, configured.retainDiscussion, legacy.markdown);
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            SemanticExtraction regions;
+            if (configured.discussionOnly) {
+                try return independentDiscussionSplit(input, tree, configured.renderOptions);
+                catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+                catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
             }
-        } catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
-        catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
-    }
-    return splitRegions(input, regions, configured.retainDiscussion);
+            try regions = extractSemanticBlocks(tree);
+            catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+            catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+            // Overflow is not a statement that the page has no semantic content.
+            // Never mask a selector limit, nor fall back into an observed discussion
+            // scope. In particular, a caller's omit policy is not bypassed.
+            if (regions.abstained && !regions.limitExceeded && !regions.discussionEvidence) {
+                try {
+                    auto legacy = extractMainContentMarkdown(tree);
+                    if (legacy.status == MainContentStatus.selected ||
+                        legacy.status == MainContentStatus.selectedStructuredData) {
+                        SemanticRegion region;
+                        region.kind = SemanticRegionKind.other;
+                        region.sourceRoot = legacy.node;
+                        regions = SemanticExtraction.init;
+                        regions.regions = [region];
+                        return splitRegions(input, regions, configured.retainDiscussion, legacy.markdown.idup);
+                    }
+                } catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+                catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+            }
+            return splitRegions(input, regions, configured.retainDiscussion);
+        },
+        (HtmlFailure failure) {
+            auto reason = failure.reason.to!string;
+            if (failure.reason == HtmlFailureReason.decode) {
+                reason ~= ":" ~ failure.decodeReason.to!string;
+                if (failure.hasOffendingOffset)
+                    reason ~= "@" ~ failure.offendingOffset.to!string;
+            }
+            return StageDecision.quarantine(reason);
+        }
+    )(input.content.copy(), configured.charset,
+        input.document.source.recordKey, configured.byteLimit);
 }
 
 /// Explicit experimental path: parse source once, compute shared facts once,
@@ -1064,26 +1066,28 @@ private StageDecision applyOwnershipSplit(StageDocument input,
     enforce(configured !is null, "invalid ownership split configuration");
     if (input.content.size > configured.byteLimit)
         return StageDecision.quarantine("rawLimit");
-    auto document = parseHtmlDocument(input.content.copy(), configured.charset,
-        input.document.source.recordKey, configured.byteLimit);
-    if (!document.isParsed) {
-        auto failure = document.failure;
-        auto reason = failure.reason.to!string;
-        if (failure.reason == HtmlFailureReason.decode) {
-            reason ~= ":" ~ failure.decodeReason.to!string;
-            if (failure.hasOffendingOffset) reason ~= "@" ~ failure.offendingOffset.to!string;
+    return withParsedHtmlDocument!(
+        (const ref HtmlTree tree, const ref SemanticAnalysis semantic) {
+            if (!semantic.valid) return StageDecision.quarantine("semanticInvalidTree");
+            if (configured.annotateSourceMetadata)
+                input = annotateHtmlMetadataFromTree(input, tree,
+                    configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence,
+                    configured.reconcileOwnedMetadata);
+            try return independentDiscussionSplitWithFacts(input, tree, semantic,
+                configured.renderOptions, ownershipSplitStageKeyV1, configured);
+            catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
+            catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+        },
+        (HtmlFailure failure) {
+            auto reason = failure.reason.to!string;
+            if (failure.reason == HtmlFailureReason.decode) {
+                reason ~= ":" ~ failure.decodeReason.to!string;
+                if (failure.hasOffendingOffset) reason ~= "@" ~ failure.offendingOffset.to!string;
+            }
+            return StageDecision.quarantine(reason);
         }
-        return StageDecision.quarantine(reason);
-    }
-    if (!document.semantic.valid) return StageDecision.quarantine("semanticInvalidTree");
-    if (configured.annotateSourceMetadata)
-        input = annotateHtmlMetadataFromTree(input, document.tree,
-            configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence,
-            configured.reconcileOwnedMetadata);
-    try return independentDiscussionSplitWithFacts(input, document.tree, document.semantic,
-        configured.renderOptions, ownershipSplitStageKeyV1, configured);
-    catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
-    catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
+    )(input.content.copy(), configured.charset,
+        input.document.source.recordKey, configured.byteLimit);
 }
 
 private ConfiguredStageTransform ownershipFactory(const ref StageOptions options) {

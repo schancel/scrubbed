@@ -72,7 +72,8 @@ legacy declarations remain supported within the existing scope constraints.
 | R5 | `f7386f2` | Require competing Graph owner proved by exact source/canonical page context; mainEntity role over Article.url, fragment-only identity corroboration. Restored all prior broad author/date/publisher output, +12 net dev titles. Subsequently review identified visibility and same-node witness gaps; not accepted exact runtime. |
 | R6 | `5518292` | Reviewer repairs display:none/visibility:hidden !important, dialogs/closed details/control/foreign/masthead/overlapping links. Add Report subtype based on two Chinese source reports. Fresh dev32 +5 exact title,+2 author,+2 pub day; broad dev +6 exact title, validation +5 (zero losses). Fresh blind35 unchanged. |
 | R7 | `998236d` | Source head name=og:title/Twitter alias corroborated by visible primary H1; explicit best-title ambiguity with matching H1; content-visibility:hidden reviewer repair. Broad dev +63 exact titles and validation +8, no exact loss; fresh blind35 unchanged. Re-review found mixed meta role itemprop/http-equiv risk, corrected in R8. |
-| R8 | pending exact evidence | Explicit incompatible JSON-LD context/term remapping rejects foreign author/title/typed entities and nested actor/ID maps, no default change; mixed-role title/description and direct head authority repaired. |
+| R8 | `658a0e8` | Explicit incompatible context/remap and nested actor guards, mixed-role/direct-head repair. Fresh and historical validation gains preserved. Broad dev lost one previously exact author and one unscored publisher from exact legacy schema.org @vocab lacking a slash. Exact R8 superseded. |
+| R9 | `235e455` | Permit that exact known schema lexical declaration with or without slash (not arbitrary host/path/query/fragment/foreign); reject explicit role remapping all the same. Restores prior author/publisher parity; full broad and fresh evidence unchanged from accepted R7 gains. Native28 and evaluator16 pass. |
 
 The broad R3/R4 failure was not hidden by fresh dev gains. All 50 Urdu date
 losses were due to primary page `mainEntityOfPage` matching the explicitly
@@ -134,3 +135,86 @@ annotator with shared-tree equivalence). Evaluator synthetic tests exercise
 disabled parity, quarantine denominator, exact vs day, private hashes and
 one-shot final boundary. Full native/CLI and integrated runtime/resource gates
 belong to the coordinator. No separate production source metadata wire change.
+
+## Frozen lane exact results
+
+Candidate runtime `235e4552effa0d1bdc232fd9d9d357ca3d8d5809`, optimized native
+probe SHA-256 `b09458b30ba865eedb0fc13c94b8b34296fe0f54d597440a44311e76fb0b095d`;
+baseline probe SHA-256 `186459c24adb2e33f223270d8dc898e287912c2c79f8c3d79504b4f9ae7038ab`.
+All candidate-disabled paired emitted value/cardinality outcomes match baseline
+on 4,938 broad historical pages, 32 fresh dev and 35 fresh blind. The same
+fresh 32 with source identity disabled retain title/author/date gains and
+do not emit the new publisher/language extensions. Source role guards act
+only under the explicit reconcile-source-evidence profile.
+
+| Cohort and field | Known or comparable | Reference → candidate strict literal | Reference → candidate normalized (or day) | Wrong present reference → candidate |
+|---|---:|---:|---:|---:|
+| Fresh dev title | 31 | 22→27 | 22→27 | 5→0 |
+| Fresh dev author | 16 | 14→16 | 14→16 | 0→0 |
+| Fresh dev canonical | 25 | 22→22 | 22→22 | 0→0 |
+| Fresh dev site-name | 18 | 18→18 | 18→18 | 0→0 |
+| Fresh dev declared language | 32 | 7→7 | 29→29 | 0→0 |
+| Fresh dev publication day | 21 | 0→0 | 16→18 | 0→0 |
+| Fresh dev modification day | 17 | 0→0 | 17→17 | 0→0 |
+| Broad historical dev title | 3887 | 2098→2161 | 2103→2166 | 1705→1645 |
+| Broad historical dev author | 1395 | 586→586 | 587→587 | 393→393 |
+| Broad historical dev pub day | 2660 (3298 known) | 261→261 | 1309→1309 | 83→83 |
+| Broad historical validation title | 974 | 422→430 | 431→439 | 504→498 |
+| Broad historical validation author | 387 | 112→112 | 119→119 | 162→162 |
+| Broad historical validation pub day | 559 (846 known) | 63→63 | 259→259 | 11→11 |
+
+Rows do not pool date literal and normalized denominators. Unknown unsupported
+date labels remain separate. Broad historical dev 3914 attempted/3867 emitted;
+validation 1024 attempted/992 emitted; fresh dev32 attempted/29 emitted.
+Historical exact-title gains have zero known exact regressions: 63 gains dev
+(65 changed; 2 non-improving wrong-to-different/wrong), 8 gains validation
+(8 changed). Normalized title paired family interval historical dev
++1.62pp [0.20,+4.51]pp, 977 known domain/family groups; historical validation
++0.821pp [0.296,+1.654]pp, 258 groups. Fresh dev title +16.1pp [0,+48.4]pp,
+author +12.5pp [0,+54.5]pp, publication day +9.52pp [0,+42.9]pp. Small-family
+intervals explicitly include zero; not evidence of general multilingual
+improvement. Arabic historical development title 1181→1231/1694, historical
+validation 163/236 unchanged; Russian historical validation 77→78/132,
+unknown-language WCXB 111→118/265. Other historical language title groups
+are unchanged (with per-field family/language/type evidence in full aggregates).
+
+Independent corpus custody replay of R9 on 35 newly collected blinded
+editorial pages confirmed unchanged metadata all groups, matching previous
+R6/R7. All 35 emitted. Title 28/28, author20/20, canonical35/35, publisher7/7,
+site28/28, declared language29/35 normalized (14 literal), publication and
+modified day each21/21 comparable out of28 known (seven unavailable each),
+literal date0, and no wrong present. Independent evaluator retains its
+aggregate artifact separately. No fresh blind cases were exposed to this
+lane. The two new Report publisher selections are explicit source
+declarations but no fresh dev publisher gold was labeled; do not claim a
+publisher accuracy increase. New typed Chinese author/date improvements
+are development positives, not independently generalized.
+
+## Next bounded work / convergence
+
+The recent meaningful historical validation title gains justify retaining the
+experimental option, not a default switch. We reached a source-annotation
+boundary rather than claiming three non-improving rounds by counting review
+repairs: all known title/author/canonical/publisher/site fields in new blind
+were already exact; fresh development's remaining known gaps are 3 Chinese
+native binary-control parse abstentions (upstream owner separately) plus
+unsupported source roles with no safe independent witness. Previous Arabic
+six visible bylines cannot reconcile typed Person names: literal visible
+role label and profile links are insufficient to establish that those
+actors are the same declared editorial owner; prior candidate work rejected
+lexical/class/author-list heuristics. Historical broad author/date weaknesses
+remain. Fresh blind declared-language six unavailable need independent dev
+positives with explicit article/page language distinctions, not blind-case
+tuning or inference from publisher geography. Preserve site display vs
+publisher and do not substitute one for the other. Exact timestamp retention
+would require a separately versioned downstream evidence contract; the
+current day-valued standard keys remain intentional. Further authority
+reconstruction requires source-owned article-region/typed-object identity
+annotations, not more permissive generic metadata aliases.
+
+No additional bounded high-value hypothesis on current dev evidence remains
+without changing source ownership/decode contracts or constructing new
+labeled independent source families. Stop this lane at documented
+architecture/data boundary; keep all attempted revisions and aggregate
+negative evidence. Coordinator owns final exact integration, source review,
+fresh one-shot final and downstream compatibility.

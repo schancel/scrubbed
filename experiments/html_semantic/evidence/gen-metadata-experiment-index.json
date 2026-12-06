@@ -124,5 +124,54 @@
     "run": "r7-freshdev",
     "runtime": "998236d",
     "sha256": "1c0d3750a140fb321d8fbb9c1679439a4d8c97b86eaa8543b94925dcfc349342"
+  },
+  {
+    "aggregate_rows": 49,
+    "artifact": "gen-metadata-r8-exact-freshdev.jsonl",
+    "run": "r8-exact-freshdev",
+    "runtime": "658a0e8fd82c0de284f463901e7fadcde71fda36",
+    "sha256": "1c0d3750a140fb321d8fbb9c1679439a4d8c97b86eaa8543b94925dcfc349342"
+  },
+  {
+    "aggregate_rows": 2968,
+    "artifact": "gen-metadata-r8-exact-broad-dev.jsonl",
+    "run": "r8-exact-broad-dev",
+    "runtime": "658a0e8fd82c0de284f463901e7fadcde71fda36",
+    "sha256": "4aa291be3250c99487ec621be325bc6825ea0924d8ce4b421ee43de79f61f817"
+  },
+  {
+    "aggregate_rows": 802,
+    "artifact": "gen-metadata-r8-exact-broad-validation.jsonl",
+    "run": "r8-exact-broad-validation",
+    "runtime": "658a0e8fd82c0de284f463901e7fadcde71fda36",
+    "sha256": "002c41b6baf47c4e4c8dc0fd571799328dd711d800d7389d3b6fcba38de0b230"
+  },
+  {
+    "aggregate_rows": 49,
+    "artifact": "gen-metadata-r9-exact-freshdev.jsonl",
+    "run": "r9-exact-freshdev",
+    "runtime": "235e4552effa0d1bdc232fd9d9d357ca3d8d5809",
+    "sha256": "1c0d3750a140fb321d8fbb9c1679439a4d8c97b86eaa8543b94925dcfc349342"
+  },
+  {
+    "aggregate_rows": 2968,
+    "artifact": "gen-metadata-r9-exact-broad-dev.jsonl",
+    "run": "r9-exact-broad-dev",
+    "runtime": "235e4552effa0d1bdc232fd9d9d357ca3d8d5809",
+    "sha256": "47fe235ca18d2c63d69817f2ec1fdf4baa7f63a833c92eed421c8860a4eb83e7"
+  },
+  {
+    "aggregate_rows": 802,
+    "artifact": "gen-metadata-r9-exact-broad-validation.jsonl",
+    "run": "r9-exact-broad-validation",
+    "runtime": "235e4552effa0d1bdc232fd9d9d357ca3d8d5809",
+    "sha256": "002c41b6baf47c4e4c8dc0fd571799328dd711d800d7389d3b6fcba38de0b230"
+  },
+  {
+    "aggregate_rows": 49,
+    "artifact": "gen-metadata-r9-exact-noidentity-freshdev.jsonl",
+    "run": "r9-exact-noidentity-freshdev",
+    "runtime": "235e4552effa0d1bdc232fd9d9d357ca3d8d5809",
+    "sha256": "51720ab218a7e0fea8933ba4161d4178e6f96486fca065590dcaf6ac92874ee6"
   }
 ]

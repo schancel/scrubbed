@@ -365,22 +365,32 @@ private string sidecarDestinationFor(string sidecarRoot, bool inputIsDir,
 
 /// Attaches `parentId` and `childOrdinal` to a single JSON object sidecar
 /// payload (such as `document-metadata:v2`) while preserving all existing
-/// fields and stripping any trailing line terminator.
+/// fields, stripping leading/trailing whitespace, rejecting embedded line
+/// breaks, and rejecting colliding split identity keys.
 private immutable(ubyte)[] attachSplitSidecarIdentity(const(ubyte)[] payload,
         DocumentId parentId, size_t childOrdinal) {
-    auto trimmed = payload;
-    while (trimmed.length && (trimmed[$ - 1] == '\n' || trimmed[$ - 1] == '\r'))
-        trimmed = trimmed[0 .. $ - 1];
-    auto text = cast(string) trimmed;
-    auto parsed = parseJSON(text);
-    if (parsed.type != JSONType.object || trimmed.length < 2 || trimmed[$ - 1] != '}')
+    import std.string : strip;
+
+    auto trimmed = strip(cast(string) payload);
+    foreach (c; trimmed) {
+        if (c == '\n' || c == '\r')
+            throw new OutputPolicyViolation(
+                "JSONL split side output contains embedded line break");
+    }
+    if (trimmed.length < 2 || trimmed[0] != '{' || trimmed[$ - 1] != '}')
         throw new OutputPolicyViolation("JSONL split side output is not one JSON object");
+    auto parsed = parseJSON(trimmed);
+    if (parsed.type != JSONType.object)
+        throw new OutputPolicyViolation("JSONL split side output is not one JSON object");
+    if ("parentId" in parsed.object || "childOrdinal" in parsed.object)
+        throw new OutputPolicyViolation(
+            "JSONL split side output already contains split identity field");
     auto suffix = `"parentId":` ~ JSONValue(parentId.text).toString() ~
         `,"childOrdinal":` ~ childOrdinal.to!string ~ `}`;
-    auto bodyPrefix = trimmed[0 .. $ - 1];
+    auto bodyPrefix = cast(const(ubyte)[]) trimmed[0 .. $ - 1];
     bool emptyObject = true;
     foreach (b; bodyPrefix[1 .. $]) {
-        if (b != ' ' && b != '\t' && b != '\r' && b != '\n') {
+        if (b != ' ' && b != '\t') {
             emptyObject = false;
             break;
         }
@@ -391,6 +401,33 @@ private immutable(ubyte)[] attachSplitSidecarIdentity(const(ubyte)[] payload,
     if (!emptyObject) result ~= cast(ubyte) ',';
     result ~= cast(const(ubyte)[]) suffix;
     return result.idup;
+}
+
+unittest {
+    // Issue #680 review: attachSplitSidecarIdentity must reject embedded line
+    // breaks, reject colliding `parentId`/`childOrdinal` keys, and strip
+    // leading/trailing whitespace cleanly.
+    import std.exception : assertThrown;
+
+    auto parentId = DocumentId.from(SourceLocator("ns", "src", "1"));
+    assertThrown!OutputPolicyViolation(attachSplitSidecarIdentity(
+        cast(const(ubyte)[]) "{\"a\":1,\n\"b\":2}\n", parentId, 0));
+    assertThrown!OutputPolicyViolation(attachSplitSidecarIdentity(
+        cast(const(ubyte)[]) "{\"a\":1,\r\"b\":2}", parentId, 0));
+    assertThrown!OutputPolicyViolation(attachSplitSidecarIdentity(
+        cast(const(ubyte)[]) `{"parentId":"existing"}`, parentId, 0));
+    assertThrown!OutputPolicyViolation(attachSplitSidecarIdentity(
+        cast(const(ubyte)[]) `{"childOrdinal":7}`, parentId, 0));
+
+    auto ok = attachSplitSidecarIdentity(
+        cast(const(ubyte)[]) "  {\"version\":\"document-metadata:v2\"} \r\n",
+        parentId, 2);
+    auto okStr = cast(string) ok;
+    assert(okStr[0] == '{' && okStr[$ - 1] == '}');
+    auto parsed = parseJSON(okStr);
+    assert(parsed["version"].str == "document-metadata:v2" &&
+        parsed["parentId"].str == parentId.text &&
+        parsed["childOrdinal"].integer == 2);
 }
 
 /// Stages complete side records in input/field order, then atomically replace
@@ -2234,10 +2271,16 @@ int runApp(string[] args) {
                         foreach (ref c; pendingFanoutChildren) {
                             if (c.sideOutputs.length != 1)
                                 return "missingChildSideOutput";
+                            auto rawBytes = c.sideOutputs[0].bytes;
+                            if (cast(ulong) rawBytes.length > recLimit)
+                                return "sidecarRecordLimitExceeded";
+                            if (cast(ulong) rawBytes.length > remaining ||
+                                    batchBytes > remaining - cast(ulong) rawBytes.length)
+                                return "sidecarAggregateLimitExceeded";
                             immutable(ubyte)[] augmented;
                             try {
                                 augmented = attachSplitSidecarIdentity(
-                                    c.sideOutputs[0].bytes, c.parentId,
+                                    rawBytes, c.parentId,
                                     c.childOrdinal);
                             } catch (Exception error) {
                                 return "invalidChildSideOutput:" ~ error.msg;

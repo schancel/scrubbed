@@ -373,6 +373,12 @@ private void processSplitLine(ubyte[] raw, size_t ordinal,
         if (onQuarantine !is null) onQuarantine(ordinal, id, reason);
     }
 
+    if ("documentId" in record.object || "parentId" in record.object ||
+            "childOrdinal" in record.object) {
+        quarantineRoot("reservedIdentityFieldCollision");
+        return;
+    }
+
     auto found = field in record.object;
     if (found is null) {
         quarantineRoot("missingSelectedField:" ~ field);
@@ -704,4 +710,59 @@ unittest {
         r1["documentId"].str != r0["documentId"].str);
     assert(r2["url"].str == "https://a.example/5" && r2["html"].str == "final" &&
         r2["childOrdinal"].integer == 0);
+}
+
+unittest {
+    // Issue #680 review: input records containing reserved split identity keys
+    // (`documentId`, `parentId`, `childOrdinal`) must be atomically quarantined
+    // rather than silently overwritten.
+    import std.string : splitLines;
+
+    string input =
+        `{"url":"https://a.example/1","documentId":"user-id","html":"body1"}` ~ "\n" ~
+        `{"url":"https://a.example/2","parentId":"user-parent","html":"body2"}` ~ "\n" ~
+        `{"url":"https://a.example/3","childOrdinal":9,"html":"body3"}` ~ "\n" ~
+        `{"url":"https://a.example/4","html":"ok"}` ~ "\n";
+    size_t pos;
+    ubyte[] output;
+    size_t[] quarantinedLines;
+    string[] quarantineReasons;
+    size_t transformCalls;
+
+    auto stats = processJsonlSplitDocuments(
+        (ubyte[] dst) {
+            if (pos >= input.length) return 0;
+            auto n = dst.length < input.length - pos ? dst.length : input.length - pos;
+            dst[0 .. n] = cast(const(ubyte)[]) input[pos .. pos + n];
+            pos += n;
+            return n;
+        },
+        (const(ubyte)[] bytes) { output ~= bytes; },
+        "ns", "src", "html",
+        (string field, string text, SourceLocator source) {
+            ++transformCalls;
+            auto rootId = DocumentId.from(source);
+            return JsonlSplitBatchResult(false, null, [
+                JsonlSplitChildRecord(rootId, rootId, 0, "clean:" ~ text),
+            ]);
+        },
+        JsonlLimits(4096, 512),
+        null,
+        null,
+        (size_t line, DocumentId _, string reason) {
+            quarantinedLines ~= line;
+            quarantineReasons ~= reason;
+        });
+
+    assert(stats.emittedRoots == 1 && stats.emittedChildren == 1);
+    assert(stats.quarantinedRoots == 3);
+    assert(transformCalls == 1);
+    assert(quarantinedLines == [1, 2, 3]);
+    assert(quarantineReasons == [
+        "reservedIdentityFieldCollision",
+        "reservedIdentityFieldCollision",
+        "reservedIdentityFieldCollision",
+    ]);
+    auto lines = (cast(string) output).splitLines();
+    assert(lines.length == 1 && parseJSON(lines[0])["url"].str == "https://a.example/4");
 }

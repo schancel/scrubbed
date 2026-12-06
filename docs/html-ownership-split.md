@@ -108,9 +108,12 @@ scrubbed run --input - --output - \
   stages still fail JSONL mode with `unsupportedFanout` (exit 1) and
   `document-metadata-publish` after a splitting stage is still rejected at
   compile time (exit 2).
-- **Single selected field**: `--jsonl-split-fanout` requires exactly one
-  `--jsonl-fields` entry, which must not collide with `documentId`, `parentId`,
-  or `childOrdinal`. `--jsonl-meta-field` and `--jsonl-on-quarantine` are
+- **Single selected field & reserved identity keys**: `--jsonl-split-fanout`
+  requires exactly one `--jsonl-fields` entry, which must not collide with
+  `documentId`, `parentId`, or `childOrdinal`. Any input JSONL object that
+  already contains a top-level `documentId`, `parentId`, or `childOrdinal` key
+  is atomically quarantined (`reservedIdentityFieldCollision`) rather than
+  overwriting user fields. `--jsonl-meta-field` and `--jsonl-on-quarantine` are
   unavailable in this mode.
 - **Per-child stdout JSONL**: one JSONL line per emitted child in ascending
   `childOrdinal` order (`0, 1, ...`). Untouched top-level fields from the root

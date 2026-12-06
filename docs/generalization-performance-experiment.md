@@ -331,3 +331,14 @@ published and modified times, publisher, canonical and declared language;
 original source-stage provenance and editorial bytes remain unchanged.
 Evidence: `gen-resource-provisional-ca2-{positive,ownership,normal,old-parity}.*`
 and `gen-resource-provisional-meta-positive.json`. No final data used.
+
+Full provisional `ca2f64c` mask495 native gate runner passed 34/34 resource
+tests (no skips), six actual native compatibility profiles, all eight
+enabled source-positive fixtures, and seven actual release-shaped CLI
+profiles including the separately compiled ManifestCliHarness crash/retry.
+Latest `a61baf8` candidate after the editorial guard (preserve every
+legacy-renderable source node) still passes all nine actual positive
+stage checks at mask511. These remain prospective gates; final exact
+runtime must be independently frozen and rerun. Evidence:
+`gen-resource-provisional-ca2-native-gates.json` and
+`gen-resource-provisional-latest-positive.json`.

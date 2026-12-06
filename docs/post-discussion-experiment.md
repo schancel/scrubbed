@@ -69,3 +69,19 @@ through the real registered ownership stage on independently sealed complete
 **development** manifests only, verifying all HTML/reference bytes before
 execution and publishing aggregates only. Validation/final remain in corpus
 custody, and no fresh final was inspected for either correction.
+
+### Exact registered-stage checkpoint
+
+Integrated source `8b38b1bb7fedef83658ce0d3113697d219275668`; rebuilt native
+quality probe SHA-256 `8d508cb3a3355ef5310188265a760a78a17dc24cfb48e1f316ca1f38105bb7a3`.
+Native MinHash authored probe passed all four checks. Complete approved fresh
+5-page development corpus (one family) gave 0→17/17 identified, 0→13 exact
+bodies, body macro F1 0→100%, visible rendered macro F1 0→74.63%, 16/16
+known authors, five valid graph regions, 17 explicit bodies, 17 outside-context
+fields and 17 source IDs. No graph invalid or false-discussion pages. The
+native residual primary guard did not reduce the recovery. Paired independent
+family confidence interval is unavailable (one family); the 100-point change
+is descriptive, not an estimate of general rollout impact. Both historical
+dev cohorts remained exactly equal across the two opt-in profiles:
+phpBB 30/30 exact bodies / graph IDs30; bbPress 21/21 identified, 18 exact,
+graph IDs15 (non-unique IDs remain absent). Both have 100% explicit-body F1.

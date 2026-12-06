@@ -68,6 +68,12 @@ struct ReaderOptions {
     /// strings at 4x its size (a 16-byte slice per 4-byte length) or to
     /// BOOLEANs at 8x (one byte per bit), bounded only by the page size.
     long maxPageBytes = int.max;
+    /// Optional accumulated declared uncompressed page budget per decoded
+    /// column chunk; checked before each decompression, not footer-trusted.
+    long maxColumnPageBytes = long.max;
+    /// For bounded adapters which preflight row-group footer totals, prevent
+    /// page headers from exceeding a column's advertised uncompressed total.
+    bool boundColumnPagesByFooter;
 }
 
 /// One leaf column of a flat schema.
@@ -86,6 +92,8 @@ struct ColumnDescriptor {
     int convertedType;
     /// `logicalType` union member id (0 = none, 1 = STRING, ...).
     int logicalType;
+    /// Explicit UTC timestamp in microseconds, not a guessed int64/local time.
+    bool isTimestampMicrosUtc;
 }
 
 /// Decoded values of one column over one row group, in physical form. Only
@@ -122,6 +130,7 @@ final class ParquetReader {
     /// Parses and validates the footer and schema of `file`. The slice must
     /// stay valid while columns are read; decoded values never alias it.
     this(const(ubyte)[] file, ReaderOptions options = ReaderOptions.init) {
+        check(options.maxColumnPageBytes >= 0, "negative maxColumnPageBytes");
         file_ = file;
         options_ = options;
         parseFooter();
@@ -213,7 +222,13 @@ final class ParquetReader {
         const bytes = file_[cast(size_t) start .. cast(size_t)(start + cm.totalCompressedSize)];
 
         try {
-            return decodeChunk(*col, cm.codec, bytes, cast(size_t) rows, options_);
+            auto limits = options_;
+            if (limits.boundColumnPagesByFooter) {
+                check(cm.totalUncompressedSize >= 0, "negative column uncompressed size");
+                if (cm.totalUncompressedSize < limits.maxColumnPageBytes)
+                    limits.maxColumnPageBytes = cm.totalUncompressedSize;
+            }
+            return decodeChunk(*col, cm.codec, bytes, cast(size_t) rows, limits);
         } catch (ParquetFormatException e) {
             throw new ParquetFormatException(where ~ e.msg, e.file, e.line);
         }
@@ -264,6 +279,7 @@ final class ParquetReader {
             c.hasConvertedType = e.hasConvertedType;
             c.convertedType = e.convertedType;
             c.logicalType = e.logicalType;
+            c.isTimestampMicrosUtc = e.type == PhysicalType.int64 && e.timestampMicrosUtc;
             if (e.type == PhysicalType.fixedLenByteArray) {
                 // pyarrow also refuses width 0; allowing it would let a
                 // PLAIN page claim any number of values without data.
@@ -323,6 +339,7 @@ private ColumnValues decodeChunk(ref const ColumnDescriptor col, CompressionCode
     size_t dictCount;
     bool haveDict, sawData;
     size_t pos, levelsRead;
+    long accumulatedPageBytes;
 
     while (levelsRead < rows) {
         check(pos < chunk.length, "column chunk ended after " ~ levelsRead.to!string
@@ -335,6 +352,9 @@ private ColumnValues decodeChunk(ref const ColumnDescriptor col, CompressionCode
         check(header.uncompressedPageSize <= options.maxPageBytes,
             "page size " ~ header.uncompressedPageSize.to!string
             ~ " exceeds ReaderOptions.maxPageBytes");
+        check(header.uncompressedPageSize <= options.maxColumnPageBytes - accumulatedPageBytes,
+            "column page bytes exceed ReaderOptions.maxColumnPageBytes");
+        accumulatedPageBytes += header.uncompressedPageSize;
         check(cast(size_t) header.compressedPageSize <= chunk.length - pos,
             "page extends past the column chunk");
         const payload = chunk[pos .. pos + header.compressedPageSize];

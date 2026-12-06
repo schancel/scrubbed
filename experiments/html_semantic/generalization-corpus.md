@@ -47,7 +47,7 @@ unknown parent/author/date fields are not inferred. Structured alternates and
 controls record exact source payload, payload format, and residual source
 chunks. Metadata disagreements remain unknown unless independently explicit.
 Some pages have no independently known publisher, modification, or graph
-parent fields: no accuracy claims are made for those cells. 
+parent fields: no accuracy claims are made for those cells.
 Source policy restrictions and inaccessible robots policies exclude pages.
 Recent attempts also rejected overlapping historical publisher families,
 dynamic report shells, missing explicit original-content republication rights,

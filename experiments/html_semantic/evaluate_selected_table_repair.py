@@ -14,7 +14,7 @@ def native(binary, options, cases, root):
     command=[str(binary),'ownership',json.dumps(options),'{}']
     for c in cases:
         verify_case_bytes(c,root,False)
-        command.extend((str(root/c['path']),c.get('final_url') or c['url']))
+        command.extend((str(root/c['path']),c.get('final_url') or c.get('url') or 'offline-regression-source'))
     p=subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300, check=True)
     rows=[json.loads(x) for x in p.stdout.splitlines()]
     if len(rows)!=len(cases):
@@ -87,5 +87,5 @@ if __name__=='__main__':
     try:
         for row in evaluate(a.manifest,a.baseline,a.candidate,a.historical_regression):
             print(json.dumps(row,sort_keys=True))
-    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
         raise SystemExit('private native comparison failed; source details withheld') from None

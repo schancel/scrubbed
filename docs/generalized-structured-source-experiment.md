@@ -151,3 +151,58 @@ for review and never a shipping candidate. No final access.
 
 Independent blind validation and exact source review are still pending at
 this ledger checkpoint. Retain no broad adoption claim or default switch.
+
+## Independent verification and wider historical negative coverage
+
+The independent corpus lane executed the exact safe header candidate
+`2fd5664d802dd4fc853599e2c65ad554829a6474` and exact repaired support
+candidate `4d865c5b39a4d8000733eb426622504cbeaf6846` on **35 fresh blind
+editorial pages**. Both were identical to the prior stage: F1 95.3%;
+all eight explicitly labelled source grids already matched exactly,
+159 positioned nonempty anchors and 171 exact spans; rendered Markdown
+had three matching table grids, 33 exact headings, 466 exact paragraphs.
+No validation regressions were observed, but there was no omitted-header
+or omitted-support positive denominator in that independent cohort.
+This is scoped no-regression evidence, not an adoption/generalization claim.
+
+Independent review of exact support candidate `4d865c5` passed: 19 negative
+native fixtures preserve exact emitted content/metadata, 19 previous default
+fixtures remain byte-identical; valid native and primary-column cases recover
+complete source geometry; source payloads and parent relations unchanged;
+compatibility remains unclassified, and malformed geometry is ambiguous.
+
+To broaden negative coverage without consuming fresh reserve, derive a
+deterministic historical development sample of table-bearing article
+captures, max two per registrable-domain family proxy, sorted by exact
+source SHA, <=1 MiB raw source, with existing independent text gold.
+The historical manifest digest was
+`ffa311842b512a01aebce2b5533e0c296a9462511d9bd24dc1b890a471dddc29`;
+the derived private manifest digest is
+`487687f3be7a5eaab3f4abc230ff1e2910637b138aa80df731e538ac2f290fa3`,
+214 pages, 170 family proxies and 214 source/reference pairs with previously
+missing reference hashes snapshotted. Reproduce using
+`snapshot_historical_table_regression.py`; a second snapshot independently
+matched the exact manifest bytes. This sample has **no independent grid gold**.
+
+| Actual native mode (214 historical table-bearing publications) | Editorial macro F1 | Changed pages | New table/header roots |
+|---|---:|---:|---:|
+| Prior | 83.93925% | — | — |
+| Exact scoped-header repair | 83.93925% | 0 | 0 |
+| Native main support | 83.98640% | 2 | 4 newly selected tables |
+| Native + structural-column support | 83.98640% | 2 | 4 newly selected tables |
+
+Both changed support pages were from one independent historical family
+(mean F1 delta +5.044pp; individual text-gold F1 15.810→18.017% and
+18.683→26.565%). Both increased recall. Overall paired family bootstrap delta
++0.0471pp, interval [0,+0.1448] pp. Zero old visible token loss, lost baseline
+structural descriptors, changed old table payloads or source metadata /
+classification changes across all 214. New table roots are actual selected
+native output, but no independent geometry annotations exist on this sample;
+do not claim source-grid exactness. No assumption that the registrable-domain
+proxy represents every true publisher ownership family.
+
+The exact safe header repair also reran the historical structure13+4,
+multilingual18+18 and Persian8 controls: all prior text and source metadata
+unchanged, zero new anchors. The native-support results extend the evidence
+to one historical family beyond the fresh structural-column development
+positive, not to broad fresh generalization.

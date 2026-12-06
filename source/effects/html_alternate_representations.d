@@ -155,18 +155,20 @@ private bool foreignScope(const ref HtmlNode n) pure {
 }
 
 private bool foreignNode(const ref HtmlNode n, bool permittedDialog = false, bool permittedHeader = false,
-        bool permittedDocumentEnvelope = false) pure {
+        bool permittedDocumentEnvelope = false, bool permittedSidebar = false) pure {
     if (n.kind != HtmlNodeKind.element) return false;
     if (foreignScope(n) && !permittedDocumentEnvelope) return true;
     foreach (name; ["nav","aside","footer","header","button","pre","code","select","template","style"])
-        if (n.name == name && !(permittedHeader && name == "header")) return true;
+        if (n.name == name && !(permittedHeader && name == "header") &&
+                !(permittedSidebar && name == "aside")) return true;
     foreach (role; ["navigation","complementary","contentinfo","banner","dialog"])
-        if (asciiEqualIgnoreCase(attribute(n, "role"), role) && !(permittedDialog && role == "dialog")) return true;
+        if (asciiEqualIgnoreCase(attribute(n, "role"), role) && !(permittedDialog && role == "dialog") &&
+                !(permittedSidebar && role == "complementary")) return true;
     foreach (name; ["comment","comments","commentlist","wp-block-comments","discussion",
             "comment-thread","discussion-thread","forum-thread","forum","replies","reply",
             "messagelist","message-list","recommendations","related","sidebar","ads","ad",
             "advertisement","cookie-banner","cookie-consent-dialog"])
-        if (marker(n, name)) return true;
+        if (marker(n, name) && !(permittedSidebar && name == "sidebar")) return true;
     return false;
 }
 
@@ -298,7 +300,7 @@ private enum trackerLabelId = "republish-modal-label";
 
 private struct TrackerScope {
     size_t modal = size_t.max, content = size_t.max, label = size_t.max;
-    size_t html = size_t.max, plainText = size_t.max, owner = size_t.max;
+    size_t html = size_t.max, plainText = size_t.max, owner = size_t.max, sidebar = size_t.max;
     bool valid;
 }
 
@@ -330,8 +332,9 @@ private bool publicationEnvelope(const ref HtmlNode n) pure {
         !hasAttribute(n,"itemprop");
 }
 
-private bool trackerForeign(const ref HtmlNode n, bool ownModal = false, bool header = false) pure {
-    if (foreignNode(n,ownModal,header,publicationEnvelope(n))) return true;
+private bool trackerForeign(const ref HtmlNode n, bool ownModal = false, bool header = false,
+        bool sidebar = false) pure {
+    if (foreignNode(n,ownModal,header,publicationEnvelope(n),sidebar) || marker(n,"advertising")) return true;
     if (n.name == "dialog" || (n.name == "details" && !hasAttribute(n,"open")))
         return true; // only reviewed div widget may be a modal exception
     if (hiddenTag(n.name)) return true;
@@ -339,7 +342,7 @@ private bool trackerForeign(const ref HtmlNode n, bool ownModal = false, bool he
         if (n.name == nonSource) return true;
     const role = attribute(n,"role");
     foreach (r; ["alertdialog","navigation","complementary","contentinfo","banner"])
-        if (token(role,r)) return true;
+        if (token(role,r) && !(sidebar && r == "complementary")) return true;
     if (!ownModal && token(role,"dialog")) return true;
     return false;
 }
@@ -355,9 +358,16 @@ private bool trackerScopePath(const ref HtmlTree tree, const ref SemanticAnalysi
             nearestMain(tree,a,p) != size_t.max &&
             nearestMain(tree,a,p) == nearestMain(tree,a,scope_.owner);
         if (header) seenHeader = true;
-        if (trackerForeign(n,modal,header) || a.nodes[p].has(SemanticNodeFlag.discussion) ||
+        // A reviewed per-post complementary sidebar can be presentation
+        // only after independently proving its exact enclosing article.
+        // Only the unique aside and exact sidebar div wrappers between
+        // that aside and its modal are exempted, never arbitrary chrome.
+        bool sidebar = passedModal && scope_.sidebar != size_t.max &&
+            (p == scope_.sidebar || (n.name == "div" && inside(a,p,scope_.sidebar) &&
+                marker(n,"sidebar") && !attribute(n,"role").length));
+        if (trackerForeign(n,modal,header,sidebar) || a.nodes[p].has(SemanticNodeFlag.discussion) ||
                 a.nodes[p].has(SemanticNodeFlag.reply) || a.nodes[p].has(SemanticNodeFlag.nav) ||
-                (n.name != "html" && n.name != "body" && a.nodes[p].has(SemanticNodeFlag.chrome)) ||
+                (n.name != "html" && n.name != "body" && a.nodes[p].has(SemanticNodeFlag.chrome) && !sidebar) ||
                 (p != at && n.name == "textarea") || n.name == "form") return false;
         if (p != scope_.owner && (independentArticle(tree,a,p) ||
                 (a.nodes[p].has(SemanticNodeFlag.articleBody) && !inside(a,p,scope_.owner)))) return false;
@@ -416,6 +426,17 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
     if (!inside(a,r.modal,r.owner)) {
         const main = nearestMain(tree,a,r.owner);
         if (main == size_t.max || nearestMain(tree,a,r.modal) != main) return r;
+    }
+    // The declared widget supports per-post sidebars. A complementary
+    // aside outside the exact article, nested asides or other role
+    // conflicts remain foreign; this does not widen ordinary selectors.
+    if (inside(a,r.modal,r.owner)) {
+        for (size_t p = tree.nodes[r.modal].parentIndex; p != r.owner; p = tree.nodes[p].parentIndex) {
+            const ref n = tree.nodes[p];
+            if (n.name != "aside") continue;
+            if (r.sidebar != size_t.max || !asciiEqualIgnoreCase(attribute(n,"role"),"complementary")) return r;
+            r.sidebar = p;
+        }
     }
     // An ID alone cannot lend semantic authority from an unrelated hidden
     // label in the modal. Require an explicit heading and the same complete
@@ -1503,10 +1524,24 @@ unittest {
     assert(run("<main><header>" ~ controls ~ "</header></main>").records.length == 0);
     assert(run("<main>" ~ article ~ article ~ controls ~ "</main>").records.length == 0);
     assert(run("<main>" ~ article ~ "<aside>" ~ controls ~ "</aside></main>").records.length == 0);
+    enum sidebar = "<aside role='complementary'><div class='sidebar'>" ~ controls ~ "</div></aside>";
+    enum ownedSidebar = "<article id='post-42'><p>Source paragraph one.</p><p>Source paragraph two.</p>" ~ sidebar ~ "</article>";
+    auto sidebarRecord = run("<main>" ~ ownedSidebar ~ "</main>");
+    assert(sidebarRecord.records.length == 2 && sidebarRecord.records[0].declaredPostIdentifier && !sidebarRecord.records[0].protectedRoutingEligible);
+    assert(run("<main>" ~ article ~ sidebar ~ "</main>").records.length == 0);
+    import std.array : replace;
+    assert(run("<main>" ~ ownedSidebar.replace("role='complementary'","role='navigation'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ ownedSidebar.replace("role='complementary'","role='complementary' hidden") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ ownedSidebar.replace("class='sidebar'","class='sidebar related'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ ownedSidebar.replace("class='sidebar'","class='sidebar advertising'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ ownedSidebar.replace("class='sidebar'","class='sidebar comments'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ ownedSidebar.replace("class='sidebar'","class='sidebar' itemscope itemtype='https://schema.org/Product'") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ ownedSidebar.replace(sidebar,"<aside role='complementary'>" ~ sidebar ~ "</aside>") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ ownedSidebar.replace("data-postid='42'","data-postid='43'") ~ "<article id='post-43'></article></main>").records.length == 0);
+
     assert(run("<main>" ~ article ~ "<div class='comments'>" ~ controls ~ "</div></main>").records.length == 0);
     assert(run("<main>" ~ article ~ "<div hidden>" ~ controls ~ "</div></main>").records.length == 0);
     assert(run("<main>" ~ article ~ "</main><header>" ~ controls ~ "</header>").records.length == 0);
-    import std.array : replace;
     assert(run("<main>" ~ article ~ controls.replace("data-postid='42'","data-postid='43'") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ article ~ controls.replace(" readonly>",">") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ article ~ controls ~ "<i id='republish-modal-label'></i></main>").records.length == 0);

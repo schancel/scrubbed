@@ -28,9 +28,10 @@ void main(string[] args) {
     enforce(args.length >= 3 && args.length <= 130);
     auto options = generalizationModeOptions(args[1]);
     enforce(options.length > 0, "invalid probe mode");
-    auto plan = compileJob(parseJobJson(`{"version":3,"stages":[
+    auto spec = parseJobJson(`{"version":3,"stages":[
         {"id":"extract","implementation":"html-ownership-split","options":{"charset":"UTF-8"` ~ options ~ `},"filters":[]},
-        {"id":"native-minhash","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`));
+        {"id":"native-minhash","implementation":"similarity-signature-annotate","options":{},"filters":[]}]}`);
+    auto plan = compileJob(spec);
     auto buffer = new ubyte[defaultExtractHtmlBytes + 1];
     foreach (i, path; args[2 .. $]) {
         auto file = File(path, "rb");

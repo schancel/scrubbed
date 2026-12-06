@@ -7,7 +7,7 @@ import domain.document : OutputName;
 import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructuredSectionsAggregatePayloadBytes;
 import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
-import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts;
+import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts, expandSelectedDocumentSupportFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, selectedContentTreeWithSourceNodes;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, independentNewsArticleMarkdown;
@@ -66,9 +66,11 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool includeAlternates;
     bool ownedEditorial;
     bool repairSourceTableHeaders;
+    bool includeDocumentSupport;
+    bool includePrimaryColumnSupport;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
-            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool repairSourceTableHeaders = false) immutable {
+            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool repairSourceTableHeaders = false, bool includeDocumentSupport = false, bool includePrimaryColumnSupport = false) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -80,6 +82,8 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.includeAlternates = includeAlternates;
         this.ownedEditorial = ownedEditorial;
         this.repairSourceTableHeaders = repairSourceTableHeaders;
+        this.includeDocumentSupport = includeDocumentSupport;
+        this.includePrimaryColumnSupport = includePrimaryColumnSupport;
     }
 }
 
@@ -645,10 +649,15 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
                     foreach (ref src; region.sourceNodes) src = projected.origins[src];
             }
             markdown = primary.markdown;
-            if (ownership !is null && ownership.repairSourceTableHeaders &&
-                    repairSelectedTableHeadersFromFacts(source, analysis, region, exclusions)) {
+            bool supportChanged;
+            bool headersChanged;
+            if (ownership !is null && ownership.includeDocumentSupport)
+                supportChanged=expandSelectedDocumentSupportFromFacts(source,analysis,region,exclusions,ownership.includePrimaryColumnSupport);
+            if (ownership !is null && ownership.repairSourceTableHeaders)
+                headersChanged=repairSelectedTableHeadersFromFacts(source,analysis,region,exclusions);
+            if (supportChanged || headersChanged) {
                 // Keep compatibility classification and use the exact legacy
-                // normalization/render path on the repaired source map.
+                // normalization/render path on the new exact source map.
                 auto tree = region.tree;
                 tree.nodes = tree.nodes.dup;
                 foreach (ref node; tree.nodes)
@@ -766,6 +775,8 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto alternates = "include-alternates" in options;
     auto editorial = "owned-editorial" in options;
     auto repairHeaders = "repair-source-table-headers" in options;
+    auto support = "include-document-support" in options;
+    auto columnSupport = "include-primary-column-support" in options;
     bool annotateSource = annotate !is null && annotate.asBoolean;
     bool urlContext = sourceContext !is null && sourceContext.asBoolean;
     bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
@@ -775,6 +786,12 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     enforce(!repairTableHeaders || (editorial !is null && editorial.asBoolean &&
         evidence !is null && evidence.asBoolean),
         "repair-source-table-headers requires owned-editorial and include-region-evidence");
+    bool supportTables=support !is null && support.asBoolean;
+    bool supportColumns=columnSupport !is null && columnSupport.asBoolean;
+    enforce(!supportTables || (editorial !is null && editorial.asBoolean && evidence !is null && evidence.asBoolean),
+        "include-document-support requires owned-editorial and include-region-evidence");
+    enforce(!supportColumns || supportTables,
+        "include-primary-column-support requires include-document-support");
     auto renderOptions = MarkdownRenderOptions(
         gfmHeaderlessTables: headerless !is null && headerless.asBoolean,
         gfmTableSpans: spans !is null && spans.asBoolean,
@@ -784,7 +801,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
-            editorial !is null && editorial.asBoolean, repairTableHeaders));
+            editorial !is null && editorial.asBoolean, repairTableHeaders, supportTables, supportColumns));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -851,7 +868,9 @@ static this() {
          OptionDeclaration("include-discussion-graph", OptionType.boolean),
          OptionDeclaration("include-alternates", OptionType.boolean),
          OptionDeclaration("owned-editorial", OptionType.boolean),
-         OptionDeclaration("repair-source-table-headers", OptionType.boolean)],
+         OptionDeclaration("repair-source-table-headers", OptionType.boolean),
+         OptionDeclaration("include-document-support", OptionType.boolean),
+         OptionDeclaration("include-primary-column-support", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
@@ -1927,4 +1946,69 @@ unittest {
     assert(wrongBefore[0].payload.content.copy==wrongAfter[0].payload.content.copy);
     assert(!(cast(string)wrongAfter[0].payload.content.copy).canFind("Measured year"));
     assert(parseJSON(sectionPayload(wrongAfter[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="incomplete");
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.array : replace, replicate;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import std.exception : assertThrown;
+    enum text = "The engineers examined recorded water levels for several weeks after the regional safety consultation. ";
+    enum second = "These separate explanatory notes belong to the document but are not part of the selected compatibility body. A different observer recorded additional context.";
+    enum table = "<table><thead><tr><th>Depth</th><th>Count</th></tr></thead><tbody><tr><td>14</td><td>18</td></tr></tbody></table>";
+    auto body = "<h1>Annual report</h1><ul><li>" ~ text.replicate(8) ~ "</li></ul><p>" ~ second ~ "</p>" ~ table;
+    auto nativePage="<main>"~body~"</main>";
+    auto columnPage="<div class='main_col'>"~body~"</div>";
+    enum jobPrefix = "{\"version\":3,\"stages\":[{\"id\":\"owned\",\"implementation\":\"html-ownership-split\",\"options\":";
+    enum jobSuffix = ",\"filters\":[]}]}";
+    enum oldOpts = "{\"owned-editorial\":true,\"include-region-evidence\":true}";
+    enum nativeOpts = "{\"owned-editorial\":true,\"include-region-evidence\":true,\"include-document-support\":true}";
+    enum columnOpts = "{\"owned-editorial\":true,\"include-region-evidence\":true,\"include-document-support\":true,\"include-primary-column-support\":true}";
+    auto invalid=parseJobJson(jobPrefix~"{\"include-document-support\":true}"~jobSuffix);
+    auto invalidColumn=parseJobJson(jobPrefix~"{\"owned-editorial\":true,\"include-region-evidence\":true,\"include-primary-column-support\":true}"~jobSuffix);
+    assertThrown(compileJob(invalid)); assertThrown(compileJob(invalidColumn));
+    auto oldSpec=parseJobJson(jobPrefix~oldOpts~jobSuffix);
+    auto nativeSpec=parseJobJson(jobPrefix~nativeOpts~jobSuffix);
+    auto columnSpec=parseJobJson(jobPrefix~columnOpts~jobSuffix);
+    auto oldPlan=compileJob(oldSpec); auto nativePlan=compileJob(nativeSpec); auto columnPlan=compileJob(columnSpec);
+    auto doc=Document(SourceLocator("synthetic","fixture","document-support"),OutputName("document-support.html"));
+    StageDocument input(string page) {
+        return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])page)]));
+    }
+    string sectionPayload(const ref StageDocument d,string id) {
+        foreach(ref s;d.metadata.structuredSections) if(s.sectionId==id) return cast(string)s.payload;
+        return null;
+    }
+    foreach (i,page; [nativePage,columnPage]) {
+        auto before=runCompiledJob(input(page),oldPlan);
+        auto native=runCompiledJob(input(page),nativePlan);
+        auto withColumn=runCompiledJob(input(page),columnPlan);
+        assert(before.length==1 && native.length==1 && withColumn.length==1 &&
+            before[0].kind==EventKind.emitted && native[0].kind==EventKind.emitted && withColumn[0].kind==EventKind.emitted);
+        auto after=i==0?native:withColumn;
+        if(i==0) assert(native[0].payload.content.copy==withColumn[0].payload.content.copy);
+        if(i==1) assert(before[0].payload.content.copy==native[0].payload.content.copy);
+        auto prior=cast(string)before[0].payload.content.copy;
+        auto result=cast(string)after[0].payload.content.copy;
+        assert(!prior.canFind("Depth") && result.canFind("Depth"));
+        assert(result.canFind("recorded water levels") && !result.canFind("separate explanatory notes"));
+        auto source=parseJSON(sectionPayload(after[0].payload,semanticSplitSectionV1));
+        assert(source["kind"].str=="other" && source["selection"].str=="compatibility-fallback");
+        auto evidence=parseJSON(sectionPayload(after[0].payload,ownershipRegionSectionV1));
+        assert(evidence["role"].str=="other" && evidence["tables"].array.length==1 &&
+            evidence["tables"][0]["status"].str=="complete" && evidence["tables"][0]["anchors"].array.length==4);
+        auto inactive=page.replace(table,"<div role='tabpanel'>"~table~"</div>");
+        auto negativeBase=runCompiledJob(input(inactive),oldPlan);
+        auto negative=runCompiledJob(input(inactive),columnPlan);
+        assert(negativeBase.length==1 && negative.length==1 &&
+            negativeBase[0].kind==EventKind.emitted && negative[0].kind==EventKind.emitted);
+        assert(negativeBase[0].payload.content.copy==negative[0].payload.content.copy);
+        assert(sectionPayload(negativeBase[0].payload,ownershipRegionSectionV1)==
+            sectionPayload(negative[0].payload,ownershipRegionSectionV1));
+    }
 }

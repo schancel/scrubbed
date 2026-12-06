@@ -151,3 +151,63 @@ No release, default switch or FairGazette deployment.
   and replay-scope gaps; `b4c2d6a` repaired exact trusted producer pin,
   stale/unavailable CAS, strict known shapes and complete envelope replay
   digest. All 11 local tests passed; final independent review/rerun pending.
+
+## Exact final-candidate source freeze
+
+All nine option implementations independently reviewed. Retained source
+refs and evidence tips:
+- A `ffbbba2ce3c31113e1fb406707c648f7dd32a149`, evidence `29b9c4a`;
+  11 native modules, 98 authored mode comparisons, strict legacy-renderable
+  map superset. R7 `e71850a` rejected (no useful gain), later R9 moderate
+  recovery independently passed. No fresh blind positive fragmentation.
+- B `ff5aacedb1403bed1621e6c458eed3601173dd3e`, evidence `4020ebf`;
+  9 modules, 118 independent fixtures × four configurations, final
+  same-post sidebar typed-shell guard. Fresh dev 7/7 exact raw, blind 0/8.
+  Rejected monotone `54dd9a1` and flat comparison `1e3f650` due no
+  independent gain; structured-canonical bound independently gated.
+- C `4d865c5b39a4d8000733eb426622504cbeaf6846`, evidence `2465ab7`;
+  header-only `2fd5664`, independently reviewed exact row/column
+  witness plus 14 negative cases; document support independently reviewed
+  19 negatives, actual source mapping and complete grid. Fresh blind no
+  omitted-positive evidence; hidden/inactive tabs deliberately abstain.
+- D `5722b496fa771d82d4969ac8afeb0a814c2df0b6`, evidence `ea807e0`;
+  exact ownership graph R5 `8d3fcb0` independently replayed 40 fixtures,
+  10 native modules. Native stage residual-primary guard `ca2f64c`
+  passed actual dev and fingerprint invariance. SMF branch `98fb405`
+  unintegrated (historical-only). No future source ownership without labels.
+- E `235e4552effa0d1bdc232fd9d9d357ca3d8d5809`, evidence `5127295`;
+  28 native modules and independent exact title/actor/context/review
+  evidence; 4938 historical disabled parity, validation title +8/974,
+  no other emitted field changes; fresh blind35 unchanged.
+- G accepted mapped helper `91e2208` + renderer failure reset `757259f`,
+  repeatedly exact public events and measured negative memory evidence for
+  R2a `5a41a4c` R2b `68fa1be` rejected. Final exact resource campaign
+  running against frozen candidate only.
+- F `c2667e96caa71e4d794889f3e321d9eb1ef28491`: independent review of
+  full evaluator and all nine authored native activation witnesses,
+  paired family uncertainty, denominator-only residual correction;
+  one-shot admission requires exact plan. Source-only audit 125 captures,
+  no cross-partition families/domains, URLs, raw/reference exact or near
+  duplicates or consumed historical identities; 46 dev/41 blind/38 final.
+- Downstream test-only `489556852f879d30978c1fe252d7f2e2e4e38a4d`
+  independently passed required-null omission matrix, actual prior runtime,
+  exact producer/replay permission and lifecycle, native MinHash; exact
+  successor prior profiles 12/12 and all-nine compatibility next.
+
+Integration repaired strict map retention and C support composition at
+`b34b951037d4b382ec0486130d827344b183014a`. C cannot bypass unclassified
+A region and vice versa; same-owner strict A never replaces established
+map without exact retained source subset. Independent A+C reviewer and
+second verifier reproduced the prior failure, independent corrected run
+13 authored cases exact isolated parity, combined four fragments and table.
+All nine flags explicit and dependencies validated; 112 full native test
+modules passed. Revised actual full prospective dev F1 81.018→86.599%,
+independent 41 pages unchanged across ablations, exact hashes in report.
+
+Final plan SHA `b8b3ada353b978d589f836c2df8667e49468f6c751decdc51ae80f57b2965929`;
+registry `c7dcfb6c19523a59a685ef5c111c3a37ccee7525ad384164e76dcfea2deafe22`;
+candidate exact above; matched join-control preservation true, all nine
+options evaluated separately and combined. Coordinator authorized final
+once after independent reviews and native/validation gates. No further
+runtime edits under this freeze. Experimental features not accepted for
+production simply because no-regression metrics pass.

@@ -578,12 +578,20 @@ private UiControlProof linkedUiControl(const ref HtmlTree tree, const ref Semant
             typedUiMarkup(mod) || typedUiMarkup(box) ||
             attribute(box,"style").length || hasAttribute(box,"inert")) return proof;
     const ariaHidden=attribute(box,"aria-hidden");
-    if (ariaHidden.length && !asciiEqualIgnoreCase(ariaHidden,"true")) return proof;
+    if (hasAttribute(box,"aria-hidden") && !asciiEqualIgnoreCase(ariaHidden,"true")) return proof;
     const id=buttonModuleToken(mod);
     if (!id.length || buttonModuleToken(box)!=id) return proof;
     if (enclosingSourceArticle(tree,a,proof.moduleNode)!=size_t.max ||
             independentArticle(tree,a,proof.moduleNode) ||
             !ownedPath(tree,a,proof.moduleNode,false,false,true)) return proof;
+    // An explicit dependent reader/review property on an otherwise
+    // ordinary source ancestor also defeats UI/editorial provenance.
+    for (size_t p=tree.nodes[proof.moduleNode].parentIndex; p!=size_t.max; p=tree.nodes[p].parentIndex) {
+        const propertyName=attribute(tree.nodes[p],"itemprop");
+        foreach (prop; ["comment","commentText","review","reviewBody","suggestedAnswer","acceptedAnswer"])
+            if (token(propertyName,prop) || token(propertyName,"https://schema.org/"~prop) ||
+                    token(propertyName,"http://schema.org/"~prop)) return proof;
+    }
     // The exact source path, including its module's ancestors, may not
     // be a reader, foreign object or separate active form. Only the
     // identified inactive lightbox shell may claim native hidden state.
@@ -616,13 +624,14 @@ private UiControlProof linkedUiControl(const ref HtmlTree tree, const ref Semant
                 marker(n,"advertising") || marker(n,"commentlist") || marker(n,"related") ||
                 hasAttribute(n,"aria-controls") || hasAttribute(n,"data-target") ||
                 hasAttribute(n,"data-mfp-src") || attribute(n,"href").length || hasAttribute(n,"disabled") ||
-                asciiEqualIgnoreCase(attribute(n,"aria-disabled"),"true") ||
+                (hasAttribute(n,"aria-disabled") && !asciiEqualIgnoreCase(attribute(n,"aria-disabled"),"false")) ||
+                (hasAttribute(n,"aria-hidden") && !asciiEqualIgnoreCase(attribute(n,"aria-hidden"),"false")) ||
                 !asciiEqualIgnoreCase(attribute(n,"aria-haspopup"),"dialog")) return proof;
         import std.algorithm.searching : startsWith;
         foreach (ref const att; n.attributes)
             if (att.name.startsWith("on")) return proof; // a conflicting explicit event target is not this protocol
         const expanded=attribute(n,"aria-expanded");
-        if (expanded.length && !asciiEqualIgnoreCase(expanded,"false")) return proof;
+        if (hasAttribute(n,"aria-expanded") && !asciiEqualIgnoreCase(expanded,"false")) return proof;
         bool button=(n.name=="a" && asciiEqualIgnoreCase(attribute(n,"role"),"button") &&
                      attribute(n,"tabindex")=="0") ||
                     (n.name=="button" && asciiEqualIgnoreCase(attribute(n,"type"),"button") &&
@@ -827,14 +836,21 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
     Projection outp;
     auto text = appender!string;
     string[] stack;
-    struct Outer { string name; bool opaque; }
+    struct Outer { string name; bool opaque, shapeForbidden; }
     Outer[] outer;
-    size_t opaqueOuter;
+    size_t opaqueOuter, forbiddenOuter;
     size_t begin;
-    bool inParagraph, paragraphOpaque, paragraphNested;
+    bool inParagraph, paragraphOpaque, paragraphNested, paragraphShapeUnsafe;
     size_t p;
     static bool knownInline(string name) pure {
         foreach (n; ["a","span","em","strong","b","i","u","s","small","sub","sup","mark","abbr","cite","q"])
+            if (asciiEqualIgnoreCase(name,n)) return true;
+        return false;
+    }
+    static bool forbiddenShapeTag(string name) pure {
+        foreach (n; ["textarea","title","noscript","xmp","iframe","noembed","noframes","plaintext",
+                "form","button","select","option","dialog","aside","nav","header","footer",
+                "template","script","style","pre","code","object"])
             if (asciiEqualIgnoreCase(name,n)) return true;
         return false;
     }
@@ -891,7 +907,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
             if (!closing) {
                 if (inParagraph) { outp.incomplete = true; paragraphOpaque = true; paragraphNested=true; }
                 else {
-                    paragraphNested=false;
+                    paragraphNested=false; paragraphShapeUnsafe=forbiddenOuter!=0;
                     inParagraph = true; begin = tagStart; text = appender!string;
                     paragraphOpaque = suspiciousAttributes || opaqueOuter; stack.length = 0;
                 }
@@ -899,7 +915,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 if (!inParagraph) { outp.incomplete = true; continue; }
                 if (decodedMarkup && suspiciousAttributes) paragraphOpaque = true;
                 auto normalized = normalize(text.data);
-                if (!paragraphNested && !stack.length && normalized.length &&
+                if (!paragraphNested && !paragraphShapeUnsafe && !stack.length && normalized.length &&
                         outp.observedParagraphs < maxAlternateParagraphs) {
                     ++outp.observedParagraphs;
                     outp.observedTextBytes += normalized.length;
@@ -925,8 +941,10 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
         } else {
             bool rawText = !closing && (asciiEqualIgnoreCase(name,"script") || asciiEqualIgnoreCase(name,"style") ||
                 asciiEqualIgnoreCase(name,"template"));
-            if (inParagraph) { outp.incomplete = true; paragraphOpaque = true; }
-            else if (!rawText) {
+            if (inParagraph) {
+                outp.incomplete = true; paragraphOpaque = true;
+                if (forbiddenShapeTag(name)) paragraphShapeUnsafe=true;
+            } else if (!rawText) {
                 // Exact paragraph matching is only available through known
                 // transparent wrappers. Unknown/hidden outer scopes are
                 // recorded as opaque and cannot lend paragraph witnesses.
@@ -939,7 +957,9 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 if (!closing && !voidTag) {
                     if (outer.length >= maxDepth) { outp.incomplete = true; break; }
                     bool opaque = !transparent || suspiciousAttributes;
-                    outer ~= Outer(name,opaque);
+                    const shapeForbidden=forbiddenShapeTag(name);
+                    outer ~= Outer(name,opaque,shapeForbidden);
+                    if (shapeForbidden) ++forbiddenOuter;
                     if (opaque) { ++opaqueOuter; outp.incomplete = true; }
                 } else if (closing) {
                     if (!outer.length || !asciiEqualIgnoreCase(outer[$-1].name,name) ||
@@ -947,6 +967,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                         outp.incomplete = true; break;
                     }
                     if (outer[$-1].opaque) --opaqueOuter;
+                    if (outer[$-1].shapeForbidden) --forbiddenOuter;
                     outer.length--;
                 } else outp.incomplete = true;
             } else outp.incomplete = true;
@@ -2182,10 +2203,18 @@ unittest {
     assert(!hasProof(source.replace("class='form-control'","class='form-control' name='editor'")));
     assert(!hasProof("<article>" ~ source ~ "</article>"));
     assert(!hasProof("<div class='comments'>" ~ source ~ "</div>"));
+    assert(!hasProof("<div itemprop='comment'>" ~ source ~ "</div>"));
+    assert(!hasProof(source.replace("aria-haspopup='dialog'","aria-haspopup='dialog' aria-expanded=''")));
+    assert(!hasProof(source.replace("aria-haspopup='dialog'","aria-haspopup='dialog' aria-disabled='unknown'")));
+
     assert(!hasProof("<div hidden>" ~ source ~ "</div>"));
     assert(!hasProof(source.replace("class='republish-popup'","class='republish-popup' itemscope itemtype='https://schema.org/Product'")));
     assert(!hasProof(source.replace("</textarea>","</textarea><input type='text'>")));
     assert(!hasProof(build("<p>Loading...</p>")));
     assert(!hasProof(build("<script>opaque source text " ~ p1 ~ p2 ~ "</script>")));
+    assert(!hasProof(build("<textarea><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></textarea>")));
+    assert(!hasProof(build("<xmp><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></xmp>")));
+    assert(!hasProof(build("<form><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></form>")));
+
 
 }

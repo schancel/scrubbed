@@ -19,7 +19,8 @@ private immutable string[] generalizedFlags = [
     `,"reconcile-source-evidence":true`,
     `,"recover-unclassified-editorial":true`,
     `,"include-document-support":true`,
-    `,"include-primary-column-support":true`
+    `,"include-primary-column-support":true`,
+    `,"generalize-structured-alternates":true`
 ];
 
 // Primary-column support is a separate opt-in of document support, not a
@@ -49,6 +50,8 @@ string generalizationModeOptions(string aliasName) pure {
             return owned ~ region ~ generalizedFlags[6];
         case "ownership-generalized-primary-column-support":
             return owned ~ region ~ generalizedFlags[6] ~ generalizedFlags[7];
+        case "ownership-generalized-structured-alternates":
+            return alternates ~ generalizedFlags[8];
         default: break;
     }
     enum fullPrefix = "ownership-gen-all-";
@@ -88,7 +91,7 @@ unittest {
     assert(generalizationModeOptions("ownership-gen-source-0") == old ~ sourceRender);
     auto one = generalizationModeOptions("ownership-gen-all-1");
     assert(one == old ~ generalizedFlags[0]);
-    auto all = generalizationModeOptions("ownership-gen-all-255");
+    auto all = generalizationModeOptions("ownership-gen-all-511");
     foreach (flag; generalizedFlags) assert(all.canFind(flag));
     assert(generalizationModeOptions("ownership-generalized-tables") ==
         owned ~ region ~ generalizedFlags[1]);
@@ -98,7 +101,9 @@ unittest {
         owned ~ region ~ generalizedFlags[6] ~ generalizedFlags[7]);
     assert(generalizationModeOptions("ownership-gen-all-192") ==
         old ~ generalizedFlags[6] ~ generalizedFlags[7]);
-    foreach (invalid; ["ownership-default", "ownership-gen-all-256", "ownership-gen-all-128",
+    assert(generalizationModeOptions("ownership-generalized-structured-alternates") ==
+        alternates ~ generalizedFlags[8]);
+    foreach (invalid; ["ownership-default", "ownership-gen-all-512", "ownership-gen-all-128",
             "ownership-gen-all-01", "ownership-gen-all-", "ownership-gen-source-abc",
             "ownership-gen-source-999"])
         assert(!generalizationModeOptions(invalid).length);

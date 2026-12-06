@@ -488,7 +488,7 @@ private bool appendConventionalRegion(const ref HtmlTree source, const ref Seman
         scope const size_t[] ancillary, out SemanticRegion region) pure {
     auto keep=new bool[source.nodes.length];
     keep[collection]=true;
-    retainBranch(source,facts,collection,heading,keep);
+    if(heading!=discussionNoSource) retainBranch(source,facts,collection,heading,keep);
     foreach(p; ancillary) retainBranch(source,facts,collection,p,keep);
     size_t aggregate;
     foreach(ref const post; posts) {
@@ -500,7 +500,7 @@ private bool appendConventionalRegion(const ref HtmlTree source, const ref Seman
         // disappear simply because they were outside the posting body.
         retainBranch(source,facts,collection,post.body,keep);
         retainBranch(source,facts,collection,post.author,keep);
-        retainBranch(source,facts,collection,post.posted,keep);
+        if(post.posted!=discussionNoSource) retainBranch(source,facts,collection,post.posted,keep);
         for(size_t i=post.root+1;i<facts.nodes[post.root].subtreeEnd;++i) {
             if(i==post.body) {i=facts.nodes[i].subtreeEnd-1;continue;}
             const ref node=source.nodes[i];
@@ -625,6 +625,214 @@ private SemanticExtraction conventionalForum(const ref HtmlTree source, const re
     return found;
 }
 
+// bbPress supplies a different repeated ownership relation: the lead topic
+// and response loop share an explicit topic id, each posting's id is
+// reasserted by its typed class and permalink, and its body and author role
+// are disjoint direct children. A topic-parent class is collection evidence,
+// NOT a claim that a reply answers the initiating post.
+private ConventionalPost bbpressPost(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        const size_t[string] ids, size_t root, string topic, bool lead, ref string location,
+        bool headingEcho) pure {
+    const ref node=source.nodes[root];
+    auto id=attr(node,"id");
+    enum prefix="post-";
+    // A duplicate topic identifier echoed by the independently verified
+    // heading does not make the *body* foreign. The graph's global ID
+    // validation will still suppress that nonunique sourceId.
+    bool ownId=uniqueSourceId(ids,id);
+    if(lead && headingEcho) {
+        auto count=id in ids;
+        ownId=count !is null && *count==2;
+    }
+    if(node.name!="div" || !ownId || id.length<=prefix.length ||
+            id[0..prefix.length]!=prefix || !allDigits(id[prefix.length..$]) ||
+            !classRole(node,id) || !classRole(node,"status-publish") ||
+            !classRole(node,lead ? "type-topic" : "type-reply") ||
+            hasAttribute(node,"itemscope") || facts.nodes[root].has(SemanticNodeFlag.article) ||
+            facts.nodes[root].has(SemanticNodeFlag.articleBody) ||
+            facts.nodes[root].has(SemanticNodeFlag.discussion)) return ConventionalPost.init;
+    if(lead ? id!=prefix~topic : !classRole(node,"bbp-parent-topic-"~topic))
+        return ConventionalPost.init;
+    auto bodyRole=lead?"bbp-topic-content":"bbp-reply-content";
+    auto authorRole=lead?"bbp-topic-author":"bbp-reply-author";
+    size_t body=discussionNoSource, authorBlock=discussionNoSource;
+    for(size_t i=root+1;i<facts.nodes[root].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!visibleElement(source,facts,i)) continue;
+        const ref child=source.nodes[i];
+        if(foreignScope(child,facts,i)) return ConventionalPost.init;
+        if(classRole(child,bodyRole) && body==discussionNoSource) body=i;
+        else if(classRole(child,authorRole) && authorBlock==discussionNoSource) authorBlock=i;
+        else if(!classRole(child,"bbp-admin-links")) return ConventionalPost.init;
+    }
+    if(body==discussionNoSource || authorBlock==discussionNoSource) return ConventionalPost.init;
+    // Nested independent postings are not attributed to this body. An
+    // explicit quote remains a part of its posting's submitted text.
+    for(size_t i=body+1;i<facts.nodes[body].subtreeEnd;++i) {
+        const ref child=source.nodes[i];
+        const ref f=facts.nodes[i];
+        if(f.has(SemanticNodeFlag.hidden) || child.name=="blockquote" || child.name=="q") {
+            i=f.subtreeEnd-1;continue;
+        }
+        if(f.has(SemanticNodeFlag.reply) || f.has(SemanticNodeFlag.discussion) || hasAttribute(child,"itemscope"))
+            return ConventionalPost.init;
+    }
+    auto dateRole=lead?"bbp-topic-post-date":"bbp-reply-post-date";
+    auto permalinkRole=lead?"bbp-topic-permalink":"bbp-reply-permalink";
+    size_t author=discussionNoSource, date=discussionNoSource;
+    for(size_t i=authorBlock+1;i<facts.nodes[authorBlock].subtreeEnd;++i) {
+        const ref child=source.nodes[i];
+        const ref f=facts.nodes[i];
+        if(f.has(SemanticNodeFlag.hidden)) {i=f.subtreeEnd-1;continue;}
+        if(foreignScope(child,facts,i)) return ConventionalPost.init;
+        if(!visibleElement(source,facts,i)) continue;
+        if(classRole(child,"bbp-user-nicename") || classRole(child,"bbp-author-name")) {
+            if(author!=discussionNoSource) return ConventionalPost.init;
+            author=i;
+        }
+        if(classRole(child,dateRole)) {
+            if(date!=discussionNoSource) return ConventionalPost.init;
+            date=i;
+        }
+    }
+    if(author==discussionNoSource || date==discussionNoSource) return ConventionalPost.init;
+    size_t permalink=discussionNoSource, posted=discussionNoSource;
+    bool ambiguousPosted;
+    for(size_t i=date+1;i<facts.nodes[date].subtreeEnd;++i) {
+        if(facts.nodes[i].has(SemanticNodeFlag.hidden)) {i=facts.nodes[i].subtreeEnd-1;continue;}
+        const ref child=source.nodes[i];
+        if(foreignScope(child,facts,i)) return ConventionalPost.init;
+        if(child.name=="a" && classRole(child,permalinkRole) && visibleElement(source,facts,i)) {
+            if(permalink!=discussionNoSource) return ConventionalPost.init;
+            permalink=i;
+        }
+        if(child.name=="time" && visibleElement(source,facts,i)) {
+            if(posted!=discussionNoSource || hasAttribute(child,"name") || hasAttribute(child,"property") ||
+                    (hasAttribute(child,"itemprop") && attr(child,"itemprop")!="datePublished") ||
+                    !explicitMachineDate(attr(child,"datetime"))) ambiguousPosted=true;
+            else posted=i;
+        }
+    }
+    if(permalink==discussionNoSource) return ConventionalPost.init;
+    auto href=attr(source.nodes[permalink],"href");
+    if(attr(source.nodes[permalink],"title")!="#"~id[prefix.length..$] || !href.length)
+        return ConventionalPost.init;
+    if(lead) {
+        // A lead permalink is the source topic location. Response
+        // permalinks must refer to exactly this same URL and their own
+        // unique id, or a same-document fragment.
+        if(location.length || href.length>maxSemanticReplyFieldBytes || href[0]=='#') return ConventionalPost.init;
+        foreach(c;href) if(c<=' ' || c=='#') return ConventionalPost.init;
+        location=href;
+    } else if(href!="#"~id && href!=location~"#"~id) return ConventionalPost.init;
+    size_t bytes;
+    auto authorText=conventionalPlain(source,facts,author,bytes,maxSemanticReplyFieldBytes);
+    if(!authorText.length) return ConventionalPost.init;
+    if(ambiguousPosted) posted=discussionNoSource;
+    return ConventionalPost(root,body,author,posted,authorText,
+        posted==discussionNoSource ? null : attr(source.nodes[posted],"datetime"),null);
+}
+private SemanticExtraction bbpressForum(const ref HtmlTree source, const ref SemanticAnalysis facts) pure {
+    SemanticExtraction none;
+    none.abstained=true;
+    size_t body=discussionNoSource, collection=discussionNoSource;
+    foreach(i,ref const node;source.nodes) {
+        if(node.name=="body" && classRole(node,"bbpress") && classRole(node,"single-topic") &&
+                !facts.nodes[i].has(SemanticNodeFlag.hidden)) {
+            if(body!=discussionNoSource) return none;
+            body=i;
+        }
+        if(visibleElement(source,facts,i) && (facts.nodes[i].has(SemanticNodeFlag.article) ||
+                facts.nodes[i].has(SemanticNodeFlag.articleBody))) return none;
+    }
+    if(body==discussionNoSource) return none;
+    size_t[string] ids;
+    foreach(i,ref const node;source.nodes) {
+        foreach(ref const a;node.attributes) if(a.name=="id" && safeId(a.value)) ++ids[a.value];
+        if(i>body && i<facts.nodes[body].subtreeEnd && visibleElement(source,facts,i) &&
+                node.name=="div" && attr(node,"id")=="bbpress-forums") {
+            if(collection!=discussionNoSource) return none;
+            collection=i;
+        }
+    }
+    if(collection==discussionNoSource || !uniqueSourceId(ids,"bbpress-forums") ||
+            foreignScope(source.nodes[collection],facts,collection)) return none;
+    size_t lead=discussionNoSource, replies=discussionNoSource;
+    size_t[] ancillary;
+    for(size_t i=collection+1;i<facts.nodes[collection].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        const ref node=source.nodes[i];
+        if(!visibleElement(source,facts,i) || foreignScope(node,facts,i)) return none;
+        if(node.name=="ul" && classRole(node,"bbp-lead-topic") && lead==discussionNoSource) lead=i;
+        else if(node.name=="ul" && classRole(node,"bbp-replies") && replies==discussionNoSource) replies=i;
+        else if(classRole(node,"bbp-pagination") || classRole(node,"bbp-no-reply")) {
+            // Exact template controls/notice may coexist. Retain text as
+            // unassigned reader context if not a pagination-only control.
+            for(size_t j=i+1;j<facts.nodes[i].subtreeEnd;++j) {
+                if(facts.nodes[j].has(SemanticNodeFlag.hidden)) continue;
+                if(foreignScope(source.nodes[j],facts,j) ||
+                        classRole(source.nodes[j],"bbp-topic-content") ||
+                        classRole(source.nodes[j],"bbp-reply-content")) return none;
+            }
+            if(classRole(node,"bbp-no-reply")) ancillary~=i;
+        } else return none;
+    }
+    if(lead==discussionNoSource || replies==discussionNoSource || lead>=replies) return none;
+    auto leadId=attr(source.nodes[lead],"id");
+    enum leadPrefix="bbp-topic-", leadSuffix="-lead";
+    if(leadId.length<=leadPrefix.length+leadSuffix.length || leadId[0..leadPrefix.length]!=leadPrefix ||
+            leadId[$-leadSuffix.length..$]!=leadSuffix || !uniqueSourceId(ids,leadId)) return none;
+    auto topic=leadId[leadPrefix.length..$-leadSuffix.length];
+    if(!allDigits(topic) || !classRole(source.nodes[body],"postid-"~topic) ||
+            attr(source.nodes[replies],"id")!="topic-"~topic~"-replies" ||
+            !uniqueSourceId(ids,attr(source.nodes[replies],"id"))) return none;
+    // WordPress topic headings may echo the lead post id. Only a
+    // single direct heading sibling before this collection is a
+    // corroborated presentation duplicate; unrelated duplicate ids
+    // remain a hard rejection and graph IDs are always globally unique.
+    auto forumRoot=source.nodes[collection].parentIndex;
+    size_t heading=discussionNoSource;
+    if(forumRoot==discussionNoSource || foreignScope(source.nodes[forumRoot],facts,forumRoot))
+        return none;
+    auto leadPostId="post-"~topic;
+    for(size_t i=forumRoot+1;i<facts.nodes[forumRoot].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(i==collection || !facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        const ref node=source.nodes[i];
+        if(i<collection && (node.name=="h1" || node.name=="h2") && attr(node,"id")==leadPostId &&
+                heading==discussionNoSource && !foreignScope(node,facts,i)) heading=i;
+        else return none;
+    }
+    const echoCount=leadPostId in ids;
+    bool headingEcho=heading!=discussionNoSource && echoCount !is null && *echoCount==2;
+    if(!headingEcho) return none;
+    ConventionalPost[] posts;
+    string location;
+    foreach(loop; [lead,replies]) {
+        size_t owner=discussionNoSource;
+        for(size_t i=loop+1;i<facts.nodes[loop].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+            if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+            const ref node=source.nodes[i];
+            if(node.name!="li" || foreignScope(node,facts,i)) return none;
+            if(classRole(node,"bbp-body") && owner==discussionNoSource) owner=i;
+            else if(!classRole(node,"bbp-header") && !classRole(node,"bbp-footer")) return none;
+        }
+        if(owner==discussionNoSource) return none;
+        size_t count;
+        for(size_t i=owner+1;i<facts.nodes[owner].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+            if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+            auto post=bbpressPost(source,facts,ids,i,topic,loop==lead,location,headingEcho);
+            if(post.root==discussionNoSource || posts.length==maxSemanticReplies) return none;
+            posts~=post;++count;
+        }
+        if((loop==lead && count!=1) || !count) return none;
+    }
+    if(posts.length<2) return none;
+    SemanticRegion region;
+    if(!appendConventionalRegion(source,facts,forumRoot,heading,posts,ancillary,region)) return none;
+    SemanticExtraction found;
+    found.regions=[region];found.discussionEvidence=true;
+    return found;
+}
+
 /// Existing explicit discussion decisions remain authoritative. Only the
 /// experimental graph path may recover a fully witnessed conventional
 /// topic when the existing architecture retained no discussion region.
@@ -633,6 +841,8 @@ package SemanticExtraction extractGeneralizedDiscussionBlocksFromFacts(const ref
     auto prior=extractDiscussionBlocksArchitectureFromFacts(source,facts);
     if(prior.limitExceeded || prior.regions.length) return prior;
     auto candidate=conventionalForum(source,facts);
+    if(!candidate.regions.length && facts.valid && facts.nodes.length==source.nodes.length)
+        candidate=bbpressForum(source,facts);
     return candidate.regions.length ? candidate : prior;
 }
 
@@ -782,6 +992,24 @@ package DiscussionGraphV1 buildDiscussionGraphFromFacts(const ref HtmlTree sourc
                     !ownedField(body,ordinal) || !classRole(source.nodes[body],"content")) continue;
             auto parent=source.nodes[body].parentIndex;
             if(parent==discussionNoSource || attr(source.nodes[parent],"id")!="post_content"~id[1..$]) continue;
+            selectedBody[ordinal]=body;
+            conventionalBody[ordinal]=true;
+        }
+    }
+    bool bbpressRegion;
+    if(generalized && region.kind==SemanticRegionKind.forum) {
+        for(size_t i=region.sourceRoot+1;i<analysis.nodes[region.sourceRoot].subtreeEnd;i=analysis.nodes[i].subtreeEnd)
+            bbpressRegion |= attr(source.nodes[i],"id")=="bbpress-forums";
+    }
+    if(bbpressRegion) {
+        foreach(ordinal,ref const reply;region.replies) {
+            auto root=reply.sourceRoot, body=reply.bodySource;
+            auto id=attr(source.nodes[root],"id");
+            if(id.length<=5 || id[0..5]!="post-" || !allDigits(id[5..$]) ||
+                    !classRole(source.nodes[root],id) || body==discussionNoSource ||
+                    !ownedField(body,ordinal) || source.nodes[body].parentIndex!=root) continue;
+            if(!((classRole(source.nodes[root],"type-topic") && classRole(source.nodes[body],"bbp-topic-content")) ||
+                 (classRole(source.nodes[root],"type-reply") && classRole(source.nodes[body],"bbp-reply-content")))) continue;
             selectedBody[ordinal]=body;
             conventionalBody[ordinal]=true;
         }
@@ -1296,5 +1524,71 @@ unittest {
         assert(badPrior.regions.length==result.regions.length);
         foreach(i,ref r;badPrior.regions)
             assert(r.sourceRoot==result.regions[i].sourceRoot && r.tree.nodes==result.regions[i].tree.nodes);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    import std.array : replace;
+
+    string post(bool lead, string id, string dateField="Two days ago") {
+        auto role=lead?"topic":"reply";
+        auto href=lead?"https://example.test/forums/topic/sample/":"https://example.test/forums/topic/sample/#post-"~id;
+        return "<div id='post-"~id~"' class='post-"~id~" status-publish type-"~role~
+            (lead?"": " reply bbp-parent-topic-100")~"'><div class='bbp-"~role~"-author'>"~
+            "<div class='bbp-"~role~"-author-info'><p class='bbp-user-nicename'>Reader "~id~"</p></div>"~
+            "<p class='bbp-"~role~"-post-date'><a class='bbp-"~role~"-permalink' title='#"~
+            id~"' href='"~href~"'>"~dateField~"</a></p></div>"~
+            "<div class='bbp-"~role~"-content'><p>Reader body "~id~" and its details.</p>"~
+            "<blockquote>Quoted material from the source.</blockquote></div></div>";
+    }
+    enum pre="<body class='bbpress single-topic postid-100'><div class='content'>"~
+        "<h2 id='post-100'>Topic heading</h2><div id='bbpress-forums'>"~
+        "<ul class='bbp-lead-topic' id='bbp-topic-100-lead'><li class='bbp-body'>";
+    enum separator="</li></ul><div class='bbp-pagination'>Pagination</div>"~
+        "<ul class='bbp-replies' id='topic-100-replies'><li class='bbp-body'>";
+    enum end="</li></ul><div class='bbp-no-reply'>Forum reply policy.</div></div></div></body>";
+    auto markup=pre~post(true,"100")~separator~post(false,"102",
+        "<time itemprop='datePublished' datetime='2026-03-03T09:00:00Z'>March 3</time>")~end;
+    auto parsed=parseHtml(cast(const(ubyte)[])markup);
+    auto facts=analyzeSemanticHtml(parsed.tree);
+    auto old=extractDiscussionBlocksArchitectureFromFacts(parsed.tree,facts);
+    assert(!old.regions.length);
+    auto extraction=extractGeneralizedDiscussionBlocks(parsed.tree);
+    assert(extraction.regions.length==1 && extraction.regions[0].kind==SemanticRegionKind.forum);
+    auto graph=buildDiscussionGraph(parsed.tree,extraction.regions[0].sourceRoot,true,true);
+    assert(graph.valid && graph.vertices.length==2);
+    assert(!graph.vertices[0].sourceId.length); // duplicate heading echo never becomes graph identity
+    assert(graph.vertices[1].sourceId=="post-102" && graph.vertices[1].parentOrdinal==discussionNoSource);
+    assert(graph.vertices[0].posted.state==DiscussionFieldState.unknown);
+    assert(graph.vertices[1].posted.value=="2026-03-03T09:00:00Z");
+    assert(graph.vertices[0].author.value=="Reader 100" && graph.vertices[1].author.value=="Reader 102");
+    foreach(ref v;graph.vertices)
+        assert(v.explicitBody==v.body && v.body.canFind("Quoted material") &&
+            v.explicitBodySource==v.bodySource && v.bodySource!=discussionNoSource);
+    import effects.html_markdown : renderMarkdown;
+    auto rendered=renderMarkdown(extraction.regions[0].tree);
+    assert(rendered.canFind("Topic heading") && rendered.canFind("Forum reply policy.") &&
+        !rendered.canFind("Pagination"));
+    foreach(bad;[
+        markup.replace("postid-100","postid-200"),
+        markup.replace("topic-100-replies","topic-200-replies"),
+        markup.replace("bbp-parent-topic-100","bbp-parent-topic-200"),
+        markup.replace("/forums/topic/sample/#post-102","/forums/topic/foreign/#post-102"),
+        markup.replace("title='#102'","title='#100'"),
+        markup.replace("id='post-100'>Topic heading","id='unrelated'>Topic heading"),
+        markup.replace("<h2 id='post-100'>Topic heading","<h2 id='post-100'>Topic heading</h2><h2 id='post-100'>Other heading"),
+        markup.replace("</body>","<div id='post-102'>Unrelated duplicate</div></body>"),
+        markup.replace("</body>","<article>Independent editorial text.</article></body>"),
+        markup.replace("<p>Reader body 102", "<div class='reply'>Unowned nested reply</div><p>Reader body 102")
+    ]) {
+        auto badParsed=parseHtml(cast(const(ubyte)[])bad);
+        auto badFacts=analyzeSemanticHtml(badParsed.tree);
+        auto oldBad=extractDiscussionBlocksArchitectureFromFacts(badParsed.tree,badFacts);
+        auto newBad=extractGeneralizedDiscussionBlocks(badParsed.tree);
+        assert(oldBad.regions.length==newBad.regions.length);
+        foreach(i,ref r;oldBad.regions)
+            assert(r.sourceRoot==newBad.regions[i].sourceRoot && r.tree.nodes==newBad.regions[i].tree.nodes);
     }
 }

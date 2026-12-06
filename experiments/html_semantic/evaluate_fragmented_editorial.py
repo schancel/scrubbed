@@ -13,21 +13,27 @@ import subprocess
 from pathlib import Path
 from run_followup_final import article_metrics, aggregate_article, paired_article
 
-MODES = ("baseline", "cluster", "baseline-joins", "cluster-joins")
+MODES = ("baseline", "cluster", "unclassified", "baseline-joins", "cluster-joins", "unclassified-joins")
 
-def evaluate(manifest: Path, probe: Path, label: str, modes: list[str], language: str|None = None):
+def evaluate(manifest: Path, probe: Path, label: str, modes: list[str], language: str|None = None, article_labels: bool = False):
     raw = manifest.read_bytes()
     cases = json.loads(raw)
     assert isinstance(cases, list)
     # Explicitly restrict to developer-supplied non-final manifests. Historical
     # "heldout" labels in optimization-split-v1 denote original dev records
     # only. A role marked final or an ambiguous original split is not accepted.
-    if "final" in manifest.as_posix().lower().split("/")[-2:] or any(
+    if any("final" in p.lower() for p in manifest.parts[-2:]) or any(
         c.get("partition") == "final" or c.get("original_split", "dev") != "dev" or
         c.get("split") not in (None, "dev", "heldout", "validation")
         for c in cases):
         raise ValueError("refusing final/unknown corpus")
-    cases = [c for c in cases if language is None or c.get("language")==language]
+    cases = [c for c in cases if (language is None or c.get("language")==language) and
+             (not article_labels or c.get("gold") and c.get("page_type") in
+              ("article","statistical-release","civic","civic-notice","liveblog"))]
+    if not cases: raise ValueError("no article cases")
+    families=sorted({c.get("publisher_family") or c.get("registrable_domain") or "unknown" for c in cases})
+    family_codes={f:f"family:{i+1:03}" for i,f in enumerate(families)}
+    manifest_hash=hashlib.sha256(raw).hexdigest()
     root = manifest.parent
     for c in cases:
         if hashlib.sha256((root/c["path"]).read_bytes()).hexdigest() != c["sha256"]:
@@ -45,16 +51,21 @@ def evaluate(manifest: Path, probe: Path, label: str, modes: list[str], language
             rows=[json.loads(r) for r in proc.stdout.splitlines()]
             if len(rows)!=len(batch): raise ValueError("probe record count mismatch")
             for c,r in zip(batch,rows):
-                channels=["all","language:"+str(c.get("language","unknown"))]
                 family=c.get("publisher_family") or c.get("registrable_domain") or "unknown"
+                size=(root/c["path"]).stat().st_size
+                channels=["all","language:"+str(c.get("language","unknown")),
+                          "type:"+str(c.get("page_type","unknown")),
+                          "size:"+("<64KiB" if size<65536 else "<1MiB" if size<1048576 else ">=1MiB"),
+                          family_codes[family]]
                 m=article_metrics(c,r,root,c)
                 for ch in channels:
                     allrows[ch].append((family,m));counts[ch]+=bool(r["selected"])
         result[mode]=allrows
         for ch,rows in allrows.items():
-            yield dict(cohort=label, manifest_sha256=hashlib.sha256(raw).hexdigest(),mode=mode,
+            yield dict(cohort=label, manifest_sha256=manifest_hash,mode=mode,
                 slice=ch, families=len({f for f,_ in rows}), selected=counts[ch],**aggregate_article(rows))
-    for candidate,baseline in (("cluster","baseline"),("cluster-joins","baseline-joins")):
+    for candidate,baseline in (("cluster","baseline"),("cluster-joins","baseline-joins"),
+                               ("unclassified","baseline"),("unclassified-joins","baseline-joins")):
         if candidate not in result or baseline not in result: continue
         for ch,rows in result[candidate].items():
             comp=paired_article(result[baseline][ch],rows)
@@ -68,10 +79,11 @@ def main():
     parser.add_argument("--label",required=True)
     parser.add_argument("--modes",default=",".join(MODES))
     parser.add_argument("--language")
+    parser.add_argument("--article-labels",action="store_true")
     args=parser.parse_args()
     modes=args.modes.split(",")
     if not set(modes)<=set(MODES):raise ValueError("unknown modes")
-    for row in evaluate(args.manifest,args.probe,args.label,modes,args.language):
+    for row in evaluate(args.manifest,args.probe,args.label,modes,args.language,args.article_labels):
         print(json.dumps(row,sort_keys=True,separators=(",",":")))
 
 if __name__=="__main__":main()

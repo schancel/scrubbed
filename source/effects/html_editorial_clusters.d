@@ -56,10 +56,10 @@ private string nearestLanguage(const ref HtmlTree tree, size_t i) pure {
 /// A new detached language-labelled block is ambiguity, not proof of either
 /// editorial ownership or foreign text. Abstain rather than drop it or mix
 /// it into the primary. Inline words and explicit quotes remain intact.
-private bool ambiguousLanguage(const ref HtmlTree source, size_t i, string primary) pure {
+private bool ambiguousLanguage(const ref HtmlTree source, size_t i, string primary, bool hasExplicitOwner) pure {
     const ref node = source.nodes[i];
     if (node.name != "div" && node.name != "section" &&
-            node.name != "article") return false;
+            (hasExplicitOwner || node.name != "p") && node.name != "article") return false;
     auto lang = attribute(node, "lang");
     auto xml = attribute(node, "xml:lang");
     if (lang.length && xml.length && !asciiEqual(languagePrimary(lang),languagePrimary(xml))) return true;
@@ -108,6 +108,97 @@ private size_t unicodeUnits(string text) pure nothrow @nogc {
     return units;
 }
 
+// Page-level article declaration plus an independent visible title witness
+// can justify a better *unclassified* compatibility selection; it cannot
+// prove who owns the selected generic DOM wrapper or its source metadata.
+private string normalizedTitle(string value) pure {
+    import std.array : appender;
+    import std.utf : decode, UseReplacementDchar;
+    import std.uni : isSpace;
+    if (value.length > 4096) return null;
+    auto output = appender!string;
+    bool pending;
+    for (size_t at; at < value.length;) {
+        const c = decode!(UseReplacementDchar.yes)(value, at);
+        if (isSpace(c)) pending = output.data.length != 0;
+        else {
+            if (pending) output.put(' ');
+            pending = false;
+            output.put(c);
+        }
+    }
+    return output.data;
+}
+
+private size_t articleTitleWitness(const ref HtmlTree source, const ref SemanticAnalysis facts) pure {
+    string title;
+    bool sawType, sawTitle;
+    size_t headline = none;
+    foreach (i, ref const node; source.nodes) {
+        if (node.name == "meta") {
+            bool inHead;
+            for (size_t p = node.parentIndex; p != none && p < i; p = source.nodes[p].parentIndex) {
+                if (source.nodes[p].name == "head") { inHead = true; break; }
+            }
+            if (!inHead) continue;
+            auto property = attribute(node,"property");
+            if (asciiEqual(property,"og:type")) {
+                if (sawType || !asciiEqual(attribute(node,"content"),"article")) return none;
+                sawType = true;
+            } else if (asciiEqual(property,"og:title")) {
+                if (sawTitle) return none;
+                sawTitle = true;
+                title = normalizedTitle(attribute(node,"content"));
+            }
+        } else if (node.name == "h1" && facts.nodes[i].visibleTextBytes &&
+                !facts.nodes[i].has(SemanticNodeFlag.hidden)) {
+            bool hidden;
+            for (size_t p = i; p != none;) {
+                hidden |= explicitEditorialRecoveryVisibilityBoundary(source.nodes[p]);
+                auto next = source.nodes[p].parentIndex;
+                if (next != none && next >= p) return none;
+                p = next;
+            }
+            if (hidden) continue;
+            if (headline != none) return none;
+            headline = i;
+        }
+    }
+    if (!sawType || !sawTitle || !title.length || headline == none) return none;
+    string observed;
+    const end = facts.nodes[headline].subtreeEnd;
+    if (end <= headline || end > source.nodes.length) return none;
+    foreach (i; headline+1 .. end) {
+        if (source.nodes[i].kind != HtmlNodeKind.text ||
+                facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if (observed.length + source.nodes[i].text.length > 4096) return none;
+        observed ~= source.nodes[i].text;
+    }
+    return normalizedTitle(observed) == title ? headline : none;
+}
+
+private bool closeTitleContext(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        size_t cluster, size_t headline) pure {
+    size_t d;
+    for (size_t p = cluster; p != none && d <= 3; ++d) {
+        auto tag = source.nodes[p].name;
+        if (tag == "body" || tag == "html" || tag == "head") break;
+        if (p <= headline && headline < facts.nodes[p].subtreeEnd) {
+            size_t h;
+            for (size_t q = headline; q != p;) {
+                auto next = source.nodes[q].parentIndex;
+                if (next == none || next >= q || ++h > 3) return false;
+                q = next;
+            }
+            return true;
+        }
+        auto next = source.nodes[p].parentIndex;
+        if (next != none && next >= p) return false;
+        p = next;
+    }
+    return false;
+}
+
 /// The actual winning subtree must be inside the exact explicit article
 /// owner. A narrow div/section may be chosen only when three or more of its
 /// independent *direct* container children carry credible prose. This models
@@ -118,9 +209,9 @@ private size_t unicodeUnits(string text) pure nothrow @nogc {
 /// authority. All visible nodes of the prior retained subtree must survive.
 /// The returned root is the proven article owner, not the selected cluster's
 /// layout wrapper; connective ancestors are retained without additional text.
-package SemanticRegion selectFragmentedEditorialClusterFromFacts(
+private SemanticRegion recoverClusterFromFacts(
         const ref HtmlTree source, const ref SemanticAnalysis facts, size_t legacyRoot,
-        scope const(size_t)[] excludedRoots = null) pure {
+        scope const(size_t)[] excludedRoots, bool unclassified) pure {
     const n = source.nodes.length;
     if (!facts.valid || n == 0 || n > maxNodes || facts.nodes.length != n ||
             legacyRoot >= n || source.nodes[legacyRoot].kind != HtmlNodeKind.element)
@@ -141,12 +232,17 @@ package SemanticRegion selectFragmentedEditorialClusterFromFacts(
         if (next != none && next >= p) return SemanticRegion.init;
         p = next;
     }
-    if (owner == none || owner == legacyRoot || bodyOwner == legacyRoot) return SemanticRegion.init;
-    if (bodyOwner != none && bodyOwner < owner) return SemanticRegion.init;
+    if (unclassified) {
+        if (owner != none || bodyOwner != none) return SemanticRegion.init;
+    } else if (owner == none || owner == legacyRoot || bodyOwner == legacyRoot ||
+            (bodyOwner != none && bodyOwner < owner)) return SemanticRegion.init;
+    const explicitOwner = owner;
+    const headline = unclassified ? articleTitleWitness(source,facts) : none;
+    if (unclassified && headline == none) return SemanticRegion.init;
     const priorLanguage = nearestLanguage(source, legacyRoot);
     for (size_t p = legacyRoot; p != owner; p = source.nodes[p].parentIndex)
         if (blocked(source, facts, p, owner)) return SemanticRegion.init;
-    const ownerEnd = facts.nodes[owner].subtreeEnd;
+    size_t ownerEnd = unclassified ? n : facts.nodes[owner].subtreeEnd;
     if (ownerEnd <= legacyRoot || ownerEnd > n) return SemanticRegion.init;
     size_t previousEnd;
     foreach (root; excludedRoots) {
@@ -163,6 +259,7 @@ package SemanticRegion selectFragmentedEditorialClusterFromFacts(
     for (size_t p = source.nodes[legacyRoot].parentIndex; p != owner;
             p = source.nodes[p].parentIndex) {
         if (bodyOwner != none && p < bodyOwner) break;
+        if (unclassified && !closeTitleContext(source,facts,p,headline)) continue;
         if (source.nodes[p].name != "div" && source.nodes[p].name != "section") continue;
         const end = facts.nodes[p].subtreeEnd;
         if (end <= legacyRoot || end > ownerEnd ||
@@ -185,11 +282,15 @@ package SemanticRegion selectFragmentedEditorialClusterFromFacts(
         if (cluster != none) break; // never broaden to a more remote ancestor
     }
     if (cluster == none) return SemanticRegion.init;
+    if (unclassified) {
+        owner = cluster; // exact retained DOM root, explicitly not authority
+        ownerEnd = facts.nodes[owner].subtreeEnd;
+    }
 
     auto mask = new bool[ownerEnd - owner];
     // Exact connective ancestor chain (no unrelated header, nav or sibling).
     for (size_t p = cluster;; p = source.nodes[p].parentIndex) {
-        if (blocked(source, facts, p, owner)) return SemanticRegion.init;
+        if (blocked(source, facts, p, explicitOwner)) return SemanticRegion.init;
         mask[p-owner] = true;
         if (p == owner) break;
     }
@@ -205,15 +306,25 @@ package SemanticRegion selectFragmentedEditorialClusterFromFacts(
                 source.nodes[i].parentIndex >= i || !mask[source.nodes[i].parentIndex-owner])
             return SemanticRegion.init;
         if ((at < excludedRoots.length && excludedRoots[at] == i) ||
-                blocked(source, facts, i, owner)) {
+                blocked(source, facts, i, explicitOwner)) {
             while (at < excludedRoots.length && excludedRoots[at] < end) ++at;
             i = end;
             continue;
         }
         if ((facts.nodes[i].has(SemanticNodeFlag.articleBody) && i != bodyOwner) ||
-                ambiguousLanguage(source,i,priorLanguage)) return SemanticRegion.init;
+                ambiguousLanguage(source,i,priorLanguage,!unclassified)) return SemanticRegion.init;
         mask[i-owner] = true;
         ++i;
+    }
+
+    if (unclassified) {
+        // Existing compatibility pruning remains authoritative; new
+        // selection may broaden only over its actual retained subtree.
+        const auto pruned = selectedContentTreeWithSourceNodes(source,cluster);
+        auto retained = new bool[ownerEnd-owner];
+        foreach (i; pruned.sourceNodes)
+            if (i >= owner && i < ownerEnd) retained[i-owner] = true;
+        foreach (i; 0 .. mask.length) mask[i] &= retained[i];
     }
 
     // Retained paragraph text evidence uses Unicode scalar units rather than
@@ -253,7 +364,9 @@ package SemanticRegion selectFragmentedEditorialClusterFromFacts(
             if (facts.nodes[i].has(SemanticNodeFlag.inLink)) linkUnits += units;
         }
     if (witnesses < 3 || paragraphUnits < 240 || paragraphUnits * 2 < allUnits ||
-            linkUnits * 4 > allUnits) return SemanticRegion.init;
+            linkUnits * 4 > allUnits ||
+            (unclassified && (paragraphUnits * 5 < allUnits * 3 || linkUnits * 5 > allUnits)))
+        return SemanticRegion.init;
 
     const auto baseline = selectedContentTreeWithSourceNodes(source, legacyRoot);
     size_t baselineUnits;
@@ -281,11 +394,28 @@ package SemanticRegion selectFragmentedEditorialClusterFromFacts(
         foreach (ref const a; original.attributes)
             outp.tree.observedBytes += HtmlAttribute.sizeof + a.name.length + a.value.length;
     }
-    if (!isOwnedEditorialSelectionFromFacts(source, facts, owner, outp.sourceNodes))
+    if (!unclassified && !isOwnedEditorialSelectionFromFacts(source, facts, owner, outp.sourceNodes))
         return SemanticRegion.init;
-    outp.kind = SemanticRegionKind.article;
+    outp.kind = unclassified ? SemanticRegionKind.other : SemanticRegionKind.article;
+    outp.compatibilityFallback = unclassified;
     outp.sourceRoot = owner;
     return outp;
+}
+
+package SemanticRegion selectFragmentedEditorialClusterFromFacts(
+        const ref HtmlTree source, const ref SemanticAnalysis facts, size_t legacyRoot,
+        scope const(size_t)[] excludedRoots = null) pure {
+    return recoverClusterFromFacts(source, facts, legacyRoot, excludedRoots, false);
+}
+
+/// Separate experimental selection for source-declared article pages with a
+/// unique close visible headline/title witness but no explicit local owner.
+/// Returned kind is other and compatibilityFallback is true: no source
+/// article ownership or contextual metadata authority is asserted.
+package SemanticRegion selectUnclassifiedEditorialClusterFromFacts(
+        const ref HtmlTree source, const ref SemanticAnalysis facts, size_t legacyRoot,
+        scope const(size_t)[] excludedRoots = null) pure {
+    return recoverClusterFromFacts(source, facts, legacyRoot, excludedRoots, true);
 }
 
 unittest {
@@ -415,4 +545,74 @@ unittest {
     foreach(ref node; qt.nodes) if(sectioningBlockTag(node.name)) node.name="div";
     assert(qselected.tree.nodes.length && renderMarkdown(qt).canFind("Foreign quotation belongs") &&
         renderMarkdown(qt).canFind("Foreign short source"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import effects.html_main_content : MainContentStatus, sectioningBlockTag;
+    import effects.html_markdown : renderMarkdownFrom;
+    import std.algorithm.searching : canFind;
+    enum title = "River engineering update";
+    enum meta = "<meta property='og:type' content='article'><meta property='og:title' content='" ~ title ~ "'>";
+    enum p1 = "FIRST The independent hydrographic survey documented the changes to the river banks " ~
+        "and confirmed that the previous seasonal measurements cannot adequately explain the damage. " ~
+        "The report contains supplementary context about local public infrastructure spending.";
+    enum p2 = "SECOND Residents described the condition of the pedestrian paths near the basin. " ~
+        "The inspection team will publish follow-up observations after the temporary structures have " ~
+        "been installed, and will explain the budgetary implications to the community representatives.";
+    enum p3 = "THIRD The engineering department has released its preliminary recommendations. " ~
+        "The council considered different approaches during a public hearing and invited the " ~
+        "independent experts to explain the environmental risks and the proposed safeguards.";
+    enum p4 = "FOURTH The municipal archive will hold the complete technical documentation " ~
+        "for inspection. Officials emphasized that the updated measurements remain provisional " ~
+        "until the autumn survey has been completed.";
+    enum fragments = "<div><div><p>" ~ p1 ~ p1 ~ "</p></div><div><p>" ~ p2 ~ "</p></div>" ~
+        "<div><p>" ~ p3 ~ "</p></div><div><p>" ~ p4 ~ "</p></div>" ~
+        "<article><p>OTHER ARTICLE NOT INCLUDED</p></article>" ~
+        "<dialog><p>MODAL NOT INCLUDED</p></dialog></div>";
+    string doc(string head, string heading, string cluster) {
+        return "<html lang='fa'><head>" ~ head ~ "</head><body><main>" ~ heading ~ cluster ~ "</main></body></html>";
+    }
+    enum heading = "<h1>" ~ title ~ "</h1>";
+    auto parsed = parseHtml(cast(const(ubyte)[])doc(meta,heading,fragments));
+    auto facts = analyzeSemanticHtml(parsed.tree);
+    auto baseline = extractMainContentMarkdown(parsed.tree);
+    assert(baseline.status == MainContentStatus.selected && baseline.markdown.canFind("FIRST") &&
+        !baseline.markdown.canFind("FOURTH"));
+    auto candidate = selectUnclassifiedEditorialClusterFromFacts(parsed.tree,facts,baseline.node);
+    assert(candidate.tree.nodes.length && candidate.kind == SemanticRegionKind.other &&
+        candidate.compatibilityFallback && parsed.tree.nodes[candidate.sourceRoot].name == "div");
+    assert(!selectFragmentedEditorialClusterFromFacts(parsed.tree,facts,baseline.node).tree.nodes.length);
+    foreach (i, ref n; candidate.tree.nodes) {
+        auto original=candidate.sourceNodes[i];
+        assert(n.name==parsed.tree.nodes[original].name && n.text==parsed.tree.nodes[original].text &&
+            n.attributes==parsed.tree.nodes[original].attributes);
+        if (i) assert(original>candidate.sourceNodes[i-1] &&
+            candidate.sourceNodes[n.parentIndex]==parsed.tree.nodes[original].parentIndex);
+        else assert(n.parentIndex==size_t.max && original==candidate.sourceRoot);
+    }
+    auto normalized=candidate.tree;
+    normalized.nodes=normalized.nodes.dup;
+    foreach(ref n; normalized.nodes) if(sectioningBlockTag(n.name)) n.name="div";
+    auto output=renderMarkdownFrom(normalized,0);
+    assert(output.canFind("FIRST") && output.canFind("SECOND") && output.canFind("THIRD") &&
+        output.canFind("FOURTH") && !output.canFind("OTHER ARTICLE") && !output.canFind("MODAL NOT INCLUDED"));
+    foreach (bad; [
+            doc("",heading,fragments),
+            doc(meta,"<h1>Conflicting title</h1>",fragments),
+            doc(meta ~ "<meta property='og:type' content='website'>",heading,fragments),
+            doc(meta ~ "<meta property='og:title' content='Other'>",heading,fragments),
+            doc(meta,heading ~ heading,fragments),
+            doc(meta,"<div hidden>" ~ heading ~ "</div>",fragments),
+            doc(meta,heading,"<div itemscope itemtype='https://schema.org/Product'>" ~ fragments ~ "</div>"),
+            doc(meta,heading,"<div itemprop='articleBody'>" ~ fragments ~ "</div>"),
+            "<html><head>" ~ meta ~ "</head><body><header>" ~ heading ~ "</header><main>" ~ fragments ~ "</main></body></html>",
+            doc(meta,heading,fragments[0..$-6] ~ "<div lang='ru'><p>DETACHED LANGUAGE</p></div></div>")]) {
+        auto page=parseHtml(cast(const(ubyte)[])bad);
+        assert(page.isParsed);
+        auto fs=analyzeSemanticHtml(page.tree);
+        auto legacy=extractMainContentMarkdown(page.tree);
+        assert(!selectUnclassifiedEditorialClusterFromFacts(page.tree,fs,legacy.node).tree.nodes.length);
+    }
 }

@@ -108,7 +108,7 @@ def meaningful_lazy_images(root, structure):
     """
     raw_images = [(x.get('src'), x.get('alt', '')) for x in structure.get('images', [])]
     out = []
-    for image in root.xpath('//figure//img[@data-src and @data-srcset]'):
+    for image in root.xpath('.//figure//img[@data-src and @data-srcset]'):
         if not all(source_visible(n) for n in [image, *image.iterancestors()]):
             continue
         placeholder = image.get('src', '')

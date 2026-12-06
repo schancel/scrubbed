@@ -1,1 +1,1 @@
-{"documents": 59, "latency_ms": {"baseline": {"median": 17.810834004194476, "p95": 81.74591598799452}, "nested": {"median": 17.93008399545215, "p95": 58.707207994302735}}, "peak_child_rss_bytes_combined": 15515648, "repeats": 3}
+{"documents": 59, "latency_ms": {"baseline": {"median": 68.27820799662732, "p95": 199.6730000100797, "peak_child_rss_bytes": 14303232}, "nested": {"median": 73.72870900144335, "p95": 222.16104199469555, "peak_child_rss_bytes": 15515648}}, "process_startup_included": true, "repeats": 3}

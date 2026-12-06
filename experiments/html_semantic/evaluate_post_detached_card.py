@@ -48,7 +48,10 @@ def evaluate(manifest: Path, probe: Path, label: str, modes: list[str], language
         c.get("split") not in (None, "dev", "heldout", "validation")
         for c in cases):
         raise ValueError("refusing final/unknown corpus")
-    if not historical and any(c.get("partition")!="dev" for c in cases):
+    if any(c.get("partition")!="dev" and not (
+        historical and c.get("partition") in (None, "validation") and
+        c.get("split")=="heldout" and c.get("original_split","dev")=="dev")
+        for c in cases):
         raise ValueError("fresh validation remains with corpus coordinator")
     cases = [c for c in cases if (language is None or c.get("language")==language) and
              (not article_labels or c.get("gold") and c.get("page_type") in

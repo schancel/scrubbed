@@ -954,12 +954,47 @@ unittest {
         foreach (i, ref const n; tree.nodes) if (n.name == "section") { root = i; break; }
         assert(root != none);
         auto mapped = selectedContentTreeWithSourceNodes(tree,root);
+        // Issue #681 fixed `selectedContentTree` so `<th>`/`<td>` cells with
+        // `id='header-...'` are no longer pruned; omit those synthetic fixture
+        // cells here so `repairSelectedTableHeadersFromFacts` continues to be
+        // exercised on an incomplete retained table.
+        const n = mapped.tree.nodes.length;
+        auto remap = new size_t[n];
+        remap[] = none;
+        HtmlTree filtered;
+        filtered.observedBytes = mapped.tree.observedBytes;
+        size_t[] filteredSources;
+        for (size_t i = 0; i < n;) {
+            ref const node = mapped.tree.nodes[i];
+            const cellId = node.kind == HtmlNodeKind.element ? attribute(node, "id") : null;
+            if ((node.name == "th" || node.name == "td") &&
+                    (cellId == "header-year" || cellId == "header-pruned")) {
+                size_t next = i + 1;
+                while (next < n) {
+                    size_t p = mapped.tree.nodes[next].parentIndex;
+                    bool descendant;
+                    while (p != none) {
+                        if (p == i) { descendant = true; break; }
+                        p = mapped.tree.nodes[p].parentIndex;
+                    }
+                    if (!descendant) break;
+                    ++next;
+                }
+                i = next;
+                continue;
+            }
+            remap[i] = filtered.nodes.length;
+            size_t parent = i == 0 ? none : remap[node.parentIndex];
+            filtered.nodes ~= HtmlNode(node.kind, parent, node.name, node.text, node.attributes.dup);
+            filteredSources ~= mapped.sourceNodes[i];
+            ++i;
+        }
         SemanticRegion region;
         region.kind = SemanticRegionKind.other;
         region.compatibilityFallback = true;
         region.sourceRoot = root;
-        region.tree = mapped.tree;
-        region.sourceNodes = mapped.sourceNodes;
+        region.tree = filtered;
+        region.sourceNodes = filteredSources;
         return region;
     }
     auto parsed = parseHtml(cast(const(ubyte)[])(prefix ~ table ~ suffix));

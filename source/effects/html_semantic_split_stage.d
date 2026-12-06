@@ -2208,7 +2208,12 @@ unittest {
         after.length==1 && after[0].kind==EventKind.emitted);
     auto beforeText=cast(string)before[0].payload.content.copy;
     auto afterText=cast(string)after[0].payload.content.copy;
-    assert(!beforeText.canFind("Measured year") && afterText.canFind("Measured year"));
+    // Issue #681: table cells (`th`, `td`) with boilerplate-like ids such as
+    // `id='header-ref'` are no longer pruned by `selectedContentTree`, so both
+    // the baseline and `repair-source-table-headers` paths retain the complete
+    // table header row.
+    assert(beforeText.canFind("Measured year") && afterText.canFind("Measured year"));
+    assert(beforeText == afterText);
     assert(beforeText.canFind("2042") && afterText.canFind("2042") && afterText.canFind(text[0..40]));
     string sectionPayload(const ref StageDocument d,string id) {
         foreach(ref s;d.metadata.structuredSections) if(s.sectionId==id) return cast(string)s.payload;
@@ -2219,11 +2224,11 @@ unittest {
     auto prior=parseJSON(sectionPayload(before[0].payload,semanticSplitSectionV1));
     auto repaired=parseJSON(sectionPayload(after[0].payload,semanticSplitSectionV1));
     assert(prior==repaired); // the selected source and role did not change
-    assert(oldGrid["tables"][0]["status"].str=="incomplete" && newGrid["tables"][0]["status"].str=="complete");
+    assert(oldGrid["tables"][0]["status"].str=="complete" && newGrid["tables"][0]["status"].str=="complete");
     assert(newGrid["tables"][0]["anchors"][0]["text"].str=="Measured year");
     assert(newGrid["tables"][0]["anchors"][0]["header"].boolean);
     // Repaired output and evidence must not change upon unrelated duplicate
-    // ID, cross-table, or reader mutation when the owning relation is absent.
+    // ID, cross-table, or reader mutation when the table is already complete.
     auto deniedPage=page.replace("headers='header-ref'","headers='missing-ref'");
     auto deniedInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])deniedPage)]));
     auto deniedBefore=runCompiledJob(deniedInput,oldPlan);
@@ -2233,9 +2238,6 @@ unittest {
     assert(deniedBefore[0].payload.content.copy==deniedAfter[0].payload.content.copy);
     assert(sectionPayload(deniedBefore[0].payload,ownershipRegionSectionV1)==
         sectionPayload(deniedAfter[0].payload,ownershipRegionSectionV1));
-    // The explicit scope route is legal only when retained data supplies
-    // the actual physical column. A retained other-column cell alone is
-    // not permission to restore an omitted heading.
     auto scopedPage=deniedPage.replace("id='header-ref'","id='header-ref' scope='col'");
     auto scopedInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])scopedPage)]));
     auto scoped=runCompiledJob(scopedInput,newPlan);
@@ -2254,8 +2256,8 @@ unittest {
     assert(wrongBefore.length==1 && wrongAfter.length==1 &&
         wrongBefore[0].kind==EventKind.emitted && wrongAfter[0].kind==EventKind.emitted);
     assert(wrongBefore[0].payload.content.copy==wrongAfter[0].payload.content.copy);
-    assert(!(cast(string)wrongAfter[0].payload.content.copy).canFind("Measured year"));
-    assert(parseJSON(sectionPayload(wrongAfter[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="incomplete");
+    assert((cast(string)wrongAfter[0].payload.content.copy).canFind("Measured year"));
+    assert(parseJSON(sectionPayload(wrongAfter[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="complete");
 }
 
 unittest {

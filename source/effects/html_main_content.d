@@ -1951,6 +1951,13 @@ private bool excludedFromText(const ref HtmlTree tree, const size_t[] prevSiblin
     if (tree.nodes[index].name == "nav" || explicitlyHidden(tree.nodes[index]) ||
             confirmedConsentOverlay(consent, index) ||
             explicitChromeContainer(tree.nodes[index], discussionScope)) return true;
+    // Issue #681: table cells (`th`, `td`) inside an already-selected content
+    // subtree must never be pruned by boilerplate id/class keyword matching
+    // (or the keyword sandwich rule), which otherwise drops cells like
+    // `<th id='header-ref'>` and shifts surviving column labels into the wrong
+    // columns.
+    if (tree.nodes[index].name == "th" || tree.nodes[index].name == "td")
+        return false;
     double keyword = keywordScoreFor(tree.nodes[index], discussionScope);
     if (keyword < 0.0) return true;
     if (keyword > 0.0) return false;

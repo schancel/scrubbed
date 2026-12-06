@@ -905,7 +905,9 @@ private CanonicalPage canonicalPage(const ref HtmlTree tree, const ref SemanticA
                 !token(attribute(n,"rel"),"canonical")) continue;
         // Conflicting or even duplicated canonical claims, body lookalikes
         // and invalid paths are not independent identity authority.
-        if (result.node != size_t.max || !directDocumentHead(tree,i) || !ownedPath(tree,a,i,true))
+        if (result.node != size_t.max || !directDocumentHead(tree,i) || !ownedPath(tree,a,i,true) ||
+                !asciiEqualIgnoreCase(normalize(attribute(n,"rel")),"canonical") ||
+                hasAttribute(n,"itemprop") || hasAttribute(n,"itemscope"))
             return CanonicalPage.init;
         const url = attribute(n,"href");
         if (!canonicalUrl(url)) return CanonicalPage.init;
@@ -1034,7 +1036,8 @@ private void collectBodies(ref const JSONValue node, ref StructuredBody[] bodies
         string generic;
         if (!news && canonical.length) {
             generic = genericArticleType(node,compact);
-            if (generic.length && !exactCanonicalBinding(node,compact,canonical)) generic = null;
+            if (generic.length && (!exactCanonicalBinding(node,compact,canonical) ||
+                    (!compact && ("articleBody" in node.object) !is null))) generic = null;
         }
         if (news || generic.length) {
             bool conflict;
@@ -1045,7 +1048,12 @@ private void collectBodies(ref const JSONValue node, ref StructuredBody[] bodies
         }
         if (graphContainer(node,compact)) {
             string childCanonical = canonical;
-            if (childCanonical.length && !exactCanonicalBinding(node,compact,canonical,false)) childCanonical = null;
+            if (childCanonical.length) {
+                bool mainConflict;
+                auto ignoredMain = declaredProperty(node,"mainEntity",compact,mainConflict);
+                if (!exactCanonicalBinding(node,compact,canonical,false) || mainConflict ||
+                        (!compact && ("mainEntity" in node.object) !is null)) childCanonical = null;
+            }
             foreach (key; ["@graph","mainEntity","https://schema.org/mainEntity","http://schema.org/mainEntity"]) {
                 if (key == "mainEntity" && !compact) continue;
                 auto child = key in node.object;
@@ -1220,7 +1228,8 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
             if (duplicateKeys(raw.data)) continue;
             StructuredBody[] bodies;
             string canonical;
-            if (generalizeStructuredBodies && directDocumentHead(source,at)) {
+            if (generalizeStructuredBodies && directDocumentHead(source,at) &&
+                    !hasAttribute(n,"itemprop") && !hasAttribute(n,"itemscope")) {
                 if (!canonicalScanned) { page = canonicalPage(source,analysis); canonicalScanned = true; }
                 canonical = page.url;
             }
@@ -1549,8 +1558,8 @@ unittest {
     enum canonical = "https://publisher.example/story";
     enum link = "<link rel='canonical' href='" ~ canonical ~ "'>";
     enum base = `{"@context":"https://schema.org","@type":"Article","url":"` ~ canonical ~ `","articleBody":"One source paragraph.\nCorrection is preserved."}`;
-    auto run(string body, string identityLink = link, bool head = true, bool enabled = true, bool widget = false) {
-        auto script = "<script type='application/ld+json'>" ~ body ~ "</script>";
+    auto run(string body, string identityLink = link, bool head = true, bool enabled = true, bool widget = false, string scriptAttrs = "") {
+        auto script = "<script type='application/ld+json'" ~ scriptAttrs ~ ">" ~ body ~ "</script>";
         auto p = parseHtml(cast(const(ubyte)[])("<html><head>" ~ identityLink ~
             (head ? script : "") ~ "</head><body>" ~ (head ? "" : script) ~
             "<article><p>One source paragraph.</p></article></body></html>"));
@@ -1570,6 +1579,12 @@ unittest {
     assert(run(base,"").records.length == 0);
     assert(run(base,link ~ link).records.length == 0);
     assert(run(base,link,false).records.length == 0);
+    assert(run(base,"<link rel='canonical alternate' href='" ~ canonical ~ "'>").records.length == 0);
+    assert(run(base,"<link rel='canonical' itemprop='url' href='" ~ canonical ~ "'>").records.length == 0);
+    assert(run(base,link,true,true,false," itemprop='related'").records.length == 0);
+    assert(run(`{"@context":"https://schema.org","@type":"WebPage","mainEntity":` ~ base ~ `,"https://schema.org/mainEntity":` ~ base ~ `}`).records.length == 0);
+    assert(run(`{"@type":"https://schema.org/Article","https://schema.org/url":"` ~ canonical ~ `","articleBody":"Unmapped conflicting body.","https://schema.org/articleBody":"Expanded body."}`).records.length == 0);
+
     assert(run(base,"<link rel='canonical' href='javascript:opaque'>").records.length == 0);
     assert(run(base,"<link rel='canonical' href='https://host..example/story'>").records.length == 0);
     import std.array : replace;

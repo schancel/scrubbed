@@ -236,3 +236,9 @@ or extrapolated production latency claims. Reproduce using
 See [raw resource totals](../experiments/columnar/evidence/root-pipeline-resource.json).
 The package's standalone eight native module tests and root module-layer
 checker both pass. No native Arrow IPC support, release or deployment claimed.
+
+Local root release-unittest exact candidate: initial run passed 111/112
+modules and hit the unchanged macOS PDF timeout test's "grandchild never
+started" assertion at pdf_execve.d:449 under concurrent build load. The
+same compiled test executable was rerun without source or test changes:
+112/112 modules passed. No change to that unrelated test was made.

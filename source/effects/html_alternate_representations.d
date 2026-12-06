@@ -929,6 +929,7 @@ private bool appendStrictSerializedText(T)(ref T output, string raw) pure {
 private Projection paragraphProjection(string payload, bool decodedMarkup = false, bool observeShape = false) pure {
     Projection outp;
     auto text = appender!string;
+    auto shapeText = appender!string;
     string[] stack, shapeStack;
     struct Outer { string name; bool opaque, shapeForbidden; }
     Outer[] outer;
@@ -948,6 +949,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
             if (inParagraph) {
                 if (decodedMarkup) { if (!appendStrictSerializedText(text,payload[p .. e])) paragraphOpaque = true; }
                 else text.put(payload[p .. e]);
+                if (observeShape && !appendStrictSerializedText(shapeText,payload[p .. e])) paragraphShapeUnsafe=true;
             }
             else if (normalize(payload[p .. e]).length) outp.incomplete = true;
             p = e;
@@ -1015,16 +1017,25 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 else {
                     paragraphNested=false; paragraphShapeUnsafe=forbiddenOuter!=0 || unsafeShapeAttrs; shapeStack.length=0;
                     inParagraph = true; begin = tagStart; text = appender!string;
+                    if (observeShape) shapeText=appender!string;
                     paragraphOpaque = suspiciousAttributes || opaqueOuter; stack.length = 0;
                 }
             } else {
                 if (!inParagraph) { outp.incomplete = true; continue; }
                 if (decodedMarkup && suspiciousAttributes) paragraphOpaque = true;
                 auto normalized = normalize(text.data);
-                if (observeShape && !paragraphNested && !paragraphShapeUnsafe && !shapeStack.length && normalized.length &&
+                if (observeShape && !paragraphNested && !paragraphShapeUnsafe && !shapeStack.length &&
                         outp.observedParagraphs < maxAlternateParagraphs) {
-                    ++outp.observedParagraphs;
-                    outp.observedTextBytes += normalized.length;
+                    import std.uni : isAlpha, isMark, isNumber;
+                    size_t meaningfulBytes;
+                    auto decodedShape=normalize(shapeText.data);
+                    foreach (dchar c; decodedShape)
+                        if ((isAlpha(c) && !isMark(c)) || isNumber(c))
+                            meaningfulBytes += c<0x80 ? 1 : c<0x800 ? 2 : c<0x10000 ? 3 : 4;
+                    if (meaningfulBytes) {
+                        ++outp.observedParagraphs;
+                        outp.observedTextBytes += meaningfulBytes;
+                    }
                 }
                 if (paragraphOpaque || stack.length) outp.incomplete = true;
                 if (normalized.length && !paragraphOpaque && !stack.length) {
@@ -2343,6 +2354,11 @@ unittest {
         assert(!hasProof(build(wrapper ~ "<p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></div>")));
     assert(!hasProof(build("<details><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></details>")));
     assert(!hasProof(build("<canvas><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></canvas>")));
+    foreach (entity; ["&nbsp;","&#32;","&unknown;","&#000000000000000000000000000065;","&#8203;"]) {
+        string repeated;
+        foreach (i; 0 .. 30) repeated ~= entity;
+        assert(!hasProof(build("<p>"~repeated~"</p><p>"~repeated~"</p>")));
+    }
     foreach (outer; ["svg","math","foreign-wrapper","blockquote"])
         assert(!hasProof(build("<"~outer~"><p>"~p1~"</p><p>"~p2~p1~"</p></"~outer~">")));
     assert(!hasProof(build("<p><svg>" ~ p1 ~ "</svg></p><p><math>" ~ p2 ~ p1 ~ "</math></p>")));

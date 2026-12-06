@@ -68,9 +68,7 @@ string generalizationModeOptions(string aliasName) pure {
         if (!validPostMask(postMask)) return null;
         auto opts = annotate ~ owned ~ alternates ~ region ~ graph;
         if (postWithSource) opts ~= sourceRender;
-        opts ~= generalizedFlagOptions(postMask & 511);
-        foreach (i, flag; postExtraFlags)
-            if (postMask & (1u << (9 + i))) opts ~= flag;
+        opts ~= postGeneralizedFlagOptions(postMask);
         return opts;
     }
     enum fullPrefix = "ownership-gen-all-";
@@ -142,4 +140,13 @@ private bool validPostMask(uint mask) pure nothrow @nogc {
     return mask < (1u << (9 + postExtraFlags.length)) && validMask(mask & 511) &&
         (!(mask & 2048) || (mask & 8)) && (!(mask & 4096) || (mask & 16)) &&
         (!(mask & 8192) || (mask & 64));
+}
+
+string postGeneralizedFlagOptions(uint mask) pure {
+    import std.exception : enforce;
+    enforce(validPostMask(mask), "invalid post-release mask");
+    auto options = generalizedFlagOptions(mask & 511);
+    foreach (i, flag; postExtraFlags)
+        if (mask & (1u << (9 + i))) options ~= flag;
+    return options;
 }

@@ -11,7 +11,7 @@ import sqlite3
 import subprocess
 import tempfile
 
-from generalization_resource_modes import flags_for_mask
+from generalization_resource_modes import flags_for_mask, post_flags_for_mask
 
 HTML = """<article><h1>EDITORIAL HEADLINE</h1>
 <div itemprop="articleBody"><p>Editorial witnesses described the public meeting
@@ -43,15 +43,19 @@ def main():
                         help="enable all source-ownership evidence types independently of structure flags")
     parser.add_argument("--generalized-mask", type=int, default=None,
                         help="enable selected separately accepted generalization flags; requires --ownership-all")
+    parser.add_argument("--post-mask", type=int, default=None, help="post-release opt-in mask; requires --ownership-all")
     parser.add_argument("--stage", choices=("html-semantic-split", "html-discussion-split", "html-ownership-split"),
                         default="html-discussion-split")
     args = parser.parse_args()
     if (args.fused or args.ownership_all) and args.stage != "html-ownership-split":
         parser.error("ownership flags require the ownership stage")
-    if args.generalized_mask is not None and not args.ownership_all:
+    if args.post_mask is not None and args.generalized_mask is not None:
+        parser.error("choose one mask namespace")
+    if (args.generalized_mask is not None or args.post_mask is not None) and not args.ownership_all:
         parser.error("generalization mask requires all prior ownership options")
     try:
-        generalized_flags = flags_for_mask(args.generalized_mask if args.generalized_mask is not None else 0)
+        generalized_flags = (post_flags_for_mask(args.post_mask) if args.post_mask is not None else
+                             flags_for_mask(args.generalized_mask if args.generalized_mask is not None else 0))
     except ValueError as error:
         parser.error(str(error))
     binary = str(args.binary.resolve())

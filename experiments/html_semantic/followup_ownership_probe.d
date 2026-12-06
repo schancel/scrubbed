@@ -24,7 +24,7 @@ import effects.html_tree : HtmlTree, parseHtml;
 import std.stdio : writeln;
 
 private auto planFor(string stage, bool sourceIdentity = false, bool structureAll = false,
-        bool fused = false, bool ownershipAll = false, uint generalizedMask = 0) {
+        bool fused = false, bool ownershipAll = false, uint generalizedMask = 0, bool postMask = false) {
     string sourceOptions, extractionOptions;
     if (sourceIdentity) sourceOptions = `,"source-url-from-record-key":true,"include-source-identity":true`;
     if (structureAll) extractionOptions = `,"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true`;
@@ -34,8 +34,8 @@ private auto planFor(string stage, bool sourceIdentity = false, bool structureAl
         extractionOptions ~= `,"annotate-source-metadata":true` ~ sourceOptions;
         if (ownershipAll) {
             extractionOptions ~= `,"owned-editorial":true,"include-alternates":true,"include-region-evidence":true,"include-discussion-graph":true`;
-            import experiments.html_semantic.generalization_resource_modes : generalizedFlagOptions;
-            extractionOptions ~= generalizedFlagOptions(generalizedMask);
+            import experiments.html_semantic.generalization_resource_modes : generalizedFlagOptions, postGeneralizedFlagOptions;
+            extractionOptions ~= postMask ? postGeneralizedFlagOptions(generalizedMask) : generalizedFlagOptions(generalizedMask);
         }
     } else {
         metadataPrefix = `{"id":"source-meta","implementation":"html-metadata-annotate","options":{"charset":"UTF-8"` ~ sourceOptions ~ `},"filters":[]},`;
@@ -271,16 +271,19 @@ void main(string[] args) {
     auto flags = args[2 .. $];
     import std.algorithm : startsWith;
     import std.conv : to;
-    import experiments.html_semantic.generalization_resource_modes : generalizedFlagOptions;
+    import experiments.html_semantic.generalization_resource_modes : generalizedFlagOptions, postGeneralizedFlagOptions;
+    enum postPrefix = "--post-mask=";
     enum maskPrefix = "--generalized-mask=";
     uint generalizedMask;
-    bool hasMask;
+    bool hasMask, postMask;
     foreach (flag; flags) {
-        if (flag.startsWith(maskPrefix)) {
+        if (flag.startsWith(maskPrefix) || flag.startsWith(postPrefix)) {
             enforce(!hasMask, "duplicate generalization mask");
             hasMask = true;
-            generalizedMask = flag[maskPrefix.length .. $].to!uint;
-            generalizedFlagOptions(generalizedMask); // validate even if no full stage
+            postMask = flag.startsWith(postPrefix);
+            generalizedMask = flag[postMask ? postPrefix.length : maskPrefix.length .. $].to!uint;
+            if (postMask) postGeneralizedFlagOptions(generalizedMask);
+            else generalizedFlagOptions(generalizedMask); // validate even if no full stage
         } else enforce(flag == "--source-identity" || flag == "--structure-all" ||
             flag == "--fused" || flag == "--ownership-all", "unknown test option");
     }
@@ -290,7 +293,7 @@ void main(string[] args) {
     bool fused = flags.canFind("--fused") || ownershipAll;
     enforce(!fused || args[1] == "html-ownership-split", "ownership flags require ownership registration");
     enforce(!hasMask || ownershipAll, "generalization mask requires all prior ownership options");
-    auto stage = planFor(args[1], sourceIdentity, structureAll, fused, ownershipAll, generalizedMask);
+    auto stage = planFor(args[1], sourceIdentity, structureAll, fused, ownershipAll, generalizedMask, postMask);
     auto legacy = planFor("html-main-content-markdown", sourceIdentity, structureAll);
     auto root = Document(SourceLocator("synthetic", "proof", sourceIdentity ?
         "https://resource.invalid/capture/original.html" : "same-source.html"),

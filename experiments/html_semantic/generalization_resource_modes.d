@@ -54,6 +54,25 @@ string generalizationModeOptions(string aliasName) pure {
             return alternates ~ generalizedFlags[8];
         default: break;
     }
+    enum postFull = "ownership-post-all-";
+    enum postSource = "ownership-post-source-";
+    auto postWithSource = aliasName.startsWith(postSource);
+    if (postWithSource || aliasName.startsWith(postFull)) {
+        auto value = aliasName[postWithSource ? postSource.length : postFull.length .. $];
+        if (!value.length || value.length > 5 || (value.length > 1 && value[0] == '0')) return null;
+        uint postMask;
+        foreach (ch; value) {
+            if (ch < '0' || ch > '9') return null;
+            postMask = postMask * 10 + cast(uint)(ch - '0');
+        }
+        if (!validPostMask(postMask)) return null;
+        auto opts = annotate ~ owned ~ alternates ~ region ~ graph;
+        if (postWithSource) opts ~= sourceRender;
+        opts ~= generalizedFlagOptions(postMask & 511);
+        foreach (i, flag; postExtraFlags)
+            if (postMask & (1u << (9 + i))) opts ~= flag;
+        return opts;
+    }
     enum fullPrefix = "ownership-gen-all-";
     enum sourcePrefix = "ownership-gen-source-";
     auto withSource = aliasName.startsWith(sourcePrefix);
@@ -107,4 +126,15 @@ unittest {
             "ownership-gen-all-01", "ownership-gen-all-", "ownership-gen-source-abc",
             "ownership-gen-source-999"])
         assert(!generalizationModeOptions(invalid).length);
+}
+
+private immutable string[] postExtraFlags = [
+    `,"corroborate-alternate-markup":true`,
+    `,"generalize-ui-controls":true`,
+    `,"generalize-conventional-discussion":true`,
+    `,"reconcile-owned-metadata":true`
+];
+private bool validPostMask(uint mask) pure nothrow @nogc {
+    return mask < (1u << (9 + postExtraFlags.length)) && validMask(mask & 511) &&
+        (!(mask & 2048) || (mask & 8)) && (!(mask & 4096) || (mask & 16));
 }

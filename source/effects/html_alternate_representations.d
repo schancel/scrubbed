@@ -209,6 +209,14 @@ private bool explicitHidden(const ref HtmlNode n) pure {
         styleHidden(attribute(n,"style"));
 }
 
+private bool dependentReaderProperty(const ref HtmlNode n) pure {
+    const propName=attribute(n,"itemprop");
+    foreach (prop; ["comment","commentText","review","reviewBody","suggestedAnswer","acceptedAnswer","discussionUrl"])
+        if (token(propName,prop) || token(propName,"https://schema.org/"~prop) ||
+                token(propName,"http://schema.org/"~prop)) return true;
+    return false;
+}
+
 /// Source and all ancestors must be visible and independently scoped.
 /// JSON script/head are normally invisible; explicit hidden attributes and
 /// foreign scopes still veto an independently claimed structured body.
@@ -218,7 +226,7 @@ private bool ownedPath(const ref HtmlTree tree, const ref SemanticAnalysis a, si
     for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
         if (p >= tree.nodes.length || ++depth > maxDepth+1) return false;
         const ref n = tree.nodes[p];
-        if (explicitHidden(n) || (trackerEnvelope ? trackerForeign(n) :
+        if ((strictWitness && dependentReaderProperty(n)) || explicitHidden(n) || (trackerEnvelope ? trackerForeign(n) :
                 foreignNode(n) || (strictWitness && trackerForeign(n)))) return false;
         if (a.nodes[p].has(SemanticNodeFlag.discussion) ||
                 a.nodes[p].has(SemanticNodeFlag.reply) ||
@@ -551,7 +559,8 @@ private UiControlProof linkedUiControl(const ref HtmlTree tree, const ref Semant
     const ref control=tree.nodes[at];
     if (control.name!="textarea" || typedUiMarkup(control) ||
             hasAttribute(control,"name") || hasAttribute(control,"required") ||
-            hasAttribute(control,"disabled")) return proof;
+            hasAttribute(control,"disabled") ||
+            (hasAttribute(control,"aria-disabled") && !asciiEqualIgnoreCase(attribute(control,"aria-disabled"),"false"))) return proof;
     // Find one enclosing module and one enclosing declared inline content
     // shell; the inner republish role must be inside that shell.
     for (size_t p=tree.nodes[at].parentIndex; p!=size_t.max; p=tree.nodes[p].parentIndex) {
@@ -586,12 +595,8 @@ private UiControlProof linkedUiControl(const ref HtmlTree tree, const ref Semant
             !ownedPath(tree,a,proof.moduleNode,false,false,true)) return proof;
     // An explicit dependent reader/review property on an otherwise
     // ordinary source ancestor also defeats UI/editorial provenance.
-    for (size_t p=tree.nodes[proof.moduleNode].parentIndex; p!=size_t.max; p=tree.nodes[p].parentIndex) {
-        const propertyName=attribute(tree.nodes[p],"itemprop");
-        foreach (prop; ["comment","commentText","review","reviewBody","suggestedAnswer","acceptedAnswer"])
-            if (token(propertyName,prop) || token(propertyName,"https://schema.org/"~prop) ||
-                    token(propertyName,"http://schema.org/"~prop)) return proof;
-    }
+    for (size_t p=tree.nodes[proof.moduleNode].parentIndex; p!=size_t.max; p=tree.nodes[p].parentIndex)
+        if (dependentReaderProperty(tree.nodes[p])) return proof;
     // The exact source path, including its module's ancestors, may not
     // be a reader, foreign object or separate active form. Only the
     // identified inactive lightbox shell may claim native hidden state.
@@ -650,7 +655,9 @@ private UiControlProof linkedUiControl(const ref HtmlTree tree, const ref Semant
     foreach (i; proof.containerNode+1 .. a.nodes[proof.containerNode].subtreeEnd) {
         const ref n=tree.nodes[i];
         if (n.kind==HtmlNodeKind.element &&
-                ((n.name=="textarea" && i!=at) || n.name=="form" || n.name=="input" || n.name=="select"))
+                ((n.name=="textarea" && i!=at) || n.name=="form" || n.name=="input" || n.name=="select" ||
+                 hasAttribute(n,"contenteditable") || hasAttribute(n,"form") ||
+                 (n.name=="button" && !asciiEqualIgnoreCase(attribute(n,"type"),"button"))))
             return proof;
     }
     proof.valid=true;
@@ -687,9 +694,14 @@ private struct Projection {
 /// Deliberately narrow authoring-grammar proof, not a replacement HTML
 /// parser. Unknown attributes or parse-error forms stay opaque. Attribute
 /// values are inert and never interpreted as code, URLs or ownership.
-private bool transparentSerializedAttributes(string attrs, string tag, bool closing) pure {
+private struct SerializedAttribute {
+    string name, value;
+    bool hasValue;
+}
+
+private bool serializedAttributeTokens(string attrs, string tag, bool closing,
+        ref SerializedAttribute[] outp) pure {
     size_t i;
-    string[] seen;
     bool voidTag = false;
     foreach (n; ["br","hr","img","input","meta","link","source","wbr"])
         if (asciiEqualIgnoreCase(tag,n)) voidTag = true;
@@ -697,50 +709,130 @@ private bool transparentSerializedAttributes(string attrs, string tag, bool clos
         const before = i;
         while (i < attrs.length && asciiWhite(attrs[i])) ++i;
         if (i == attrs.length) return true;
-        if (attrs[i] == '/') {
-            // Only real HTML void tags have an unambiguous self-close.
-            if (closing || !voidTag || i+1 != attrs.length) return false;
-            return true;
-        }
-        if (closing || i == before) return false; // require separation
+        if (attrs[i] == '/') return !closing && voidTag && i+1==attrs.length;
+        if (closing || i == before) return false;
         const start = i;
         while (i < attrs.length && ((attrs[i] >= 'a' && attrs[i] <= 'z') ||
                (attrs[i] >= 'A' && attrs[i] <= 'Z') || (attrs[i] >= '0' && attrs[i] <= '9') ||
                attrs[i] == '-')) ++i;
         if (i == start) return false;
-        auto key = attrs[start .. i];
-        bool allowed;
-        foreach (common; ["lang","dir","title"])
-            if (asciiEqualIgnoreCase(key,common)) allowed = true;
-        if (asciiEqualIgnoreCase(tag,"a"))
-            foreach (a; ["href","rel","target","hreflang"])
-                if (asciiEqualIgnoreCase(key,a)) allowed = true;
-        if (!allowed) return false;
-        foreach (prior; seen) if (asciiEqualIgnoreCase(key,prior)) return false;
-        seen ~= key;
-        if (seen.length > 8) return false;
+        auto key=attrs[start .. i];
+        foreach (ref const prior; outp)
+            if (asciiEqualIgnoreCase(key,prior.name)) return false;
+        if (outp.length>=16) return false;
+        const afterName=i;
         while (i < attrs.length && asciiWhite(attrs[i])) ++i;
-        if (i == attrs.length || attrs[i++] != '=') return false;
+        if (i == attrs.length || attrs[i]!='=') {
+            outp ~= SerializedAttribute(key,"",false);
+            i=afterName; // retain delimiter for next token
+            continue;
+        }
+        ++i;
         while (i < attrs.length && asciiWhite(attrs[i])) ++i;
         if (i == attrs.length) return false;
+        size_t valueStart, valueEnd;
         if (attrs[i] == '"' || attrs[i] == '\'') {
-            const quote = attrs[i++];
+            const quote=attrs[i++];
+            valueStart=i;
             while (i < attrs.length && attrs[i] != quote) {
                 if (attrs[i] == '\0') return false;
                 ++i;
             }
             if (i == attrs.length) return false;
-            ++i;
+            valueEnd=i++;
         } else {
-            const valueStart = i;
+            valueStart=i;
             while (i < attrs.length && !asciiWhite(attrs[i])) {
-                const c = attrs[i];
-                if (c == '"' || c == '\'' || c == '<' || c == '>' || c == '=' || c == 96 || c == '\0')
-                    return false;
+                const c=attrs[i];
+                if (c=='"' || c=='\'' || c=='<' || c=='>' || c=='=' || c==96 || c=='\0') return false;
                 ++i;
             }
-            if (i == valueStart) return false;
+            if (i==valueStart) return false;
+            valueEnd=i;
         }
+        outp ~= SerializedAttribute(key,attrs[valueStart .. valueEnd],true);
+    }
+    return true;
+}
+
+private bool transparentSerializedAttributes(string attrs, string tag, bool closing) pure {
+    SerializedAttribute[] tokens;
+    if (!serializedAttributeTokens(attrs,tag,closing,tokens) || tokens.length>8) return false;
+    foreach (ref const att; tokens) {
+        if (!att.hasValue) return false;
+        bool allowed;
+        foreach (common; ["lang","dir","title"])
+            if (asciiEqualIgnoreCase(att.name,common)) allowed=true;
+        if (asciiEqualIgnoreCase(tag,"a"))
+            foreach (a; ["href","rel","target","hreflang"])
+                if (asciiEqualIgnoreCase(att.name,a)) allowed=true;
+        if (!allowed) return false;
+    }
+    return true;
+}
+
+/// The UI shape gate counts source paragraphs only under an independently
+/// declared, nonopaque payload shape; ordinary class/id wrappers or exact
+/// direction/alignment presentation are tolerated, but hidden/typed/active
+/// declarations cannot be shape evidence. CSS is never executed.
+private bool safeShapeStyle(string style) pure {
+    static string trim(string value) pure {
+        while (value.length && asciiWhite(value[0])) value=value[1 .. $];
+        while (value.length && asciiWhite(value[$-1])) value=value[0 .. $-1];
+        return value;
+    }
+    bool direction, aligned;
+    size_t i;
+    while (i<style.length) {
+        size_t end=i;
+        while (end<style.length && style[end]!=';') ++end;
+        auto declaration=trim(style[i .. end]);
+        i=end==style.length ? end : end+1;
+        if (!declaration.length) continue;
+        size_t colon;
+        while (colon<declaration.length && declaration[colon]!=':') ++colon;
+        if (colon==declaration.length) return false;
+        auto key=trim(declaration[0 .. colon]), value=trim(declaration[colon+1 .. $]);
+        if (asciiEqualIgnoreCase(key,"direction")) {
+            if (direction || !(asciiEqualIgnoreCase(value,"ltr") || asciiEqualIgnoreCase(value,"rtl"))) return false;
+            direction=true;
+        } else if (asciiEqualIgnoreCase(key,"text-align")) {
+            if (aligned) return false;
+            bool known;
+            foreach (v; ["start","end","left","right","center","justify"])
+                if (asciiEqualIgnoreCase(value,v)) known=true;
+            if (!known) return false;
+            aligned=true;
+        } else return false;
+    }
+    return true;
+}
+
+private bool safeShapeAttributes(string attrs, string tag, bool closing) pure {
+    SerializedAttribute[] tokens;
+    if (!serializedAttributeTokens(attrs,tag,closing,tokens)) return false;
+    foreach (ref const att; tokens) {
+        if (!att.hasValue) return false;
+        if (asciiEqualIgnoreCase(att.name,"style")) {
+            if (!safeShapeStyle(att.value)) return false;
+            continue;
+        }
+        if (asciiEqualIgnoreCase(att.name,"aria-hidden")) {
+            if (!asciiEqualIgnoreCase(att.value,"false")) return false;
+            continue;
+        }
+        if (asciiEqualIgnoreCase(att.name,"class") || asciiEqualIgnoreCase(att.name,"id")) {
+            foreach (foreign; ["hidden","hide","mfp-hide","sr-only","visually-hidden","comment","comments",
+                    "commentlist","discussion","reply","replies","related","recommendations","sidebar","ads","ad",
+                    "advertisement","advertising"])
+                if (token(att.value,foreign)) return false;
+            continue;
+        }
+        bool known;
+        foreach (common; ["lang","dir","title","aria-label","data-node","href","rel","target","hreflang",
+                "src","alt","width","height"])
+            if (asciiEqualIgnoreCase(att.name,common)) known=true;
+        if (!known) return false;
     }
     return true;
 }
@@ -903,11 +995,13 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
             foreach (bad; ["hidden","style","itemscope","itemtype","class","id","role"])
                 if (folded.canFind(bad)) suspiciousAttributes = true;
         }
+        const unsafeShapeAttrs=observeShape && !safeShapeAttributes(attrs,name,closing);
+        if (observeShape && inParagraph && unsafeShapeAttrs) paragraphShapeUnsafe=true;
         if (asciiEqualIgnoreCase(name,"p")) {
             if (!closing) {
                 if (inParagraph) { outp.incomplete = true; paragraphOpaque = true; paragraphNested=true; }
                 else {
-                    paragraphNested=false; paragraphShapeUnsafe=forbiddenOuter!=0;
+                    paragraphNested=false; paragraphShapeUnsafe=forbiddenOuter!=0 || unsafeShapeAttrs;
                     inParagraph = true; begin = tagStart; text = appender!string;
                     paragraphOpaque = suspiciousAttributes || opaqueOuter; stack.length = 0;
                 }
@@ -957,7 +1051,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 if (!closing && !voidTag) {
                     if (outer.length >= maxDepth) { outp.incomplete = true; break; }
                     bool opaque = !transparent || suspiciousAttributes;
-                    const shapeForbidden=observeShape && forbiddenShapeTag(name);
+                    const shapeForbidden=observeShape && (forbiddenShapeTag(name) || unsafeShapeAttrs);
                     outer ~= Outer(name,opaque,shapeForbidden);
                     if (shapeForbidden) ++forbiddenOuter;
                     if (opaque) { ++opaqueOuter; outp.incomplete = true; }
@@ -1604,7 +1698,11 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
             auto visible = witnesses(source,analysis,declaredOwner,incomplete,true);
             auto ownerGroup = [WitnessGroup(declaredOwner,visible,incomplete)];
             comparePayload(rec,ownerGroup);
-            if (corroborateMarkupEntities) compareDecodedMarkup(rec,ownerGroup);
+            if (corroborateMarkupEntities && candidateDecodedMarkup(rec)) {
+                bool strictIncomplete;
+                auto strictVisible=witnesses(source,analysis,declaredOwner,strictIncomplete,true,true);
+                compareDecodedMarkup(rec,[WitnessGroup(declaredOwner,strictVisible,strictIncomplete)]);
+            }
         } else {
             if (!compared) {
                 foreach (root; editorialRoots) {
@@ -2159,6 +2257,12 @@ unittest {
         assert(!paragraphProjection("<p>Visible " ~ bad ~ " text.</p>",true).paragraphs.length);
     assert(!paragraphProjection("<p><a href='x'><a href='y'>Nested.</a></a></p>",true).paragraphs.length);
     assert(paragraphProjection("<p>فارسی&zwnj;متن &#x2014; العربية&rlm;</p>",true).paragraphs.length==1);
+    auto reader=parseHtml(cast(const(ubyte)[])("<article><div itemprop='comment'>" ~ article.replace("<article>","").replace("</article>","") ~
+        "</div></article><textarea class='republish'>" ~ escapeOuter(raw) ~ "</textarea>"));
+    size_t readerRoot;
+    foreach (i,ref const n; reader.tree.nodes) if (n.name=="article") readerRoot=i;
+    assert(!collectAlternateRepresentations(reader.tree,[readerRoot],false,false,true).records[0].decodedSerializedComparison);
+
 }
 
 unittest {
@@ -2221,6 +2325,14 @@ unittest {
     assert(!hasProof(build("<textarea><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></textarea>")));
     assert(!hasProof(build("<xmp><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></xmp>")));
     assert(!hasProof(build("<form><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></form>")));
+    foreach (wrapper; ["<div hidden>", "<div style='display:none'>", "<div itemscope itemtype='https://schema.org/Comment'>"])
+        assert(!hasProof(build(wrapper ~ "<p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></div>")));
+    assert(!hasProof(build("<p hidden>" ~ p1 ~ "</p><p hidden>" ~ p2 ~ p1 ~ "</p>")));
+    assert(!hasProof(source.replace("</textarea>","</textarea><div contenteditable='true'>Editor</div>")));
+    assert(!hasProof(source.replace("</textarea>","</textarea><button type='submit'>Submit</button>")));
+    assert(!hasProof(source.replace("class='form-control'","class='form-control' aria-disabled='true'")));
+    assert(hasProof(build("<div class='source' style='direction: rtl;'><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></div>")));
+
 
 
 }

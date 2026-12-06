@@ -76,11 +76,16 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool includeDocumentSupport;
     bool includePrimaryColumnSupport;
     bool reconcileSourceEvidence;
+    bool corroborateMarkupEntities;
+    bool generalizeUiControls;
+    bool additionalDiscussionProtocols;
+    bool reconcileOwnedMetadata;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
             bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeStructuredAlternates, bool generalizeDiscussion, bool repairSourceTableHeaders,
             bool recoverFragmentedEditorial, bool recoverUnclassifiedEditorial,
-            bool includeDocumentSupport, bool includePrimaryColumnSupport, bool reconcileSourceEvidence) immutable {
+            bool includeDocumentSupport, bool includePrimaryColumnSupport, bool reconcileSourceEvidence,
+            bool corroborateMarkupEntities, bool generalizeUiControls, bool additionalDiscussionProtocols, bool reconcileOwnedMetadata) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -100,6 +105,10 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.includeDocumentSupport = includeDocumentSupport;
         this.includePrimaryColumnSupport = includePrimaryColumnSupport;
         this.reconcileSourceEvidence = reconcileSourceEvidence;
+        this.corroborateMarkupEntities = corroborateMarkupEntities;
+        this.generalizeUiControls = generalizeUiControls;
+        this.additionalDiscussionProtocols = additionalDiscussionProtocols;
+        this.reconcileOwnedMetadata = reconcileOwnedMetadata;
     }
 }
 
@@ -284,7 +293,8 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         const(HtmlTree)* source = null, const(SemanticAnalysis)* facts = null,
         bool includeRegionEvidence = false, bool includeDiscussionGraph = false,
         string alternateEvidence = null, bool protectedAlternateReroute = false,
-        bool* protectedRetentionFailed = null, bool generalizeDiscussion = false) pure {
+        bool* protectedRetentionFailed = null, bool generalizeDiscussion = false,
+        bool additionalDiscussionProtocols = false) pure {
     if (protectedAlternateReroute && protectedRetentionFailed !is null) *protectedRetentionFailed = true;
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
@@ -416,7 +426,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 auto budget = ownershipEvidenceBudget(child, aggregate);
                 string evidence;
                 if (source !is null && facts !is null) {
-                    auto graph = buildDiscussionGraphFromFacts(*source, *facts, region, generalizeDiscussion);
+                    auto graph = buildDiscussionGraphFromFacts(*source, *facts, region, generalizeDiscussion, additionalDiscussionProtocols);
                     if (graph.valid) evidence = encodeDiscussionGraphV1(graph, budget);
                     else evidence = `{"version":"discussion-graph:v1","status":"invalid-source-map"}`;
                 }
@@ -509,9 +519,10 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         immutable(OwnershipSplitConfiguration) ownership = null, bool allowProtectedReroute = true,
         bool allowGeneralizedDiscussion = true) pure {
     const bool generalizedDiscussion = ownership !is null && ownership.generalizeDiscussion && allowGeneralizedDiscussion;
+    const bool additionalDiscussionProtocols = generalizedDiscussion && ownership.additionalDiscussionProtocols;
     bool newlyAdmittedDiscussion;
     auto result = generalizedDiscussion ?
-        extractGeneralizedDiscussionBlocksFromFacts(source, analysis, &newlyAdmittedDiscussion) :
+        extractGeneralizedDiscussionBlocksFromFacts(source, analysis, &newlyAdmittedDiscussion, additionalDiscussionProtocols) :
         ownership !is null && ownership.includeDiscussionGraph ?
         extractDiscussionBlocksArchitectureFromFacts(source, analysis) : extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
@@ -533,7 +544,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             if (witnessRoots.length > 16) break;
         }
         alternates = collectAlternateRepresentationsTrusted(source, analysis, witnessRoots,
-            ownership.generalizeAlternates, ownership.generalizeStructuredAlternates);
+            ownership.generalizeAlternates, ownership.generalizeStructuredAlternates,
+            ownership.corroborateMarkupEntities, ownership.generalizeUiControls);
         alternateEvidence = encodeAlternateRepresentationEvidence(alternates);
         alternateComplete = alternateEvidence.length != 0;
         if (!alternateComplete)
@@ -785,7 +797,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     auto decision = splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
         ownership !is null && ownership.includeRegionEvidence,
         ownership !is null && ownership.includeDiscussionGraph, alternateEvidence, protectedAlternateReroute,
-        &protectedRetentionFailed, generalizedDiscussion);
+        &protectedRetentionFailed, generalizedDiscussion, additionalDiscussionProtocols);
     // No protected primary replacement is committed unless the complete
     // alternate section and every child fit atomically. Retry the original
     // source projection once, without excluding the control, if not.
@@ -865,7 +877,8 @@ private StageDecision applyOwnershipSplit(StageDocument input,
     if (!document.semantic.valid) return StageDecision.quarantine("semanticInvalidTree");
     if (configured.annotateSourceMetadata)
         input = annotateHtmlMetadataFromTree(input, document.tree,
-            configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence);
+            configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence,
+            configured.reconcileOwnedMetadata);
     try return independentDiscussionSplitWithFacts(input, document.tree, document.semantic,
         configured.renderOptions, ownershipSplitStageKeyV1, configured);
     catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
@@ -922,6 +935,18 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
     enforce(annotateSource || (!urlContext && !identity && !enableReconcileSource),
         "source metadata options require annotate-source-metadata");
+    auto corroborateMarkupEntitiesOption = "corroborate-alternate-markup" in options;
+    bool corroborateMarkupEntities = corroborateMarkupEntitiesOption !is null && corroborateMarkupEntitiesOption.asBoolean;
+    enforce(!corroborateMarkupEntities || (alternates !is null && alternates.asBoolean), "corroborate-alternate-markup requires include-alternates");
+    auto generalizeUiControlsOption = "generalize-ui-controls" in options;
+    bool generalizeUiControls = generalizeUiControlsOption !is null && generalizeUiControlsOption.asBoolean;
+    enforce(!generalizeUiControls || (alternates !is null && alternates.asBoolean), "generalize-ui-controls requires include-alternates");
+    auto additionalDiscussionProtocolsOption = "generalize-conventional-discussion" in options;
+    bool additionalDiscussionProtocols = additionalDiscussionProtocolsOption !is null && additionalDiscussionProtocolsOption.asBoolean;
+    enforce(!additionalDiscussionProtocols || (enableGeneralizeDiscussion), "generalize-conventional-discussion requires generalize-discussion");
+    auto reconcileOwnedMetadataOption = "reconcile-owned-metadata" in options;
+    bool reconcileOwnedMetadata = reconcileOwnedMetadataOption !is null && reconcileOwnedMetadataOption.asBoolean;
+    enforce(!reconcileOwnedMetadata || (enableReconcileSource), "reconcile-owned-metadata requires reconcile-source-evidence");
     auto renderOptions = MarkdownRenderOptions(
         gfmHeaderlessTables: headerless !is null && headerless.asBoolean,
         gfmTableSpans: spans !is null && spans.asBoolean,
@@ -932,7 +957,8 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
             editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeStructured, enableGeneralizeDiscussion, enableRepairHeaders,
-            enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport, enableReconcileSource));
+            enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport, enableReconcileSource,
+            corroborateMarkupEntities, generalizeUiControls, additionalDiscussionProtocols, reconcileOwnedMetadata));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -1007,7 +1033,11 @@ static this() {
          OptionDeclaration("recover-fragmented-editorial", OptionType.boolean),
          OptionDeclaration("recover-unclassified-editorial", OptionType.boolean),
          OptionDeclaration("include-document-support", OptionType.boolean),
-         OptionDeclaration("include-primary-column-support", OptionType.boolean)],
+         OptionDeclaration("include-primary-column-support", OptionType.boolean),
+         OptionDeclaration("corroborate-alternate-markup", OptionType.boolean),
+         OptionDeclaration("generalize-ui-controls", OptionType.boolean),
+         OptionDeclaration("generalize-conventional-discussion", OptionType.boolean),
+         OptionDeclaration("reconcile-owned-metadata", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
@@ -2210,7 +2240,8 @@ unittest {
     foreach (flag; ["recover-fragmented-editorial", "recover-unclassified-editorial",
             "repair-source-table-headers", "include-document-support", "include-primary-column-support",
             "generalize-alternates", "generalize-structured-alternates",
-            "generalize-discussion", "reconcile-source-evidence"]) {
+            "generalize-discussion", "reconcile-source-evidence",
+            "corroborate-alternate-markup", "generalize-ui-controls", "generalize-conventional-discussion", "reconcile-owned-metadata"]) {
         auto invalid = parseJobJson(prefix ~ "{\"" ~ flag ~ "\":true}" ~ suffix);
         assertThrown(compileJob(invalid));
         auto explicitOff = parseJobJson(prefix ~ "{\"" ~ flag ~ "\":false}" ~ suffix);

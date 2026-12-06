@@ -425,7 +425,14 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
         } else {
             if (child.text.length > 4096-labelBytes) return r;
             labelBytes += child.text.length;
-            if (normalize(child.text).length) nonempty = true;
+            // Labels carry source declaration, so format/control/whitespace
+            // or isolated combining marks cannot establish their presence.
+            // This does not normalize or mutate any retained payload bytes.
+            import std.uni : isAlpha, isMark, isNumber;
+            try {
+                foreach (dchar c; child.text)
+                    if ((isAlpha(c) && !isMark(c)) || isNumber(c)) { nonempty = true; break; }
+            } catch (UTFException) return r;
         }
     }
     if (!nonempty) return r;
@@ -1267,6 +1274,8 @@ unittest {
         "<div itemscope itemtype='https://schema.org/Product'><h2 id='republish-modal-label'>Republish this article</h2></div>") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ article ~ controls.replace("Republish this article","<script>Republish this article</script>") ~ "</main>").records.length == 0);
     assert(run("<main>" ~ article ~ controls.replace("Republish this article","&nbsp;") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("Republish this article","&#8203;&#8207;&#xFEFF;&#x301;") ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ controls.replace("Republish this article","إعادة نشر المقالة") ~ "</main>").records.length == 2);
     assert(run("<main><details>" ~ article ~ "</details>" ~ controls ~ "</main>").records.length == 0);
     assert(run("<main>" ~ article ~ "<details>" ~ controls ~ "</details></main>").records.length == 0);
     auto documentEnvelope = run("<body itemscope itemtype='https://schema.org/Blog'><main>" ~ article ~ controls ~ "</main></body>");

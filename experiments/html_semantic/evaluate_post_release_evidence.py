@@ -9,11 +9,13 @@ def alternate_witness_metrics(case, docs):
     out = Counter()
     if 'alternate_representations' not in case:
         return out
-    eligible = Counter((g.get('source_payload'), g.get('payload_format'))
-                       for g in case['alternate_representations'] if isinstance(g.get('source_payload'), str))
+    kinds = {'republish-control': 'republishControl', 'structured-news-body': 'structuredNewsBody',
+             'structured-articleBody': 'structuredNewsBody'}
+    eligible = Counter((kinds[g['kind']], g['source_payload'], g.get('payload_format'))
+                       for g in case['alternate_representations'] if g.get('kind') in kinds and isinstance(g.get('source_payload'), str))
     for doc in docs:
         for rep in doc.get('alternate-representations:v1', {}).get('representations', []):
-            key = (rep.get('payload'), format_of(rep))
+            key = (rep.get('kind'), rep.get('payload'), format_of(rep))
             if rep.get('sourceControlEvidence') == 'declaredUiControl':
                 out['alternate_ui_records'] += 1
                 out['alternate_ui_physical_owner'] += rep.get('sourceArticleRoot') is not None
@@ -21,6 +23,9 @@ def alternate_witness_metrics(case, docs):
             if not eligible[key] or checked_residual(rep) is None:
                 continue
             eligible[key] -= 1
+            # Witness nodes are runtime-asserted correspondence, not
+            # independently source-annotated node correctness. Exact payload,
+            # kind, format and valid complement are required before counting.
             for span in rep.get('paragraphSpans', []):
                 if span.get('witnessNode') is not None:
                     out['alternate_exact_payload_witness_spans'] += 1

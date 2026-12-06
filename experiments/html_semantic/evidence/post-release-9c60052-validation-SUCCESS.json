@@ -1,0 +1,360 @@
+{
+  "frozen": {
+    "input_seals": [
+      "137753a6c87492eaca8cbc58769a0ab2e28ec064a6f29382434f7450c04f4e6c",
+      "64b23d037030bff8f38c01d6aff42609d27d001966cf18e7a4c9768c676e1fd1",
+      "b0db714b04f821b0370bed82750792f18f96a34fcc2ed004bea66025170b35e0",
+      "d36fa9d06f199c51dbfadfa67559d18ff00be1ae5ffdb5091d5453ed17d8a66f"
+    ],
+    "cohorts": {
+      "editorial-validation": {
+        "seal": "64b23d037030bff8f38c01d6aff42609d27d001966cf18e7a4c9768c676e1fd1",
+        "kind": "editorial",
+        "pages": 18,
+        "domains": 2,
+        "families": 2,
+        "languages": {
+          "ru": 9,
+          "da": 9
+        }
+      },
+      "editorial-validation-alternate": {
+        "seal": "b0db714b04f821b0370bed82750792f18f96a34fcc2ed004bea66025170b35e0",
+        "kind": "editorial",
+        "pages": 4,
+        "domains": 1,
+        "families": 1,
+        "languages": {
+          "en": 4
+        }
+      },
+      "editorial-validation-supplement": {
+        "seal": "137753a6c87492eaca8cbc58769a0ab2e28ec064a6f29382434f7450c04f4e6c",
+        "kind": "editorial",
+        "pages": 7,
+        "domains": 1,
+        "families": 1,
+        "languages": {
+          "en": 7
+        }
+      },
+      "forum-validation": {
+        "seal": "d36fa9d06f199c51dbfadfa67559d18ff00be1ae5ffdb5091d5453ed17d8a66f",
+        "kind": "mixed",
+        "pages": 8,
+        "domains": 1,
+        "families": 1,
+        "languages": {
+          "en": 8
+        }
+      }
+    },
+    "corpus_registry_sha": "e4a6a461d1bfa09b7b34072c532131fd29647c243ddb39d9bd2ad6d65caddbee",
+    "plan_sha": "e99ef1a2b8ef9dc348c5b4ed74b391bf26228988b2cfdb61dbb21080342fa792",
+    "modes": {
+      "legacy": {
+        "commit": "9781f210c10af8adc7ce6fde159676425d81dae3",
+        "route": "legacy",
+        "options": {}
+      },
+      "prior": {
+        "commit": "6ee56064ec72394d6288608ffb031edc62208dee",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true
+        }
+      },
+      "candidate-old-options": {
+        "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true
+        }
+      },
+      "only-corroborate-alternate-markup": {
+        "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true,
+          "corroborate-alternate-markup": true
+        }
+      },
+      "only-generalize-conventional-discussion": {
+        "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true,
+          "generalize-conventional-discussion": true
+        }
+      },
+      "only-generalize-ui-controls": {
+        "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true,
+          "generalize-ui-controls": true
+        }
+      },
+      "only-include-scoped-header-row-support": {
+        "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true,
+          "include-scoped-header-row-support": true
+        }
+      },
+      "only-reconcile-owned-metadata": {
+        "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true,
+          "reconcile-owned-metadata": true
+        }
+      },
+      "only-recover-complete-native-list": {
+        "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true,
+          "recover-complete-native-list": true
+        }
+      },
+      "only-recover-equivalent-editorial-ties": {
+        "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true,
+          "recover-equivalent-editorial-ties": true
+        }
+      },
+      "only-recover-source-lazy-images": {
+        "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true,
+          "recover-source-lazy-images": true
+        }
+      },
+      "combined": {
+        "commit": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+        "route": "ownership",
+        "options": {
+          "annotate-source-metadata": true,
+          "include-alternates": true,
+          "include-discussion-graph": true,
+          "include-region-evidence": true,
+          "owned-editorial": true,
+          "source-url-from-record-key": true,
+          "include-source-identity": true,
+          "recover-fragmented-editorial": true,
+          "recover-unclassified-editorial": true,
+          "repair-source-table-headers": true,
+          "include-document-support": true,
+          "include-primary-column-support": true,
+          "generalize-alternates": true,
+          "generalize-structured-alternates": true,
+          "generalize-discussion": true,
+          "reconcile-source-evidence": true,
+          "preserve-join-controls": true,
+          "corroborate-alternate-markup": true,
+          "generalize-ui-controls": true,
+          "generalize-conventional-discussion": true,
+          "reconcile-owned-metadata": true,
+          "include-scoped-header-row-support": true,
+          "recover-equivalent-editorial-ties": true,
+          "recover-complete-native-list": true,
+          "recover-source-lazy-images": true
+        }
+      }
+    },
+    "lexbor_sha": "8e84d0c40509f6b669542cbf247fd78abc6ae9800ec68ea7a2d7ba2e41d366ed",
+    "binaries": {
+      "legacy": "777e88d61b9e96ea2344ee6909d7599425ade2cc26c13d8ae550b09c9536b14b",
+      "prior": "d2ef3f25eb55c8b8e45c290706de472f42ca235d8bf43897d0338e3886b4a529",
+      "candidate-old-options": "7810c293540eab62480292f441ac08528f7c72a8a25ed45d7e53a8fcc0ade514",
+      "only-corroborate-alternate-markup": "7810c293540eab62480292f441ac08528f7c72a8a25ed45d7e53a8fcc0ade514",
+      "only-generalize-conventional-discussion": "7810c293540eab62480292f441ac08528f7c72a8a25ed45d7e53a8fcc0ade514",
+      "only-generalize-ui-controls": "7810c293540eab62480292f441ac08528f7c72a8a25ed45d7e53a8fcc0ade514",
+      "only-include-scoped-header-row-support": "7810c293540eab62480292f441ac08528f7c72a8a25ed45d7e53a8fcc0ade514",
+      "only-reconcile-owned-metadata": "7810c293540eab62480292f441ac08528f7c72a8a25ed45d7e53a8fcc0ade514",
+      "only-recover-complete-native-list": "7810c293540eab62480292f441ac08528f7c72a8a25ed45d7e53a8fcc0ade514",
+      "only-recover-equivalent-editorial-ties": "7810c293540eab62480292f441ac08528f7c72a8a25ed45d7e53a8fcc0ade514",
+      "only-recover-source-lazy-images": "7810c293540eab62480292f441ac08528f7c72a8a25ed45d7e53a8fcc0ade514",
+      "combined": "7810c293540eab62480292f441ac08528f7c72a8a25ed45d7e53a8fcc0ade514"
+    },
+    "evaluation_commit": "745b2dd0cd536bb2221c5ed68f55dd0959abf9a0",
+    "projection_evaluator_commit": "762c6f92cb2ffe30fe0f8e86cf56943c9d381d60",
+    "smoke_rows": 600,
+    "activation_smoke": {
+      "corroborate-alternate-markup": "native-positive-isolated-and-combined; disabled-prior-exact",
+      "generalize-conventional-discussion": "native-positive-isolated-and-combined; disabled-prior-exact",
+      "generalize-ui-controls": "native-positive-isolated-and-combined; disabled-prior-exact",
+      "include-scoped-header-row-support": "native-positive-isolated-and-combined; disabled-prior-exact",
+      "reconcile-owned-metadata": "native-positive-isolated-and-combined; disabled-prior-exact",
+      "recover-complete-native-list": "native-positive-isolated-and-combined; disabled-prior-exact",
+      "recover-equivalent-editorial-ties": "native-positive-isolated-and-combined; disabled-prior-exact",
+      "recover-source-lazy-images": "native-positive-isolated-and-combined; disabled-prior-exact"
+    }
+  },
+  "aggregate_sha": "3abad2309a9010bc2613e5e15c7b8d5907b3c54d23f42c7f0e6944a4948b342c"
+}

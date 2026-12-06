@@ -953,6 +953,254 @@ private SemanticExtraction bbpressForum(const ref HtmlTree source, const ref Sem
     return found;
 }
 
+// Separate trial: SMF supplies message IDs in the body and subject, a
+// source topic class and moderator form collection, and a self-permalink
+// to the same topic/message. A wrapper ID is not guaranteed by older
+// templates: graph identity therefore stays unknown unless the source root
+// itself has a unique ID. Human display times are never machine timestamps.
+private bool smfTopicAction(string action,string topic) pure {
+    size_t queryAt;
+    while(queryAt<action.length && action[queryAt]!='?') ++queryAt;
+    if(queryAt==action.length) return false;
+    auto query=action[queryAt+1..$];
+    size_t at, topicMatches, actionMatches;
+    while(at<query.length) {
+        size_t end=at;
+        while(end<query.length && query[end]!='&' && query[end]!=';') ++end;
+        auto token=query[at..end];
+        auto topicPrefix="topic="~topic~".";
+        if(token.length>topicPrefix.length && token[0..topicPrefix.length]==topicPrefix &&
+                allDigits(token[topicPrefix.length..$])) ++topicMatches;
+        else if(token.length>=6 && token[0..6]=="topic=") return false;
+        if(token=="action=quickmod" || token=="action=quickmod2") ++actionMatches;
+        else if(token.length>=7 && token[0..7]=="action=") return false;
+        at=end+1;
+    }
+    return topicMatches==1 && actionMatches==1;
+}
+private bool smfPostLink(string href,string action,string topic,string message) pure {
+    auto frag="#msg"~message;
+    if(href==frag) return true;
+    if(href.length<=frag.length || href[$-frag.length..$]!=frag) return false;
+    size_t actionEnd;
+    while(actionEnd<action.length && action[actionEnd]!='?' && action[actionEnd]!='#') ++actionEnd;
+    auto base=action[0..actionEnd];
+    enum endpoint="index.php";
+    if(base.length<endpoint.length || base[$-endpoint.length..$]!=endpoint) return false;
+    auto directory=base[0..$-endpoint.length];
+    auto refBase=href[0..$-frag.length];
+    // A relative source moderation route cannot establish the origin
+    // of an absolute or protocol-relative link.
+    bool absoluteBase=(base.length>=8 && base[0..8]=="https://") ||
+        (base.length>=7 && base[0..7]=="http://");
+    if(!absoluteBase) {
+        foreach(c;refBase) if(c==':' || c==0x5c) return false;
+        if(refBase.length>=2 && refBase[0..2]=="//") return false;
+    }
+    if(refBase.length>=directory.length && refBase[0..directory.length]==directory)
+        refBase=refBase[directory.length..$];
+    else {
+        // A source may rewrite the display path independently from its
+        // moderation script. Only exact same origin plus exact topic/
+        // message namespace allows the pretty-path variant; no hostname
+        // or source-specific prefix is hardcoded.
+        size_t start=base.length>=8 && base[0..8]=="https://"?8:
+            base.length>=7 && base[0..7]=="http://"?7:0;
+        if(!start) return false;
+        size_t origin=start;
+        while(origin<base.length && base[origin]!='/') ++origin;
+        if(origin==base.length || refBase.length<=origin || refBase[0..origin]!=base[0..origin] ||
+                refBase[origin]!='/') return false;
+        size_t queryAt=origin;
+        while(queryAt<refBase.length && refBase[queryAt]!='?') ++queryAt;
+        size_t last=queryAt;
+        while(last>origin && refBase[last-1]!='/') --last;
+        refBase=refBase[last..$];
+    }
+    size_t pathEnd;
+    while(pathEnd<refBase.length && refBase[pathEnd]!='?') ++pathEnd;
+    auto path=refBase[0..pathEnd];
+    size_t finalComponent=path.length;
+    while(finalComponent && path[finalComponent-1]!='/') --finalComponent;
+    if(path[finalComponent..$]=="topic,"~topic~".msg"~message~".html") return true;
+    if(path!=endpoint || pathEnd==refBase.length) return false;
+    auto query=refBase[pathEnd+1..$];
+    size_t at, matches;
+    while(at<query.length) {
+        size_t end=at;
+        while(end<query.length && query[end]!='&' && query[end]!=';') ++end;
+        auto token=query[at..end];
+        if(token=="topic="~topic~".msg"~message || token=="topic="~topic~".0") ++matches;
+        else if(token.length>=6 && token[0..6]=="topic=") return false;
+        at=end+1;
+    }
+    return matches==1;
+}
+private ConventionalPost smfPost(const ref HtmlTree source,const ref SemanticAnalysis facts,
+        const size_t[string] ids,size_t card,string topic,string action) pure {
+    const ref node=source.nodes[card];
+    if(node.name!="div" || (!classRole(node,"windowbg") && !classRole(node,"windowbg2")) ||
+            foreignScope(node,facts,card)) return ConventionalPost.init;
+    size_t wrapper=discussionNoSource;
+    for(size_t i=card+1;i<facts.nodes[card].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(!visibleElement(source,facts,i) || !classRole(source.nodes[i],"post_wrapper") ||
+                foreignScope(source.nodes[i],facts,i) || wrapper!=discussionNoSource) return ConventionalPost.init;
+        wrapper=i;
+    }
+    if(wrapper==discussionNoSource) return ConventionalPost.init;
+    size_t poster=discussionNoSource,area=discussionNoSource;
+    for(size_t i=wrapper+1;i<facts.nodes[wrapper].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(!visibleElement(source,facts,i) || foreignScope(source.nodes[i],facts,i)) return ConventionalPost.init;
+        if(classRole(source.nodes[i],"poster") && poster==discussionNoSource) poster=i;
+        else if(classRole(source.nodes[i],"postarea") && area==discussionNoSource) area=i;
+        else if(!classRole(source.nodes[i],"moderatorbar")) return ConventionalPost.init;
+    }
+    if(poster==discussionNoSource || area==discussionNoSource) return ConventionalPost.init;
+    size_t post=discussionNoSource, info=discussionNoSource;
+    for(size_t i=area+1;i<facts.nodes[area].subtreeEnd;++i) {
+        const ref child=source.nodes[i];
+        const ref f=facts.nodes[i];
+        if(f.has(SemanticNodeFlag.hidden)) {i=f.subtreeEnd-1;continue;}
+        if(!visibleElement(source,facts,i)) continue;
+        if(foreignScope(child,facts,i)) return ConventionalPost.init;
+        if(classRole(child,"post")) {
+            if(post!=discussionNoSource) return ConventionalPost.init;
+            post=i;i=f.subtreeEnd-1;
+        } else if(classRole(child,"keyinfo")) {
+            if(info!=discussionNoSource) return ConventionalPost.init;
+            info=i;i=f.subtreeEnd-1;
+        }
+    }
+    if(post==discussionNoSource || info==discussionNoSource || info>=post) return ConventionalPost.init;
+    size_t body=discussionNoSource;
+    for(size_t i=post+1;i<facts.nodes[post].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(!classRole(source.nodes[i],"inner") || body!=discussionNoSource ||
+                foreignScope(source.nodes[i],facts,i)) return ConventionalPost.init;
+        body=i;
+    }
+    if(body==discussionNoSource || !authoredBodyScope(source,facts,body,false)) return ConventionalPost.init;
+    auto bodyId=attr(source.nodes[body],"id");
+    if(bodyId.length<=4 || bodyId[0..4]!="msg_" || !allDigits(bodyId[4..$]) ||
+            !uniqueSourceId(ids,bodyId)) return ConventionalPost.init;
+    auto message=bodyId[4..$];
+    if(hasAttribute(node,"id") && (attr(node,"id")!="msg"~message ||
+            !uniqueSourceId(ids,attr(node,"id")))) return ConventionalPost.init;
+    size_t subject=discussionNoSource,author=discussionNoSource,posted=discussionNoSource;
+    bool conflictingDate;
+    for(size_t i=info+1;i<facts.nodes[info].subtreeEnd;++i) {
+        const ref child=source.nodes[i];
+        if(facts.nodes[i].has(SemanticNodeFlag.hidden)) {i=facts.nodes[i].subtreeEnd-1;continue;}
+        if(foreignScope(child,facts,i)) return ConventionalPost.init;
+        if((child.name=="h5" || child.name=="h4") && attr(child,"id")=="subject_"~message &&
+                uniqueSourceId(ids,attr(child,"id"))) {
+            if(subject!=discussionNoSource) return ConventionalPost.init;
+            subject=i;
+        }
+        if(child.name=="time" && visibleElement(source,facts,i)) {
+            if(posted!=discussionNoSource || attr(child,"itemprop")!="datePublished" ||
+                    hasAttribute(child,"name") || hasAttribute(child,"property") ||
+                    !explicitMachineDate(attr(child,"datetime"))) conflictingDate=true;
+            else posted=i;
+        }
+    }
+    if(subject==discussionNoSource) return ConventionalPost.init;
+    size_t linkCount;
+    for(size_t i=subject+1;i<facts.nodes[subject].subtreeEnd;++i)
+        if(source.nodes[i].name=="a" && visibleElement(source,facts,i) &&
+                smfPostLink(attr(source.nodes[i],"href"),action,topic,message)) ++linkCount;
+    if(linkCount!=1) return ConventionalPost.init;
+    size_t extras;
+    for(size_t i=poster+1;i<facts.nodes[poster].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        const ref child=source.nodes[i];
+        if(facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        if(foreignScope(child,facts,i)) return ConventionalPost.init;
+        if(child.name=="h4" || child.name=="h3") {
+            if(author!=discussionNoSource) return ConventionalPost.init;
+            for(size_t j=i+1;j<facts.nodes[i].subtreeEnd;++j)
+                if(source.nodes[j].name=="a" && visibleElement(source,facts,j) &&
+                        !foreignScope(source.nodes[j],facts,j) && attr(source.nodes[j],"href").length) {
+                    if(author!=discussionNoSource) return ConventionalPost.init;
+                    author=j;
+                }
+        }
+        if(child.name=="ul" && attr(child,"id")=="msg_"~message~"_extra_info" &&
+                uniqueSourceId(ids,attr(child,"id"))) ++extras;
+    }
+    if(author==discussionNoSource || extras!=1) return ConventionalPost.init;
+    size_t bytes;
+    auto authorText=conventionalPlain(source,facts,author,bytes,maxSemanticReplyFieldBytes);
+    if(!authorText.length) return ConventionalPost.init;
+    if(conflictingDate) posted=discussionNoSource;
+    return ConventionalPost(card,body,author,posted,authorText,
+        posted==discussionNoSource?null:attr(source.nodes[posted],"datetime"),null);
+}
+private SemanticExtraction smfForum(const ref HtmlTree source,const ref SemanticAnalysis facts) pure {
+    SemanticExtraction none;none.abstained=true;
+    size_t body=discussionNoSource,collection=discussionNoSource;
+    string topic;
+    foreach(i,ref const node;source.nodes) {
+        if(node.name=="body" && classRole(node,"topicpage") && !facts.nodes[i].has(SemanticNodeFlag.hidden)) {
+            if(body!=discussionNoSource) return none;
+            body=i;
+            auto cls=attr(node,"class");
+            size_t at;
+            while(at<cls.length) {
+                while(at<cls.length && cls[at]<=' ') ++at;
+                size_t end=at;
+                while(end<cls.length && cls[end]>' ') ++end;
+                auto token=cls[at..end];
+                if(token.length>5 && token[0..5]=="topic" && allDigits(token[5..$])) {
+                    if(topic.length) return none;
+                    topic=token[5..$];
+                }
+                at=end;
+            }
+        }
+        if(visibleElement(source,facts,i) && (facts.nodes[i].has(SemanticNodeFlag.article) ||
+                facts.nodes[i].has(SemanticNodeFlag.articleBody))) return none;
+    }
+    if(body==discussionNoSource || !topic.length) return none;
+    size_t[string] ids;
+    foreach(i,ref const node;source.nodes) {
+        foreach(ref const a;node.attributes) if(a.name=="id" && safeId(a.value)) ++ids[a.value];
+        if(i>body && i<facts.nodes[body].subtreeEnd && visibleElement(source,facts,i) &&
+                attr(node,"id")=="forumposts") {
+            if(collection!=discussionNoSource) return none;
+            collection=i;
+        }
+    }
+    if(collection==discussionNoSource || !uniqueSourceId(ids,"forumposts") ||
+            foreignScope(source.nodes[collection],facts,collection)) return none;
+    size_t heading=discussionNoSource, form=discussionNoSource;
+    for(size_t i=collection+1;i<facts.nodes[collection].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        const ref node=source.nodes[i];
+        if(node.name=="form" && attr(node,"id")=="quickModForm" &&
+                uniqueSourceId(ids,"quickModForm") && form==discussionNoSource) form=i;
+        else if(classRole(node,"cat_bar") && heading==discussionNoSource && !foreignScope(node,facts,i))
+            heading=i;
+        else return none;
+    }
+    if(heading==discussionNoSource || form==discussionNoSource || heading>=form) return none;
+    auto action=attr(source.nodes[form],"action");
+    if(!action.length || !smfTopicAction(action,topic)) return none;
+    ConventionalPost[] posts;
+    for(size_t i=form+1;i<facts.nodes[form].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        auto post=smfPost(source,facts,ids,i,topic,action);
+        if(post.root==discussionNoSource || posts.length==maxSemanticReplies) return none;
+        posts~=post;
+    }
+    if(posts.length<2 || outsidePrimaryEvidence(source,facts,collection)) return none;
+    SemanticRegion region;
+    if(!appendConventionalRegion(source,facts,collection,heading,posts,[],region)) return none;
+    SemanticExtraction found;found.regions=[region];found.discussionEvidence=true;
+    return found;
+}
+
 /// Existing explicit discussion decisions remain authoritative. Only the
 /// experimental graph path may recover a fully witnessed conventional
 /// topic when the existing architecture retained no discussion region.
@@ -967,6 +1215,8 @@ package SemanticExtraction extractGeneralizedDiscussionBlocksFromFacts(const ref
     auto candidate=conventionalForum(source,facts);
     if(!candidate.regions.length && facts.valid && facts.nodes.length==source.nodes.length)
         candidate=bbpressForum(source,facts);
+    if(!candidate.regions.length && facts.valid && facts.nodes.length==source.nodes.length)
+        candidate=smfForum(source,facts);
     if(candidate.regions.length) {
         if(newlyAdmitted !is null) *newlyAdmitted=true;
         return candidate;
@@ -1140,6 +1390,18 @@ package DiscussionGraphV1 buildDiscussionGraphFromFacts(const ref HtmlTree sourc
                  (classRole(source.nodes[root],"type-reply") && classRole(source.nodes[body],"bbp-reply-content")))) continue;
             selectedBody[ordinal]=body;
             conventionalBody[ordinal]=true;
+        }
+    }
+    if(generalized && region.kind==SemanticRegionKind.forum &&
+            attr(source.nodes[region.sourceRoot],"id")=="forumposts") {
+        foreach(ordinal,ref const reply;region.replies) {
+            auto root=reply.sourceRoot, body=reply.bodySource;
+            if(body==discussionNoSource || !ownedField(body,ordinal) ||
+                    (!classRole(source.nodes[root],"windowbg") && !classRole(source.nodes[root],"windowbg2")) ||
+                    !classRole(source.nodes[body],"inner")) continue;
+            auto id=attr(source.nodes[body],"id");
+            if(id.length<=4 || id[0..4]!="msg_" || !allDigits(id[4..$])) continue;
+            selectedBody[ordinal]=body;conventionalBody[ordinal]=true;
         }
     }
     foreach (i, owner; owners) {
@@ -1759,5 +2021,47 @@ unittest {
         assert(oldBad.regions.length==newBad.regions.length);
         foreach(i,ref r;oldBad.regions)
             assert(r.sourceRoot==newBad.regions[i].sourceRoot && r.tree.nodes==newBad.regions[i].tree.nodes);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.array : replace;
+    import std.algorithm.searching : canFind;
+    auto posting(string n) {
+        return "<div class='windowbg'><div class='post_wrapper'><div class='poster'><h4><a href='/member'>Reader "~n~
+            "</a></h4><ul id='msg_"~n~"_extra_info'><li>Profile context</li></ul></div><div class='postarea'>"~
+            "<div class='keyinfo'><h5 id='subject_"~n~"'><a href='https://example.test/forum/topic,10.msg"~n~
+            ".html#msg"~n~"'>Topic</a></h5><div class='smalltext'>Today</div></div><div class='post'>"~
+            "<div class='inner' id='msg_"~n~"'>The independently owned reader body "~n~
+            ".<br>Useful continuation.</div></div></div><div class='moderatorbar'>Ancillary notice</div></div></div>";
+    }
+    enum start="<body class='topicpage topic10'><div id='forumposts'><div class='cat_bar'><h3>Topic heading</h3></div>"~
+        "<form id='quickModForm' action='https://example.test/index.php?action=quickmod2;topic=10.0'>";
+    auto markup=start~posting("20")~"<hr class='post_separator'>"~posting("21")~"</form></div></body>";
+    auto parsed=parseHtml(cast(const(ubyte)[])markup);
+    auto r=extractGeneralizedDiscussionBlocks(parsed.tree);
+    assert(r.regions.length==1 && r.regions[0].kind==SemanticRegionKind.forum && r.regions[0].replies.length==2);
+    auto g=buildDiscussionGraph(parsed.tree,r.regions[0].sourceRoot,true,true);
+    assert(g.valid && g.vertices.length==2);
+    foreach(ref v;g.vertices)
+        assert(!v.sourceId.length && v.parentOrdinal==discussionNoSource && v.posted.state==DiscussionFieldState.unknown &&
+            v.explicitBody==v.body && v.body.canFind("Useful continuation.") && v.author.value.canFind("Reader"));
+    foreach(bad; [
+        markup.replace("topic10","topic11"),
+        markup.replace("topic=10.0","topic=11.0"),
+        markup.replace("topic,10.msg20","topic,10.msg21"),
+        markup.replace("https://example.test/forum/","https://foreign.test/forum/"),
+        markup.replace("id='msg_20'","id='msg_21'"),
+        markup.replace("id='subject_20'","id='subject_21'"),
+        markup.replace("</body>","<main><p>Independent primary investigation.</p></main></body>"),
+        markup.replace("The independently owned","<div role='feed'>Unrelated feed.</div>The independently owned")
+    ]) {
+        auto p=parseHtml(cast(const(ubyte)[])bad);auto f=analyzeSemanticHtml(p.tree);
+        auto old=extractDiscussionBlocksArchitectureFromFacts(p.tree,f);
+        auto n=extractGeneralizedDiscussionBlocks(p.tree);
+        assert(n.regions.length==old.regions.length);
+        foreach(i,ref x;old.regions) assert(n.regions[i].sourceRoot==x.sourceRoot &&
+            n.regions[i].tree.nodes==x.tree.nodes);
     }
 }

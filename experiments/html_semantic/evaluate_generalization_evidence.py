@@ -70,6 +70,14 @@ def checked_residual(a):
         return None
 
 
+def known_corroborated_chunks(g):
+    # A missing representation has no scored residual precision. The
+    # source-only denominator remains visible even when no candidate emits.
+    source = Counter(norm(t) for t in g.get('source_text', '').split('\n\n') if norm(t))
+    expected = Counter(norm(t) for t in g.get('residual_paragraphs', []) if norm(t))
+    return source - expected
+
+
 def alternate_metrics(case, docs):
     out = Counter()
     if 'alternate_representations' not in case:
@@ -92,6 +100,7 @@ def alternate_metrics(case, docs):
     out['alternate_emitted'] = len(actual)
     out['alternate_format_known'] = sum(g.get('payload_format') in ('htmlFragment', 'plainText') for g in gold)
     out['alternate_residual_expected'] = sum(len(g.get('residual_paragraphs', [])) for g in gold)
+    out['alternate_known_corroborated_expected'] = sum(sum(known_corroborated_chunks(g).values()) for g in gold)
     edges = []
     kinds = {'republish-control': 'republishControl', 'structured-news-body': 'structuredNewsBody',
              'structured-articleBody': 'structuredNewsBody'}
@@ -130,8 +139,8 @@ def alternate_metrics(case, docs):
             if actual_hits[marker] < residual.count(marker):
                 actual_hits[marker] += 1
         out['alternate_residual_exact'] += sum(actual_hits.values())
-        known_chunks = [norm(t) for t in g.get('source_text', '').split('\n\n') if norm(t)]
-        corroborated = Counter(known_chunks) - Counter(expected_residual)
+        corroborated = known_corroborated_chunks(g)
+        out['alternate_known_corroborated_scored'] += sum(corroborated.values())
         for marker, count in corroborated.items():
             out['alternate_false_known_residuals'] += min(count, residual.count(marker))
     out['alternate_unmatched_emitted'] = len(actual) - len(used_actual)

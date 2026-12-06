@@ -72,6 +72,8 @@ def category(path):
     architecture_modules = (
         ("html_document_analysis", "shared_document_analysis"),
         ("html_owned_regions", "owned_editorial_regions"),
+        ("html_editorial_clusters", "fragmented_editorial_clusters"),
+        ("html_document_support", "document_support"),
         ("html_alternate_representations", "alternate_representation"),
         ("html_discussion_graph", "discussion_graph"),
         ("html_ownership_projection", "region_projection"),

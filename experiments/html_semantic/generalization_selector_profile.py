@@ -137,6 +137,7 @@ def main():
         "probe_sources_sha256": {name: sha256file(PROBE_DIR / name) for name in PROBE_FILES},
         "lexbor_sha256": sha256file(args.lexbor),
     }
+    analysis_digest = sha256file(Path(__file__))
     with tempfile.TemporaryDirectory(prefix="scrubd-selector-profile-") as tmp:
         output = Path(tmp)
         binaries = {}
@@ -154,7 +155,10 @@ def main():
             name: sha256file(PROBE_DIR / name) for name in PROBE_FILES
         }:
             raise ValueError("profile probe sources changed during execution")
-        print(json.dumps({**identity, **runtime_identity, "revisions": revisions, "implementations": implementations,
+        if analysis_digest != sha256file(Path(__file__)):
+            raise ValueError("profile analysis source changed during execution")
+        print(json.dumps({**identity, **runtime_identity, "analysis_source_sha256": analysis_digest,
+                          "revisions": revisions, "implementations": implementations,
                           "profile_runtime_sha256": sha256file(args.profile_runtime),
                           "llvm_profdata_version": checked([str(args.llvm_profdata), "--version"], text=True).splitlines()[0],
                           "ordinary_sha256": sha256file(args.ordinary),

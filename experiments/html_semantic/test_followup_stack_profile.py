@@ -61,6 +61,19 @@ Total number in stack
             "alternate_representation": 1, "discussion_graph": 1,
             "region_projection": 1})
 
+    def test_generalization_leaf_attribution(self):
+        report = """Call graph:
+    6 Thread_worker
+      6 workerThread
+        6 runCompiledJob
+          4 effects.html_editorial_clusters.select
+            3 effects.html_tree.parseHtml
+          2 effects.html_document_support.associate
+Total number in stack
+"""
+        self.assertEqual(summarize(report)["phase_observations"], {
+            "parse_tree": 3, "fragmented_editorial_clusters": 1, "document_support": 2})
+
     def test_ignores_nested_recursion_as_allocation_invocations(self):
         report = """Call graph:
     3 Thread_worker

@@ -26,9 +26,13 @@ def native(binary, options, cases, root):
         for row in proc.stdout.splitlines():
             result = json.loads(row)
             docs = result.get('documents', [])
-            if result.get('status') != 'emitted' or len(docs) != 1:
+            status = result.get('status')
+            if status == 'emitted' and len(docs) == 1:
+                rows.append({**docs[0]['metadata'], '_status': 'emitted'})
+            elif status != 'emitted' and not docs:
+                rows.append({'_status': 'not-emitted'})
+            else:
                 raise ValueError('unexpected native metadata stage output')
-            rows.append(docs[0]['metadata'])
     if len(rows) != len(cases):
         raise ValueError('native metadata cardinality mismatch')
     return rows
@@ -59,8 +63,10 @@ def evaluate(manifests, baseline, candidate, partition, source_identity=True):
             for group in ('all', 'language:' + lang, 'type:' + typ, family):
                 for mode, row in [('reference', prev), ('candidate', revised)]:
                     groups[(group, mode)]['pages'] += 1
+                    groups[(group, mode)]['emitted'] += row['_status'] == 'emitted'
+                    groups[(group, mode)]['not_emitted'] += row['_status'] != 'emitted'
                     groups[(group, mode)].update(field_counts(c, row))
-                for key in prev.keys() | revised.keys():
+                for key in (prev.keys() | revised.keys()) - {'_status'}:
                     if literal(prev.get(key)) != literal(revised.get(key)):
                         groups[(group, 'paired')][key + ':changed'] += 1
                     if literal(prev.get(key)) and not literal(revised.get(key)):

@@ -732,12 +732,69 @@ private string plainTextFromStructuredData(string raw) pure {
 // how deep a nested JSON-LD value can be before parsing ever reaches here,
 // and total work is bounded by `maxStructuredDataAggregateBytes` (the raw
 // JSON text this was parsed from).
-private void collectStructuredDataBodies(ref JSONValue node, ref string[] bodies) pure {
+// A coexisting standalone forum may carry its own structured bodies;
+// only explicit independent NewsArticle ownership authorizes a second
+// primary document. Do not treat a conflicting forum/comment type as
+// an editorial article, even if the object also names NewsArticle.
+private bool newsArticleBodyType(const ref JSONValue node) pure {
+    if (node.type != JSONType.object) return false;
+    auto field = "@type" in node.object;
+    if (field is null) return false;
+    bool news;
+    string shortType(string name) pure {
+        foreach (prefix; ["https://schema.org/", "http://schema.org/"])
+            if (name.length > prefix.length && name[0 .. prefix.length] == prefix)
+                return name[prefix.length .. $];
+        return name;
+    }
+    bool compatibleType(string name) pure {
+        switch (shortType(name)) {
+            case "NewsArticle": case "ReportageNewsArticle": case "AnalysisNewsArticle":
+            case "OpinionNewsArticle": case "ReviewNewsArticle":
+            case "BackgroundNewsArticle": case "AskPublicNewsArticle":
+                news = true;
+                return true;
+            case "Article": case "CreativeWork": case "Thing":
+                return true;
+            default: return false;
+        }
+    }
+    if (field.type == JSONType.string) return compatibleType(field.str) && news;
+    if (field.type != JSONType.array) return false;
+    foreach (ref const value; field.array)
+        if (value.type != JSONType.string || !compatibleType(value.str)) return false;
+    return news;
+}
+
+private bool independentArticleContainer(const ref JSONValue node) pure {
+    auto field = "@type" in node.object;
+    if (field is null) return true;
+    // Do not traverse an explicitly foreign or conflicting scope's
+    // embedded graph/entity as an independent editorial document.
+    // Untyped graph wrappers and WebPage containers are permitted.
+    if (field.type != JSONType.string) return false;
+    foreach (type; ["WebPage", "https://schema.org/WebPage", "http://schema.org/WebPage"])
+        if (field.str == type) return true;
+    return false;
+}
+
+private void collectStructuredDataBodies(ref JSONValue node, ref string[] bodies,
+        bool newsOnly = false) pure {
     if (node.type == JSONType.array) {
-        foreach (ref item; node.array) collectStructuredDataBodies(item, bodies);
+        foreach (ref item; node.array) collectStructuredDataBodies(item, bodies, newsOnly);
         return;
     }
     if (node.type != JSONType.object) return;
+    if (newsOnly) {
+        if (newsArticleBodyType(node))
+            if (auto body = "articleBody" in node.object)
+                if (body.type == JSONType.string && body.str.length) bodies ~= body.str;
+        if (independentArticleContainer(node)) {
+            if (auto graph = "@graph" in node.object) collectStructuredDataBodies(*graph, bodies, true);
+            if (auto entity = "mainEntity" in node.object) collectStructuredDataBodies(*entity, bodies, true);
+        }
+        return;
+    }
     foreach (key; structuredDataTextKeys) {
         if (auto v = key in node.object)
             if (v.type == JSONType.string && v.str.length) bodies ~= v.str;
@@ -802,7 +859,7 @@ private string scriptOwnText(const ref HtmlTree tree, size_t scriptIndex) pure {
 // ordinary selected-subtree path already uses below. Returns `null` when no
 // script carried a recognized content property at all.
 private string structuredDataFallbackText(const ref HtmlTree tree,
-        const ubyte[] consent) pure {
+        const ubyte[] consent, bool newsOnly = false, bool preserveJoinControls = false) pure {
     size_t aggregateBytesScanned;
     string[] bodies;
     foreach (i, ref node; tree.nodes) {
@@ -825,15 +882,41 @@ private string structuredDataFallbackText(const ref HtmlTree tree,
         JSONValue root;
         try root = parseJSON(scriptText, maxStructuredDataParseDepth, JSONOptions.strictParsing);
         catch (Exception) continue; // invalid JSON syntax: skip this block only
-        collectStructuredDataBodies(root, bodies);
+        collectStructuredDataBodies(root, bodies, newsOnly);
     }
     if (bodies.length == 0) return null;
-    CollapsingWriter collapsing;
+    auto collapsing = CollapsingWriter(preserveJoinControls);
     foreach (bodyText; bodies) {
         collapsing.paragraphBreak();
         collapsing.feed(plainTextFromStructuredData(bodyText));
     }
-    return collapsing.writer.bytes.idup;
+    return collapsing.hasSubstantive ? collapsing.writer.bytes.idup : null;
+}
+
+// The opt-in representation must not make invisible join controls alone
+// satisfy an existing minimum-content floor.
+private size_t withoutJoinControlsBytes(scope const(char)[] text, bool preserveJoinControls) pure nothrow @nogc {
+    if (!preserveJoinControls) return text.length;
+    size_t bytes = text.length;
+    for (size_t i; i + 2 < text.length; ++i)
+        if (cast(ubyte) text[i] == 0xE2 && cast(ubyte) text[i + 1] == 0x80 &&
+                (cast(ubyte) text[i + 2] == 0x8C || cast(ubyte) text[i + 2] == 0x8D)) {
+            bytes -= 3;
+            i += 2;
+        }
+    return bytes;
+}
+
+/// Explicit NewsArticle-only fallback for an independently owned
+/// editorial companion on a forum page. Reuse the same source filtering,
+/// byte/depth limits, normalization, and minimum text floor as legacy.
+package string independentNewsArticleFallbackText(const ref HtmlTree tree) pure {
+    return independentNewsArticleFallbackText(tree, false);
+}
+
+package string independentNewsArticleFallbackText(const ref HtmlTree tree, bool preserveJoinControls) pure {
+    auto rescued = structuredDataFallbackText(tree, consentOverlayIndex(tree), true, preserveJoinControls);
+    return withoutJoinControlsBytes(rescued, preserveJoinControls) >= minSelectableTextBytes ? rescued : null;
 }
 
 // Tries the structured-data fallback before committing to an abstention;
@@ -846,9 +929,9 @@ private string structuredDataFallbackText(const ref HtmlTree tree,
 // exactly as the ordinary selected path already can.
 private MainContentResult abstainOrRescue(const ref HtmlTree tree,
         MainContentResult result, MainContentStatus reason,
-        bool permitStructuredRescue, const ubyte[] consent) pure {
-    auto rescued = permitStructuredRescue ? structuredDataFallbackText(tree, consent) : "";
-    if (rescued.length >= minSelectableTextBytes) {
+        bool permitStructuredRescue, const ubyte[] consent, bool preserveJoinControls = false) pure {
+    auto rescued = permitStructuredRescue ? structuredDataFallbackText(tree, consent, false, preserveJoinControls) : "";
+    if (withoutJoinControlsBytes(rescued, preserveJoinControls) >= minSelectableTextBytes) {
         result.status = MainContentStatus.selectedStructuredData;
         result.text = rescued;
         return result;
@@ -920,6 +1003,12 @@ private struct CollapsingWriter {
     private bool pendingSpace;
     private bool pendingParagraphBreak;
     private bool any;
+    private bool preserveJoinControls;
+    private bool hasSubstantive;
+
+    this(bool preserveJoinControls) pure nothrow @nogc {
+        this.preserveJoinControls = preserveJoinControls;
+    }
 
     // Called once per detected change of nearest block-level ancestor
     // between consecutive text nodes. A no-op before any real content has
@@ -962,7 +1051,11 @@ private struct CollapsingWriter {
             // controls) falls through to the isControl check below and is
             // still dropped exactly as before.
             if (isWhite(ch)) { if (any) pendingSpace = true; continue; }
-            if (isControl(ch) || isFormat(ch)) continue;
+            // U+200C/U+200D are orthographic join controls (e.g. Persian
+            // and Indic words), not interchangeable with bidi overrides
+            // or generic format characters. Preserve only when opted in.
+            const joinControl = ch == 0x200C || ch == 0x200D;
+            if (isControl(ch) || (isFormat(ch) && !(preserveJoinControls && joinControl))) continue;
             if (pendingParagraphBreak) {
                 writer.put("\n\n");
                 pendingParagraphBreak = false;
@@ -974,6 +1067,7 @@ private struct CollapsingWriter {
             char[4] encoded;
             writer.put(cast(string) encoded[0 .. encode(encoded, ch)]);
             any = true;
+            if (!joinControl || !preserveJoinControls) hasSubstantive = true;
         }
     }
 }
@@ -1221,6 +1315,27 @@ private bool hasRoleToken(const ref HtmlNode node, string expected) pure {
     return false;
 }
 
+// WAI-ARIA maps a page-level footer to contentinfo, but a footer within
+// a native or explicit sectioning region is local to its article/section.
+// A site-wide footer is not a plausible independent article winner; this
+// fence applies only to root selection, not to retained article descendants.
+private bool siteFooterLandmark(const ref HtmlTree tree, size_t index) pure {
+    ref const node = tree.nodes[index];
+    if (sameAsciiToken(trimHtmlSpace(attributeValue(node, "role")), "contentinfo"))
+        return true;
+    if (node.name != "footer") return false;
+    if (attributeValue(node, "role").length) return false;
+    for (size_t i = node.parentIndex; i != size_t.max; i = tree.nodes[i].parentIndex) {
+        ref const ancestor = tree.nodes[i];
+        if (ancestor.name == "article" || ancestor.name == "aside" || ancestor.name == "main" ||
+                ancestor.name == "nav" || ancestor.name == "section")
+            return false;
+        foreach (role; ["article", "complementary", "main", "navigation", "region"])
+            if (hasRoleToken(ancestor, role)) return false;
+    }
+    return true;
+}
+
 private bool consentModal(const ref HtmlNode node) pure {
     if (node.name == "dialog") return true;
     return sameAsciiToken(attributeValue(node, "aria-modal"), "true") &&
@@ -1458,6 +1573,13 @@ private bool explicitlyHidden(const ref HtmlNode node) pure nothrow @nogc {
         if (attr.name == "style" && inlineDisplayNone(attr.value)) return true;
     }
     return false;
+}
+
+/// Package-internal visibility guard for additive structural recovery.
+/// Share the exact legacy inline-style parser instead of reimplementing
+/// CSS authority or reintroducing hidden source text in a new projection.
+package bool explicitEditorialRecoveryVisibilityBoundary(const ref HtmlNode node) pure {
+    return explicitlyHidden(node) || legacyHiddenMarker(node);
 }
 
 // Only an existing, explicit unrelated chrome ancestor relaxes the
@@ -1901,9 +2023,30 @@ HtmlTree selectedContentTree(const ref HtmlTree tree, size_t root,
         consentOverlayIndex(tree));
 }
 
+/// Additive provenance view of the exact existing pruning pass. The
+/// ordinary selector does not allocate this mapping.
+struct SelectedContentWithSourceNodes {
+    HtmlTree tree;
+    size_t[] sourceNodes;
+}
+
+SelectedContentWithSourceNodes selectedContentTreeWithSourceNodes(
+        const ref HtmlTree tree, size_t root,
+        ExtractionMode mode = ExtractionMode.standard) pure {
+    const n = tree.nodes.length;
+    auto prevSibling = new size_t[n];
+    auto nextSibling = new size_t[n];
+    linkSiblings(tree, prevSibling, nextSibling);
+    SelectedContentWithSourceNodes result;
+    result.tree = selectedContentTreeWithSiblings(tree, root, mode, prevSibling, nextSibling,
+        consentOverlayIndex(tree), null, &result.sourceNodes);
+    return result;
+}
+
 private HtmlTree selectedContentTreeWithSiblings(const ref HtmlTree tree, size_t root,
         ExtractionMode mode, const size_t[] prevSibling, const size_t[] nextSibling,
-        const ubyte[] consent, const ubyte[] suppliedDiscussionMask = null) pure {
+        const ubyte[] consent, const ubyte[] suppliedDiscussionMask = null,
+        size_t[]* sourceNodes = null) pure {
     HtmlTree result;
     result.observedBytes = tree.observedBytes;
     const end = endOf(tree, root);
@@ -1927,6 +2070,7 @@ private HtmlTree selectedContentTreeWithSiblings(const ref HtmlTree tree, size_t
         size_t parent = i == root ? size_t.max : remap[node.parentIndex - root];
         result.nodes ~= HtmlNode(node.kind, parent, node.name, node.text,
             node.attributes.dup);
+        if (sourceNodes !is null) (*sourceNodes) ~= i;
         ++i;
     }
     return result;
@@ -2039,9 +2183,9 @@ private void collectPlainSubtreeText(const ref HtmlTree tree, size_t start, size
 // from the main-content path's own stricter invariant, not an oversight.
 private struct CommentScanResult { bool found; string text; }
 
-private CommentScanResult collectComments(const ref HtmlTree tree) pure {
+private CommentScanResult collectComments(const ref HtmlTree tree, bool preserveJoinControls = false) pure {
     const n = tree.nodes.length;
-    CollapsingWriter cw;
+    auto cw = CollapsingWriter(preserveJoinControls);
     size_t claimedUntil;
     bool found;
     try {
@@ -2062,7 +2206,7 @@ private CommentScanResult collectComments(const ref HtmlTree tree) pure {
         // See doc comment above: truncate, never fail the whole document
         // over an oversized comment thread alone.
     }
-    return CommentScanResult(found, cw.writer.bytes.idup);
+    return CommentScanResult(found, cw.hasSubstantive ? cw.writer.bytes.idup : null);
 }
 
 /// Select the highest-scoring content subtree, or abstain explicitly.
@@ -2144,6 +2288,14 @@ private CommentScanResult collectComments(const ref HtmlTree tree) pure {
 /// default mode.
 MainContentResult extractMainContent(const ref HtmlTree tree, bool includeComments = true,
         ExtractionMode mode = ExtractionMode.standard) pure {
+    return extractMainContent(tree, includeComments, mode, false);
+}
+
+/// Additive text-fidelity option; the established overload continues to
+/// drop all Unicode format characters. Preserve source U+200C/U+200D only
+/// when explicitly requested, while retaining every extraction/size bound.
+MainContentResult extractMainContent(const ref HtmlTree tree, bool includeComments,
+        ExtractionMode mode, bool preserveJoinControls) pure {
     MainContentResult result;
     const n = tree.nodes.length;
     if (n == 0) {
@@ -2151,7 +2303,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         return result;
     }
     if (includeComments) {
-        auto comments = collectComments(tree);
+        auto comments = collectComments(tree, preserveJoinControls);
         result.commentsExtracted = comments.found;
         result.comments = comments.text;
     }
@@ -2189,7 +2341,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         inExplicitChrome[i] = (node.parentIndex != size_t.max &&
             inExplicitChrome[node.parentIndex]) ||
             (node.kind == HtmlNodeKind.element &&
-                (explicitChromeContainer(node) || confirmedConsentOverlay(consent, i))) ||
+                (hiddenTag(node.name) || explicitChromeContainer(node) || confirmedConsentOverlay(consent, i) ||
+                    siteFooterLandmark(tree, i))) ||
             inHidden[i];
     }
 
@@ -2289,7 +2442,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     result.candidates = top[0 .. topCount].dup;
 
     if (topCount == 0)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedNoCandidate, !hiddenArticle, consent);
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedNoCandidate, !hiddenArticle, consent, preserveJoinControls);
 
     auto best = top[0];
     auto thresholds = selectionThresholdsFor(mode);
@@ -2299,7 +2452,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     bool uniqueTiedBodyMember;
     enum size_t maxTieTextBytes = 256 * 1024;
     if (best.score < thresholds.minScore)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent);
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent, preserveJoinControls);
     if (best.textLength < thresholds.minTextBytes) {
         // The best short paragraph can obscure a qualifying visible
         // content container. Consider only existing bounded candidates;
@@ -2325,7 +2478,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             }
         }
         if (!found || tied) {
-            auto previous = abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent);
+            auto previous = abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent, preserveJoinControls);
             if (tied || mode == ExtractionMode.precision || hiddenArticle ||
                     previous.status == MainContentStatus.selectedStructuredData)
                 return previous;
@@ -2361,9 +2514,9 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 try {
                     auto retained = selectedContentTreeWithSiblings(tree, candidate.node, mode, prev, next, consent);
                     if (!legacyScopeSafe(retained)) continue;
-                    CollapsingWriter text;
+                    auto text = CollapsingWriter(preserveJoinControls);
                     collectPlainSubtreeText(retained, 0, retained.nodes.length, text);
-                    if (text.writer.bytes.length < thresholds.minTextBytes ||
+                    if (withoutJoinControlsBytes(text.writer.bytes, preserveJoinControls) < thresholds.minTextBytes ||
                             !legacyProseCoherent(retained, text.writer.bytes.length)) continue;
                     if (alternativeText.length) return previous;  // equally plausible runner-ups
                     alternative = candidate;
@@ -2384,8 +2537,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         if (mode == ExtractionMode.precision || hiddenArticle ||
                 best.textLength > maxTieTextBytes ||
                 (topCount == maxMainContentCandidates && top[topCount - 1].score == best.score))
-            return abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle, consent);
-        unresolvedTie = abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle, consent);
+            return abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle, consent, preserveJoinControls);
+        unresolvedTie = abstainOrRescue(tree, result, MainContentStatus.abstainedTie, !hiddenArticle, consent, preserveJoinControls);
         // Keep already-successful structured rescue semantics. This
         // recovery is additive for otherwise unresolved DOM score ties.
         if (unresolvedTie.status == MainContentStatus.selectedStructuredData)
@@ -2401,11 +2554,11 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     auto prevSibling = new size_t[n];
     auto nextSibling = new size_t[n];
     linkSiblings(tree, prevSibling, nextSibling);
-    CollapsingWriter collapsing;
+    auto collapsing = CollapsingWriter(preserveJoinControls);
     auto content = selectedContentTreeWithSiblings(tree, best.node, mode, prevSibling, nextSibling, consent);
     collectPlainSubtreeText(content, 0, content.nodes.length, collapsing);
-    if (thresholdFallback && collapsing.writer.bytes.length < thresholds.minTextBytes)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent);
+    if (thresholdFallback && withoutJoinControlsBytes(collapsing.writer.bytes, preserveJoinControls) < thresholds.minTextBytes)
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent, preserveJoinControls);
     if (equivalentTie) {
         // Responsive/print variants can be populated with the same prose.
         // Exact retained-text equality removes a content ambiguity without
@@ -2448,7 +2601,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             if (commonRoot == size_t.max || otherAncestor == size_t.max ||
                     tree.nodes[commonRoot].name == "body" || tree.nodes[commonRoot].name == "html")
                 return unresolvedTie;
-            CollapsingWriter other;
+            auto other = CollapsingWriter(preserveJoinControls);
             try {
                 auto duplicate = selectedContentTreeWithSiblings(tree, candidate.node, mode,
                     prevSibling, nextSibling, consent);
@@ -2476,7 +2629,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             bodyRoot < best.node && best.node < endOf(tree, bodyRoot) &&
             cumulativeVisibleText[bodyRoot] > 1.25 * cumulativeVisibleText[best.node] &&
             cumulativeLinkText[bodyRoot] < 0.2 * cumulativeText[bodyRoot]) {
-        CollapsingWriter bodyText;
+        auto bodyText = CollapsingWriter(preserveJoinControls);
         auto body = selectedContentTreeWithSiblings(tree, bodyRoot, mode, prevSibling, nextSibling, consent);
         collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
         bool distinctExpansion = true;
@@ -2512,7 +2665,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 retainsWinner = false;
         if (retainsWinner) {
             try {
-                CollapsingWriter threadText;
+                auto threadText = CollapsingWriter(preserveJoinControls);
                 auto thread = selectedContentTreeWithSiblings(tree, discussionRoot, mode,
                     prevSibling, nextSibling, consent, replyMask);
                 collectPlainSubtreeText(thread, 0, thread.nodes.length, threadText);
@@ -2596,7 +2749,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                             break;
                         }
                     }
-                    CollapsingWriter bodyText;
+                    auto bodyText = CollapsingWriter(preserveJoinControls);
                     if (!unsafeExpansion) collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
                     if (bodyText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length &&
                             bodyText.writer.bytes.length >= collapsing.writer.bytes.length + minSelectableTextBytes) {
@@ -2663,7 +2816,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                 if (retainsWinner) {
                     try {
                         auto body = selectedContentTreeWithSiblings(tree, promoted, mode, prevSibling, nextSibling, consent);
-                        CollapsingWriter bodyText;
+                        auto bodyText = CollapsingWriter(preserveJoinControls);
                         collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
                         if (bodyText.writer.bytes.length > 1.25 * collapsing.writer.bytes.length) {
                             best = candidateFor(promoted);
@@ -2741,7 +2894,7 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
                                     evidence.headings < currentEvidence.headings + 2 || evidence.paragraphs < 2 ||
                                     (!evidence.pre && !(evidence.definitions && evidence.code >= 3)))
                                 continue;
-                            CollapsingWriter bodyText;
+                            auto bodyText = CollapsingWriter(preserveJoinControls);
                             collectPlainSubtreeText(body, 0, body.nodes.length, bodyText);
                             if (bodyText.writer.bytes.length < 1.35 * collapsing.writer.bytes.length ||
                                     bodyText.writer.bytes.length < collapsing.writer.bytes.length + minSelectableTextBytes)
@@ -2763,8 +2916,8 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
         }
     }
 
-    if (collapsing.writer.bytes.length == 0)
-        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent);
+    if (!collapsing.hasSubstantive)
+        return abstainOrRescue(tree, result, MainContentStatus.abstainedBelowThreshold, !hiddenArticle, consent, preserveJoinControls);
     result.status = MainContentStatus.selected;
     result.node = best.node;
     result.score = best.score;
@@ -4691,4 +4844,122 @@ unittest {
     assert(facts.length == parsed.tree.nodes.length);
     foreach (i; 0 .. facts.length)
         assert(confirmedConsentOverlay(facts, i) == referenceConsentOverlay(parsed.tree, i));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    auto parsed = parseHtml(cast(const(ubyte)[])(
+        "<article><p>Same text.</p><div class='related'><p>Same text.</p></div>" ~
+        "<p>Same text.</p><nav>Navigation</nav><p><b>Other text.</b></p></article>"));
+    assert(parsed.isParsed);
+    size_t root = size_t.max;
+    foreach (i, ref const node; parsed.tree.nodes) if (node.name == "article") root = i;
+    assert(root != size_t.max);
+    foreach (mode; [ExtractionMode.standard, ExtractionMode.precision, ExtractionMode.recall]) {
+        auto original = selectedContentTree(parsed.tree, root, mode);
+        auto mapped = selectedContentTreeWithSourceNodes(parsed.tree, root, mode);
+        assert(original.nodes == mapped.tree.nodes && original.observedBytes == mapped.tree.observedBytes);
+        assert(mapped.sourceNodes.length == mapped.tree.nodes.length && mapped.sourceNodes[0] == root);
+        foreach (i, source; mapped.sourceNodes) {
+            const ref node = parsed.tree.nodes[source];
+            assert(mapped.tree.nodes[i].name == node.name && mapped.tree.nodes[i].text == node.text);
+            if (i) {
+                assert(source > mapped.sourceNodes[i-1]);
+                assert(mapped.sourceNodes[mapped.tree.nodes[i].parentIndex] == node.parentIndex);
+            }
+        }
+    }
+}
+
+// A long page-level legal footer previously won root selection even when
+// substantive article content was present. Local editorial footers remain
+// eligible; explicit contentinfo landmarks are site-level boilerplate.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string prose = "BridgeMarker the local council resumed the bridge replacement project " ~
+        "after a safety inspection confirmed the supporting foundations were intact. " ~
+        "Engineers will restore footpaths and bicycle lanes during the work and notify " ~
+        "residents before every closure.";
+    string disclaimer;
+    foreach (_; 0 .. 5)
+        disclaimer ~= "FooterMarker visitors must read the terms and conditions, limitations, " ~
+            "supplementary notices, conditions and schedules incorporated into them. ";
+    foreach (footer; ["<footer><p>" ~ disclaimer ~ "</p></footer>",
+            "<div role='contentinfo'><p>" ~ disclaimer ~ "</p></div>"]) {
+        auto parsed = parseHtml(cast(const(ubyte)[]) ("<article><p>" ~ prose ~
+            "</p></article>" ~ footer));
+        assert(parsed.isParsed);
+        auto result = extractMainContent(parsed.tree, false);
+        assert(result.status == MainContentStatus.selected);
+        assert(result.text.canFind("BridgeMarker"));
+        assert(!result.text.canFind("FooterMarker"));
+    }
+    auto local = parseHtml(cast(const(ubyte)[]) ("<article><footer><p>" ~ prose ~
+        "</p></footer></article>"));
+    assert(local.isParsed);
+    assert(extractMainContent(local.tree, false).text.canFind("BridgeMarker"));
+}
+
+// Head metadata and non-visible template descendants cannot independently
+// win the primary DOM extraction. Metadata parsing and explicit structured
+// fallback remain separate paths; this is only a root-ownership fence.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string article = "EditorialMarker the local council resumed the bridge replacement project " ~
+        "after safety inspectors confirmed that its supporting foundations were intact. " ~
+        "Engineers will restore the footpaths and bicycle lanes during construction and " ~
+        "notify residents before every temporary closure.";
+    string metadata;
+    foreach (_; 0 .. 8)
+        metadata ~= "MetadataMarker publication title and description are not the independent editorial body. ";
+    auto parsed = parseHtml(cast(const(ubyte)[]) ("<html><head><title>" ~ metadata ~
+        "</title></head><body><article><p>" ~ article ~ "</p></article></body></html>"));
+    assert(parsed.isParsed);
+    auto result = extractMainContent(parsed.tree, false);
+    assert(result.status == MainContentStatus.selected);
+    assert(result.text.canFind("EditorialMarker") && !result.text.canFind("MetadataMarker"));
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    enum string persian = "این\u200cجا و می\u200cرود";
+    enum string emoji = "👩\u200d💻";
+    string prose;
+    foreach (_; 0 .. 20) prose ~= "An authored multilingual article sample. ";
+    auto parsed = parseHtml(cast(const(ubyte)[])("<article><p>" ~ prose ~ "این<span>\u200cجا</span> و می\u200cرود " ~
+        emoji ~ " safe\u202ehere zero\u200bwidth</p></article>"));
+    assert(parsed.isParsed);
+    auto legacy = extractMainContent(parsed.tree, false);
+    auto explicitLegacy = extractMainContent(parsed.tree, false, ExtractionMode.standard, false);
+    auto preserved = extractMainContent(parsed.tree, false, ExtractionMode.standard, true);
+    assert(legacy.text == explicitLegacy.text);
+    assert(!legacy.text.canFind("\u200c") && !legacy.text.canFind("\u200d"));
+    assert(preserved.text.canFind(persian) && preserved.text.canFind(emoji));
+    assert(!preserved.text.canFind("\u202e") && !preserved.text.canFind("\u200b"));
+    assert(preserved.node == legacy.node && preserved.status == legacy.status);
+
+    auto fallback = parseHtml(cast(const(ubyte)[])("<script type='application/ld+json'>" ~
+        "{\"@type\":\"NewsArticle\",\"articleBody\":\"" ~ prose ~ persian ~ " " ~ emoji ~ "\"}</script>"));
+    assert(fallback.isParsed);
+    auto legacyLd = extractMainContent(fallback.tree, false);
+    auto preservedLd = extractMainContent(fallback.tree, false, ExtractionMode.standard, true);
+    assert(legacyLd.status == MainContentStatus.selectedStructuredData && !legacyLd.text.canFind("\u200c"));
+    assert(preservedLd.status == MainContentStatus.selectedStructuredData && preservedLd.text.canFind(persian));
+    assert(independentNewsArticleFallbackText(fallback.tree, true).canFind(persian));
+    assert(!independentNewsArticleFallbackText(fallback.tree).canFind("\u200c"));
+
+    string onlyJoiners;
+    foreach (_; 0 .. 300) onlyJoiners ~= "\u200c";
+    auto noProse = parseHtml(cast(const(ubyte)[])("<article><p>" ~ onlyJoiners ~ "</p></article>"));
+    assert(noProse.isParsed);
+    auto empty = extractMainContent(noProse.tree, false, ExtractionMode.standard, true);
+    assert(empty.status != MainContentStatus.selected && empty.text.length == 0);
+    auto noLdProse = parseHtml(cast(const(ubyte)[])("<script type='application/ld+json'>" ~
+        "{\"@type\":\"NewsArticle\",\"articleBody\":\"x" ~ onlyJoiners ~ "\"}</script>"));
+    assert(noLdProse.isParsed);
+    auto emptyLd = extractMainContent(noLdProse.tree, false, ExtractionMode.standard, true);
+    assert(emptyLd.status != MainContentStatus.selectedStructuredData && emptyLd.text.length == 0);
 }

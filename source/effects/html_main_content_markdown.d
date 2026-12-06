@@ -50,7 +50,8 @@ module effects.html_main_content_markdown;
 
 import effects.html_main_content : ExtractionMode, extractMainContent,
     HtmlMainContentOutputLimit, MainContentCandidate, MainContentStatus,
-    sectioningBlockTag, selectedContentTree;
+    sectioningBlockTag, selectedContentTree, selectedContentTreeWithSourceNodes,
+    SelectedContentWithSourceNodes, independentNewsArticleFallbackText;
 import effects.html_markdown : clean, HtmlMarkdownOutputLimit,
     MarkdownRenderOptions, renderMarkdownFrom;
 import effects.html_tree : HtmlTree;
@@ -83,15 +84,23 @@ struct MainContentMarkdownResult {
 // body: any raw newline within a single JSON string is itself whitespace
 // that `CollapsingWriter.feed` already collapsed to an ordinary space
 // before it ever reached `.text`.
-private string structuredDataMarkdown(string text) pure {
+private string structuredDataMarkdown(string text, bool preserveJoinControls = false) pure {
     if (!text.length) return null;
     string result;
     foreach (i, paragraph; text.split("\n\n")) {
         if (i) result ~= "\n\n";
-        result ~= clean(paragraph);
+        result ~= clean(paragraph, false, preserveJoinControls);
     }
     result ~= "\n";
     return result;
+}
+
+/// Restricted companion path for an independently evidenced NewsArticle
+/// alongside a forum; not used by ordinary main-content extraction.
+package string independentNewsArticleMarkdown(const ref HtmlTree tree,
+        bool preserveJoinControls = false) pure {
+    return structuredDataMarkdown(independentNewsArticleFallbackText(tree, preserveJoinControls),
+        preserveJoinControls);
 }
 
 /// Runs `extractMainContent` completely unchanged -- same scoring, same
@@ -99,10 +108,9 @@ private string structuredDataMarkdown(string text) pure {
 /// renders `.markdown`: for `selected`, the winning subtree (and only that
 /// subtree) via `renderMarkdownFrom(..., options)`; for
 /// `selectedStructuredData`, `selection.text` reflowed as flat Markdown
-/// paragraphs (`structuredDataMarkdown`, above -- `options` does not apply
+/// paragraphs (`structuredDataMarkdown`, above). Structural options do not apply
 /// there: JSON-LD recovery has no DOM inline elements to format, link, or
-/// embed an image from in the first place, only flat escaped text, exactly
-/// as before issue #477). A genuine abstention carries no `.markdown` (same
+/// embed an image from; the explicit joining-control text option does apply. A genuine abstention carries no `.markdown` (same
 /// reasoning as `MainContentResult.text` being empty on abstention: there is
 /// no recovered content to render).
 ///
@@ -125,7 +133,27 @@ private string structuredDataMarkdown(string text) pure {
 MainContentMarkdownResult extractMainContentMarkdown(const ref HtmlTree tree,
         const MarkdownRenderOptions options = MarkdownRenderOptions.init,
         ExtractionMode mode = ExtractionMode.standard) pure {
-    auto selection = extractMainContent(tree, true, mode);
+    return extractMainContentMarkdownImpl(tree, options, mode, null);
+}
+
+/// Internal ownership-stage companion. A selected tree and its provenance
+/// are exactly the un-normalized selected content; the Markdown renderer
+/// still normalizes sectioning tags only in its rendering copy. Structured
+/// fallback and abstention have no DOM provenance.
+package(effects) MainContentMarkdownResult extractMainContentMarkdownWithSourceNodes(
+        const ref HtmlTree tree, const MarkdownRenderOptions options,
+        out SelectedContentWithSourceNodes mapped,
+        ExtractionMode mode = ExtractionMode.standard) pure {
+    // Rendering can fail after selection (e.g. escaping exceeds its separate
+    // byte bound). Do not expose a successful-looking map on that failure.
+    scope(failure) mapped = SelectedContentWithSourceNodes.init;
+    return extractMainContentMarkdownImpl(tree, options, mode, &mapped);
+}
+
+private MainContentMarkdownResult extractMainContentMarkdownImpl(
+        const ref HtmlTree tree, const MarkdownRenderOptions options,
+        ExtractionMode mode, scope SelectedContentWithSourceNodes* mapped) pure {
+    auto selection = extractMainContent(tree, true, mode, options.preserveJoinControls);
     MainContentMarkdownResult result;
     result.status = selection.status;
     result.node = selection.node;
@@ -133,12 +161,22 @@ MainContentMarkdownResult extractMainContentMarkdown(const ref HtmlTree tree,
     result.candidatesOverflow = selection.candidatesOverflow;
     result.candidates = selection.candidates;
     if (selection.status == MainContentStatus.selected) {
-        auto content = selectedContentTree(tree, selection.node, mode);
+        HtmlTree content;
+        if (mapped is null)
+            content = selectedContentTree(tree, selection.node, mode);
+        else {
+            *mapped = selectedContentTreeWithSourceNodes(tree, selection.node, mode);
+            content = mapped.tree;
+            // Renderer takes the tree as const. Only node names are adapted,
+            // so the attributes/strings can remain borrowed from this owned
+            // projection and there is no second pruning/index traversal.
+            content.nodes = content.nodes.dup;
+        }
         foreach (ref node; content.nodes)
             if (sectioningBlockTag(node.name)) node.name = "div";
         result.markdown = renderMarkdownFrom(content, 0, options);
     } else if (selection.status == MainContentStatus.selectedStructuredData)
-        result.markdown = structuredDataMarkdown(selection.text);
+        result.markdown = structuredDataMarkdown(selection.text, options.preserveJoinControls);
     return result;
 }
 
@@ -616,4 +654,82 @@ unittest {
     size_t sections;
     foreach (ref node; tree.nodes) if (node.name == "section") ++sections;
     assert(sections == 1, "extractMainContentMarkdown must not mutate its input tree");
+}
+
+// A fixed opt-in must reach both ordinary and independently owned structured
+// article paths; renderer-only preservation cannot recover characters already
+// removed by the plain selector.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string body;
+    foreach (_; 0 .. 25) body ~= "The Persian word می\u200cرود and joined emoji 👩\u200d💻 remain orthographic text. ";
+    auto parsed = parseHtml(cast(const(ubyte)[])(`<nav>Home</nav><script type="application/ld+json">{"@type":"NewsArticle","articleBody":"` ~ body ~ `"}</script>`));
+    assert(parsed.isParsed);
+    auto legacy = extractMainContentMarkdown(parsed.tree);
+    auto chosen = extractMainContentMarkdown(parsed.tree, MarkdownRenderOptions(preserveJoinControls: true));
+    assert(legacy.status == MainContentStatus.selectedStructuredData && chosen.status == legacy.status);
+    assert(!legacy.markdown.canFind("\u200c") && !legacy.markdown.canFind("\u200d"));
+    assert(chosen.markdown.canFind("می\u200cرود") && chosen.markdown.canFind("👩\u200d💻"));
+    assert(independentNewsArticleMarkdown(parsed.tree, true) == chosen.markdown);
+    assert(independentNewsArticleMarkdown(parsed.tree) == legacy.markdown);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.algorithm.searching : canFind;
+    string body;
+    foreach (_; 0 .. 25) body ~= "A detailed editorial report about the civic project and local community. ";
+    auto input = cast(const(ubyte)[]) ("<html><body><div>" ~ body ~
+        "<section><h2>Subheading</h2><p>Another source paragraph.</p></section>" ~
+        "<p>Closing remarks.</p><p>Final details.</p><nav class='nav'>Menu</nav></div></body></html>");
+    auto parsed = parseHtml(input);
+    auto original = parseHtml(input);
+    assert(parsed.isParsed && original.isParsed);
+    SelectedContentWithSourceNodes mapped;
+    foreach (mode; [ExtractionMode.standard, ExtractionMode.precision, ExtractionMode.recall]) {
+        foreach (options; [MarkdownRenderOptions.init, MarkdownRenderOptions(preserveJoinControls: true),
+                MarkdownRenderOptions(gfmHeaderlessTables: true, gfmTableSpans: true)]) {
+            auto reference = extractMainContentMarkdown(parsed.tree, options, mode);
+            auto observed = extractMainContentMarkdownWithSourceNodes(parsed.tree, options, mapped, mode);
+            assert(reference.status == MainContentStatus.selected);
+            assert(observed == reference);
+            auto expected = selectedContentTreeWithSourceNodes(parsed.tree, reference.node, mode);
+            assert(mapped.tree.nodes == expected.tree.nodes && mapped.tree.observedBytes == expected.tree.observedBytes);
+            assert(mapped.sourceNodes == expected.sourceNodes);
+            bool retainedSection;
+            foreach (node; mapped.tree.nodes) retainedSection |= node.name == "section";
+            assert(retainedSection);
+            assert(parsed.tree.nodes == original.tree.nodes);
+        }
+    }
+    auto structured = parseHtml(cast(const(ubyte)[]) ("<script type=\"application/ld+json\">" ~
+        "{\"@type\":\"NewsArticle\",\"articleBody\":\"" ~ body ~ "\"}</script>"));
+    assert(structured.isParsed);
+    auto observed = extractMainContentMarkdownWithSourceNodes(structured.tree, MarkdownRenderOptions.init, mapped);
+    assert(observed.status == MainContentStatus.selectedStructuredData &&
+        observed == extractMainContentMarkdown(structured.tree));
+    assert(!mapped.tree.nodes.length && !mapped.sourceNodes.length);
+    auto empty = parseHtml(cast(const(ubyte)[]) "<nav>Menu</nav>");
+    observed = extractMainContentMarkdownWithSourceNodes(empty.tree, MarkdownRenderOptions.init, mapped);
+    assert(observed == extractMainContentMarkdown(empty.tree));
+    assert(!mapped.tree.nodes.length && !mapped.sourceNodes.length);
+}
+
+unittest {
+    import effects.html_tree : parseHtml, maxConfigurableHtmlBytes;
+    import std.array : replicate;
+    import std.exception : assertThrown;
+    // The plain retained article fits its bound, but escaping Markdown
+    // adds enough bytes to overflow the renderer. A failing renderer
+    // must not leave the caller with a seemingly successful source map.
+    auto html = "<article><p>" ~ "*word ".replicate(600_000) ~ "</p></article>";
+    auto parsed = parseHtml(cast(const(ubyte)[]) html, byteLimit: maxConfigurableHtmlBytes);
+    assert(parsed.isParsed);
+    assert(extractMainContent(parsed.tree).status == MainContentStatus.selected);
+    SelectedContentWithSourceNodes mapped;
+    assertThrown!HtmlMarkdownOutputLimit(
+        extractMainContentMarkdownWithSourceNodes(parsed.tree, MarkdownRenderOptions.init, mapped));
+    assert(!mapped.tree.nodes.length && !mapped.sourceNodes.length &&
+        !mapped.tree.observedBytes);
 }

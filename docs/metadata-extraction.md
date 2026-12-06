@@ -60,8 +60,9 @@ fallbacks below can also appear in the body. Lower priority number wins:
 | `url` | `link rel=canonical` | `meta property=og:url` | |
 | `rights` | `link rel=license` | `meta name=dc.rights` | `meta name=copyright` |
 
-Matching is exact — attribute name and kind both matter (`property=og:title`
-never matches `name=og:title`), with no permissive token or case matching.
+Primary matching is exact — attribute name and kind both matter (`property=og:title`
+never matches `name=og:title`). The experimental explicit aliases and their
+case-fold rules are listed separately below, without permissive substring matching.
 JSON-LD string values for `headline` and `datePublished` are considered only
 on explicit editorial article entries in the existing bounded author
 traversal (including arrays and `@graph`). The exact allowlist comprises
@@ -81,6 +82,53 @@ overflow modification evidence adds no extension. It never supplies the
 standard publication `date`. The existing extension count, duplicate-key
 and encoded-size limits remain in force. Standalone `metadata-json:v2` does
 not include this internal field, and its schema and standard date are unchanged.
+
+For the experimental metadata candidate, explicit head publication aliases
+(`datePublished`, `pubdate`, `publishdate`, `publicationdate`, supported
+citation and publication-time conventions) are fallback evidence only after
+stronger existing sources. `FirstPublishedTime` and `LastModifiedTime` may
+use a validated `YYYY-MM-DD-HH:MM:SS` local CMS convention; observation and
+modification roles never supply the publication day. All calendar dates retain
+the written day, not a converted UTC day.
+
+JSON-LD actor identity requires compatible explicit types; conflicting graph
+identifiers and partially unresolved author arrays abstain. Explicit author
+URLs/fragments are identity evidence, not display names. They do not override
+independently supplied names, and no name is inferred from a link path.
+
+### Experimental source-context and identity options
+
+The V3 `html-metadata-annotate` stage accepts two explicit, independently
+optional booleans; both default to false:
+
+```json
+{"version":3,"stages":[{"id":"metadata","implementation":"html-metadata-annotate","options":{"source-url-from-record-key":true,"include-source-identity":true},"filters":[]}]}
+```
+
+- `source-url-from-record-key`: caller asserts the source locator's `recordKey`
+  is the trusted absolute HTTP(S) capture URL. Root-relative canonical links
+  can then resolve against the exact source origin. Unknown or invalid
+  origins, ambiguous/foreign bases, protocol-relative references, path dot
+  segments, fragments, and conflicting canonical declarations abstain. No
+  canonical URL is inferred from the record key alone. A sole permitted
+  head editorial JSON-LD entry's `mainEntityOfPage` can identify the exact
+  trusted source URL or its explicitly supplied query-free document path;
+  same-origin but unrelated or remote entity references are not adopted.
+  This option does not enable network requests.
+- `include-source-identity`: selected `publisher-name` and
+  `declared-language` extension fields are emitted with the existing stage
+  provenance. Publisher names are explicit publisher declarations, distinct
+  from site display name; URL identifiers, arbitrary organization names and
+  inferred publisher are never substituted. Language is a syntactically
+  validated BCP47-style explicit HTML or sole-editorial JSON-LD declaration,
+  normalized to lower-case, not a language-model prediction. Conflicting
+  primary declarations abstain. Unsupported tags/natural-language names do
+  not become guessed codes. The `language-id` inference output is separate.
+
+These options do not add standard document metadata keys or modify the frozen
+standalone `metadata-json:v2` shape. The old stage options still exhibit the
+existing extension-key set. This is an experimental candidate pending explicit
+adoption; no runtime release or default upgrade is implied.
 
 After standard selection, a title can be reconciled with an independently
 observed single `<h1>` and a selected, non-conflicting site name. The entire

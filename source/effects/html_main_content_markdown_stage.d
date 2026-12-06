@@ -55,12 +55,16 @@ private class HtmlMainContentMarkdownConfiguration : StageConfiguration {
     string charset;
     size_t byteLimit;
     bool gfmHeaderlessTables;
+    bool gfmTableSpans;
+    bool preserveJoinControls;
     bool annotateSourceMetadata;
-    this(string charset, size_t byteLimit, bool gfmHeaderlessTables,
-            bool annotateSourceMetadata) immutable {
+    this(string charset, size_t byteLimit, bool gfmHeaderlessTables, bool gfmTableSpans,
+            bool preserveJoinControls, bool annotateSourceMetadata) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.gfmHeaderlessTables = gfmHeaderlessTables;
+        this.gfmTableSpans = gfmTableSpans;
+        this.preserveJoinControls = preserveJoinControls;
         this.annotateSourceMetadata = annotateSourceMetadata;
     }
 }
@@ -93,7 +97,9 @@ private StageDecision applyHtmlMainContentMarkdown(StageDocument input,
         metadata = annotateHtmlMetadataFromTree(metadata, outcome.tree);
     MainContentMarkdownResult result;
     try result = extractMainContentMarkdown(outcome.tree, MarkdownRenderOptions(
-        gfmHeaderlessTables: configured.gfmHeaderlessTables));
+        gfmHeaderlessTables: configured.gfmHeaderlessTables,
+        gfmTableSpans: configured.gfmTableSpans,
+        preserveJoinControls: configured.preserveJoinControls));
     catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
     catch (HtmlMarkdownOutputLimit) return StageDecision.quarantine("outputLimit");
     // Issue #438: accept both success statuses, matching
@@ -120,11 +126,15 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
         checkedHtmlByteLimit(configuredLimit.asInteger());
     auto headerless = "gfm-headerless-tables" in options;
     const gfmHeaderlessTables = headerless !is null && headerless.asBoolean;
+    auto spans = "gfm-table-spans" in options;
+    const gfmTableSpans = spans !is null && spans.asBoolean;
+    auto joinControls = "preserve-join-controls" in options;
+    const preserveJoinControls = joinControls !is null && joinControls.asBoolean;
     auto annotate = "annotate-source-metadata" in options;
     const annotateSourceMetadata = annotate !is null && annotate.asBoolean;
     return ConfiguredStageTransform(&applyHtmlMainContentMarkdown,
-        new immutable HtmlMainContentMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables,
-            annotateSourceMetadata));
+        new immutable HtmlMainContentMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables, gfmTableSpans,
+            preserveJoinControls, annotateSourceMetadata));
 }
 
 static this() {
@@ -136,6 +146,8 @@ static this() {
         [OptionDeclaration("charset", OptionType.text),
          OptionDeclaration("max-html-bytes", OptionType.integer),
          OptionDeclaration("gfm-headerless-tables", OptionType.boolean),
+         OptionDeclaration("gfm-table-spans", OptionType.boolean),
+         OptionDeclaration("preserve-join-controls", OptionType.boolean),
          OptionDeclaration("annotate-source-metadata", OptionType.boolean)], null, null, &factory,
         FilterPlacement.none, StageCardinality.oneToOne, SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
@@ -252,5 +264,24 @@ unittest {
         enforce(enabled == legacy.replace("| A | B |", "| | |\n|---|---|\n| A | B |"));
         enforce(collectException(run(`{"gfm-headerless-tables":"true"}`)) !is null,
             "option type must be boolean");
+        enforce(run(`{"gfm-table-spans":false}`) == legacy);
+        enforce(collectException(run(`{"gfm-table-spans":"true"}`)) !is null,
+            "span option type must be boolean");
+        const original = html;
+        html = "<article><p>" ~ prose ~ "</p><table><tr><th rowspan='2'>A</th><th>B</th></tr>" ~
+            "<tr><td>C</td></tr></table></article>";
+        const unaligned = run("{}");
+        enforce(unaligned.canFind("| C |  |"));
+        const aligned = run(`{"gfm-table-spans":true}`);
+        enforce(aligned.canFind("|  | C |"));
+        enforce(!aligned.canFind("| C |  |"));
+        html = original;
+        enforce(run(`{"preserve-join-controls":false}`) == legacy);
+        enforce(collectException(run(`{"preserve-join-controls":"true"}`)) !is null);
+        html = "<article><p>" ~ prose ~ "می\u200cرود\u202e</p></article>";
+        const joined = run(`{"preserve-join-controls":true}`);
+        enforce(joined.canFind("می\u200cرود") && !joined.canFind("\u202e"));
+        enforce(!run("{}").canFind("\u200c"));
+        html = original;
     }
 }

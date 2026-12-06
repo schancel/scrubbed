@@ -18,6 +18,9 @@ enum htmlMetadataAnnotateDescriptionKeyV1 = "description";
 enum htmlMetadataAnnotateLicenseKeyV1 = "license";
 /// Publication is the standard date; modification remains a distinct extension.
 enum htmlMetadataAnnotateModifiedDateKeyV1 = "modified-date";
+/// Optional explicit source metadata, distinct from site-name/language-id.
+enum htmlMetadataAnnotatePublisherNameKeyV1 = "publisher-name";
+enum htmlMetadataAnnotateDeclaredLanguageKeyV1 = "declared-language";
 
 /// Only a "selected" field is written; every other status (absent, invalid,
 /// ambiguous, overflow) leaves that standard key unset, matching #285's
@@ -44,8 +47,9 @@ private DocumentMetadata annotateSelectedExtension(DocumentMetadata metadata,
 /// second public metadata authority. The input tree remains borrowed; all
 /// resulting metadata is independently owned.
 package DocumentMetadata annotateHtmlMetadataFromTree(DocumentMetadata metadata,
-        const ref HtmlTree tree) pure {
-    auto extracted = extractHtmlMetadata(tree);
+        const ref HtmlTree tree, string trustedSourceUrl = null,
+        bool includeSourceIdentity = false, bool reconcileSourceEvidence = false) pure {
+    auto extracted = extractHtmlMetadata(tree, trustedSourceUrl, reconcileSourceEvidence);
     metadata = annotateSelected(metadata, StandardMetadataKey.title, extracted.title);
     metadata = annotateSelected(metadata, StandardMetadataKey.author, extracted.author);
     metadata = annotateSelected(metadata, StandardMetadataKey.date, extracted.date);
@@ -58,5 +62,11 @@ package DocumentMetadata annotateHtmlMetadataFromTree(DocumentMetadata metadata,
         extracted.rights);
     metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotateModifiedDateKeyV1,
         extracted.modifiedDate);
+    if (includeSourceIdentity) {
+        metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotatePublisherNameKeyV1,
+            extracted.publisherName);
+        metadata = annotateSelectedExtension(metadata, htmlMetadataAnnotateDeclaredLanguageKeyV1,
+            extracted.declaredLanguage);
+    }
     return metadata;
 }

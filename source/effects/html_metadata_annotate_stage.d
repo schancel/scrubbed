@@ -51,7 +51,12 @@
 module effects.html_metadata_annotate_stage;
 
 import domain.document_metadata : DocumentMetadata, StandardMetadataKey;
-import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
+public import effects.html_metadata_annotation : htmlMetadataAnnotateStageKeyV1,
+    htmlMetadataAnnotateSiteNameKeyV1, htmlMetadataAnnotateDescriptionKeyV1,
+    htmlMetadataAnnotateLicenseKeyV1, htmlMetadataAnnotateModifiedDateKeyV1,
+    htmlMetadataAnnotatePublisherNameKeyV1, htmlMetadataAnnotateDeclaredLanguageKeyV1;
+import effects.html_metadata_annotation : annotateMetadataFromTree = annotateHtmlMetadataFromTree;
+import effects.html_tree : HtmlTree, HtmlFailureReason, checkedHtmlByteLimit,
     defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
     StageDeclaration, StageDocument;
@@ -62,17 +67,19 @@ import stages.registry : ConfiguredStageTransform, FilterPlacement,
 import std.conv : to;
 import std.exception : enforce;
 
-public import effects.html_metadata_annotation : htmlMetadataAnnotateStageKeyV1,
-    htmlMetadataAnnotateSiteNameKeyV1, htmlMetadataAnnotateDescriptionKeyV1,
-    htmlMetadataAnnotateLicenseKeyV1, htmlMetadataAnnotateModifiedDateKeyV1;
-import effects.html_metadata_annotation : annotateHtmlMetadataFromTree;
-
 private class HtmlMetadataAnnotateConfiguration : StageConfiguration {
     string charset;
     size_t byteLimit;
-    this(string charset, size_t byteLimit) immutable {
+    bool sourceUrlFromRecordKey;
+    bool includeSourceIdentity;
+    bool reconcileSourceEvidence;
+    this(string charset, size_t byteLimit, bool sourceUrlFromRecordKey = false,
+            bool includeSourceIdentity = false, bool reconcileSourceEvidence = false) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
+        this.sourceUrlFromRecordKey = sourceUrlFromRecordKey;
+        this.includeSourceIdentity = includeSourceIdentity;
+        this.reconcileSourceEvidence = reconcileSourceEvidence;
     }
 }
 
@@ -96,9 +103,23 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
         }
         return StageDecision.quarantine(reason);
     }
-    input.metadata = annotateHtmlMetadataFromTree(input.metadata, outcome.tree);
+    return StageDecision.map(annotateHtmlMetadataFromTree(input, outcome.tree,
+        configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence));
+}
+
+/// Reused by explicit single-parse extraction paths. The tree is a borrowed,
+/// immutable view of the original source, not an editorial projection.
+/// Metadata authority and source-stage provenance are identical to the
+/// standalone annotator. Only selected fields escape, through the existing
+/// owned DocumentMetadata contract; no HtmlTree or parser handle is retained.
+package StageDocument annotateHtmlMetadataFromTree(StageDocument input,
+        const ref HtmlTree tree, bool sourceUrlFromRecordKey = false,
+        bool includeSourceIdentity = false, bool reconcileSourceEvidence = false) pure {
+    auto trustedSourceUrl = sourceUrlFromRecordKey ? input.document.source.recordKey : null;
+    input.metadata = annotateMetadataFromTree(input.metadata, tree, trustedSourceUrl,
+        includeSourceIdentity, reconcileSourceEvidence);
     // `content` is returned completely unmodified.
-    return StageDecision.map(input);
+    return input;
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -107,8 +128,14 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
     auto configuredLimit = "max-html-bytes" in options;
     auto byteLimit = configuredLimit is null ? defaultExtractHtmlBytes :
         checkedHtmlByteLimit(configuredLimit.asInteger());
+    auto sourceContext = "source-url-from-record-key" in options;
+    auto sourceIdentity = "include-source-identity" in options;
+    auto reconcileSource = "reconcile-source-evidence" in options;
     return ConfiguredStageTransform(&applyHtmlMetadataAnnotate,
-        new immutable HtmlMetadataAnnotateConfiguration(charset, byteLimit));
+        new immutable HtmlMetadataAnnotateConfiguration(charset, byteLimit,
+            sourceContext !is null && sourceContext.asBoolean,
+            sourceIdentity !is null && sourceIdentity.asBoolean,
+            reconcileSource !is null && reconcileSource.asBoolean));
 }
 
 static this() {
@@ -121,7 +148,10 @@ static this() {
     auto registration = StageRegistration(StageDeclaration(htmlMetadataAnnotateStageKeyV1,
         PassMode.singlePass, ResourceDeclaration(1, 32 * 1024 * 1024)),
         [OptionDeclaration("charset", OptionType.text),
-         OptionDeclaration("max-html-bytes", OptionType.integer)], null, null, &factory,
+         OptionDeclaration("max-html-bytes", OptionType.integer),
+         OptionDeclaration("source-url-from-record-key", OptionType.boolean),
+         OptionDeclaration("include-source-identity", OptionType.boolean),
+         OptionDeclaration("reconcile-source-evidence", OptionType.boolean)], null, null, &factory,
         FilterPlacement.none, StageCardinality.oneToOne, SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.rawHtml;
@@ -404,6 +434,108 @@ unittest {
     assert(capped.kind == EventKind.emitted);
     assert(capped.payload.metadata.standardValue(StandardMetadataKey.date) == "2024-04-03");
     assert(!hasExtensionKey(capped.payload.metadata, "modified-date"));
+}
+
+// The source URL context is opt-in and never promotes record identity
+// without an explicit canonical link.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.executor : runCompiledStage;
+    import content.pieces : Content, ContentPiece;
+    import domain.document : Document, OutputName, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    auto document = Document(SourceLocator("fixture:v1", "source", "https://example.invalid/read?x=1"),
+        OutputName("page"));
+    enum html = `<link rel="canonical" href="/story">`;
+    foreach (enabled; [false, true]) {
+        auto spec = parseJobJson(`{"version":3,"stages":[{"id":"annotate",` ~
+            `"implementation":"html-metadata-annotate","options":{` ~
+            (enabled ? `"source-url-from-record-key":true` : ``) ~ `},"filters":[]}]}`);
+        auto plan = compileJob(spec);
+        auto mapped = runCompiledStage([StageDocument(document,
+            new Content([ContentPiece.own(cast(const(ubyte)[])html)]))], plan.stages[0]);
+        assert(mapped.events[0].kind == EventKind.emitted);
+        auto metadata = mapped.events[0].payload.metadata;
+        assert(metadata.hasStandardField(StandardMetadataKey.url) == enabled);
+        if (enabled) {
+            assert(metadata.standardValue(StandardMetadataKey.url) == "https://example.invalid/story");
+            assert(metadata.standardSourceStage(StandardMetadataKey.url) == "html-metadata-annotate");
+        }
+    }
+}
+
+// Old defaults and inferred language-id remain untouched. Explicit source
+// fields use their own named extensions and stage provenance only on opt-in.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.executor : runCompiledStage;
+    import content.pieces : Content, ContentPiece;
+    import domain.document : Document, OutputName, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    auto document = Document(SourceLocator("fixture:v1", "source", "record"), OutputName("page"));
+    enum html = `<html lang="ar-SA"><head>` ~
+        `<meta property="og:site_name" content="Site Display">` ~
+        `<script type="application/ld+json">{"@type":"NewsArticle","publisher":{"@type":"Organization","name":"Publisher Name"},"inLanguage":"ar-sa"}</script>` ~
+        `</head></html>`;
+    foreach (enabled; [false, true]) {
+        auto spec = parseJobJson(`{"version":3,"stages":[{"id":"annotate",` ~
+            `"implementation":"html-metadata-annotate","options":{` ~
+            (enabled ? `"include-source-identity":true` : ``) ~ `},"filters":[]}]}`);
+        auto plan = compileJob(spec);
+        auto mapped = runCompiledStage([StageDocument(document,
+            new Content([ContentPiece.own(cast(const(ubyte)[])html)]))], plan.stages[0]);
+        assert(mapped.events[0].kind == EventKind.emitted);
+        auto metadata = mapped.events[0].payload.metadata;
+        assert(metadata.extensionFieldCount == (enabled ? 3 : 1));
+        foreach (ref const field; metadata.extensionFields) {
+            assert(field.sourceStage == "html-metadata-annotate");
+            switch (field.key) {
+                case "site-name": assert(cast(string) field.value == "Site Display"); break;
+                case "publisher-name": assert(enabled && cast(string) field.value == "Publisher Name"); break;
+                case "declared-language": assert(enabled && cast(string) field.value == "ar-sa"); break;
+                default: assert(false, "unexpected metadata extension");
+            }
+        }
+    }
+}
+
+// A fused caller must produce exactly the standalone stage's metadata,
+// including selected-field provenance and preservation of incoming fields.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.executor : runCompiledStage;
+    import content.pieces : Content, ContentPiece;
+    import domain.document : Document, OutputName, SourceLocator;
+    import domain.document_metadata : encodeDocumentMetadataV2;
+    import effects.html_document_analysis : parseHtmlDocument;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+
+    auto doc = Document(SourceLocator("fixture:v1", "source", "https://example.invalid/read?x=1"), OutputName("page"));
+    enum html = `<html lang="fa"><head><title>Editorial article</title><meta property="og:title" content="Editorial article - portal"><link rel="canonical" href="/story"><meta property="og:site_name" content="Gazette"><meta property="article:published_time" content="2026-01-01"><script type="application/ld+json">{"@type":"NewsArticle","publisher":{"@type":"Organization","name":"Source Publisher"}}</script></head><article><h1>Editorial article</h1><p>Fresh report with sufficient text for the native extractor.</p></article><section class="comments"><h1>Reader heading</h1><span class="author">Reader</span></section></html>`;
+    foreach (sourceContext; [false, true]) foreach (identity; [false, true]) foreach (reconcile; [false, true]) {
+        auto spec = parseJobJson(`{"version":3,"stages":[{"id":"annotate","implementation":"html-metadata-annotate","options":{"charset":"UTF-8","source-url-from-record-key":` ~
+            sourceContext.to!string ~ `,"include-source-identity":` ~ identity.to!string ~ `,"reconcile-source-evidence":` ~ reconcile.to!string ~ `},"filters":[]}]}`);
+        auto plan = compileJob(spec);
+        auto input = StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[])html)]));
+        input.metadata = input.metadata.withExtensionField("fixture", cast(immutable(ubyte)[]) "retained", "fixture");
+        auto events = runCompiledStage([input], plan.stages[0]).events;
+        assert(events.length == 1 && events[0].kind == EventKind.emitted);
+        StageDocument fused;
+        {
+            auto bytes = cast(ubyte[]) html.dup;
+            auto analysis = parseHtmlDocument(bytes, "UTF-8", doc.source.recordKey);
+            assert(analysis.isParsed && analysis.semantic.valid);
+            fused = annotateHtmlMetadataFromTree(input, analysis.tree, sourceContext, identity, reconcile);
+            bytes[] = 0;
+        } // parse-owned analysis unavailable after this point
+        assert(encodeDocumentMetadataV2(doc.id, fused.metadata) == encodeDocumentMetadataV2(doc.id, events[0].payload.metadata));
+        assert(fused.content.copy() == events[0].payload.content.copy());
+        assert(fused.metadata.standardValue(StandardMetadataKey.title) == (reconcile ? "Editorial article" : "Editorial article - portal"));
+        assert(fused.metadata.standardSourceStage(StandardMetadataKey.title) == htmlMetadataAnnotateStageKeyV1);
+    }
 }
 
 // Explicit fused path must reuse the same metadata authority and preserve the

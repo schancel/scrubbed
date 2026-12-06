@@ -1,0 +1,172 @@
+{
+  "dev": {
+    "editorial-dev": {
+      "alternates": 0,
+      "families": 5,
+      "kind": "editorial",
+      "languages": {
+        "ar": 5,
+        "en": 7,
+        "fa": 4,
+        "zh": 3
+      },
+      "pages": 19,
+      "posts": 0,
+      "sha256": "8f6ecf4dac105eb2ce6d1dba7eb9fd449a213695145518263175af01d0c7fa2d",
+      "tables": 7
+    },
+    "editorial-dev-supplement": {
+      "alternates": 4,
+      "families": 1,
+      "kind": "editorial",
+      "languages": {
+        "en": 4
+      },
+      "pages": 4,
+      "posts": 0,
+      "sha256": "4df8ea084f10045443c5f066e027be8102f733c50f771177f068cad85d9b0750",
+      "tables": 0
+    },
+    "editorial-dev-supplement2": {
+      "alternates": 0,
+      "families": 2,
+      "kind": "editorial",
+      "languages": {
+        "ru": 7,
+        "zh": 2
+      },
+      "pages": 9,
+      "posts": 0,
+      "sha256": "11c7f7cad355e8638dbdcb35fbec5e85616afaf94e221ed718d6558e1e90ab89",
+      "tables": 0
+    },
+    "editorial-dev-supplement3": {
+      "alternates": 3,
+      "families": 1,
+      "kind": "editorial",
+      "languages": {
+        "en": 3
+      },
+      "pages": 3,
+      "posts": 0,
+      "sha256": "4fa7e3eabbfa340a127d88de4c4a2ff8b10002607898b51b2dd73666cd932f3c",
+      "tables": 0
+    },
+    "forum-dev": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "mixed",
+      "languages": {
+        "de": 5
+      },
+      "pages": 5,
+      "posts": 30,
+      "sha256": "fd5b2b872ce285c0ce61ae2aa3c8eb7af94b9d592668879d23ded28e2b301f4d",
+      "tables": 0
+    },
+    "forum-dev-supplement": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "mixed",
+      "languages": {
+        "en": 6
+      },
+      "pages": 6,
+      "posts": 21,
+      "sha256": "06549a0907b2c165c7ef2830820de6d1c4ca1062e5766497c06b24520db482ab",
+      "tables": 0
+    }
+  },
+  "final": {
+    "editorial-final": {
+      "alternates": 20,
+      "families": 4,
+      "kind": "editorial",
+      "languages": {
+        "en": 13,
+        "fa": 7,
+        "zh": 2
+      },
+      "pages": 22,
+      "posts": 0,
+      "sha256": "3a583c75f56537aa4293708054ca0c33553d57dd11a884d50fd1d32c0cdca594",
+      "tables": 0
+    },
+    "editorial-final-supplement": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "editorial",
+      "languages": {
+        "en": 8
+      },
+      "pages": 8,
+      "posts": 0,
+      "sha256": "c92eeee18c37d66aa50d980491dada8387071f86c91ba93739b405fb1bf170e2",
+      "tables": 7
+    },
+    "forum-final": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "mixed",
+      "languages": {
+        "en": 8
+      },
+      "pages": 8,
+      "posts": 25,
+      "sha256": "c8d2dc4f18e14e6e834b17f0a9e3e1b04fa7493b6a63fe3ba5d675fa58ff754c",
+      "tables": 0
+    }
+  },
+  "validation": {
+    "editorial-validation": {
+      "alternates": 0,
+      "families": 2,
+      "kind": "editorial",
+      "languages": {
+        "en": 7,
+        "ru": 7
+      },
+      "pages": 14,
+      "posts": 0,
+      "sha256": "54039aeb2c9e0974745bc32a6f6e884882aa883157b61e5c9854689c3cc023e5",
+      "tables": 8
+    },
+    "editorial-validation-supplement": {
+      "alternates": 6,
+      "families": 2,
+      "kind": "editorial",
+      "languages": {
+        "fa": 6,
+        "zh": 7
+      },
+      "pages": 13,
+      "posts": 0,
+      "sha256": "2e1d8fef12c1371dd2e453958bc020e7c2ceda7b6ba06347abf76ee8b3e10b88",
+      "tables": 0
+    },
+    "editorial-validation-supplement2": {
+      "alternates": 8,
+      "families": 1,
+      "kind": "editorial",
+      "languages": {
+        "en": 8
+      },
+      "pages": 8,
+      "posts": 0,
+      "sha256": "b9ac705a3599c9d7e8fe86dc569cbb7a63e7f67655bcdb422499bb6f99ea2af5",
+      "tables": 0
+    },
+    "forum-validation": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "mixed",
+      "languages": {
+        "en": 6
+      },
+      "pages": 6,
+      "posts": 31,
+      "sha256": "b48fc2051e19635dcdd1a25bc09d4d42342e3b9b0723178db34b495be07ff769",
+      "tables": 0
+    }
+  }
+}

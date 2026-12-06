@@ -3,7 +3,7 @@ module effects.html_metadata;
 
 import domain.document : DocumentId;
 import effects.html_tree : HtmlNode, HtmlNodeKind, HtmlTree;
-import effects.html_tree_walk : endOf;
+import effects.html_tree_walk : endOf, hiddenTag;
 import std.array : join;
 import std.conv : to;
 import std.json : JSONOptions, JSONType, JSONValue, parseJSON;
@@ -46,6 +46,9 @@ struct HtmlMetadata {
     // Internal provenance only. The standalone metadata-json:v2 encoder
     // deliberately retains its seven frozen keys.
     MetadataField modifiedDate;
+    // Explicit source declarations are separate from the site display name
+    // and inferred language. They are not added to the frozen v2 wire.
+    MetadataField publisherName, declaredLanguage;
 }
 
 private string normalized(string input) pure {
@@ -190,18 +193,177 @@ private bool isEditorialArticleType(string name) pure {
     }
 }
 
-private bool isArticleAuthorType(JSONValue entry) pure {
+// JSON-LD short terms and explicit schema.org IRIs are equivalent here.
+// Foreign or mixed-role type declarations are not editorial authority.
+private string jsonSchemaType(string name) pure {
+    foreach (prefix; ["https://schema.org/", "http://schema.org/"])
+        if (name.length > prefix.length && name[0 .. prefix.length] == prefix)
+            return name[prefix.length .. $];
+    return name;
+}
+
+private enum ActorKind : ubyte { invalid, untyped, person, organization }
+
+private ActorKind bylineTypeKind(string name) pure {
+    // Some publishers spell the explicit actor type "person".
+    switch (asciiMetadataKey(name)) {
+        case "person": return ActorKind.person;
+        case "organization": case "newsmediaorganization": return ActorKind.organization;
+        default: return ActorKind.invalid;
+    }
+}
+
+private ActorKind actorKind(JSONValue entry) pure {
+    if (entry.type != JSONType.object) return ActorKind.invalid;
+    auto type = "@type" in entry.object;
+    if (type is null) return ActorKind.untyped;
+    if (type.type == JSONType.string) return bylineTypeKind(jsonSchemaType(type.str));
+    if (type.type != JSONType.array || !type.array.length) return ActorKind.invalid;
+    ActorKind result = ActorKind.untyped;
+    foreach (item; type.array) {
+        if (item.type != JSONType.string) return ActorKind.invalid;
+        auto kind = bylineTypeKind(jsonSchemaType(item.str));
+        if (kind == ActorKind.invalid || (result != ActorKind.untyped && result != kind))
+            return ActorKind.invalid;
+        result = kind;
+    }
+    return result;
+}
+
+private bool validTypedObject(JSONValue entry, bool function(string) pure predicate,
+        bool allowUntyped = false) pure {
     if (entry.type != JSONType.object) return false;
     auto typeField = "@type" in entry.object;
-    if (typeField is null) return false;
+    if (typeField is null) return allowUntyped;
     if (typeField.type == JSONType.string)
-        return isEditorialArticleType(typeField.str);
-    if (typeField.type == JSONType.array) {
-        foreach (entry2; typeField.array)
-            if (entry2.type == JSONType.string &&
-                isEditorialArticleType(entry2.str)) return true;
+        return predicate(jsonSchemaType(typeField.str));
+    if (typeField.type != JSONType.array || !typeField.array.length) return false;
+    foreach (item; typeField.array)
+        if (item.type != JSONType.string || !predicate(jsonSchemaType(item.str))) return false;
+    return true;
+}
+
+// Report is a normative Schema.org Article subtype for organizational
+// publications, including civic/statistical reports. Keep the broader
+// subtype authority experimental until independently validated.
+private bool isGeneralizedEditorialType(string name) pure {
+    return isEditorialArticleType(name) || name == "Report";
+}
+
+private bool isArticleAuthorType(JSONValue entry, bool reconcileSourceEvidence = false) pure {
+    if (validTypedObject(entry, reconcileSourceEvidence ? &isGeneralizedEditorialType : &isEditorialArticleType)) return true;
+    if (entry.type != JSONType.object) return false;
+    auto types = "@type" in entry.object;
+    if (types is null || types.type != JSONType.array) return false;
+    bool editorial;
+    foreach (item; types.array) {
+        if (item.type != JSONType.string) return false;
+        auto name = jsonSchemaType(item.str);
+        if (isEditorialArticleType(name) || (reconcileSourceEvidence && name == "Report")) editorial = true;
+        else if (name != "Thing" && name != "CreativeWork") return false;
+    }
+    return editorial;
+}
+
+private bool graphContainerType(string name) pure {
+    return name == "WebPage";
+}
+
+// An explicitly declared actor identity URL/fragment is not its display
+// name. Keep this distinction without guessing a name from slugs or links.
+// JSON-LD local contexts establish vocabulary semantics. Do not fetch
+// unknown remote contexts or interpret an explicitly remapped author/title
+// term as Schema.org. Omitted contexts preserve the prior implicit-schema
+// convention; this is a bounded authority guard, not an RDF expansion engine.
+private bool schemaContextUri(string value, bool vocabulary = false) pure {
+    foreach (origin; ["https://schema.org", "http://schema.org",
+            "https://www.schema.org", "http://www.schema.org"]) {
+        // A small historical publisher cohort uses the bare schema.org
+        // origin as @vocab without the slash. Honor this exact lexical
+        // schema declaration for compatibility; never treat an arbitrary
+        // same-host path/query or foreign namespace as equivalent.
+        if (value == origin || value == origin ~ "/") return true;
+        if (!vocabulary && value == origin ~ "/docs/jsonldcontext.json") return true;
     }
     return false;
+}
+
+private bool metadataContextTerm(string key) pure {
+    if (isGeneralizedEditorialType(key) || bylineTypeKind(key) != ActorKind.invalid ||
+            graphContainerType(key)) return true;
+    foreach (term; ["headline", "name", "author", "publisher", "datePublished",
+            "dateModified", "mainEntityOfPage", "url", "inLanguage", "Thing", "CreativeWork"])
+        if (key == term) return true;
+    return false;
+}
+
+private bool compatibleSchemaContextValue(const ref JSONValue value, ref bool established) pure {
+    if (value.type == JSONType.string) {
+        if (!schemaContextUri(value.str)) return false;
+        established = true;
+        return true;
+    }
+    if (value.type != JSONType.object) return false;
+    foreach (key, ref const declaration; value.object) {
+        switch (key) {
+            case "@base": case "@import": case "@propagate":
+                // No alternate base, fetched context or nonpropagating
+                // scope is interpreted by this deliberately small parser.
+                return false;
+            case "@vocab":
+                if (declaration.type != JSONType.string ||
+                        !schemaContextUri(declaration.str, true)) return false;
+                established = true;
+                continue;
+            default: break;
+        }
+        if (!metadataContextTerm(key)) continue;
+        if (declaration.type != JSONType.string) return false;
+        bool compatible;
+        foreach (prefix; ["https://schema.org/", "http://schema.org/",
+                "https://www.schema.org/", "http://www.schema.org/"]) {
+            if (declaration.str.length <= prefix.length || declaration.str[0 .. prefix.length] != prefix)
+                continue;
+            auto term = declaration.str[prefix.length .. $];
+            compatible = term == key;
+            if (bylineTypeKind(key) != ActorKind.invalid)
+                compatible |= bylineTypeKind(term) == bylineTypeKind(key);
+            break;
+        }
+        if (!compatible) return false;
+    }
+    return true;
+}
+
+private bool compatibleMetadataContext(const ref JSONValue entry, bool inheritedSchema = false) pure {
+    if (entry.type != JSONType.object) return true;
+    auto context = "@context" in entry.object;
+    if (context is null) return true;
+    bool established = inheritedSchema;
+    if (context.type == JSONType.array) {
+        if (!context.array.length) return false;
+        foreach (ref const item; context.array)
+            if (!compatibleSchemaContextValue(item, established)) return false;
+    } else if (!compatibleSchemaContextValue(*context, established)) return false;
+    return established;
+}
+
+private string personDisplayName(string input) pure {
+    auto value = normalized(input);
+    if (!value.length || value[0] == '/' || value[0] == '#') return null;
+    foreach (prefix; ["https:", "http:", "ftp:", "ftps:", "file:", "mailto:", "tel:",
+            "urn:", "doi:", "did:", "data:", "blob:", "ipfs:", "ipns:"])
+        if (value.length >= prefix.length && asciiMetadataKey(value[0 .. prefix.length]) == prefix)
+            return null;
+    auto schemeEnd = value.indexOf("://");
+    if (schemeEnd > 0) {
+        bool uriScheme = true;
+        foreach (i, c; value[0 .. schemeEnd])
+            uriScheme &= ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')));
+        if (uriScheme) return null;
+    }
+    return value;
 }
 
 /// `@id` -> `name` for every object in `entries` that carries both a string
@@ -209,33 +371,67 @@ private bool isArticleAuthorType(JSONValue entry) pure {
 /// be a bare `{...}` object, an `@graph` array, or a top-level array of
 /// nodes) and consulted when an `author` field is itself only `{"@id":
 /// "..."}`, the Yoast-style split-node back-reference.
-private string[string] ldJsonIdMap(JSONValue[] entries) pure {
-    string[string] map;
+private struct ActorIdentity {
+    string name;
+    ActorKind kind = ActorKind.untyped;
+    bool invalid;
+}
+
+private ActorIdentity[string] ldJsonIdMap(JSONValue[] entries) pure {
+    ActorIdentity[string] map;
     foreach (entry; entries) {
         if (entry.type != JSONType.object) continue;
         auto idField = "@id" in entry.object;
         auto nameField = "name" in entry.object;
-        if (idField !is null && idField.type == JSONType.string &&
-            nameField !is null && nameField.type == JSONType.string)
-            map[idField.str] = nameField.str;
+        if (idField is null || idField.type != JSONType.string || !idField.str.length)
+            continue;
+        auto kind = actorKind(entry);
+        // Bare references do not contradict a definition. Explicit actor
+        // kinds and names must remain consistent across repeated IDs.
+        if (nameField is null && kind == ActorKind.untyped) continue;
+        string name;
+        if (nameField !is null && nameField.type == JSONType.string)
+            name = personDisplayName(nameField.str);
+        bool invalid = kind == ActorKind.invalid || (nameField !is null && !name.length);
+        auto existing = idField.str in map;
+        if (existing is null) {
+            map[idField.str] = ActorIdentity(name, kind, invalid);
+            continue;
+        }
+        if (invalid || (existing.kind != ActorKind.untyped && kind != ActorKind.untyped &&
+                existing.kind != kind) || (name.length && existing.name.length && name != existing.name))
+            existing.invalid = true;
+        if (!existing.name.length) existing.name = name;
+        if (existing.kind == ActorKind.untyped) existing.kind = kind;
     }
     return map;
 }
 
-/// Resolves one author entry -- a plain string, or a `Person`-shaped object
-/// (a direct `name` string, or only an `@id` requiring `idMap` lookup) --
-/// to a display name, or `null` if this entry has no usable name at all.
-private string resolvePersonName(JSONValue entry, const string[string] idMap) pure {
-    if (entry.type == JSONType.string) return entry.str;
-    if (entry.type != JSONType.object) return null;
+/// Resolve only unambiguous actor display evidence; an identity alone is
+/// never a name, even if other typed information is available.
+private string resolvePersonName(JSONValue entry, const ActorIdentity[string] idMap,
+        bool reconcileSourceEvidence = false) pure {
+    if (reconcileSourceEvidence && !compatibleMetadataContext(entry, true)) return null;
+    if (entry.type == JSONType.string) return personDisplayName(entry.str);
+    auto kind = actorKind(entry);
+    if (kind == ActorKind.invalid) return null;
     auto nameField = "name" in entry.object;
-    if (nameField !is null && nameField.type == JSONType.string) return nameField.str;
+    string name;
+    if (nameField !is null) {
+        if (nameField.type != JSONType.string || !(name = personDisplayName(nameField.str)).length)
+            return null;
+    }
     auto idField = "@id" in entry.object;
     if (idField !is null && idField.type == JSONType.string) {
         auto resolved = idField.str in idMap;
-        if (resolved !is null) return *resolved;
+        if (resolved !is null) {
+            if (resolved.invalid || (kind != ActorKind.untyped && resolved.kind != ActorKind.untyped &&
+                    kind != resolved.kind) || (name.length && resolved.name.length && name != resolved.name))
+                return null;
+            if (resolved.name.length) return resolved.name;
+        }
     }
-    return null;
+    return name;
 }
 
 /// Resolves an `author` field's full value -- a plain string, a single
@@ -246,16 +442,18 @@ private string resolvePersonName(JSONValue entry, const string[string] idMap) pu
 /// (see `experiments/metadata/fetch_held_out.sh`'s driver), so a correctly
 /// extracted multi-author byline can still exact-match that convention's
 /// gold value.
-private string ldJsonAuthorValue(JSONValue authorField, const string[string] idMap) pure {
+private string ldJsonAuthorValue(JSONValue authorField, const ActorIdentity[string] idMap,
+        bool reconcileSourceEvidence = false) pure {
     if (authorField.type == JSONType.array) {
         string[] names;
         foreach (entry; authorField.array) {
-            auto name = resolvePersonName(entry, idMap);
-            if (name.length) names ~= name;
+            auto name = resolvePersonName(entry, idMap, reconcileSourceEvidence);
+            if (!name.length) return null;
+            names ~= name;
         }
         return names.length ? names.join("; ") : null;
     }
-    return resolvePersonName(authorField, idMap);
+    return resolvePersonName(authorField, idMap, reconcileSourceEvidence);
 }
 
 /// `twitter:site` is conventionally a "@handle", not a display name (e.g.
@@ -363,6 +561,206 @@ private bool validUrl(string value) pure {
     return true;
 }
 
+private bool validUrlEscapes(string value) pure {
+    import std.ascii : isHexDigit;
+    for (size_t i = 0; i < value.length; ++i) {
+        if (value[i] != '%') continue;
+        if (value.length - i < 3 || !isHexDigit(value[i + 1]) || !isHexDigit(value[i + 2]))
+            return false;
+        i += 2;
+    }
+    return true;
+}
+
+// The trusted source record is context for resolving an explicit relative
+// link, never itself a canonical URL candidate. Restrict this pure path to
+// same-origin root-relative references; do not infer base directories.
+private string urlOrigin(string url) pure {
+    if (url.length > maxMetadataValueBytes || !validUrl(url) || !validUrlEscapes(url)) return null;
+    auto begin = url[4] == 's' ? 8 : 7;
+    size_t end = begin;
+    while (end < url.length && url[end] != '/' && url[end] != '?' && url[end] != '#') ++end;
+    auto authority = url[begin .. end];
+    auto colon = authority.indexOf(':');
+    auto host = colon < 0 ? authority : authority[0 .. colon];
+    if (host.length > 253) return null;
+    bool allNumeric = true;
+    size_t labels;
+    bool ipv4Valid = true;
+    size_t start;
+    for (size_t i = 0; i <= host.length; ++i) {
+        if (i != host.length && host[i] != '.') continue;
+        auto label = host[start .. i];
+        if (!label.length || label.length > 63 || label[0] == '-' || label[$ - 1] == '-')
+            return null;
+        bool numeric = true;
+        foreach (c; label) numeric &= c >= '0' && c <= '9';
+        allNumeric &= numeric;
+        // A terminal hexadecimal or numeric label can trigger WHATWG
+        // noncanonical IPv4 interpretation; reject rather than reinterpret.
+        if (i == host.length && ((numeric && !allNumeric) ||
+                (label.length >= 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X'))))
+            return null;
+        if (numeric && (label.length > 3 || (label.length > 1 && label[0] == '0') ||
+                to!int(label) > 255)) ipv4Valid = false;
+        ++labels;
+        start = i + 1;
+    }
+    // Do not reinterpret a noncanonical numeric hostname as an IPv4 address.
+    if (allNumeric && (labels != 4 || !ipv4Valid)) return null;
+    return url[0 .. end];
+}
+
+private bool cleanRootPath(string href) pure {
+    if (!href.length || href[0] != '/' || (href.length > 1 && href[1] == '/') ||
+            href.indexOf('#') >= 0) return false;
+    auto question = href.indexOf('?');
+    auto path = question < 0 ? href : href[0 .. question];
+    size_t start = 1;
+    for (size_t i = 1; i <= path.length; ++i) {
+        if (i != path.length && path[i] != '/') continue;
+        auto segment = path[start .. i];
+        if (segment == "." || segment == ".." || segment.indexOf("%2e") >= 0 ||
+                segment.indexOf("%2E") >= 0) return false;
+        start = i + 1;
+    }
+    return true;
+}
+
+private string resolveRootCanonical(string href, string origin,
+        bool baseTrusted) pure {
+    if (!origin.length || !baseTrusted || href.length > maxMetadataValueBytes - origin.length ||
+            !cleanRootPath(href)) return null;
+    auto url = origin ~ href;
+    return validUrl(url) && validUrlEscapes(url) ? url : null;
+}
+
+private string mainEntityPageUrl(JSONValue entry, bool reconcileSourceEvidence = false) pure {
+    if (reconcileSourceEvidence && !compatibleMetadataContext(entry, true)) return null;
+    if (entry.type == JSONType.string) return entry.str;
+    if (!validTypedObject(entry, &graphContainerType, true)) return null;
+    auto id = "@id" in entry.object;
+    auto url = "url" in entry.object;
+    if (id !is null && id.type != JSONType.string) return null;
+    if (url !is null && url.type != JSONType.string) return null;
+    if (id !is null && url !is null && id.str != url.str) return null;
+    return id !is null ? id.str : (url !is null ? url.str : null);
+}
+
+// Explicit mainEntityOfPage may identify the captured document, not an
+// unrelated article or remote entity. Require the exact source locator or
+// its literal query/fragment-free document path; do not guess aliases.
+private bool sourceDocumentUrl(string candidate, string source, string origin) pure {
+    if (!candidate.length || !origin.length || urlOrigin(candidate) != origin ||
+            candidate.indexOf('#') >= 0) return false;
+    if (candidate == source) return true;
+    size_t end;
+    while (end < source.length && source[end] != '?' && source[end] != '#') ++end;
+    return candidate == source[0 .. end];
+}
+
+// A typed article with an explicit, different document locator is not
+// metadata authority for the captured source. A unique same-origin canonical
+// link is an independent explicit alias, never an inferred URL. Missing
+// locators leave the existing typed-entry evidence intact.
+private string explicitCanonicalAlias(const ref MetadataField field, string origin) pure {
+    string canonical;
+    foreach (ref const candidate; field.candidates) {
+        if (candidate.rule != "link:canonical" && candidate.rule != "link:canonical:source-origin")
+            continue;
+        if (!origin.length || urlOrigin(candidate.value) != origin || candidate.value.indexOf("#") >= 0) return null;
+        if (canonical.length && canonical != candidate.value) return null;
+        canonical = candidate.value;
+    }
+    return field.invalidEvidence || field.overflow ? null : canonical;
+}
+
+private string resolveStructuredLocator(string raw, string origin, bool baseTrusted) pure {
+    auto rooted = resolveRootCanonical(raw, origin, baseTrusted);
+    return rooted.length ? rooted : (urlOrigin(raw) == origin ? raw : null);
+}
+
+// mainEntityOfPage denotes the document on which this article is
+// represented; Article.url names the work itself and can point to a
+// different exposed representation. Prefer the former role when present.
+// A fragment-bearing document identity is corroboration only: never
+// publish that inferred fragment-free URL as a canonical candidate.
+private bool corroboratedArticleLocator(const ref JSONValue entry, string source, string origin,
+        bool baseTrusted, string canonicalAlias, out string identified) pure {
+    if (!origin.length) return false;
+    auto field = "mainEntityOfPage" in entry.object;
+    const bool pageRole = field !is null;
+    if (field is null) field = "url" in entry.object;
+    if (field is null) return false;
+    auto raw = pageRole ? mainEntityPageUrl(*field, true) :
+        (field.type == JSONType.string ? field.str : null);
+    auto fragment = raw.indexOf("#");
+    auto documentPart = fragment >= 0 && pageRole ? raw[0 .. fragment] : raw;
+    auto url = resolveStructuredLocator(documentPart, origin, baseTrusted);
+    if (!sourceDocumentUrl(url, source, origin) && !(url.length && url == canonicalAlias))
+        return false;
+    if (fragment < 0) identified = url;
+    return true;
+}
+
+// A conservative BCP47 syntax validator for declared language tags. No
+// translation of natural-language names or guessing from locale/publisher.
+private string declaredLanguageTag(string raw) pure {
+    auto value = asciiMetadataKey(normalized(raw));
+    if (!value.length || value.length > 128) return null;
+    import std.string : split;
+    auto parts = value.split("-");
+    if (!parts.length) return null;
+    bool letters(string s) pure {
+        if (!s.length) return false;
+        foreach (c; s) if (c < 'a' || c > 'z') return false;
+        return true;
+    }
+    bool digits(string s) pure {
+        if (!s.length) return false;
+        foreach (c; s) if (c < '0' || c > '9') return false;
+        return true;
+    }
+    bool alnum(string s) pure {
+        if (!s.length || s.length > 8) return false;
+        foreach (c; s) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
+        return true;
+    }
+    if (parts[0] == "x") {
+        if (parts.length == 1) return null;
+        foreach (p; parts[1 .. $]) if (!alnum(p)) return null;
+        return value;
+    }
+    if (parts[0].length < 2 || parts[0].length > 3 || !letters(parts[0])) return null;
+    size_t i = 1;
+    foreach (_; 0 .. 3) {
+        if (i >= parts.length || parts[i].length != 3 || !letters(parts[i])) break;
+        ++i;
+    }
+    if (i < parts.length && parts[i].length == 4 && letters(parts[i])) ++i;
+    if (i < parts.length && ((parts[i].length == 2 && letters(parts[i])) ||
+            (parts[i].length == 3 && digits(parts[i])))) ++i;
+    bool[string] variants;
+    while (i < parts.length && alnum(parts[i]) && (parts[i].length >= 5 ||
+            (parts[i].length == 4 && parts[i][0] >= '0' && parts[i][0] <= '9'))) {
+        if (parts[i] in variants) return null;
+        variants[parts[i++]] = true;
+    }
+    bool[string] extensions;
+    while (i < parts.length && parts[i].length == 1 && alnum(parts[i]) && parts[i] != "x") {
+        if (parts[i] in extensions) return null;
+        extensions[parts[i++]] = true;
+        auto start = i;
+        while (i < parts.length && parts[i].length >= 2 && alnum(parts[i])) ++i;
+        if (i == start) return null;
+    }
+    if (i < parts.length && parts[i] == "x") {
+        if (++i == parts.length) return null;
+        while (i < parts.length && alnum(parts[i])) ++i;
+    }
+    return i == parts.length ? value : null;
+}
+
 private void offer(ref MetadataField field, string raw, string rule,
     size_t node, int priority, bool isDate = false, bool isUrl = false,
     bool allowLocalPublicationDate = false) pure {
@@ -377,6 +775,26 @@ private void offer(ref MetadataField field, string raw, string rule,
     if (field.candidates.length < maxMetadataCandidates)
         field.candidates ~= MetadataCandidate(value, rule, node, priority);
     else field.overflow = true;
+}
+
+private void offerAuthor(ref MetadataField field, string raw, string rule,
+        size_t node, int priority) pure {
+    auto name = personDisplayName(raw);
+    if (!name.length) {
+        if (raw.length) field.invalidEvidence = true;
+        return;
+    }
+    offer(field, name, rule, node, priority);
+}
+
+private void offerDeclaredLanguage(ref MetadataField field, string raw, string rule,
+        size_t node) pure {
+    auto value = declaredLanguageTag(raw);
+    if (!value.length) {
+        if (raw.length) field.invalidEvidence = true;
+        return;
+    }
+    offer(field, value, rule, node, 0);
 }
 
 private void decide(ref MetadataField field) pure {
@@ -415,12 +833,13 @@ private void reconcileSiteTitle(ref HtmlMetadata result, const ref HtmlTree tree
         return;
     size_t headingNode = size_t.max;
     foreach (i, node; tree.nodes) {
-        if (node.kind != HtmlNodeKind.element || node.name != "h1") continue;
+        if (node.kind != HtmlNodeKind.element || node.name != "h1" ||
+                foreignMetadataContext(tree, i, false)) continue;
         if (headingNode != size_t.max) return;
         headingNode = i;
     }
     if (headingNode == size_t.max) return;
-    auto heading = normalized(descendantText(tree, headingNode));
+    auto heading = normalized(ownedAuthorText(tree, headingNode));
     if (!heading.length) return;
     foreach (separator; [" | ", " - ", " – ", " — ", ": ", " » ", " :: ", " • "]) {
         if (result.title.value != heading ~ separator ~ result.siteName.value) continue;
@@ -428,6 +847,254 @@ private void reconcileSiteTitle(ref HtmlMetadata result, const ref HtmlTree tree
         decide(result.title);
         return;
     }
+}
+
+// The document title and a unique visible editorial H1 are separately
+// supplied document-level text. When both say exactly the same thing, a
+// decorated OpenGraph headline may not replace them just because its
+// transport priority is higher. Preserve the competing candidate and its
+// conflict flag; do not create a heading-derived title without corroboration.
+// A heading or self-link may appear in inert template/control content,
+// native hidden regions, inaccessible reader/foreign scopes, or CSS hidden
+// markup. Use literal visibility declarations only; no CSS cascade engine.
+private bool titleWitnessNode(const ref HtmlNode node) pure {
+    if (node.kind != HtmlNodeKind.element) return true;
+    if (foreignMetadataNode(node, false) || hiddenTag(node.name)) return false;
+    switch (node.name) {
+        case "nav": case "footer": case "aside": case "form": case "menu":
+        case "dialog": case "summary": case "select": case "option":
+        case "button": case "input": case "textarea": case "label":
+        case "iframe": case "object": case "canvas": case "svg": case "noscript":
+        case "audio": case "video": return false;
+        default: break;
+    }
+    bool open;
+    foreach (ref const a; node.attributes) {
+        if (a.name == "open") open = true;
+        if (a.name == "hidden" || a.name == "inert" ||
+                (a.name == "aria-hidden" && asciiMetadataKey(normalized(a.value)) == "true"))
+            return false;
+    }
+    if (node.name == "details" && !open) return false;
+    foreach (role; ["dialog", "alertdialog", "menu", "navigation", "button",
+            "tab", "tooltip", "complementary", "listbox", "option"])
+        if (foldedToken(attribute(node, "role"), role)) return false;
+    import std.string : split;
+    foreach (declaration; attribute(node, "style").split(";")) {
+        auto colon = declaration.indexOf(":");
+        if (colon <= 0) continue;
+        auto property = asciiMetadataKey(normalized(declaration[0 .. colon]));
+        auto value = asciiMetadataKey(normalized(declaration[colon + 1 .. $]));
+        auto bang = value.indexOf("!");
+        if (bang >= 0 && normalized(value[bang + 1 .. $]) == "important")
+            value = normalized(value[0 .. bang]);
+        if ((property == "display" && value == "none") ||
+                (property == "visibility" && (value == "hidden" || value == "collapse")) ||
+                (property == "content-visibility" && value == "hidden"))
+            return false;
+    }
+    return true;
+}
+
+private bool headingContext(const ref HtmlTree tree, size_t index) pure {
+    bool header, primary;
+    for (auto p = index; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref node = tree.nodes[p];
+        if (!titleWitnessNode(node)) return false;
+        header |= node.name == "header";
+        primary |= node.name == "main" || node.name == "article" ||
+            foldedToken(attribute(node, "role"), "main");
+    }
+    return !header || primary; // global masthead is not editorial authority
+}
+
+private bool eligibleWitnessSubtree(const ref HtmlTree tree, size_t index) pure {
+    if (!headingContext(tree, index)) return false;
+    foreach (ref const node; tree.nodes[index + 1 .. endOf(tree, index)])
+        if (!titleWitnessNode(node)) return false;
+    return true;
+}
+
+private bool primaryHeadlineLandmark(const ref HtmlTree tree, size_t index) pure {
+    for (auto p = index; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref node = tree.nodes[p];
+        if (node.name == "main" || node.name == "article" ||
+                foldedToken(attribute(node, "role"), "main")) return true;
+    }
+    return false;
+}
+
+// A new title corroborator must not derive authority from a tag that
+// simultaneously declares a conflicting semantic role.
+private bool titleRoleCompatible(const ref HtmlNode node) pure {
+    if (attribute(node, "http-equiv").length) return false;
+    foreach (attr; ["name", "property", "itemprop"]) {
+        auto raw = attribute(node, attr);
+        if (!raw.length) continue;
+        auto key = asciiMetadataKey(normalized(raw));
+        if (key != "title" && key != "headline" && key != "og:title" && key != "twitter:title")
+            return false;
+    }
+    return true;
+}
+
+private bool explicitHeadTitleWitness(const ref HtmlTree tree, size_t head, size_t index) pure {
+    if (head == size_t.max || index >= tree.nodes.length) return false;
+    const ref node = tree.nodes[index];
+    return node.parentIndex == head && titleRoleCompatible(node) &&
+        (node.name == "title" || node.name == "meta");
+}
+
+// Some publisher integrations use name=og:title rather than property=
+// og:title; Twitter Cards uses name=twitter:title. Retain explicit title
+// declarations only when they jointly corroborate one visible primary H1.
+// A conflicting alias is never silently resolved by source order.
+private string explicitSocialTitleAlias(const ref HtmlTree tree, size_t head) pure {
+    if (head == size_t.max) return null;
+    string title;
+    foreach (ref const node; tree.nodes[head + 1 .. endOf(tree, head)]) {
+        if (node.kind != HtmlNodeKind.element || node.name != "meta" || node.parentIndex != head)
+            continue;
+        auto name = asciiMetadataKey(normalized(attribute(node, "name")));
+        if (name != "og:title" && name != "twitter:title") continue;
+        if (!titleRoleCompatible(node)) return null;
+        auto property = asciiMetadataKey(normalized(attribute(node, "property")));
+        if (property.length && property != name) return null;
+        auto content = normalized(attribute(node, "content"));
+        if (!content.length || (title.length && title != content)) return null;
+        title = content;
+    }
+    return title;
+}
+
+private bool explicitDescriptionWitness(const ref HtmlTree tree, size_t head,
+        const ref MetadataField field) pure {
+    if (field.status != "selected" || field.conflict || field.node >= tree.nodes.length) return false;
+    const ref node = tree.nodes[field.node];
+    if (head == size_t.max || node.parentIndex != head || attribute(node, "http-equiv").length)
+        return false;
+    foreach (attr; ["name", "property", "itemprop"]) {
+        auto raw = attribute(node, attr);
+        if (!raw.length) continue;
+        auto key = asciiMetadataKey(normalized(raw));
+        if (key != "description" && key != "og:description" && key != "twitter:description")
+            return false;
+    }
+    return true;
+}
+
+private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree tree,
+        size_t head, string trustedSource, string origin, bool baseTrusted) pure {
+    const selected = result.title.status == "selected";
+    if ((selected && ((result.title.rule != "og:title" && result.title.rule != "title") ||
+                !explicitHeadTitleWitness(tree, head, result.title.node))) ||
+            (!selected && result.title.status != "absent" && result.title.status != "ambiguous") ||
+            result.title.candidates.length == maxMetadataCandidates)
+        return;
+    size_t headingNode = size_t.max;
+    foreach (i, ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element || node.name != "h1" || !headingContext(tree, i))
+            continue;
+        if (headingNode != size_t.max) return;
+        headingNode = i;
+    }
+    if (headingNode == size_t.max) return;
+    // A hidden or foreign descendant does not provide editorial headline
+    // authority through the parent heading.
+    if (!eligibleWitnessSubtree(tree, headingNode)) return;
+    auto heading = normalized(ownedAuthorText(tree, headingNode));
+    if (!heading.length || heading == result.title.value) return;
+    const primary = primaryHeadlineLandmark(tree, headingNode);
+    auto socialAlias = primary ? explicitSocialTitleAlias(tree, head) : null;
+    if (!selected) {
+        if (result.title.status == "absent" && primary && socialAlias == heading) {
+            offer(result.title, heading, "h1:explicit-social-title-confirmed", headingNode, -1);
+            decide(result.title);
+        } else if (result.title.status == "ambiguous" && primary) {
+            int best = int.max;
+            foreach (ref const candidate; result.title.candidates)
+                if (candidate.priority < best) best = candidate.priority;
+            bool matching;
+            foreach (ref const candidate; result.title.candidates) {
+                if (candidate.priority != best) continue;
+                if ((candidate.rule != "title" && candidate.rule != "og:title") ||
+                        !explicitHeadTitleWitness(tree, head, candidate.node)) return;
+                matching |= candidate.value == heading;
+            }
+            if (matching) {
+                offer(result.title, heading, "h1:ambiguous-title-confirmed", headingNode, -1);
+                decide(result.title);
+            }
+        }
+        return;
+    }
+    string headTitle;
+    bool headTitlesAgree = true;
+    foreach (ref const candidate; result.title.candidates) {
+        if (candidate.rule != "title") continue;
+        if (!explicitHeadTitleWitness(tree, head, candidate.node)) {
+            headTitlesAgree = false;
+            continue;
+        }
+        if (headTitle.length && candidate.value != headTitle) headTitlesAgree = false;
+        headTitle = candidate.value;
+    }
+    bool corroborated = result.title.rule == "og:title" && headTitlesAgree && headTitle == heading;
+    string rule = "h1:document-title-confirmed";
+    if (!corroborated && primary && socialAlias == heading) {
+        corroborated = true;
+        rule = "h1:explicit-social-title-confirmed";
+    }
+    if (!corroborated && origin.length && baseTrusted) {
+        // A literal same-document link explicitly names the captured
+        // document, even when the browser title has breadcrumbs/branding.
+        // Do not treat a link to a related story as title authority.
+        foreach (i, ref const node; tree.nodes) {
+            if (node.kind != HtmlNodeKind.element || node.name != "a") continue;
+            auto href = attribute(node, "href");
+            auto url = resolveRootCanonical(href, origin, baseTrusted);
+            if (!url.length) url = href;
+            if (!sourceDocumentUrl(url, trustedSource, origin)) continue;
+            // Link and heading must be disjoint source text witnesses, not
+            // two views of the same DOM subtree.
+            if ((i <= headingNode && headingNode < endOf(tree, i)) ||
+                    (headingNode <= i && i < endOf(tree, headingNode))) continue;
+            if (eligibleWitnessSubtree(tree, i) && normalized(ownedAuthorText(tree, i)) == heading) {
+                corroborated = true;
+                rule = "h1:self-link-title-confirmed";
+                break;
+            }
+        }
+    }
+    if (!corroborated && explicitDescriptionWitness(tree, head, result.description) &&
+            result.description.value == heading) {
+        // An explicit primary-content landmark and duplicated literal head
+        // description establish a second source witness for the H1. Limit
+        // this rule to a heading-prefix browser/social title with a
+        // conventional branding delimiter; other title text may be editorial.
+        if (primary && result.title.value.length > heading.length) {
+            foreach (separator; [" | ", " - ", " – ", " — ", " » ", " :: ", " • "]) {
+                auto prefix = heading ~ separator;
+                if (result.title.value.length > prefix.length &&
+                        result.title.value[0 .. prefix.length] == prefix) {
+                    corroborated = true;
+                    rule = "h1:primary-description-confirmed";
+                    break;
+                }
+            }
+        }
+    }
+    if (!corroborated) return;
+    auto at = result.title.value.indexOf(heading);
+    if (at < 0) return;
+    // Require complete whitespace-delimited heading text, not a word
+    // substring or unrelated social title. Never strip arbitrary suffixes.
+    auto end = cast(size_t) at + heading.length;
+    if ((at > 0 && result.title.value[at - 1] != ' ') ||
+            (end < result.title.value.length && result.title.value[end] != ' '))
+        return;
+    offer(result.title, heading, rule, headingNode, -1);
+    decide(result.title);
 }
 
 private bool hasItemScope(const ref HtmlNode node) pure {
@@ -453,6 +1120,113 @@ private string schemaItemType(const ref HtmlNode node) pure {
     return null;
 }
 
+// Explicit foreign ownership is a veto on document-level editorial
+// attribution even when the nested markup looks exactly like an author or
+// article. Do not let an edited reader byline alter the article metadata.
+// An explicit typed non-editorial ancestor vetoes body-level metadata.
+// WebSite, WebPage and Blog may be editorial page shells; the development
+// corpus contains legitimate NewsArticle items inside a WebSite scope.
+private bool editorialMetadataType(const ref HtmlNode node, bool allowActor) pure {
+    auto raw = attribute(node, "itemtype");
+    if (!raw.length) return true;
+    import std.string : split;
+    auto tokens = raw.split();
+    if (!tokens.length) return false;
+    ActorKind actor = ActorKind.untyped;
+    bool editorial;
+    foreach (token; tokens) {
+        auto type = jsonSchemaType(token);
+        if (type == token) return false; // microdata itemtype is an explicit schema URL
+        if (isEditorialArticleType(type) || type == "WebPage" || type == "WebSite" || type == "Blog") {
+            editorial = true;
+            continue;
+        }
+        auto kind = bylineTypeKind(type);
+        if (allowActor && kind != ActorKind.invalid &&
+                (hasClassToken(attribute(node, "itemprop"), "author") ||
+                 hasClassToken(attribute(node, "class"), "author"))) {
+            if (actor != ActorKind.untyped && actor != kind) return false;
+            actor = kind;
+            continue;
+        }
+        return false;
+    }
+    return !editorial || actor == ActorKind.untyped;
+}
+
+private bool foldedDiscussionMarker(string raw) pure {
+    import std.string : split;
+    foreach (token; raw.split()) {
+        switch (asciiMetadataKey(token)) {
+            case "comment": case "comments": case "comment-list": case "comments-list":
+            case "commentlist": case "comment-reply": case "reply": case "comment-item":
+            case "comment-entry": case "reply-item": case "forum": case "forum-post":
+            case "discussion": case "comment-thread": case "discussion-thread": case "forum-thread":
+            case "replies": case "thread-replies": case "wp-block-comments":
+            case "wp-block-comment-template": case "message-list": case "messagelist":
+                return true;
+            default: break;
+        }
+    }
+    return false;
+}
+
+private bool foldedToken(string raw, string expected) pure {
+    import std.string : split;
+    foreach (token; raw.split()) if (asciiMetadataKey(token) == expected) return true;
+    return false;
+}
+
+private bool foreignMetadataNode(const ref HtmlNode node, bool allowActor = true) pure {
+    if (node.kind != HtmlNodeKind.element) return false;
+    if (!editorialMetadataType(node, allowActor)) return true;
+    auto property = attribute(node, "itemprop");
+    foreach (marker; ["comment", "comments", "reply"])
+        if (hasClassToken(property, marker)) return true;
+    switch (node.name) {
+        case "blockquote": case "q": case "figcaption": return true;
+        default: break;
+    }
+    auto cls = attribute(node, "class");
+    auto id = attribute(node, "id");
+    // Exact folded marker tokens match the recognized discussion vocabulary;
+    // substring aliases such as no-comments are never treated as readers.
+    if (foldedDiscussionMarker(cls) || foldedDiscussionMarker(id)) return true;
+    return (foldedToken(id, "responses") || foldedToken(cls, "responses")) &&
+        foldedToken(attribute(node, "role"), "region");
+}
+
+private bool foreignMetadataContext(const ref HtmlTree tree, size_t node, bool allowActor = true) pure {
+    for (auto p = node; p != size_t.max; p = tree.nodes[p].parentIndex)
+        if (foreignMetadataNode(tree.nodes[p], allowActor)) return true;
+    return false;
+}
+
+// Do not take the concatenated text of a mixed byline containing a foreign
+// nested author. Abstention is preferable to inventing a clean author name.
+private string ownedAuthorText(const ref HtmlTree tree, size_t node) pure {
+    if (foreignMetadataContext(tree, node)) return null;
+    foreach (ref const child; tree.nodes[node + 1 .. endOf(tree, node)])
+        if (foreignMetadataNode(child)) return null;
+    return descendantText(tree, node);
+}
+
+/// Opt-in evidence helper for a caller-owned article subtree. Deliberately
+/// not called by extractHtmlMetadata or the existing default stages.
+string explicitOwnedArticleModificationDate(const ref HtmlTree tree, size_t i) pure {
+    if (!tree.nodes.length || i >= tree.nodes.length) return null;
+    const ref node = tree.nodes[i];
+    if (node.kind != HtmlNodeKind.element || node.name != "time" ||
+        attribute(node, "itemprop") != "dateModified" || hasItemScope(node))
+        return null;
+    if (nearestItemScope(tree, i) != 0 || !hasItemScope(tree.nodes[0]) ||
+        !isEditorialArticleType(schemaItemType(tree.nodes[0]))) return null;
+    auto raw = attribute(node, "datetime");
+    if (raw.length > maxMetadataValueBytes) return null;
+    auto value = normalized(raw);
+    return validDate(value) ? value[0 .. 10] : null;
+}
+
 // Missing-byline fallback from explicit local microdata. The name belongs
 // to the nearest Person/Organization item, which is itself an author of the
 // nearest editorial Article item. Nested comments and employer items cannot
@@ -461,7 +1235,7 @@ private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tr
     if (field.candidates.length) return;
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element || attribute(node, "itemprop") != "name" ||
-            hasItemScope(node))
+            hasItemScope(node) || foreignMetadataContext(tree, i))
             continue;
         auto author = nearestItemScope(tree, i);
         if (author == size_t.max || attribute(tree.nodes[author], "itemprop") != "author")
@@ -471,8 +1245,8 @@ private void offerMicrodataAuthor(ref MetadataField field, const ref HtmlTree tr
         auto article = nearestItemScope(tree, author);
         if (article == size_t.max || !isEditorialArticleType(schemaItemType(tree.nodes[article])))
             continue;
-        auto name = node.name == "meta" ? attribute(node, "content") : descendantText(tree, i);
-        offer(field, name, "microdata:author-name", i, 5);
+        auto name = node.name == "meta" ? attribute(node, "content") : ownedAuthorText(tree, i);
+        offerAuthor(field, name, "microdata:author-name", i, 5);
         if (field.overflow) return;
     }
 }
@@ -486,7 +1260,8 @@ private void offerMicrodataPublicationDate(ref MetadataField field, const ref Ht
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element ||
             (node.name != "meta" && node.name != "time") ||
-            attribute(node, "itemprop") != "datePublished" || hasItemScope(node))
+            attribute(node, "itemprop") != "datePublished" || hasItemScope(node) ||
+            conflictingDateRoles(node) || foreignMetadataContext(tree, i, false))
             continue;
         auto article = nearestItemScope(tree, i);
         // Explicit document-level head metadata may omit the microdata
@@ -503,6 +1278,95 @@ private void offerMicrodataPublicationDate(ref MetadataField field, const ref Ht
     }
 }
 
+// A single tag declaring both publication and modification roles is
+// contradictory evidence even if its date string is syntactically valid.
+private enum ExplicitDateRole : ubyte { none, publication, modification }
+
+private ExplicitDateRole explicitDateRole(string key) pure {
+    switch (asciiMetadataKey(key)) {
+        case "date": case "datepublished": case "article:published_time": case "pubdate":
+        case "publishdate": case "publicationdate": case "citation_publication_date":
+        case "date-published": case "published_date": case "firstpublishedtime":
+        case "mediator_published_time": return ExplicitDateRole.publication;
+        case "datemodified": case "article:modified_time": case "lastmodifiedtime":
+        case "last-modified": case "modified_date": return ExplicitDateRole.modification;
+        default: return ExplicitDateRole.none;
+    }
+}
+
+private bool conflictingDateRoles(const ref HtmlNode node) pure {
+    bool publication, modification;
+    foreach (attr; ["name", "property"]) {
+        auto role = explicitDateRole(attribute(node, attr));
+        publication |= role == ExplicitDateRole.publication;
+        modification |= role == ExplicitDateRole.modification;
+    }
+    import std.string : split;
+    foreach (property; attribute(node, "itemprop").split()) {
+        auto role = explicitDateRole(property);
+        publication |= role == ExplicitDateRole.publication;
+        modification |= role == ExplicitDateRole.modification;
+    }
+    return publication && modification;
+}
+
+// Explicit, publication-specific head aliases used by interoperable
+// crawlers and CMSes. Do not promote observation, creation, modification,
+// HTTP headers, or inline event dates to publication evidence.
+private string asciiMetadataKey(string input) pure {
+    import std.ascii : toLower;
+    foreach (ubyte c; cast(const(ubyte)[])input) if (c >= 0x80) return null;
+    import std.algorithm.iteration : map;
+    import std.array : array;
+    return cast(string)input.map!(c => cast(char)toLower(c)).array;
+}
+
+private void offerHeadDateAliases(ref HtmlMetadata result, const ref HtmlTree tree,
+        size_t head) pure {
+    if (head == size_t.max) return;
+    const wantPublished = !result.date.candidates.length;
+    const wantModified = !result.modifiedDate.candidates.length;
+    if (!wantPublished && !wantModified) return;
+    foreach (i, ref const node; tree.nodes[head .. endOf(tree, head)]) {
+        i += head;
+        if (node.kind != HtmlNodeKind.element || node.name != "meta" || conflictingDateRoles(node)) continue;
+        auto name = attribute(node, "name");
+        auto property = attribute(node, "property");
+        // A meta element declaring conflicting roles is not supplemental
+        // evidence. Do not truncate Unicode characters into ASCII tokens.
+        auto key = asciiMetadataKey(name.length ? name : property);
+        if (!key.length || (name.length && property.length &&
+                key != asciiMetadataKey(property))) continue;
+        auto value = normalized(attribute(node, "content"));
+        // One explicit CMS convention uses a hyphen between the date and
+        // local time. Normalize only that field-specific separator, then
+        // use the existing complete Gregorian/time validator.
+        if ((key == "firstpublishedtime" || key == "lastmodifiedtime") &&
+                value.length == 19 && value[10] == '-')
+            value = value[0 .. 10] ~ "T" ~ value[11 .. $];
+        if (wantPublished) switch (key) {
+            case "article:published_time": case "datepublished": case "pubdate":
+            case "publishdate": case "publicationdate": case "citation_publication_date":
+            case "date-published": case "published_date": case "firstpublishedtime":
+            case "mediator_published_time":
+                offer(result.date, value, "meta:" ~ key, i, 4, true, false, true);
+                break;
+            default: break;
+        }
+        if (wantModified) switch (key) {
+            case "article:modified_time":
+                // This existing convention keeps its stricter offset/date contract.
+                if (name.length)
+                    offer(result.modifiedDate, value, "meta:" ~ key, i, 3, true);
+                break;
+            case "datemodified": case "lastmodifiedtime":
+                offer(result.modifiedDate, value, "meta:" ~ key, i, 3, true, false, true);
+                break;
+            default: break;
+        }
+    }
+}
+
 /// Head evidence is eligible for every field except a few narrow,
 /// specifically-scoped exceptions (see the second pass below): a body
 /// `<a rel="license" href>` license link, and three author signals --
@@ -512,13 +1376,31 @@ private void offerMicrodataPublicationDate(ref MetadataField field, const ref Ht
 /// rather than being restricted to one or the other. The same typed JSON-LD
 /// entries provide lower-priority headline and datePublished evidence. Node ordinals refer to
 /// HtmlTree pre-order.
-HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
+HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUrl = null,
+        bool reconcileSourceEvidence = false) pure {
     HtmlMetadata result;
     size_t head = size_t.max;
     foreach (i, node; tree.nodes) if (node.kind == HtmlNodeKind.element && node.name == "head") {
         head = i;
         break;
     }
+    foreach (i, ref const node; tree.nodes) {
+        if (node.kind != HtmlNodeKind.element || node.name != "html" || node.parentIndex != size_t.max)
+            continue;
+        offerDeclaredLanguage(result.declaredLanguage, attribute(node, "lang"), "html:lang", i);
+        offerDeclaredLanguage(result.declaredLanguage, attribute(node, "xml:lang"), "html:xml-lang", i);
+        break;
+    }
+    auto origin = urlOrigin(trustedSourceUrl);
+    bool baseTrusted = true;
+    size_t baseCount;
+    if (origin.length && head != size_t.max)
+        foreach (ref const node; tree.nodes[head .. endOf(tree, head)]) {
+            if (node.kind != HtmlNodeKind.element || node.name != "base") continue;
+            auto base = attribute(node, "href");
+            if (!base.length) continue;
+            if (++baseCount > 1 || urlOrigin(base) != origin) baseTrusted = false;
+        }
     if (head != size_t.max) foreach (i, node; tree.nodes[head .. endOf(tree, head)]) {
         i += head;
         if (node.kind != HtmlNodeKind.element) continue;
@@ -529,8 +1411,13 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             offer(result.title, title, "title", i, 1);
         } else if (node.name == "link") {
             auto rel = attribute(node, "rel");
-            if (rel == "canonical")
-                offer(result.url, attribute(node, "href"), "link:canonical", i, 0, false, true);
+            if (rel == "canonical") {
+                auto href = attribute(node, "href");
+                auto resolved = resolveRootCanonical(href, origin, baseTrusted);
+                if (resolved.length)
+                    offer(result.url, resolved, "link:canonical:source-origin", i, 0, false, true);
+                else offer(result.url, href, "link:canonical", i, 0, false, true);
+            }
             if (rel == "license")
                 offer(result.rights, attribute(node, "href"), "link:license", i, 0, false, true);
         } else if (node.name == "meta") {
@@ -538,14 +1425,19 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             auto name = attribute(node, "name");
             auto content = attribute(node, "content");
             if (property == "og:title") offer(result.title, content, "og:title", i, 0);
-            if (name == "author") offer(result.author, content, "author", i, 0);
+            if (name == "author") offerAuthor(result.author, content, "author", i, 0);
             if (property == "article:author")
-                offer(result.author, content, "article:author", i, 1);
-            if (property == "article:published_time")
-                offer(result.date, content, "article:published_time", i, 0, true, false, true);
-            if (name == "date") offer(result.date, content, "date", i, 1, true);
-            if (property == "article:modified_time")
-                offer(result.modifiedDate, content, "article:modified_time", i, 0, true);
+                offerAuthor(result.author, content, "article:author", i, 1);
+            if (conflictingDateRoles(node)) {
+                result.date.invalidEvidence = true;
+                result.modifiedDate.invalidEvidence = true;
+            } else {
+                if (property == "article:published_time")
+                    offer(result.date, content, "article:published_time", i, 0, true, false, true);
+                if (name == "date") offer(result.date, content, "date", i, 1, true);
+                if (property == "article:modified_time")
+                    offer(result.modifiedDate, content, "article:modified_time", i, 0, true);
+            }
             if (property == "og:url")
                 offer(result.url, content, "og:url", i, 1, false, true);
             if (name == "dc.rights") offer(result.rights, content, "dc.rights", i, 1);
@@ -565,9 +1457,14 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             // real pages actually populate it.
             if (property == "og:site_name")
                 offer(result.siteName, content, "og:site_name", i, 0);
-            if (name == "publisher") offer(result.siteName, content, "publisher", i, 1);
-            if (property == "article:publisher")
+            if (name == "publisher") {
+                offer(result.siteName, content, "publisher", i, 1);
+                offerAuthor(result.publisherName, content, "meta:publisher", i, 0);
+            }
+            if (property == "article:publisher") {
                 offer(result.siteName, content, "article:publisher", i, 1);
+                offerAuthor(result.publisherName, content, "meta:article-publisher", i, 0);
+            }
             if (name == "application-name")
                 offer(result.siteName, content, "application-name", i, 2);
             if (name == "twitter:site")
@@ -638,30 +1535,112 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
     // "only head evidence is eligible" rule -- not a general body-wide walk
     // for any other field.
     size_t ldJsonBytesScanned;
+    string entityPage;
+    size_t entityNode = size_t.max;
+    MetadataField structuredPublisher, structuredLanguage;
+    size_t headEditorialEntries;
+    bool headJsonComplete = true;
+    auto canonicalAlias = reconcileSourceEvidence ? explicitCanonicalAlias(result.url, origin) : null;
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element) continue;
         if (node.name == "script" && attribute(node, "type") == "application/ld+json") {
+            const inHead = head != size_t.max && node.parentIndex == head;
+            if (!inHead && foreignMetadataContext(tree, i, false)) continue;
             auto scriptText = directChildText(tree, i);
             if (scriptText.length == 0) continue;
-            if (ldJsonBytesScanned + scriptText.length > maxAuthorLdJsonAggregateBytes) continue;
+            if (ldJsonBytesScanned + scriptText.length > maxAuthorLdJsonAggregateBytes) {
+                if (inHead) headJsonComplete = false;
+                continue;
+            }
             ldJsonBytesScanned += scriptText.length;
             JSONValue root;
             try root = parseJSON(scriptText, maxAuthorLdJsonParseDepth, JSONOptions.strictParsing);
-            catch (Exception) continue; // invalid JSON syntax: skip this block only
+            catch (Exception) {
+                if (inHead) headJsonComplete = false;
+                continue; // invalid JSON syntax: skip this block only
+            }
+            if (reconcileSourceEvidence && !compatibleMetadataContext(root)) continue;
             JSONValue[] entries;
             if (root.type == JSONType.array) entries = root.array;
             else if (root.type == JSONType.object) {
                 auto graphField = "@graph" in root.object;
-                entries = (graphField !is null && graphField.type == JSONType.array) ?
-                    graphField.array : [root];
+                entries = (graphField !is null && graphField.type == JSONType.array &&
+                    validTypedObject(root, &graphContainerType, true)) ? graphField.array : [root];
+            }
+            if (reconcileSourceEvidence) {
+                const rootContext = root.type == JSONType.object && ("@context" in root.object) !is null;
+                JSONValue[] compatibleEntries;
+                foreach (entry; entries) {
+                    if (compatibleMetadataContext(entry, rootContext)) compatibleEntries ~= entry;
+                }
+                entries = compatibleEntries;
             }
             if (entries.length == 0) continue;
             auto idMap = ldJsonIdMap(entries);
+            // A sole mismatching locator may be an unproven canonical
+            // alias, not proof of unrelated editorial ownership. Restrict
+            // exclusion to a competing typed entity in the same graph
+            // when exactly one independently corroborated owner exists.
+            size_t corroboratedOwners;
+            if (reconcileSourceEvidence && origin.length) {
+                foreach (ref const candidate; entries) {
+                    if (!isArticleAuthorType(candidate, reconcileSourceEvidence)) continue;
+                    string ignored;
+                    if (corroboratedArticleLocator(candidate, trustedSourceUrl, origin,
+                            baseTrusted, canonicalAlias, ignored)) ++corroboratedOwners;
+                }
+            }
             foreach (entry; entries) {
-                if (!isArticleAuthorType(entry)) continue;
+                if (!isArticleAuthorType(entry, reconcileSourceEvidence)) continue;
+                string structuredLocator;
+                const bool corroborated = reconcileSourceEvidence && corroboratedOwners &&
+                    corroboratedArticleLocator(entry, trustedSourceUrl, origin, baseTrusted,
+                        canonicalAlias, structuredLocator);
+                if (reconcileSourceEvidence && corroboratedOwners == 1 && !corroborated &&
+                        (("mainEntityOfPage" in entry.object) !is null ||
+                         ("url" in entry.object) !is null)) {
+                    // Record rejected field evidence without borrowing its
+                    // names/dates/text into the source candidates.
+                    result.title.invalidEvidence |= ("headline" in entry.object) !is null;
+                    result.author.invalidEvidence |= ("author" in entry.object) !is null;
+                    result.date.invalidEvidence |= ("datePublished" in entry.object) !is null;
+                    result.modifiedDate.invalidEvidence |= ("dateModified" in entry.object) !is null;
+                    if (inHead) {
+                        structuredPublisher.invalidEvidence |= ("publisher" in entry.object) !is null;
+                        structuredLanguage.invalidEvidence |= ("inLanguage" in entry.object) !is null;
+                    }
+                    continue;
+                }
+                if (inHead) {
+                    ++headEditorialEntries;
+                    auto entity = "mainEntityOfPage" in entry.object;
+                    if (origin.length && entity !is null) {
+                        auto candidate = mainEntityPageUrl(*entity, reconcileSourceEvidence);
+                        if (sourceDocumentUrl(candidate, trustedSourceUrl, origin)) {
+                            entityPage = candidate;
+                            entityNode = i;
+                        }
+                    }
+                    if (reconcileSourceEvidence && !entityPage.length && structuredLocator.length) {
+                        entityPage = structuredLocator;
+                        entityNode = i;
+                    }
+                    auto publisher = "publisher" in entry.object;
+                    if (publisher !is null) {
+                        auto value = ldJsonAuthorValue(*publisher, idMap, reconcileSourceEvidence);
+                        if (value.length) offerAuthor(structuredPublisher, value, "ldjson:publisher", i, 0);
+                        else structuredPublisher.invalidEvidence = true;
+                    }
+                    auto language = "inLanguage" in entry.object;
+                    if (language !is null && language.type == JSONType.string)
+                        offerDeclaredLanguage(structuredLanguage, language.str, "ldjson:inLanguage", i);
+                }
                 auto authorField = "author" in entry.object;
-                if (authorField !is null)
-                    offer(result.author, ldJsonAuthorValue(*authorField, idMap), "ldjson:author", i, 2);
+                if (authorField !is null) {
+                    auto name = ldJsonAuthorValue(*authorField, idMap, reconcileSourceEvidence);
+                    if (!name.length) result.author.invalidEvidence = true;
+                    else offer(result.author, name, "ldjson:author", i, 2);
+                }
                 // Reuse the bounded typed article traversal. Existing explicit
                 // head evidence remains higher priority for each field.
                 auto headline = "headline" in entry.object;
@@ -677,29 +1656,44 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
             continue;
         }
         if ((node.name == "a" || node.name == "link") && attribute(node, "rel") == "author") {
-            offer(result.author, descendantText(tree, i), "a:rel-author", i, 4);
+            offerAuthor(result.author, ownedAuthorText(tree, i), "a:rel-author", i, 4);
             continue;
         }
         auto classValue = attribute(node, "class");
-        if (classValue.length == 0 || !hasClassToken(classValue, "author")) continue;
+        if (classValue.length == 0 || !hasClassToken(classValue, "author") ||
+                foreignMetadataContext(tree, i)) continue;
         size_t fnNode = size_t.max;
         const authorEnd = endOf(tree, i);
         foreach (j, candidate; tree.nodes[i + 1 .. authorEnd]) {
             j += i + 1;
             if (fnNode != size_t.max || candidate.kind != HtmlNodeKind.element) continue;
             auto candidateClass = attribute(candidate, "class");
-            if (candidateClass.length && hasClassToken(candidateClass, "fn")) fnNode = j;
+            if (candidateClass.length && hasClassToken(candidateClass, "fn") &&
+                    !foreignMetadataContext(tree, j)) fnNode = j;
         }
         auto name = fnNode != size_t.max ?
-            descendantText(tree, fnNode) : descendantText(tree, i);
-        offer(result.author, name, fnNode != size_t.max ? "hcard:fn" : "hcard:author", i, 3);
+            ownedAuthorText(tree, fnNode) : ownedAuthorText(tree, i);
+        offerAuthor(result.author, name, fnNode != size_t.max ? "hcard:fn" : "hcard:author", i, 3);
+    }
+    if (headJsonComplete && headEditorialEntries == 1) {
+        if (entityPage.length && !result.url.candidates.length && !result.url.invalidEvidence)
+            offer(result.url, entityPage, "ldjson:mainEntityOfPage:source", entityNode, 2, false, true);
+        foreach (ref const candidate; structuredPublisher.candidates)
+            offerAuthor(result.publisherName, candidate.value, candidate.rule, candidate.node, 0);
+        foreach (ref const candidate; structuredLanguage.candidates)
+            offerDeclaredLanguage(result.declaredLanguage, candidate.value, candidate.rule, candidate.node);
+        result.publisherName.invalidEvidence |= structuredPublisher.invalidEvidence;
+        result.declaredLanguage.invalidEvidence |= structuredLanguage.invalidEvidence;
     }
     offerMicrodataAuthor(result.author, tree);
     offerMicrodataPublicationDate(result.date, tree, head);
+    offerHeadDateAliases(result, tree, head);
     decide(result.title); decide(result.author); decide(result.date); decide(result.url);
     decide(result.rights); decide(result.siteName); decide(result.description);
     decide(result.modifiedDate);
+    decide(result.publisherName); decide(result.declaredLanguage);
     reconcileSiteTitle(result, tree);
+    if (reconcileSourceEvidence) reconcileDocumentTitle(result, tree, head, trustedSourceUrl, origin, baseTrusted);
     return result;
 }
 
@@ -712,12 +1706,12 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree) pure {
 // ticket's PR description for the actual pinned-comparison run.
 // ---------------------------------------------------------------------------
 
-version (unittest) private HtmlMetadata extractFromHtml(string html) {
+version (unittest) private HtmlMetadata extractFromHtml(string html, bool reconcileSourceEvidence = false) {
     import effects.html_tree : parseHtml;
 
     auto outcome = parseHtml(cast(const(ubyte)[]) html);
     assert(outcome.isParsed, "fixture HTML must parse");
-    return extractHtmlMetadata(outcome.tree);
+    return extractHtmlMetadata(outcome.tree, null, reconcileSourceEvidence);
 }
 
 // Fixture: og:site_name wins over a present application-name fallback (real
@@ -1389,4 +2383,456 @@ unittest {
     assert(primary.date.value == "2024-04-04");
     auto conflict = extractFromHtml(`<head><meta itemprop="datePublished" content="2024-04-03"><meta itemprop="datePublished" content="2024-04-04"></head>`);
     assert(conflict.date.status == "ambiguous");
+}
+
+// An author reference names exactly the intended schema identity, never
+// whichever conflicting definition happened to be last in the graph.
+unittest {
+    auto m = extractFromHtml(`<script type="application/ld+json">{"@graph":[` ~
+        `{"@type":"NewsArticle","author":{"@id":"#a"}},` ~
+        `{"@type":"Person","@id":"#a","name":"First Person"},` ~
+        `{"@type":"Person","@id":"#a","name":"Other Person"}]}</script>`);
+    assert(m.author.value.length == 0);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle",` ~
+        `"author":[{"@type":"Person","name":"First Person"},{"@id":"#missing"}]}</script>`);
+    assert(m.author.value.length == 0);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle",` ~
+        `"author":{"@type":"Place","name":"Example City"}}</script>`);
+    assert(m.author.value.length == 0);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"Comment","@graph":[` ~
+        `{"@type":"NewsArticle","author":"Reader Name","headline":"Related story",` ~
+        `"datePublished":"2025-01-01"}]}</script>`);
+    assert(m.author.value.length == 0 && m.title.value.length == 0 && m.date.value.length == 0);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":["NewsArticle","Comment"],` ~
+        `"author":"Reader Name","headline":"Reader title"}</script>`);
+    assert(m.author.value.length == 0 && m.title.value.length == 0);
+}
+
+// Explicit head metadata may use publication-specific aliases. The
+// modification counterpart is a distinct field, never publication fallback.
+unittest {
+    auto m = extractFromHtml(`<meta name="FirstPublishedTime" content="2024-02-29-09:05:00">` ~
+        `<meta name="LastModifiedTime" content="2024-03-02-10:06:00">`);
+    assert(m.date.value == "2024-02-29" && m.modifiedDate.value == "2024-03-02");
+    assert(m.date.rule == "meta:firstpublishedtime" && m.modifiedDate.rule == "meta:lastmodifiedtime");
+    m = extractFromHtml(`<meta name="PubDate" content="2024-04-03">`);
+    assert(m.date.value == "2024-04-03");
+    m = extractFromHtml(`<meta name="dateModified" content="2024-04-04">`);
+    assert(!m.date.value.length && m.modifiedDate.value == "2024-04-04");
+    m = extractFromHtml(`<meta name="datePublished" content="2024-04-03">` ~
+        `<meta name="publicationdate" content="2024-04-04">`);
+    assert(m.date.status == "ambiguous" && !m.date.value.length);
+    m = extractFromHtml(`<meta name="firstpublishedtime" content="2023-02-29-09:05:00">`);
+    assert(!m.date.value.length);
+    m = extractFromHtml(`<body><meta name="pubdate" content="2024-04-03"></body>`);
+    assert(!m.date.value.length);
+    m = extractFromHtml(`<meta name="pubdate" property="dateModified" content="2024-04-03">`);
+    assert(!m.date.value.length && !m.modifiedDate.value.length);
+    m = extractFromHtml(`<meta name="Űubdate" content="2024-04-03">`);
+    assert(!m.date.value.length);
+}
+
+// OpenGraph article:author and JSON-LD identifiers may be profile links;
+// the display-name field must not present an identifier as a person name.
+unittest {
+    auto m = extractFromHtml(`<meta property="article:author" content="https://example.invalid/author/one">`);
+    assert(!m.author.value.length && m.author.invalidEvidence);
+    m = extractFromHtml(`<meta property="article:author" content="https://example.invalid/author/one">` ~
+        `<script type="application/ld+json">{"@type":"NewsArticle","author":{"@type":"Person","name":"Named Reporter"}}</script>`);
+    assert(m.author.value == "Named Reporter" && m.author.rule == "ldjson:author");
+    m = extractFromHtml(`<meta name="author" content="mailto:writer@example.invalid">`);
+    assert(!m.author.value.length);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","author":"#anonymous"}</script>`);
+    assert(!m.author.value.length);
+    m = extractFromHtml(`<meta property="article:author" content="Newsroom Team">`);
+    assert(m.author.value == "Newsroom Team");
+}
+
+// Relative canonical links require explicit trusted source context. A source
+// locator alone is not canonical evidence, and foreign/ambiguous bases or
+// duplicate conflicting canonical links abstain.
+unittest {
+    enum source = "https://example.invalid:8443/archive/article?observed=1";
+    import effects.html_tree : parseHtml;
+    HtmlMetadata extract(string html, string url) {
+        auto p = parseHtml(cast(const(ubyte)[])html);
+        assert(p.isParsed);
+        return extractHtmlMetadata(p.tree, url);
+    }
+    enum relative = `<link rel="canonical" href="/published/story?x=1">`;
+    assert(extract(relative, source).url.value == "https://example.invalid:8443/published/story?x=1");
+    assert(!extract(relative, "not-a-source").url.value.length);
+    assert(!extract(relative, "https://name@example.invalid/").url.value.length);
+    assert(!extract(relative, "https://[::1]/").url.value.length);
+    assert(!extract(relative, "https://example.invalid:65536/").url.value.length);
+    assert(!extract(relative, "https://example..invalid/").url.value.length);
+    assert(!extract(relative, "https://-example.invalid/").url.value.length);
+    assert(!extract(relative, "https://999.1.1.1/").url.value.length);
+    assert(!extract(relative, "https://0x7f000001/").url.value.length);
+    assert(!extract(relative, "https://0x7f.0.0.1/").url.value.length);
+    assert(!extract(relative, "https://example.invalid/%zz").url.value.length);
+    assert(extract(relative, "https://192.0.2.1:8443/").url.value ==
+        "https://192.0.2.1:8443/published/story?x=1");
+    assert(!extract(`<p>Unrelated</p>`, source).url.value.length);
+    assert(!extract(`<link rel="canonical" href="//remote.invalid/a">`, source).url.value.length);
+    assert(!extract(`<link rel="canonical" href="/path/../other">`, source).url.value.length);
+    assert(!extract(`<link rel="canonical" href="/path/%2e%2E/other">`, source).url.value.length);
+    assert(!extract(`<link rel="canonical" href="/a#section">`, source).url.value.length);
+    assert(!extract(`<base href="https://remote.invalid/">` ~ relative, source).url.value.length);
+    assert(!extract(`<base href="/directory/">` ~ relative, source).url.value.length);
+    assert(extract(`<base href="https://example.invalid:8443/">` ~ relative, source).url.value ==
+        "https://example.invalid:8443/published/story?x=1");
+    assert(extract(relative ~ `<link rel="canonical" href="/different">`, source).url.status == "ambiguous");
+}
+
+// Structured page identity must identify the trusted captured document,
+// with exactly one editorial entry in admitted head JSON-LD.
+unittest {
+    import effects.html_tree : parseHtml;
+    enum source = "https://example.invalid/story?tracking=1";
+    HtmlMetadata extract(string html) {
+        auto p = parseHtml(cast(const(ubyte)[])html);
+        return extractHtmlMetadata(p.tree, source);
+    }
+    enum trusted = `<script type="application/ld+json">{"@type":"NewsArticle","mainEntityOfPage":{"@type":"WebPage","@id":"https://example.invalid/story"}}</script>`;
+    assert(extract(trusted).url.value == "https://example.invalid/story");
+    foreach (html; [
+        `<script type="application/ld+json">{"@type":"NewsArticle","mainEntityOfPage":"https://example.invalid/other"}</script>`,
+        `<script type="application/ld+json">{"@type":"NewsArticle","mainEntityOfPage":"https://remote.invalid/story"}</script>`,
+        `<script type="application/ld+json">{"@type":"Comment","@graph":[{"@type":"NewsArticle","mainEntityOfPage":"https://example.invalid/story"}]}</script>`,
+        `<script type="application/ld+json">[{"@type":"NewsArticle","mainEntityOfPage":"https://example.invalid/story"},{"@type":"NewsArticle"}]</script>`,
+        `<body>` ~ trusted ~ `</body>`,
+        `<link rel="canonical" href="//remote.invalid/path">` ~ trusted])
+        assert(!extract(html).url.value.length);
+    assert(!extractFromHtml(trusted).url.value.length);
+}
+
+// Publisher and declared language are separate explicit metadata fields.
+unittest {
+    auto m = extractFromHtml(`<html lang="ar-SA"><head><meta property="og:site_name" content="Community Site">` ~
+        `<meta name="publisher" content="Independent Publisher">` ~
+        `<script type="application/ld+json">{"@type":"NewsArticle","inLanguage":"ar-sa",` ~
+        `"publisher":{"@type":"Organization","name":"Independent Publisher"}}</script></head></html>`);
+    assert(m.siteName.value == "Community Site" && m.publisherName.value == "Independent Publisher");
+    assert(m.declaredLanguage.value == "ar-sa" && !m.declaredLanguage.conflict);
+    m = extractFromHtml(`<html lang="en"><head><script type="application/ld+json">{"@type":"NewsArticle","inLanguage":"fr"}</script></head></html>`);
+    assert(!m.declaredLanguage.value.length && m.declaredLanguage.conflict);
+    m = extractFromHtml(`<meta property="article:publisher" content="https://example.invalid/publisher"><meta property="og:locale" content="ar_AR">`);
+    assert(!m.publisherName.value.length && !m.declaredLanguage.value.length);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","inLanguage":"Arabic","publisher":{"@type":"Place","name":"City"}}</script>`);
+    assert(!m.publisherName.value.length && !m.declaredLanguage.value.length);
+    m = extractFromHtml(`<body><script type="application/ld+json">{"@type":"NewsArticle","publisher":"Reader Publisher","inLanguage":"en"}</script></body>`);
+    assert(!m.publisherName.value.length && !m.declaredLanguage.value.length);
+    foreach (tag; ["ar", "zh-Hant-TW", "sr-Latn", "en-US-u-ca-gregory", "x-private"])
+        assert(declaredLanguageTag(tag).length);
+    foreach (tag; ["Arabic", "en_US", "en--US", "en-x", "en-u", "en-07", "en-US-US"])
+        assert(!declaredLanguageTag(tag).length);
+}
+
+unittest {
+    import domain.document : SourceLocator;
+    auto id = DocumentId.from(SourceLocator("fixture:v1", "source", "record"));
+    auto metadata = extractFromHtml(`<html lang="en"><head><title>Title</title><meta name="publisher" content="Example Publisher"></head></html>`);
+    auto wire = serializeHtmlMetadata(id, metadata);
+    metadata.publisherName = MetadataField.init;
+    metadata.declaredLanguage = MetadataField.init;
+    assert(serializeHtmlMetadata(id, metadata) == wire);
+}
+
+// Reader-scoped author links/h-cards and nested editorial-shaped scripts
+// inside an explicitly foreign discussion region are not article metadata.
+unittest {
+    enum article = `<article><p>Editorial body.</p>`;
+    enum reader = `<span class="author"><span class="fn">Reader Name</span></span>` ~
+        `<a rel="author" href="/reader">Reader Name</a>` ~
+        `<script type="application/ld+json">{"@type":"NewsArticle","author":"Reader Name",` ~
+        `"headline":"Reader Title","datePublished":"2024-04-02"}</script>`;
+    foreach (scopeOpen; [`<section itemscope itemtype="https://schema.org/Comment">`,
+            `<section itemscope itemtype="https://schema.org/Article https://schema.org/Comment">`,
+            `<section class="comments">`, `<section id="comments">`]) {
+        auto m = extractFromHtml(article ~ scopeOpen ~ reader ~ `</section></article>`);
+        assert(!m.author.value.length && !m.title.value.length && !m.date.value.length);
+    }
+    auto m = extractFromHtml(article ~ `<span class="author"><span class="fn">Editorial Writer</span></span>` ~
+        `<section class="comments">` ~ reader ~ `</section></article>`);
+    assert(m.author.value == "Editorial Writer");
+    m = extractFromHtml(`<section itemscope itemtype="https://schema.org/Comment"><article itemscope itemtype="https://schema.org/Article">` ~
+        `<span itemprop="author" itemscope itemtype="https://schema.org/Person"><meta itemprop="name" content="Reader"/></span>` ~
+        `<time itemprop="datePublished" datetime="2024-01-02"></time></article></section>`);
+    assert(!m.author.value.length && !m.date.value.length);
+}
+
+// Independent review: explicit reader containers, non-editorial typed
+// owners, and contradictory date roles must not perturb article authority.
+unittest {
+    enum reader = `<a rel="author" href="/reader">Reader</a><span class="author">Reader</span>`;
+    foreach (opening; [`<div class="forum-thread">`, `<div class="forum">`, `<div class="wp-block-comments">`,
+            `<div itemscope itemtype="https://schema.org/QAPage">`,
+            `<div itemscope itemtype="https://schema.org/Question">`,
+            `<div itemscope itemtype="https://schema.org/Product">`]) {
+        auto m = extractFromHtml(`<body>` ~ opening ~ reader ~
+            `<script type="application/ld+json">{"@type":"NewsArticle","author":"Reader","headline":"Reader Title","datePublished":"2024-04-01"}</script>` ~
+            `</div></body>`);
+        assert(!m.author.value.length && !m.title.value.length && !m.date.value.length);
+    }
+    enum editorial = `<title>Editorial Headline | Example Site</title><meta property="og:site_name" content="Example Site"><article><h1>Editorial Headline</h1>`;
+    auto base = extractFromHtml(editorial ~ `</article>`);
+    auto changed = extractFromHtml(editorial ~ `<section class="forum-thread"><h1>Reader Topic</h1></section></article>`);
+    assert(base.title.value == "Editorial Headline" && changed.title.value == base.title.value);
+    auto readerOnly = extractFromHtml(`<title>Reader Topic | Example Site</title><meta property="og:site_name" content="Example Site"><div class="forum"><h1>Reader Topic</h1></div>`);
+    assert(readerOnly.title.value == "Reader Topic | Example Site");
+    foreach (html; [
+        `<meta name="datePublished" property="article:modified_time" content="2024-04-01">`,
+        `<meta property="article:published_time" name="dateModified" content="2024-04-01">`,
+        `<meta itemprop="datePublished" property="article:modified_time" content="2024-04-01">`,
+        `<meta itemprop="datePublished dateModified" property="article:published_time" content="2024-04-01">`,
+        `<meta name="date" property="article:modified_time" content="2024-04-01">`]) {
+        auto m = extractFromHtml(html);
+        assert(!m.date.value.length && !m.modifiedDate.value.length);
+    }
+    auto m = extractFromHtml(`<meta name="author" content="ftp://example.invalid/author">`);
+    assert(!m.author.value.length);
+}
+
+// Fold exact reader markers (not substrings) and preserve type-compatible
+// actor identity; a mixed Person/Organization is not a resolvable byline.
+unittest {
+    foreach (marker; ["COMMENTS", "commentlist", "messageList", "comments-list", "MESSAGE-LIST"]) {
+        auto m = extractFromHtml(`<section class="` ~ marker ~ `"><span class="author">Reader</span></section>`);
+        assert(!m.author.value.length);
+    }
+    auto m = extractFromHtml(`<div class="no-comments"><span class="author">Editorial Name</span></div>`);
+    assert(m.author.value == "Editorial Name");
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","author":{"@type":["Person","Organization"],"name":"Conflicting Actor"}}</script>`);
+    assert(!m.author.value.length);
+    m = extractFromHtml(`<script type="application/ld+json">{"@type":"NewsArticle","author":{"@type":["Organization","NewsMediaOrganization"],"name":"Newsroom"}}</script>`);
+    assert(m.author.value == "Newsroom");
+    m = extractFromHtml(`<script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","author":{"@id":"#a"}},` ~
+        `{"@id":"#a","@type":"Person","name":"Same Name"},{"@id":"#a","@type":"Organization","name":"Same Name"}]}</script>`);
+    assert(!m.author.value.length);
+}
+
+// The prior priority treats OpenGraph as the winner even when two independent
+// literal source declarations agree. This opt-in changes only corroborated,
+// bounded decoration cases and preserves the conflicting evidence.
+unittest {
+    enum head = `<head><title>Water services schedule</title><meta property="og:title" content="Utilities Water services schedule - Civic Information Portal"></head>`;
+    enum body = `<main><h1>Water services schedule</h1><p>A source notice gives maintenance and affected communities.</p></main>`;
+    auto prior = extractFromHtml(head ~ body);
+    assert(prior.title.value == "Utilities Water services schedule - Civic Information Portal");
+    auto revised = extractFromHtml(head ~ body, true);
+    assert(revised.title.value == "Water services schedule");
+    assert(revised.title.rule == "h1:document-title-confirmed" && revised.title.conflict);
+    assert(revised.title.candidates.length == 3);
+    foreach (negative; [
+        `<h1>Different heading</h1>`,
+        `<h1>Water services schedule</h1><h1>Another heading</h1>`,
+        `<nav><h1>Water services schedule</h1></nav>`,
+        `<div hidden><h1>Water services schedule</h1></div>`,
+        `<div aria-hidden="true"><h1>Water services schedule</h1></div>`,
+        `<div style="margin:0; display: none"><h1>Water services schedule</h1></div>`,
+        `<div style="display:none ! important"><h1>Water services schedule</h1></div>`,
+        `<div style="visibility: hidden!important"><h1>Water services schedule</h1></div>`,
+        `<div style="margin:0; content-visibility: hidden !important"><h1>Water services schedule</h1></div>`,
+        `<dialog><h1>Water services schedule</h1></dialog>`,
+        `<details><h1>Water services schedule</h1></details>`,
+        `<header><h1>Water services schedule</h1></header>`,
+        `<div inert><h1>Water services schedule</h1></div>`,
+        `<div role="dialog"><h1>Water services schedule</h1></div>`,
+        `<div class="comments"><h1>Water services schedule</h1></div>`,
+        `<h1>Water <span hidden>services</span> schedule</h1>`]) {
+        auto m = extractFromHtml(head ~ negative, true);
+        assert(m.title.value == prior.title.value);
+    }
+    auto unrelated = extractFromHtml(`<title>Water services schedule</title><meta property="og:title" content="Unrelated news"><h1>Water services schedule</h1>`, true);
+    assert(unrelated.title.value == "Unrelated news");
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum head = `<title>Civic schedule - Council services portal</title>`;
+    foreach (href; ["/notice", "https://example.invalid/notice"]) {
+        auto fixture = head ~ `<div><a href="` ~ href ~ `">Civic schedule</a></div><main><h1>Civic schedule</h1></main>`;
+        auto parsed = parseHtml(cast(const(ubyte)[]) fixture);
+        assert(parsed.isParsed);
+        auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/notice", true);
+        assert(m.title.value == "Civic schedule" && m.title.rule == "h1:self-link-title-confirmed");
+        auto off = extractHtmlMetadata(parsed.tree, "https://example.invalid/notice");
+        assert(off.title.value == "Civic schedule - Council services portal");
+        auto noContext = extractHtmlMetadata(parsed.tree, null, true);
+        assert(noContext.title.value == off.title.value);
+    }
+    foreach (sameWitness; [
+        `<main><h1><a href="/notice">Civic schedule</a></h1></main>`,
+        `<main><a href="/notice"><h1>Civic schedule</h1></a></main>`]) {
+        auto parsed = parseHtml(cast(const(ubyte)[]) (head ~ sameWitness));
+        assert(parsed.isParsed);
+        auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/notice", true);
+        assert(m.title.value == "Civic schedule - Council services portal");
+    }
+    foreach (negative; [
+        `<a href="/related">Civic schedule</a>`,
+        `<a href="https://elsewhere.invalid/notice">Civic schedule</a>`,
+        `<div class="comments"><a href="/notice">Civic schedule</a></div>`,
+        `<span hidden><a href="/notice">Civic schedule</a></span>`,
+        `<a href="/notice">Civic <span hidden>schedule</span></a>`,
+        `<a href="/notice">Unrelated label</a>`]) {
+        auto fixture = head ~ negative ~ `<main><h1>Civic schedule</h1></main>`;
+        auto parsed = parseHtml(cast(const(ubyte)[]) fixture);
+        assert(parsed.isParsed);
+        auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/notice", true);
+        assert(m.title.value == "Civic schedule - Council services portal");
+    }
+}
+
+// Explicit other-document identity cannot confer editorial metadata authority.
+unittest {
+    import effects.html_tree : parseHtml;
+    enum head = `<head><title>Captured local report</title><script type="application/ld+json">`;
+    enum tail = `</script></head><body><p>Captured substantive report.</p></body>`;
+    enum foreign = `{"@type":"NewsArticle","mainEntityOfPage":"https://example.invalid/other","headline":"Other title","author":"Other writer","datePublished":"2026-01-01","dateModified":"2026-01-03","publisher":{"@type":"Organization","name":"Other publisher"},"inLanguage":"fa"}`;
+    enum own = `{"@type":"NewsArticle","url":"https://example.invalid/capture","author":"Local writer","datePublished":"2026-02-01","dateModified":"2026-02-03","publisher":{"@type":"Organization","name":"Local publisher"},"inLanguage":"ar"}`;
+    auto parsed = parseHtml(cast(const(ubyte)[])(head ~ "[" ~ foreign ~ "," ~ own ~ "]" ~ tail));
+    auto old = extractHtmlMetadata(parsed.tree, "https://example.invalid/capture");
+    auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/capture", true);
+    assert(old.author.status == "ambiguous");
+    assert(m.title.value == "Captured local report");
+    assert(m.author.value == "Local writer" && m.date.value == "2026-02-01");
+    assert(m.modifiedDate.value == "2026-02-03");
+    assert(m.publisherName.value == "Local publisher" && m.declaredLanguage.value == "ar");
+    assert(m.url.value == "https://example.invalid/capture");
+    auto onlyForeign = parseHtml(cast(const(ubyte)[])(head ~ foreign ~ tail));
+    // A lone mismatching locator is not definitive foreign ownership; the
+    // capture and canonical identities may be alternate aliases. Preserve
+    // prior explicit typed metadata rather than dropping known-correct fields.
+    auto unresolved = extractHtmlMetadata(onlyForeign.tree, "https://example.invalid/capture", true);
+    assert(unresolved.author.value == "Other writer");
+    auto noContext = extractHtmlMetadata(onlyForeign.tree, null, true);
+    assert(noContext.author.value == "Other writer"); // context omitted, no capture assertion
+
+    enum aliasHtml = `<head><link rel="canonical" href="/canonical"><script type="application/ld+json">{"@type":"Article","mainEntityOfPage":"https://example.invalid/canonical","author":"Alias writer"}</script></head>`;
+    auto aliasParsed = parseHtml(cast(const(ubyte)[])aliasHtml);
+    auto knownAlias = extractHtmlMetadata(aliasParsed.tree, "https://example.invalid/capture", true);
+    assert(knownAlias.author.value == "Alias writer" && knownAlias.url.value == "https://example.invalid/canonical");
+    foreach (locators; [
+        `"url":"https://remote.invalid/capture"`,
+        `"mainEntityOfPage":{"@type":"Comment","@id":"https://example.invalid/capture"}`,
+        `"url":"https://example.invalid/capture","mainEntityOfPage":"https://example.invalid/other"`]) {
+        auto bad = parseHtml(cast(const(ubyte)[])(head ~ "[" ~ own ~ "," ~ `{"@type":"Article","author":"Foreign writer",` ~ locators ~ "}]" ~ tail));
+        assert(extractHtmlMetadata(bad.tree, "https://example.invalid/capture", true).author.value == "Local writer");
+    }
+}
+
+unittest {
+    enum head = `<head><title>برنامج المياه | بوابة المدينة</title><meta name="description" content="برنامج المياه"></head>`;
+    enum heading = `<h1>برنامج المياه</h1>`;
+    auto old = extractFromHtml(head ~ "<main>" ~ heading ~ "</main>");
+    auto m = extractFromHtml(head ~ "<main>" ~ heading ~ "</main>", true);
+    assert(old.title.value == "برنامج المياه | بوابة المدينة");
+    assert(m.title.value == "برنامج المياه" && m.title.rule == "h1:primary-description-confirmed");
+    assert(m.title.conflict);
+    foreach (negative; [
+        head ~ "<div>" ~ heading ~ "</div>",
+        `<title>برنامج المياه | بوابة المدينة</title>` ~ "<main>" ~ heading ~ "</main>",
+        `<title>عنوان مختلف</title><meta name="description" content="برنامج المياه">` ~ "<main>" ~ heading ~ "</main>",
+        head ~ `<main><div class="comments">` ~ heading ~ "</div></main>",
+        head ~ "<main>" ~ heading ~ "<h1>Other heading</h1></main>",
+        head ~ `<main style="display:none">` ~ heading ~ "</main>",
+        `<title>برنامج المياه | بوابة المدينة</title><meta name="description" content="برنامج المياه"><meta name="description" content="Second description">` ~ "<main>" ~ heading ~ "</main>"
+    ]) {
+        auto prev = extractFromHtml(negative);
+        auto revised = extractFromHtml(negative, true);
+        assert(prev.title.value == revised.title.value);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum head = `<head><link rel="canonical" href="/canon"><script type="application/ld+json">`;
+    enum tail = `</script></head>`;
+    enum main = `{"@type":"NewsArticle","mainEntityOfPage":{"@type":"WebPage","@id":"https://example.invalid/canon#webpage"},"url":"https://example.invalid/alternate-path","author":"Current writer"}`;
+    enum other = `{"@type":"NewsArticle","mainEntityOfPage":"https://example.invalid/another","author":"Foreign writer"}`;
+    auto parsed = parseHtml(cast(const(ubyte)[])(head ~ "[" ~ main ~ "," ~ other ~ "]" ~ tail));
+    auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/capture", true);
+    assert(m.author.value == "Current writer");
+    assert(m.url.value == "https://example.invalid/canon");
+    auto onlyFragment = parseHtml(cast(const(ubyte)[])`<script type="application/ld+json">{"@type":"NewsArticle","mainEntityOfPage":{"@id":"https://example.invalid/capture#webpage"},"author":"Current writer"}</script>`);
+    auto fragment = extractHtmlMetadata(onlyFragment.tree, "https://example.invalid/capture", true);
+    assert(fragment.author.value == "Current writer" && !fragment.url.value.length);
+}
+
+// A Report is an explicit Article subtype, unlike arbitrary CreativeWork
+// or Event. Accept the structured role, never infer author/date from the
+// government organization or the event itself.
+unittest {
+    enum report = `<script type="application/ld+json">{"@type":["Article","Report"],"headline":"城市水务报告","author":{"name":"撰写人"},"datePublished":"2025-04-03T11:30:00+08:00","dateModified":"2025-04-04T11:30:00+08:00","publisher":{"@type":"Organization","name":"Civic publisher"}}</script>`;
+    auto old = extractFromHtml(report);
+    auto m = extractFromHtml(report, true);
+    assert(!old.author.value.length && !old.date.value.length);
+    assert(m.title.value == "城市水务报告" && m.author.value == "撰写人");
+    assert(m.date.value == "2025-04-03" && m.modifiedDate.value == "2025-04-04");
+    assert(m.publisherName.value == "Civic publisher");
+    foreach (type; [`"Event"`, `["Report","Comment"]`, `["Article","Report","Event"]`]) {
+        auto negative = extractFromHtml(`<script type="application/ld+json">{"@type":` ~ type ~ `,"headline":"Foreign","author":"Other","datePublished":"2025-04-03"}</script>`, true);
+        assert(!negative.author.value.length && !negative.date.value.length && !negative.title.value.length);
+    }
+}
+
+unittest {
+    enum heading = `<main><h1>تقرير المدينة</h1></main>`;
+    enum head = `<head><title>تقرير المدينة | بوابة الأخبار</title><meta name="og:title" content="تقرير المدينة"></head>`;
+    auto old = extractFromHtml(head ~ heading);
+    auto newTitle = extractFromHtml(head ~ heading, true);
+    assert(old.title.value == "تقرير المدينة | بوابة الأخبار");
+    assert(newTitle.title.value == "تقرير المدينة" && newTitle.title.rule == "h1:explicit-social-title-confirmed");
+    auto absent = extractFromHtml(`<meta name="twitter:title" content="تقرير المدينة">` ~ heading, true);
+    assert(absent.title.value == "تقرير المدينة");
+    auto ambiguous = extractFromHtml(`<meta property="og:title" content="تقرير المدينة"><meta property="og:title" content="Competing title">` ~ heading);
+    assert(ambiguous.title.status == "ambiguous");
+    auto resolved = extractFromHtml(`<meta property="og:title" content="تقرير المدينة"><meta property="og:title" content="Competing title">` ~ heading, true);
+    assert(resolved.title.value == "تقرير المدينة" && resolved.title.conflict);
+    foreach (negative; [
+        head ~ `<div><h1>تقرير المدينة</h1></div>`,
+        `<title>Unrelated title</title><meta name="og:title" content="تقرير المدينة">` ~ heading,
+        `<title>تقرير المدينة | portal</title><meta name="og:title" content="تقرير المدينة"><meta name="twitter:title" content="Different title">` ~ heading,
+        `<title>تقرير المدينة | portal</title><meta name="og:title" property="og:description" content="تقرير المدينة">` ~ heading,
+        `<title>تقرير المدينة | portal</title><meta name="og:title" itemprop="author" content="تقرير المدينة">` ~ heading,
+        `<title>تقرير المدينة | portal</title><meta name="og:title" http-equiv="refresh" content="تقرير المدينة">` ~ heading,
+        `<title>تقرير المدينة | portal</title><meta name="description" itemprop="author" content="تقرير المدينة">` ~ heading,
+        `<title>تقرير المدينة | portal</title><meta name="description" http-equiv="refresh" content="تقرير المدينة">` ~ heading,
+        `<meta property="og:title" content="تقرير المدينة" itemprop="datePublished"><meta property="og:title" content="Competing title">` ~ heading,
+        `<meta property="og:title" content="تقرير المدينة"><meta property="og:title" content="Competing title"><main><h1>تقرير المدينة</h1><h1>Second heading</h1></main>`
+    ]) {
+        assert(extractFromHtml(negative).title.value == extractFromHtml(negative, true).title.value);
+    }
+}
+
+unittest {
+    enum own = `"@type":"NewsArticle","headline":"Local report","author":{"@type":"Person","name":"Local writer"},"datePublished":"2026-02-01"`;
+    foreach (context; [`"https://schema.org"`, `"http://www.schema.org/"`,
+            `{"@vocab":"https://schema.org/","headline":"https://schema.org/headline"}`,
+            `{"@vocab":"http://schema.org"}`,
+            `["https://schema.org",{"custom":"https://example.invalid/extension"}]`]) {
+        auto m = extractFromHtml(`<script type="application/ld+json">{"@context":` ~ context ~ "," ~ own ~ "}</script>", true);
+        assert(m.author.value == "Local writer" && m.title.value == "Local report" && m.date.value == "2026-02-01");
+    }
+    foreach (context; [`"https://foreign.invalid/vocabulary"`, `null`,
+            `["https://schema.org","https://foreign.invalid/vocabulary"]`,
+            `{"@vocab":"https://foreign.invalid/"}`,
+            `{"@vocab":"https://schema.org/unrelated"}`,
+            `{"@vocab":"https://schema.org/","author":"https://foreign.invalid/actor"}`,
+            `{"@vocab":"https://schema.org/","NewsArticle":"https://foreign.invalid/claim"}`,
+            `["https://schema.org",{"@base":"https://foreign.invalid/"}]`,
+            `["https://schema.org",{"@import":"https://foreign.invalid/context"}]`]) {
+        auto fixture = `<script type="application/ld+json">{"@context":` ~ context ~ "," ~ own ~ "}</script>";
+        assert(extractFromHtml(fixture).author.value == "Local writer");
+        auto m = extractFromHtml(fixture, true);
+        assert(!m.author.value.length && !m.title.value.length && !m.date.value.length);
+    }
+    auto graph = extractFromHtml(`<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","author":{"@id":"person"}},{"@context":"https://foreign.invalid/","@type":"Person","@id":"person","name":"Foreign actor"}]}</script>`, true);
+    assert(!graph.author.value.length);
+    auto nested = extractFromHtml(`<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","author":{"@context":"https://foreign.invalid/","@type":"Person","name":"Foreign actor"},"headline":"Local report"}</script>`, true);
+    assert(!nested.author.value.length && nested.title.value == "Local report");
+    auto separate = extractFromHtml(`<script type="application/ld+json">{"@context":"https://foreign.invalid/","@type":"Article","publisher":"Other"}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","publisher":{"@type":"Organization","name":"Local publisher"}}</script>`, true);
+    assert(separate.publisherName.value == "Local publisher");
 }

@@ -7,7 +7,8 @@ import composition.executor : runCompiledStage;
 import composition.job_executor : CompiledJobFailure;
 import composition.dispatch_compiler : compileDispatchJobV1;
 import composition.dispatch_executor : DispatchExecutionFailureV1;
-import composition.runtime_plan : RuntimeExecutionV1, RuntimePlanV1;
+import composition.runtime_plan : RuntimeExecutionV1, RuntimePlanV1,
+    runRuntimePlanV1;
 import core.sync.mutex : Mutex;
 import core.sync.condition : Condition;
 import effects.bounded_input : BoundedInput, CoordinationMetricsV2,
@@ -37,6 +38,8 @@ import effects.mapped_file : openMappedFile;
 import effects.independent_sinks : IndependentSinkFailure;
 import effects.runner : EffectFailure, EffectPhase;
 import effects.side_output_sink : SideOutputSink;
+import effects.warc_document : WarcDocumentConverter, WarcDocumentOutcome;
+import effects.warc_file : WarcFileFormat, readWarcFile;
 import effects.zlib_ffi : zipInflateV1;
 // PDFium (issue #156's PDF-wiring slice) is only verified on macOS arm64
 // (see `effects.pdfium_ffi`'s own platform gate) and is excluded from the
@@ -61,7 +64,8 @@ import effects.document_metadata_publish_stage : documentMetadataPublishSuffixV1
 import content.pieces : Content, ContentPiece;
 import domain.document : Document, DocumentId, DocumentViewOwner, OutputName,
     SourceLocator;
-import domain.document_metadata : DocumentMetadata;
+import domain.document_metadata : DocumentMetadata, StandardMetadataKey,
+    maxExtensionValueBytes, maxStandardValueBytes;
 import domain.encoding_failure : InvalidEncodingFailure;
 import domain.language_id : LanguageAbstentionReason, LanguageDetectionStatus,
     decodeLanguageIdentityForDocument;
@@ -75,9 +79,12 @@ import effects.html_structured_extract_stage : structuredFieldsSectionKeyV1;
 import effects.extract_formats_stage;
 import stages.contract : EventKind, ResourceDeclaration, StageDeclaration,
     StageDocument, StageEvent, TerminalSideOutput;
-import stages.corpus_contract : CorpusDecisionKind, CorpusStageDecision;
+import stages.corpus_contract : CorpusDecisionKind, CorpusStageDecision,
+    availableCorpusStages;
+import stages.registry : OptionType, availableStages;
 import stages.pii_four_class;
 import stages.text_transform;
+import warc_reader : WarcRecord;
 import job.cli_tokens : parseJobTokens;
 import job.json : canonicalJobJson, jobIdentity, parseJobJson;
 import job.dispatch_cli_tokens : parseDispatchJobTokensV1;
@@ -112,7 +119,7 @@ import std.parallelism : totalCPUs;
 import std.process : environment;
 import std.path : absolutePath, baseName, buildNormalizedPath, buildPath,
     dirName, dirSeparator, isAbsolute, pathSplitter, relativePath;
-import std.stdio : File, stderr, writefln, writeln;
+import std.stdio : File, stderr, stdout, writefln, writeln;
 import std.string : endsWith, indexOf, join, lastIndexOf;
 import std.utf : UTFException, validate;
 import std.uuid : randomUUID;
@@ -1052,6 +1059,433 @@ private string[] takeCompositionTokens(ref string[] args) {
     }
     args = kept;
     return tokens;
+}
+
+private string[] registeredStageNames() {
+    bool[string] seen;
+    foreach (key; availableStages().tupleof[0].byKey)
+        seen[key] = true;
+    foreach (key; availableCorpusStages().tupleof[0].byKey)
+        seen[key] = true;
+    auto names = seen.keys;
+    names.sort();
+    return names;
+}
+
+private string optionTypePrefix(OptionType type) pure {
+    final switch (type) {
+        case OptionType.text: return "text:";
+        case OptionType.integer: return "integer:";
+        case OptionType.boolean: return "boolean:";
+    }
+}
+
+private string normalizeSingleStageOption(string stageImpl, string value) {
+    auto eq = value.indexOf('=');
+    if (eq <= 0 || eq + 1 >= value.length) return value;
+    auto key = value[0 .. eq];
+    auto raw = value[eq + 1 .. $];
+    if (raw.startsWith("text:") || raw.startsWith("integer:") ||
+            raw.startsWith("boolean:"))
+        return value;
+    if (auto reg = availableStages().find(stageImpl)) {
+        foreach (ref opt; reg.options)
+            if (opt.key == key)
+                return key ~ "=" ~ optionTypePrefix(opt.type) ~ raw;
+    } else if (auto corpusReg = availableCorpusStages().find(stageImpl)) {
+        foreach (ref opt; corpusReg.options)
+            if (opt.key == key)
+                return key ~ "=" ~ optionTypePrefix(opt.type) ~ raw;
+    }
+    return value;
+}
+
+/// Normalize untyped `--stage-option KEY=VALUE` tokens using the preceding
+/// `--stage ID=IMPLEMENTATION` registration's declared `OptionType`, while
+/// leaving explicit `KEY=text:...` / `KEY=integer:...` / `KEY=boolean:...`
+/// tokens and unknown stages/keys untouched.
+private string[] normalizeUntypedStageOptions(const string[] tokens) {
+    string[] normalized;
+    normalized.reserve(tokens.length);
+    string currentStageImpl;
+    size_t i = 0;
+    while (i < tokens.length) {
+        auto flag = tokens[i++];
+        normalized ~= flag;
+        if (flag == "--common") {
+            currentStageImpl = null;
+            continue;
+        }
+        if (i >= tokens.length) break;
+        auto value = tokens[i++];
+        if (flag == "--stage") {
+            auto eq = value.indexOf('=');
+            currentStageImpl = (eq > 0 && eq + 1 < value.length)
+                ? value[eq + 1 .. $] : null;
+            normalized ~= value;
+        } else if (flag == "--stage-option" && currentStageImpl.length) {
+            normalized ~= normalizeSingleStageOption(currentStageImpl, value);
+        } else {
+            normalized ~= value;
+        }
+    }
+    return normalized;
+}
+
+private enum size_t warcCliMaxRecordBytes = 4 * 1024 * 1024;
+private enum size_t warcCliMaxMemberBytes = 8 * 1024 * 1024;
+
+private bool isWarcInputPath(string path, out WarcFileFormat format) {
+    if (path.endsWith(".warc.gz")) {
+        format = WarcFileFormat.gzip;
+        return true;
+    }
+    if (path.endsWith(".warc.zst")) {
+        format = WarcFileFormat.zstd;
+        return true;
+    }
+    if (path.endsWith(".warc")) {
+        format = WarcFileFormat.plain;
+        return true;
+    }
+    return false;
+}
+
+private bool stageListHasSourceMetadataAnnotation(const(JobStageSpec)[] stages) {
+    foreach (ref stage; stages) {
+        if (stage.implementation == "html-metadata-annotate")
+            return true;
+        if (auto opt = "annotate-source-metadata" in stage.options) {
+            if (opt.type == JobOptionType.boolean && opt.asBoolean())
+                return true;
+        }
+    }
+    return false;
+}
+
+private bool planHasSourceMetadataAnnotation(ref RuntimePlanV1 plan) {
+    if (plan.isDispatch) {
+        auto spec = parseDispatchJobJsonV1(plan.canonical);
+        return stageListHasSourceMetadataAnnotation(spec.common.stages);
+    }
+    auto spec = parseJobJson(plan.canonical);
+    return stageListHasSourceMetadataAnnotation(spec.stages);
+}
+
+private DocumentMetadata attachWarcMetadata(DocumentMetadata metadata,
+        string targetUri, string warcDate, bool attachStandardFields) {
+    if (targetUri.length && targetUri.length <= maxExtensionValueBytes) {
+        try {
+            validate(targetUri);
+            metadata = metadata.withExtensionField("warc-target-uri",
+                cast(immutable(ubyte)[]) targetUri.idup, "warc-input");
+        } catch (Exception) {}
+    }
+    if (warcDate.length && warcDate.length <= maxExtensionValueBytes) {
+        try {
+            validate(warcDate);
+            metadata = metadata.withExtensionField("warc-date",
+                cast(immutable(ubyte)[]) warcDate.idup, "warc-input");
+        } catch (Exception) {}
+    }
+    if (attachStandardFields) {
+        if (targetUri.length && targetUri.length <= maxStandardValueBytes &&
+                !metadata.hasStandardField(StandardMetadataKey.url)) {
+            try {
+                validate(targetUri);
+                metadata = metadata.withStandardField(StandardMetadataKey.url,
+                    targetUri.idup, "warc-input");
+            } catch (Exception) {}
+        }
+        if (warcDate.length && warcDate.length <= maxStandardValueBytes &&
+                !metadata.hasStandardField(StandardMetadataKey.date)) {
+            try {
+                validate(warcDate);
+                metadata = metadata.withStandardField(StandardMetadataKey.date,
+                    warcDate.idup, "warc-input");
+            } catch (Exception) {}
+        }
+    }
+    return metadata;
+}
+
+private int runWarcInput(string inputPath, WarcFileFormat format,
+        string outputPath, ref RuntimePlanV1 runtimePlan,
+        const(CompiledCorpusStage)[] corpusStages, string sidecarPath,
+        bool sidecarExplicit, string manifestPath, string errorJournalPath,
+        bool validateOnly, bool dryRun, bool explain, bool showJobLabel,
+        string chainLabel) {
+    if (manifestPath.length || errorJournalPath.length)
+        throw new Exception("--manifest and --error-journal are not supported with WARC input");
+    if (corpusStages.length)
+        throw new Exception("corpus-level stages are not supported with WARC input");
+
+    const bool stdoutJsonl = outputPath == "-";
+    const bool fileJsonl = !stdoutJsonl && outputPath.endsWith(".jsonl");
+    const bool jsonlOutput = stdoutJsonl || fileJsonl;
+
+    if (fileJsonl) {
+        if (outputPath == inputPath || sameFile(outputPath, inputPath))
+            throw new Exception("output file aliases WARC input: " ~ outputPath);
+        preflightOutput(outputPath, false);
+        requireUnaliasedFileOrAbsent(outputPath, "WARC JSONL output");
+    } else if (!stdoutJsonl) {
+        preflightOutput(outputPath, true);
+    }
+
+    if (sidecarExplicit) {
+        if (jsonlOutput) {
+            if (!sidecarPath.length || sidecarPath == "-")
+                throw new Exception("WARC JSONL --sidecar-output must name a distinct file");
+            if (exists(sidecarPath) && isSymlink(sidecarPath))
+                throw new Exception("refusing symlink sidecar output path");
+            rejectUnresolvableAncestorLinks(sidecarPath);
+            sidecarPath = resolveExistingPrefix(sidecarPath);
+            preflightOutput(sidecarPath, false);
+            requireUnaliasedFileOrAbsent(sidecarPath, "WARC sidecar destination");
+            if (sidecarPath == inputPath || sameFile(sidecarPath, inputPath) ||
+                    (fileJsonl && (sidecarPath == outputPath || sameFile(sidecarPath, outputPath))))
+                throw new Exception("sidecar destination aliases input or primary output");
+        } else {
+            preflightSidecarRoots(inputPath, outputPath, sidecarPath, true);
+            sidecarPath = resolveExistingPrefix(sidecarPath);
+        }
+    }
+
+    if (!stdoutJsonl)
+        writeln(showJobLabel ? "job: " : "filter chain: ", chainLabel);
+
+    if (validateOnly) {
+        if (!stdoutJsonl) writeln("valid. No files processed.");
+        else stderr.writeln("valid. No files processed.");
+        return 0;
+    }
+
+    SideOutputSink sideOutputSink;
+    if (sidecarExplicit) {
+        if (jsonlOutput)
+            sideOutputSink = new JsonlSidecarWriter(sidecarPath,
+                warcCliMaxRecordBytes, 512UL * 1024 * 1024, dryRun);
+        else
+            sideOutputSink = new MirroredFileSideOutputSink;
+    }
+    scope(failure) if (sideOutputSink !is null) sideOutputSink.abort();
+
+    string jsonlSpoolPath;
+    File jsonlSpool;
+    bool jsonlSpoolOpen;
+    scope(failure) {
+        if (jsonlSpoolOpen) {
+            try jsonlSpool.close(); catch (Exception) {}
+            jsonlSpoolOpen = false;
+        }
+        if (jsonlSpoolPath.length && exists(jsonlSpoolPath)) {
+            try remove(jsonlSpoolPath); catch (Exception) {}
+        }
+    }
+
+    if (!dryRun) {
+        if (fileJsonl) {
+            auto parent = dirName(outputPath);
+            ensurePlainDirectory(parent, parent);
+            jsonlSpoolPath = buildPath(parent, "." ~ baseName(outputPath) ~
+                ".scrubbed-warc-" ~ randomUUID.toString ~ ".tmp");
+            jsonlSpool = File(jsonlSpoolPath, "wxb");
+            jsonlSpoolOpen = true;
+        } else if (!stdoutJsonl) {
+            ensurePlainDirectory(outputPath, outputPath);
+            if (sidecarExplicit)
+                ensurePlainDirectory(sidecarPath, sidecarPath);
+        }
+    }
+
+    const bool attachStandardMeta = !planHasSourceMetadataAnnotation(runtimePlan);
+    auto converter = new WarcDocumentConverter(inputPath);
+    size_t succeeded, failed, quarantined, skipped;
+    size_t[string] quarantineReasons;
+    bool interrupted;
+
+    readWarcFile(dirName(inputPath), baseName(inputPath), format, inputPath,
+        (WarcRecord record) {
+            if (interruptRequested()) {
+                interrupted = true;
+                return false;
+            }
+            auto attempt = converter.convert(record);
+            final switch (attempt.outcome) {
+                case WarcDocumentOutcome.skippedRecordType:
+                case WarcDocumentOutcome.skippedNonTextConversion:
+                    ++skipped;
+                    return true;
+                case WarcDocumentOutcome.rejectedDuplicateRecordId:
+                case WarcDocumentOutcome.rejectedMalformedHttpResponse:
+                case WarcDocumentOutcome.rejectedUnsupportedHttpEncoding:
+                    ++quarantined;
+                    auto reason = "warc:" ~ attempt.outcome.to!string;
+                    ++quarantineReasons[reason];
+                    if (explain) {
+                        auto explainLine = explanationRecord(inputPath, outputPath,
+                            chainLabel, "quarantined", reason);
+                        if (stdoutJsonl) stderr.writeln(explainLine);
+                        else writeln(explainLine);
+                    }
+                    return true;
+                case WarcDocumentOutcome.converted:
+                    break;
+            }
+
+            auto content = new Content([ContentPiece.own(attempt.content)]);
+            auto meta = attachWarcMetadata(DocumentMetadata.empty(),
+                attempt.targetUri, attempt.warcDate, attachStandardMeta);
+            auto stageDoc = StageDocument(attempt.document, content, meta);
+
+            RuntimeExecutionV1 execution;
+            try {
+                execution = runRuntimePlanV1(stageDoc, runtimePlan, null,
+                    attempt.document.outputName.text);
+            } catch (Throwable error) {
+                if (isInvalidEncodingFailure(error)) {
+                    ++quarantined;
+                    auto reason = invalidEncodingReason(error);
+                    ++quarantineReasons[quarantineReasonCategory(reason)];
+                    if (explain) {
+                        auto explainLine = explanationRecord(inputPath, outputPath,
+                            chainLabel, "quarantined", reason);
+                        if (stdoutJsonl) stderr.writeln(explainLine);
+                        else writeln(explainLine);
+                    }
+                    return true;
+                }
+                throw error;
+            }
+
+            foreach (ref event; execution.events) {
+                final switch (event.kind) {
+                    case EventKind.emitted:
+                        if (jsonlOutput) {
+                            auto text = cast(string) event.payload.content.copy();
+                            try {
+                                validate(text);
+                            } catch (UTFException error) {
+                                ++quarantined;
+                                auto reason = invalidEncodingReason(error);
+                                ++quarantineReasons[quarantineReasonCategory(reason)];
+                                if (explain) {
+                                    auto explainLine = explanationRecord(inputPath, outputPath,
+                                        chainLabel, "quarantined", reason);
+                                    if (stdoutJsonl) stderr.writeln(explainLine);
+                                    else writeln(explainLine);
+                                }
+                                break;
+                            }
+                            JSONValue recordJson = JSONValue(string[string].init);
+                            recordJson["source_key"] = JSONValue(
+                                attempt.document.source.sourceKey);
+                            recordJson["target_uri"] = JSONValue(attempt.targetUri);
+                            recordJson["warc_date"] = JSONValue(attempt.warcDate);
+                            recordJson["output_name"] = JSONValue(
+                                event.payload.document.outputName.text);
+                            recordJson["text"] = JSONValue(text);
+                            auto line = recordJson.toString() ~ "\n";
+                            if (!dryRun) {
+                                if (stdoutJsonl) {
+                                    stdout.rawWrite(cast(const(ubyte)[]) line);
+                                } else {
+                                    jsonlSpool.rawWrite(cast(const(ubyte)[]) line);
+                                }
+                            }
+                            if (sideOutputSink !is null) {
+                                foreach (ref sideOutput; event.sideOutputs)
+                                    sideOutputSink.publish(sideOutput, null);
+                            }
+                            if (explain) {
+                                auto explainLine = explanationRecord(inputPath,
+                                    outputPath, chainLabel,
+                                    dryRun ? "dry-run" : "written");
+                                if (stdoutJsonl) stderr.writeln(explainLine);
+                                else writeln(explainLine);
+                            }
+                        } else {
+                            auto destName = checkedOutputName(
+                                event.payload.document.outputName.text);
+                            auto destination = buildPath(outputPath, destName);
+                            if (!dryRun) {
+                                preflightDestination(destination, outputPath);
+                                ensurePlainDirectory(outputPath, dirName(destination));
+                                writeAtomicPieces(destination,
+                                    event.payload.content.pieces());
+                                if (sideOutputSink !is null) {
+                                    foreach (ref sideOutput; event.sideOutputs) {
+                                        auto sideDest = sidecarDestinationFor(
+                                            sidecarPath, true, event, sideOutput);
+                                        ensurePlainDirectory(sidecarPath,
+                                            dirName(sideDest));
+                                        sideOutputSink.publish(sideOutput, sideDest);
+                                    }
+                                }
+                            }
+                            if (explain)
+                                explainOne(inputPath, destination, chainLabel,
+                                    dryRun ? "dry-run" : "written");
+                        }
+                        ++succeeded;
+                        break;
+                    case EventKind.quarantined:
+                        ++quarantined;
+                        ++quarantineReasons[quarantineReasonCategory(event.reason)];
+                        if (explain) {
+                            auto explainLine = explanationRecord(inputPath, outputPath,
+                                chainLabel, "quarantined", event.reason);
+                            if (stdoutJsonl) stderr.writeln(explainLine);
+                            else writeln(explainLine);
+                        }
+                        break;
+                    case EventKind.rejected:
+                        ++failed;
+                        if (explain) {
+                            auto explainLine = explanationRecord(inputPath, outputPath,
+                                chainLabel, "rejected", event.reason);
+                            if (stdoutJsonl) stderr.writeln(explainLine);
+                            else writeln(explainLine);
+                        }
+                        break;
+                }
+            }
+            return true;
+        }, warcCliMaxRecordBytes, warcCliMaxMemberBytes);
+
+    if (interrupted)
+        throw new Exception("interrupted (SIGINT); WARC processing canceled");
+
+    if (jsonlSpoolOpen) {
+        jsonlSpool.flush();
+        jsonlSpool.close();
+        jsonlSpoolOpen = false;
+        rename(jsonlSpoolPath, outputPath);
+        jsonlSpoolPath = null;
+    } else if (stdoutJsonl && !dryRun) {
+        stdout.flush();
+    }
+    if (sideOutputSink !is null) sideOutputSink.commit();
+
+    auto summaryLine = quarantined
+        ? "done. " ~ succeeded.to!string ~ " succeeded, " ~ failed.to!string ~
+            " failed, " ~ quarantined.to!string ~ " quarantined."
+        : "done. " ~ succeeded.to!string ~ " succeeded, " ~ failed.to!string ~
+            " failed.";
+    if (stdoutJsonl) stderr.writeln(summaryLine);
+    else writeln(summaryLine);
+    if (!explain && quarantined && quarantineReasons.length) {
+        auto keys = quarantineReasons.keys;
+        keys.sort();
+        string[] parts;
+        foreach (k; keys)
+            parts ~= k ~ " (" ~ quarantineReasons[k].to!string ~ ")";
+        auto reasonsLine = "quarantined reasons: " ~ parts.join(", ");
+        if (stdoutJsonl) stderr.writeln(reasonsLine);
+        else writeln(reasonsLine);
+    }
+    return (failed > 0 || quarantined > 0) ? 1 : 0;
 }
 
 private bool hasJobVersion(string json) {
@@ -2036,7 +2470,7 @@ int runApp(string[] args) {
     if (metricsPath.length) enableDurableMetricsV1();
     scope(exit) if (metricsPath.length)
         write(metricsPath, durableMetricsJsonV1() ~ "\n");
-    auto compositionTokens = takeCompositionTokens(args);
+    auto compositionTokens = normalizeUntypedStageOptions(takeCompositionTokens(args));
     const compositionExplicit = compositionTokens.length != 0;
     string inputPath;
     string outputPath;
@@ -2047,6 +2481,7 @@ int runApp(string[] args) {
     ulong maxInputBytes = 256UL * 1024 * 1024;
     size_t maxOpenInputs;
     bool listFilters;
+    bool listStages;
     bool validateOnly;
     bool dryRun;
     bool explain;
@@ -2091,7 +2526,7 @@ int runApp(string[] args) {
         "filters", "Comma-separated filter chain, applied in order", &filterList,
         "config", "JSON file containing an ordered filter list and per-filter options", &configPath,
         "stage", "Ordered stage ID=IMPLEMENTATION", &ignoredStages,
-        "stage-option", "Typed option KEY=TYPE:VALUE for the preceding stage", &ignoredStageOptions,
+        "stage-option", "Option KEY=VALUE (or typed KEY=TYPE:VALUE) for the preceding stage", &ignoredStageOptions,
         "filter", "Filter for the preceding stage", &ignoredStageFilters,
         "filter-option", "Typed option KEY=TYPE:VALUE for the preceding filter", &ignoredFilterOptions,
         "threads", "Worker thread count for the TaskPool (default: all cores)", &nThreads,
@@ -2099,6 +2534,7 @@ int runApp(string[] args) {
         "max-input-bytes", "Maximum reserved input bytes (default: 268435456)", &maxInputBytes,
         "max-open-inputs", "Maximum worker-held input descriptors (default: threads)", &maxOpenInputs,
         "list-filters", "Print registered filter names and exit", &listFilters,
+        "list-stages", "Print registered stage names and exit", &listStages,
         "validate", "Validate invocation, filter chain and roots without processing", &validateOnly,
         "dry-run", "Run filters without creating or writing output", &dryRun,
         "explain", "Print one decision record per input file", &explain,
@@ -2126,7 +2562,10 @@ int runApp(string[] args) {
         onQuarantineExplicit || splitFanoutExplicit || maxChildrenExplicit ||
         namespaceExplicit || sourceExplicit ||
         lineCapExplicit || outputCapExplicit || sidecarCapExplicit;
-    const jsonlRoute = jsonlOptions || inputPath == "-" || outputPath == "-";
+    WarcFileFormat detectedWarcFormat;
+    const isWarcCandidate = isWarcInputPath(inputPath, detectedWarcFormat);
+    const jsonlRoute = jsonlOptions || inputPath == "-" ||
+        (outputPath == "-" && !isWarcCandidate);
     string configContents;
     bool versionedConfig;
     if (manifestExplicit && !manifestPath.length)
@@ -2151,6 +2590,8 @@ int runApp(string[] args) {
             throw new Exception("JSONL requires --input -, --output -, selected fields, identity, and both byte caps");
         if (listFilters)
             throw new Exception("--list-filters is unavailable in JSONL mode");
+        if (listStages)
+            throw new Exception("--list-stages is unavailable in JSONL mode");
         if (fileSchedulingExplicit)
             throw new Exception("file scheduling limits are unavailable in JSONL mode");
         if (!maxJsonlLineBytes || !maxJsonlOutputBytes)
@@ -2467,6 +2908,10 @@ int runApp(string[] args) {
         writeln("registered filters: ", availableFilters.join(", "));
         return 0;
     }
+    if (listStages) {
+        writeln("registered stages: ", registeredStageNames().join(", "));
+        return 0;
+    }
     if (inputPath.length == 0 || outputPath.length == 0) {
         stderr.writeln("--input and --output are required (--list-filters to see what's available)");
         return 2;
@@ -2547,17 +2992,31 @@ int runApp(string[] args) {
         throw new Exception("input path does not exist: " ~ inputPath);
     if (isSymlink(inputPath))
         throw new Exception("refusing symlink input root: " ~ inputPath);
-    if (exists(outputPath) && isSymlink(outputPath))
-        throw new Exception("refusing symlink output path: " ~ outputPath);
     rejectUnresolvableAncestorLinks(inputPath);
-    rejectUnresolvableAncestorLinks(outputPath);
     inputPath = resolveExistingPrefix(inputPath);
-    outputPath = resolveExistingPrefix(outputPath);
+    if (outputPath != "-") {
+        if (exists(outputPath) && isSymlink(outputPath))
+            throw new Exception("refusing symlink output path: " ~ outputPath);
+        rejectUnresolvableAncestorLinks(outputPath);
+        outputPath = resolveExistingPrefix(outputPath);
+    }
+
+    const inputIsDir = isDir(inputPath);
+    WarcFileFormat warcFormat;
+    if (!inputIsDir && isWarcInputPath(inputPath, warcFormat)) {
+        if (!isFile(inputPath))
+            throw new Exception("input root is not a regular file or directory: " ~ inputPath);
+        return runWarcInput(inputPath, warcFormat, outputPath, runtimePlan,
+            corpusStages, sidecarPath, sidecarExplicit, manifestPath,
+            errorJournalPath, validateOnly, dryRun, explain,
+            versionedConfig || compositionExplicit, chainLabel);
+    }
+    if (outputPath == "-")
+        throw new Exception("stdout output '-' is only supported for JSONL or WARC input");
     if (!errorJournalPath.length)
         writeln(versionedConfig || compositionExplicit ? "job: " : "filter chain: ",
             chainLabel);
 
-    const inputIsDir = isDir(inputPath);
     if (!inputIsDir && !isFile(inputPath))
         throw new Exception("input root is not a regular file or directory: " ~ inputPath);
     if (inputIsDir) {
@@ -5489,4 +5948,306 @@ unittest {
         parseJSON(tightOut[0])["url"].str == "https://ex/1" &&
         parseJSON(tightOut[1])["url"].str == "https://ex/3",
         "sidecar byte-cap overflow must quarantine root 2 atomically and emit roots 1 & 3");
+}
+
+// Optional untyped --stage-option KEY=VALUE normalization and backwards compatibility.
+unittest {
+    import std.exception : assertThrown;
+    import std.file : rmdirRecurse, tempDir;
+
+    // Untyped text, integer, boolean, and JSON-with-colons options normalize identically
+    // to their explicit KEY=TYPE:VALUE forms.
+    auto untypedRedact = normalizeUntypedStageOptions([
+        "--stage", "pii=pii-four-class",
+        "--stage-option", "mode=redact",
+    ]);
+    auto typedRedact = [
+        "--stage", "pii=pii-four-class",
+        "--stage-option", "mode=text:redact",
+    ];
+    requireCli(untypedRedact == typedRedact,
+        "untyped mode=redact must normalize to mode=text:redact");
+    requireCli(normalizeUntypedStageOptions(typedRedact) == typedRedact,
+        "explicit mode=text:redact must pass through untouched");
+
+    auto untypedInt = normalizeUntypedStageOptions([
+        "--stage", "main=html-main-content",
+        "--stage-option", "max-html-bytes=65536",
+    ]);
+    auto typedInt = [
+        "--stage", "main=html-main-content",
+        "--stage-option", "max-html-bytes=integer:65536",
+    ];
+    requireCli(untypedInt == typedInt,
+        "untyped max-html-bytes=65536 must normalize to max-html-bytes=integer:65536");
+    requireCli(normalizeUntypedStageOptions(typedInt) == typedInt,
+        "explicit max-html-bytes=integer:65536 must pass through untouched");
+
+    auto untypedBool = normalizeUntypedStageOptions([
+        "--stage", "meta=html-metadata-annotate",
+        "--stage-option", "include-source-identity=true",
+    ]);
+    requireCli(untypedBool == [
+        "--stage", "meta=html-metadata-annotate",
+        "--stage-option", "include-source-identity=boolean:true",
+    ], "untyped boolean option must normalize to boolean:true");
+
+    // Value containing ':' (JSON + https:// URL) must normalize cleanly to text:...
+    auto fieldSpecsRaw = `field-specs=[{"name":"url","regex":"https://example\\.com/[^\"\\s]+"}]`;
+    auto untypedSpecs = normalizeUntypedStageOptions([
+        "--stage", "ex=html-structured-extract",
+        "--stage-option", fieldSpecsRaw,
+    ]);
+    requireCli(untypedSpecs == [
+        "--stage", "ex=html-structured-extract",
+        "--stage-option", `field-specs=text:[{"name":"url","regex":"https://example\\.com/[^\"\\s]+"}]`,
+    ], "untyped JSON value containing ':' must normalize to text:...");
+    auto parsedSpecs = parseJobTokens(untypedSpecs);
+    requireCli(parsedSpecs.stages.length == 1 &&
+        parsedSpecs.stages[0].options["field-specs"].asText() ==
+        `[{"name":"url","regex":"https://example\\.com/[^\"\\s]+"}]`,
+        "parsed untyped field-specs must preserve colons verbatim");
+
+    // Unknown stage or unknown key passes through unchanged so existing errors still fire.
+    auto unknownStage = normalizeUntypedStageOptions([
+        "--stage", "x=no-such-stage",
+        "--stage-option", "k=v",
+    ]);
+    requireCli(unknownStage == ["--stage", "x=no-such-stage", "--stage-option", "k=v"],
+        "unknown stage option must pass through unchanged");
+    assertThrown!Exception(parseJobTokens(unknownStage));
+
+    // End-to-end execution: untyped mode=redact produces identical output to mode=text:redact,
+    // and untyped field-specs with ':' works end-to-end.
+    auto rootDir = buildPath(tempDir, "scrubbed-untyped-opt-" ~ randomUUID.toString);
+    mkdirRecurse(rootDir);
+    scope(exit) if (exists(rootDir)) rmdirRecurse(rootDir);
+
+    auto piiIn = buildPath(rootDir, "pii.txt");
+    auto piiOutUntyped = buildPath(rootDir, "pii-untyped.txt");
+    auto piiOutTyped = buildPath(rootDir, "pii-typed.txt");
+    write(piiIn, "Contact alice@example.com for details.");
+
+    requireCli(runApp(["scrubbed", "--input", piiIn, "--output", piiOutUntyped,
+        "--threads", "1",
+        "--stage", "pii=pii-four-class",
+        "--stage-option", "mode=redact"]) == 0,
+        "untyped mode=redact run must succeed");
+    requireCli(runApp(["scrubbed", "--input", piiIn, "--output", piiOutTyped,
+        "--threads", "1",
+        "--stage", "pii=pii-four-class",
+        "--stage-option", "mode=text:redact"]) == 0,
+        "typed mode=text:redact run must succeed");
+    requireCli(readText(piiOutUntyped) == readText(piiOutTyped) &&
+        !readText(piiOutUntyped).canFind("alice@example.com"),
+        "untyped and typed mode=redact must produce identical redacted output");
+
+    auto htmlIn = buildPath(rootDir, "page.html");
+    auto htmlOut = buildPath(rootDir, "page.out");
+    auto htmlSide = buildPath(rootDir, "page.meta.json");
+    write(htmlIn, `<html><body><p>See https://example.com/news/42 for more.</p></body></html>`);
+    requireCli(runApp(["scrubbed", "--input", htmlIn, "--output", htmlOut,
+        "--sidecar-output", htmlSide, "--threads", "1",
+        "--stage", "ex=html-structured-extract",
+        "--stage-option", `field-specs=[{"name":"url","regex":"https://example\\.com/[a-z0-9/]+"}]`,
+        "--stage", "pub=document-metadata-publish"]) == 0,
+        "untyped field-specs containing ':' must succeed end-to-end");
+    requireCli(exists(htmlSide) && readText(htmlSide).canFind("73747275637475726564") ||
+        readText(htmlSide).canFind("structured-fields"),
+        "published sidecar must contain structured-fields section");
+}
+
+// End-to-end CLI WARC/1.1 (.warc.gz) input on `scrubbed run` (directory + JSONL + sidecar).
+unittest {
+    import std.file : rmdirRecurse, tempDir;
+    import std.string : splitLines;
+    import std.zlib : Compress, HeaderFormat;
+
+    auto rootDir = buildPath(tempDir, "scrubbed-cli-warc-" ~ randomUUID.toString);
+    mkdirRecurse(rootDir);
+    scope(exit) if (exists(rootDir)) rmdirRecurse(rootDir);
+
+    static const(ubyte)[] makeWarcRecord(string kind, string id, string uri,
+            string date, string contentType, const(ubyte)[] block) {
+        auto header = "WARC/1.1\r\nWARC-Type: " ~ kind ~
+            "\r\nWARC-Record-ID: <urn:uuid:" ~ id ~ ">\r\n" ~
+            (uri.length ? "WARC-Target-URI: " ~ uri ~ "\r\n" : "") ~
+            "WARC-Date: " ~ date ~ "\r\n" ~
+            "Content-Type: " ~ contentType ~ "\r\n" ~
+            "Content-Length: " ~ block.length.to!string ~ "\r\n\r\n";
+        return (cast(const(ubyte)[]) header) ~ block ~ (cast(const(ubyte)[]) "\r\n\r\n");
+    }
+
+    string sentence = "This is a substantive article paragraph written to comfortably " ~
+        "clear the main-content extraction threshold in scrubbed. ";
+    auto smallBody = appender!string;
+    smallBody.put("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n");
+    smallBody.put("<html><head><title>Small Story</title></head><body>");
+    smallBody.put("<nav>Home About Privacy</nav><article><h1>Small Story</h1><p>");
+    foreach (_; 0 .. 12) smallBody.put(sentence);
+    smallBody.put("</p></article></body></html>");
+
+    // Second HTML response > 80 KiB (well above default 64 KiB WARC limit),
+    // with varied prose so gzip expansion ratio stays realistic (non-zip-bomb).
+    auto largeBody = appender!string;
+    largeBody.put("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n");
+    largeBody.put("<html><head><title>Large Story</title></head><body>");
+    largeBody.put("<nav>Skip Nav Menu</nav><article><h1>Large Story</h1>");
+    uint rng = 0x1357_2468;
+    while (largeBody.data.length < 85 * 1024) {
+        largeBody.put("<p>Large article paragraph: ");
+        foreach (_; 0 .. 18) {
+            foreach (__; 0 .. 6) {
+                rng = rng * 1664525u + 1013904223u;
+                largeBody.put(cast(char) ('a' + ((rng >> 24) % 26)));
+            }
+            largeBody.put(' ');
+        }
+        largeBody.put("end.</p>\n");
+    }
+    largeBody.put("</article></body></html>");
+    requireCli(largeBody.data.length > 80 * 1024, "large HTML fixture must exceed 80 KiB");
+
+    static const(ubyte)[] gzipMember(const(ubyte)[] data) {
+        auto compressor = new Compress(HeaderFormat.gzip);
+        return cast(const(ubyte)[]) (compressor.compress(data) ~ compressor.flush());
+    }
+
+    ubyte[] gzBytes;
+    gzBytes ~= gzipMember(makeWarcRecord("warcinfo", "info-1", "", "2026-12-06T00:00:00Z",
+        "application/warc-fields", cast(const(ubyte)[]) "software: scrubbed-test\r\n"));
+    gzBytes ~= gzipMember(makeWarcRecord("response", "resp-1", "https://example.org/small-article",
+        "2026-12-06T01:00:00Z", "application/http; msgtype=response",
+        cast(const(ubyte)[]) smallBody.data));
+    gzBytes ~= gzipMember(makeWarcRecord("response", "resp-2", "https://example.org/large-article",
+        "2026-12-06T02:00:00Z", "application/http; msgtype=response",
+        cast(const(ubyte)[]) largeBody.data));
+
+    auto shardPath = buildPath(rootDir, "shard.warc.gz");
+    write(shardPath, gzBytes);
+
+    // 1. Directory output mode with html-main-content.
+    auto outDir = buildPath(rootDir, "outdir");
+    auto dirExit = runApp(["scrubbed", "--input", shardPath, "--output", outDir,
+        "--stage", "main=html-main-content"]);
+    requireCli(dirExit == 0, "WARC .warc.gz directory run must exit 0");
+
+    auto smallOut = buildPath(outDir, "record-000002-example-org-small-article.html");
+    auto largeOut = buildPath(outDir, "record-000003-example-org-large-article.html");
+    requireCli(exists(smallOut), "small WARC output file must exist: " ~ smallOut);
+    requireCli(exists(largeOut), "large (>80 KiB) WARC output file must exist: " ~ largeOut);
+    auto smallText = readText(smallOut);
+    auto largeText = readText(largeOut);
+    requireCli(smallText.canFind("Small Story") && !smallText.canFind("Privacy"),
+        "small WARC output must contain clean extracted article prose");
+    requireCli(largeText.canFind("Large Story") && !largeText.canFind("Skip Nav Menu"),
+        "large WARC output must contain clean extracted article prose");
+
+    // 2. JSONL file output mode (.jsonl).
+    auto outJsonl = buildPath(rootDir, "out.jsonl");
+    auto jsonlExit = runApp(["scrubbed", "--input", shardPath, "--output", outJsonl,
+        "--stage", "main=html-main-content"]);
+    requireCli(jsonlExit == 0, "WARC .warc.gz JSONL file run must exit 0");
+    auto jsonlLines = readText(outJsonl).splitLines();
+    requireCli(jsonlLines.length == 2, "WARC JSONL output must have 2 lines");
+    auto firstJson = parseJSON(jsonlLines[0]);
+    auto secondJson = parseJSON(jsonlLines[1]);
+    requireCli(firstJson["target_uri"].str == "https://example.org/small-article" &&
+        firstJson["warc_date"].str == "2026-12-06T01:00:00Z" &&
+        firstJson["output_name"].str == "record-000002-example-org-small-article.html" &&
+        firstJson["text"].str.canFind("Small Story"),
+        "first WARC JSONL record must carry provenance and extracted text");
+    requireCli(secondJson["target_uri"].str == "https://example.org/large-article" &&
+        secondJson["warc_date"].str == "2026-12-06T02:00:00Z" &&
+        secondJson["output_name"].str == "record-000003-example-org-large-article.html" &&
+        secondJson["text"].str.canFind("Large Story"),
+        "second WARC JSONL record must carry provenance and extracted text");
+
+    // 3. Directory output mode with document-metadata-publish sidecar verifies WARC metadata attachment.
+    auto outDirMeta = buildPath(rootDir, "outdir-meta");
+    auto sidecarDir = buildPath(rootDir, "sidecars-meta");
+    auto metaExit = runApp(["scrubbed", "--input", shardPath, "--output", outDirMeta,
+        "--sidecar-output", sidecarDir,
+        "--stage", "main=html-main-content",
+        "--stage", "pub=document-metadata-publish"]);
+    requireCli(metaExit == 0, "WARC run with document-metadata-publish must exit 0");
+    auto smallSidecar = buildPath(sidecarDir,
+        "record-000002-example-org-small-article.html.document-metadata.json");
+    requireCli(exists(smallSidecar), "WARC metadata sidecar must exist");
+    auto sidecarText = readText(smallSidecar);
+    requireCli(sidecarText.canFind("https://example.org/small-article") &&
+        sidecarText.canFind("2026-12-06T01:00:00Z") &&
+        sidecarText.canFind("warc-target-uri") &&
+        sidecarText.canFind("warc-date"),
+        "WARC metadata sidecar must contain WARC-Target-URI and WARC-Date");
+
+    // 4. Regression: WARC + html-main-content with annotate-source-metadata=true on
+    //    HTML containing <link rel="canonical"> and <meta property="article:published_time">
+    //    must not collide with pre-populated standard url/date fields.
+    {
+        auto annotatedHtml = appender!string;
+        annotatedHtml.put("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n");
+        annotatedHtml.put(`<html><head><title>Annotated Story</title>`);
+        annotatedHtml.put(`<link rel="canonical" href="https://canonical.example.org/story">`);
+        annotatedHtml.put(`<meta property="article:published_time" content="2026-11-15">`);
+        annotatedHtml.put(`</head><body><article><h1>Annotated Story</h1><p>`);
+        foreach (_; 0 .. 12) annotatedHtml.put(sentence);
+        annotatedHtml.put(`</p></article></body></html>`);
+
+        auto annWarc = buildPath(rootDir, "annotated.warc.gz");
+        write(annWarc, gzipMember(makeWarcRecord("response", "ann-1",
+            "https://example.org/annotated-story", "2026-12-06T03:00:00Z",
+            "application/http; msgtype=response",
+            cast(const(ubyte)[]) annotatedHtml.data)));
+        auto annOutDir = buildPath(rootDir, "ann-out");
+        auto annSideDir = buildPath(rootDir, "ann-side");
+        auto annExit = runApp(["scrubbed", "--input", annWarc, "--output", annOutDir,
+            "--sidecar-output", annSideDir,
+            "--stage", "main=html-main-content",
+            "--stage-option", "annotate-source-metadata=true",
+            "--stage", "pub=document-metadata-publish"]);
+        requireCli(annExit == 0,
+            "WARC + html-main-content annotate-source-metadata=true must succeed without standard-field collision");
+        auto annSidecar = buildPath(annSideDir,
+            "record-000001-example-org-annotated-story.html.document-metadata.json");
+        requireCli(exists(annSidecar), "annotated WARC sidecar must exist");
+        auto annSideText = readText(annSidecar);
+        requireCli(annSideText.canFind("https://canonical.example.org/story") &&
+            annSideText.canFind("2026-11-15") &&
+            annSideText.canFind("warc-target-uri") &&
+            annSideText.canFind("warc-date"),
+            "annotated WARC sidecar must preserve HTML canonical url/date and WARC extension provenance");
+    }
+
+    // 5. Regression: WARC JSONL output must validate UTF-8 and quarantine non-UTF-8
+    //    payloads instead of emitting raw invalid UTF-8 bytes into JSONL.
+    {
+        auto invalidBlock = (cast(const(ubyte)[]) "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n") ~
+            cast(const(ubyte)[]) [0xFF, 0xFE, 0x80];
+        auto validBlock = cast(const(ubyte)[]) "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nvalid utf8 text";
+        ubyte[] mixedGz;
+        mixedGz ~= gzipMember(makeWarcRecord("response", "bad-utf8",
+            "https://example.org/bad-utf8", "2026-12-06T04:00:00Z",
+            "application/http; msgtype=response", invalidBlock));
+        mixedGz ~= gzipMember(makeWarcRecord("response", "good-utf8",
+            "https://example.org/good-utf8", "2026-12-06T04:01:00Z",
+            "application/http; msgtype=response", validBlock));
+        auto mixedWarc = buildPath(rootDir, "mixed-utf8.warc.gz");
+        write(mixedWarc, mixedGz);
+
+        auto mixedJsonl = buildPath(rootDir, "mixed-utf8.jsonl");
+        auto mixedExit = runApp(["scrubbed", "--input", mixedWarc, "--output", mixedJsonl,
+            "--stage", "pass=text-transform"]);
+        requireCli(mixedExit == 1,
+            "WARC JSONL run with invalid UTF-8 payload must quarantine and exit 1");
+        auto rawOut = readText(mixedJsonl);
+        validate(rawOut);
+        auto lines = rawOut.splitLines();
+        requireCli(lines.length == 1,
+            "WARC JSONL output must omit quarantined non-UTF-8 record and emit only the valid one");
+        auto parsed = parseJSON(lines[0]);
+        requireCli(parsed["target_uri"].str == "https://example.org/good-utf8" &&
+            parsed["text"].str == "valid utf8 text",
+            "valid UTF-8 record must still be emitted cleanly in WARC JSONL");
+    }
 }

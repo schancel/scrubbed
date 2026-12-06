@@ -20,7 +20,7 @@ import effects.html_document_analysis : parseHtmlDocument;
 import effects.html_metadata_annotate_stage : annotateHtmlMetadataFromTree;
 import effects.html_metadata : extractHtmlMetadata, MetadataField, maxMetadataValueBytes,
     explicitOwnedArticleModificationDate;
-import effects.html_tree_walk : endOf;
+import effects.html_tree_walk : endOf, hiddenTag;
 import effects.html_tree : HtmlNode, HtmlNodeKind, HtmlTree, HtmlFailureReason, checkedHtmlByteLimit, defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision, StageDeclaration, StageDocument;
 import stages.registry : ConfiguredStageTransform, FilterPlacement, HtmlOutputShape,
@@ -663,10 +663,23 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     bool retainsMap(scope const(size_t)[] candidate, scope const(size_t)[] prior,
             bool priorIsProjected = false) pure {
         if (!candidate.length || !prior.length) return false;
+        if (priorIsProjected && prior[0] >= projected.origins.length) return false;
+        const root = priorIsProjected ? projected.origins[prior[0]] : prior[0];
+        if (root >= source.nodes.length) return false;
         size_t i;
         foreach (p; prior) {
             if (priorIsProjected && p >= projected.origins.length) return false;
             const src = priorIsProjected ? projected.origins[p] : p;
+            if (src < root || src >= analysis.nodes[root].subtreeEnd) return false;
+            // Only the actual renderer's opaque native tags are safe to
+            // omit from a previous map: bare hidden/ARIA/CSS may still
+            // have rendered substantive source text in the legacy path.
+            bool rendererOpaque;
+            for (size_t ancestor = src; ancestor != size_t.max; ancestor = source.nodes[ancestor].parentIndex) {
+                if (hiddenTag(source.nodes[ancestor].name)) { rendererOpaque = true; break; }
+                if (ancestor == root) break;
+            }
+            if (rendererOpaque) continue;
             while (i < candidate.length && candidate[i] < src) ++i;
             if (i == candidate.length || candidate[i] != src) return false;
             ++i;

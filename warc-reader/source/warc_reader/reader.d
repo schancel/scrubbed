@@ -14,6 +14,7 @@ import std.utf : validate;
 enum size_t warcHeaderLimit = 4096;
 enum size_t warcBlockLimit = 65536;
 enum size_t warcRecordLimit = 131072;
+enum size_t warcMaxConfiguredLimit = 8 * 1024 * 1024;
 enum size_t warcSourceKeyLimit = 4096;
 enum size_t warcFieldLimit = 128;
 
@@ -71,13 +72,21 @@ final class WarcReader {
     private bool stopped;
     private bool inCallback;
     private bool singleRecord;
+    private size_t blockLimit;
+    private size_t recordLimit;
     private string key;
     private WarcVisit visit;
 
-    this(string sourceKey, WarcVisit onRecord, bool singleRecord = false) {
+    this(string sourceKey, WarcVisit onRecord, bool singleRecord = false,
+        size_t maxBlockBytes = warcBlockLimit,
+        size_t maxRecordBytes = warcRecordLimit) {
         if (sourceKey.length == 0 || sourceKey.length > warcSourceKeyLimit ||
             onRecord is null)
             throw new WarcError("source key byte cap and callback required");
+        if (maxBlockBytes == 0 || maxBlockBytes > warcMaxConfiguredLimit ||
+            maxRecordBytes == 0 || maxRecordBytes > warcMaxConfiguredLimit ||
+            maxBlockBytes > maxRecordBytes)
+            throw new WarcError("invalid block or record limit");
         try validate(sourceKey);
         catch (Exception) { throw new WarcError("invalid UTF-8 source key"); }
         foreach (c; sourceKey)
@@ -85,6 +94,8 @@ final class WarcReader {
         key = sourceKey.idup;
         visit = onRecord;
         this.singleRecord = singleRecord;
+        this.blockLimit = maxBlockBytes;
+        this.recordLimit = maxRecordBytes;
     }
 
     size_t completedRecords() const { return completed; }
@@ -152,7 +163,7 @@ final class WarcReader {
     }
 
     private void parseHeader() {
-        if (key.length + header.length + 4 > warcRecordLimit) fail("record cap");
+        if (key.length + header.length + 4 > recordLimit) fail("record cap");
         auto text = cast(string) header;
         if (text.length < 14 || text[0 .. 10] != "WARC/1.1\r\n")
             fail("unsupported WARC version or line ending");
@@ -224,18 +235,19 @@ final class WarcReader {
             fail("target URI required");
         }
         if (current.type == "continuation") fail("segmented records unsupported");
-        if (key.length + header.length + declared + 4 > warcRecordLimit)
+        if (key.length + header.length + declared + 4 > recordLimit)
             fail("record cap");
         current.block.reserve(declared);
     }
 
-    private static size_t parseLength(string value) {
+    private size_t parseLength(string value) {
         if (value.length == 0) fail("empty content length");
         size_t result;
         foreach (c; value) {
             if (c < '0' || c > '9') fail("invalid content length");
             auto digit = cast(size_t)(c - '0');
-            if (result > (warcBlockLimit - digit) / 10) fail("block cap or overflow");
+            if (digit > blockLimit || result > (blockLimit - digit) / 10)
+                fail("block cap or overflow");
             result = result * 10 + digit;
         }
         return result;
@@ -651,4 +663,53 @@ unittest {
     bounded.feed(largeText); bounded.finish();
     need(validationAllocation < 131072,
         "implicit conversion validation allocated a second full block");
+}
+
+// Configurable block/record limits: default still rejects >64 KiB, while
+// elevated limits parse >128 KiB HTML records cleanly and reject invalid caps.
+unittest {
+    auto htmlPrefix = cast(const(ubyte)[]) "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body>";
+    auto htmlSuffix = cast(const(ubyte)[]) "</body></html>";
+    auto padding = new ubyte[150 * 1024];
+    padding[] = 'a';
+    auto largeHtml = htmlPrefix ~ padding ~ htmlSuffix;
+    need(largeHtml.length > warcRecordLimit, "large HTML fixture must exceed default record limit");
+    auto largeRec = record("large-html", "response", largeHtml,
+        "Content-Type: application/http; msgtype=response\r\n");
+
+    // Default limit rejects >64 KiB block.
+    rejects({
+        auto p = new WarcReader("key", (WarcRecord r) => true);
+        p.feed(largeRec);
+        p.finish();
+    }, "default limit >64 KiB block");
+
+    // Elevated limit parses >128 KiB HTML record cleanly (proves both block and record caps elevated).
+    WarcRecord[] captured;
+    auto elevated = new WarcReader("key", (WarcRecord r) {
+        captured ~= r;
+        return true;
+    }, false, 262_144, 524_288);
+    elevated.feed(largeRec);
+    elevated.finish();
+    need(captured.length == 1 && captured[0].block == largeHtml,
+        "elevated limit large HTML record");
+
+    // Small maxBlockBytes (1..8) must not underflow `blockLimit - digit`.
+    rejects({
+        auto p = new WarcReader("k", (WarcRecord r) => true, false, 5, warcRecordLimit);
+        p.feed(record("small-cap", "response", [], "", "https://example.org", "99"));
+    }, "small maxBlockBytes unsigned underflow");
+
+    // Invalid configured limits are rejected.
+    rejects({ new WarcReader("k", (WarcRecord r) => true, false, 0, warcRecordLimit); },
+        "zero block limit");
+    rejects({ new WarcReader("k", (WarcRecord r) => true, false, warcBlockLimit, 0); },
+        "zero record limit");
+    rejects({ new WarcReader("k", (WarcRecord r) => true, false, warcMaxConfiguredLimit + 1, warcMaxConfiguredLimit); },
+        "block limit over upper bound");
+    rejects({ new WarcReader("k", (WarcRecord r) => true, false, warcBlockLimit, warcMaxConfiguredLimit + 1); },
+        "record limit over upper bound");
+    rejects({ new WarcReader("k", (WarcRecord r) => true, false, 262_144, warcRecordLimit); },
+        "block limit exceeding record limit");
 }

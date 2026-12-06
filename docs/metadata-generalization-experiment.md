@@ -218,3 +218,12 @@ labeled independent source families. Stop this lane at documented
 architecture/data boundary; keep all attempted revisions and aggregate
 negative evidence. Coordinator owns final exact integration, source review,
 fresh one-shot final and downstream compatibility.
+
+Independent exact R9 source review: PASS. Separate verifier ran all 28 native
+modules and verified eight accepted bare/slash Schema.org vocabulary variants
+and 20 rejected unrelated path/query/fragment/lookalike-host variants,
+previous foreign context/role guards, title witness visibility/disjointness
+and default behavior. No material finding remains for the retained candidate;
+no corpus sources or final evidence were accessed by reviewer. This verdict
+covers exact `235e4552effa0d1bdc232fd9d9d357ca3d8d5809`; evidence commits
+after it do not modify native runtime.

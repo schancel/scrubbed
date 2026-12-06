@@ -106,3 +106,22 @@ all read timing includes cell verification and synthetic generation.
 These results are not a pure compressor or competing-engine speed claim.
 Full per-process resource evidence and synthetic file hashes:
 `experiments/html_semantic/evidence/post-release-parquet-flat-baseline.json`.
+
+### Independent streaming candidate package
+
+The same synthetic 162-process interoperability/scale campaign, compiled
+from immutable package commit `dfbdf848d9b1da8c81816e681bb80de5d6cb48c9`
+and using only the new explicit File constructor and `finishStream`, passes
+all cell comparisons. All nine serialized native Parquet SHA-256 values are
+identical to the released buffered writer (including three repeat writes
+per case). Peak RSS on 100k rows falls from 18.8 to 11.6 MiB (highly
+compressible), 113.4 to 11.9 MiB (entropy/zstd) and 213.9 to 9.6 MiB
+(entropy/uncompressed). The output files are 4.1, 57.7 and 112.7 decimal MB.
+Retained row-group footer metadata still grows with number of groups;
+this is not a proof of constant memory for arbitrary inputs. These separate
+runs on a shared machine do not support exact latency regression claims.
+Raw elapsed times remain recorded and a matched native-writer comparison
+will isolate this tradeoff. The PDF/HTML native stage, root adapter and
+Arrow IPC are distinct evaluation targets.
+
+Aggregate evidence: `experiments/html_semantic/evidence/post-release-parquet-stream-candidate.json`.

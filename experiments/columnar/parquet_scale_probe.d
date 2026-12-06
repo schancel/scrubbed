@@ -7,7 +7,7 @@ import std.digest : toHexString;
 import std.datetime.stopwatch : StopWatch, AutoStart;
 import std.exception : enforce;
 import std.file : getSize;
-import std.stdio : writefln;
+import std.stdio : File, writefln;
 
 string content(long ordinal, size_t n, bool entropy) {
     auto prefix = ordinal.to!string ~ ":";
@@ -43,9 +43,15 @@ void main(string[] args) {
             ColumnSpec("score", ColumnType.double_),
             ColumnSpec("retained", ColumnType.boolean),
             ColumnSpec("fingerprint", ColumnType.string_, false)];
-        auto writer = new ParquetWriter(schema, WriterOptions(
+        auto options = WriterOptions(
             compression: args[7] == "zstd" ? Compression.zstd : Compression.uncompressed,
-            rowGroupTargetBytes: groupBytes));
+            rowGroupTargetBytes: groupBytes);
+        version (PostStream) {
+            auto destination = File(path, "wb");
+            auto writer = new ParquetWriter(schema, destination, options);
+        } else {
+            auto writer = new ParquetWriter(schema, options);
+        }
         foreach (i; 0L .. rows) {
             auto body = content(i, width, entropy);
             writer.addRow([ParquetValue(i), ParquetValue(body),
@@ -55,7 +61,12 @@ void main(string[] args) {
                 i % 7 == 0 ? ParquetValue.null_ : ParquetValue(i % 2 == 0),
                 ParquetValue(toHexString(sha256Of(body)).idup)]);
         }
-        writer.writeFile(path);
+        version (PostStream) {
+            writer.finishStream();
+            destination.close();
+        } else {
+            writer.writeFile(path);
+        }
         timer.stop;
         auto reader = ParquetReader.open(path);
         groups = reader.numRowGroups;

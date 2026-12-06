@@ -174,6 +174,8 @@ def main():
         result["resource"] = resource_tests(ordinary, counted)
         result["native"] = native_checks(source, output / "native-ownership", lexbor, args.generalized_mask)
         result["cli"] = cli_checks(source, output, args.generalized_mask)
+        if result["harness_source_sha256"] != {name: sha256file(PROBE_DIR / name) for name in harness}:
+            raise ValueError("native gate harness sources changed during execution")
         result["all_passed"] = True
         print(json.dumps(result))
 

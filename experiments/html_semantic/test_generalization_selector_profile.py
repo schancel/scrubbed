@@ -38,6 +38,12 @@ class SelectorProfileTests(unittest.TestCase):
         report = [{**identity, "revisions": revisions, "implementations": implementations},
                   {"summary": True, "mode": "label", "workers": 1, **row}]
         verify_ordinary(report, {"label": row}, identity, revisions, implementations)
+        report[0]["compiler"] = "pinned"
+        verify_ordinary(report, {"label": row}, identity, revisions, implementations,
+                        {"compiler": "pinned"})
+        with self.assertRaisesRegex(ValueError, "toolchain/probe differs"):
+            verify_ordinary(report, {"label": row}, identity, revisions, implementations,
+                            {"compiler": "different"})
         for key in EVENT_DIGESTS:
             with self.assertRaises(ValueError):
                 verify_ordinary(report, {"label": {**row, key: "changed"}}, identity, revisions, implementations)

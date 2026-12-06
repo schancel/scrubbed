@@ -95,7 +95,9 @@ def collect(binary, stage, paths, raw_profile, profdata):
             **{key: row[key] for key in EVENT_DIGESTS}}
 
 
-def verify_ordinary(report, summary, cohort_identity, revisions, implementations):
+def verify_ordinary(report, summary, cohort_identity, revisions, implementations, runtime_identity=None):
+    if runtime_identity and any(report[0][key] != value for key, value in runtime_identity.items()):
+        raise ValueError("instrumented toolchain/probe differs from ordinary campaign")
     if any(report[0][key] != value for key, value in cohort_identity.items()):
         raise ValueError("instrumented cohort differs from ordinary campaign")
     for label, row in summary.items():
@@ -130,6 +132,11 @@ def main():
     implementations = {label: stage for label, _, stage in args.mode}
     paths = cohort(args.manifest, args.mixed, args.cap)
     identity = cohort_summary(paths, [args.manifest, *args.mixed])
+    runtime_identity = {
+        "compiler": checked(["ldc2", "--version"], text=True).splitlines()[0],
+        "probe_sources_sha256": {name: sha256file(PROBE_DIR / name) for name in PROBE_FILES},
+        "lexbor_sha256": sha256file(args.lexbor),
+    }
     with tempfile.TemporaryDirectory(prefix="scrubd-selector-profile-") as tmp:
         output = Path(tmp)
         binaries = {}
@@ -142,13 +149,14 @@ def main():
                                   output / f"{label}.profraw", args.llvm_profdata.resolve(strict=True))
                    for label, _, stage in args.mode}
         ordinary = [json.loads(line) for line in args.ordinary.read_text().splitlines()]
-        verify_ordinary(ordinary, summary, identity, revisions, implementations)
-        print(json.dumps({**identity, "revisions": revisions, "implementations": implementations,
-                          "compiler": checked(["ldc2", "--version"], text=True).splitlines()[0],
+        verify_ordinary(ordinary, summary, identity, revisions, implementations, runtime_identity)
+        if runtime_identity["probe_sources_sha256"] != {
+            name: sha256file(PROBE_DIR / name) for name in PROBE_FILES
+        }:
+            raise ValueError("profile probe sources changed during execution")
+        print(json.dumps({**identity, **runtime_identity, "revisions": revisions, "implementations": implementations,
                           "profile_runtime_sha256": sha256file(args.profile_runtime),
                           "llvm_profdata_version": checked([str(args.llvm_profdata), "--version"], text=True).splitlines()[0],
-                          "lexbor_sha256": sha256file(args.lexbor),
-                          "probe_sources_sha256": {name: sha256file(PROBE_DIR / name) for name in PROBE_FILES},
                           "ordinary_sha256": sha256file(args.ordinary),
                           "ordinary_event_parity": True, "workers": 1, "passes_per_doc": 2,
                           "modes": summary}))

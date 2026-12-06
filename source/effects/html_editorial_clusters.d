@@ -560,7 +560,7 @@ private bool identicalSourceBody(const ref HtmlTree source,const ref SemanticAna
     return true;
 }
 
-private bool publicationDateLiteral(string value) pure nothrow @nogc {
+package bool publicationDateLiteral(string value) pure nothrow @nogc {
     // Only an explicit source calendar-day declaration, not a derived date.
     if(value.length!=10||value[4]!='-'||value[7]!='-')return false;
     foreach(i;[0,1,2,3,5,6,8,9])if(value[i]<'0'||value[i]>'9')return false;

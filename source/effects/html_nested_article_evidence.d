@@ -7,7 +7,7 @@ module effects.html_nested_article_evidence;
 import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxNodes;
 import effects.html_tree_walk : attribute;
 import effects.html_editorial_clusters : responsiveVisibilityAmbiguity, normalizedTitle,
-    publicationMetaRoleSafe, duplicateVisibleHeading, unicodeUnits;
+    publicationMetaRoleSafe, duplicateVisibleHeading, unicodeUnits, publicationDateLiteral;
 import effects.html_main_content : MainContentStatus, SelectedContentWithSourceNodes,
     selectedContentTreeWithSourceNodes, explicitEditorialRecoveryVisibilityBoundary;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag;
@@ -274,11 +274,56 @@ private DetachedNativeArticleCard cardFromSource(const ref HtmlTree source,const
         anchor=i;
     }
     if(anchor==none)return DetachedNativeArticleCard.init;
+    // A native heading's ordinary hyperlink (or explicit single bookmark)
+    // may identify its distinct local article scope. An author, license,
+    // download, next/previous or mixed relation is not article evidence
+    // merely because its URL differs.
+    const rel=attribute(source.nodes[anchor],"rel");
+    if(rel.length&&!asciiEqual(rel,"bookmark"))return DetachedNativeArticleCard.init;
+    foreach(ref const a;source.nodes[anchor].attributes)
+        if(a.name=="download"||a.name=="name"||a.name=="rev")
+            return DetachedNativeArticleCard.init;
     string href=attribute(source.nodes[anchor],"href");
     auto target=identity(href);
     if(!target.valid||!asciiEqual(target.scheme,canonical.scheme)||
         !asciiEqual(target.host,canonical.host)||asciiEqual(target.path,canonical.path))
         return DetachedNativeArticleCard.init;
+    // Compact metadata is not a license to detach a substantive
+    // unlinked report wrapped in spans/divs. Outside the linked heading
+    // accept only small linked labels, explicit native time declarations,
+    // and tiny byline prefix/separator text; retain all as auxiliary.
+    size_t outsideUnits,bylineUnits,timeUnits;
+    foreach(i;root+1..end){
+        if(i>=heading&&i<he)continue;
+        const ref node=source.nodes[i];
+        if(node.kind!=HtmlNodeKind.text||facts.nodes[i].has(SemanticNodeFlag.hidden))continue;
+        const units=unicodeUnits(node.text);
+        if(!units)continue;
+        outsideUnits+=units;
+        if(outsideUnits>120)return DetachedNativeArticleCard.init;
+        if(facts.nodes[i].has(SemanticNodeFlag.inLink)){
+            if(units>64)return DetachedNativeArticleCard.init;
+            continue;
+        }
+        bool timeMarker,bylineMarker;
+        for(size_t p=node.parentIndex;p!=root;){
+            if(p<root||p>=i)return DetachedNativeArticleCard.init;
+            if(source.nodes[p].name=="time"){
+                const date=attribute(source.nodes[p],"datetime");
+                if(date.length>=10&&publicationDateLiteral(date[0..10])&&
+                    (date.length==10||date[10]=='T'||date[10]==' '))timeMarker=true;
+            }
+            bylineMarker|=facts.nodes[p].has(SemanticNodeFlag.byline);
+            const q=source.nodes[p].parentIndex;if(q>=p)return DetachedNativeArticleCard.init;p=q;
+        }
+        if(timeMarker){
+            timeUnits+=units;
+            if(units>40||timeUnits>80)return DetachedNativeArticleCard.init;
+        }else if(bylineMarker){
+            bylineUnits+=units;
+            if(units>8||bylineUnits>24)return DetachedNativeArticleCard.init;
+        }else return DetachedNativeArticleCard.init;
+    }
     // A duplicate inaccessible thumbnail may exist in the exact observed
     // source. It never corroborates the title, but remains in raw/retained
     // auxiliary evidence. Permit only a source-declared same-target image
@@ -288,6 +333,7 @@ private DetachedNativeArticleCard cardFromSource(const ref HtmlTree source,const
         const ref h=source.nodes[i];
         if(h.name!="a"||attribute(h,"aria-hidden")!="true"||
             attribute(h,"tabindex")!="-1"||attribute(h,"href")!=href||
+            (attribute(h,"rel").length&&!asciiEqual(attribute(h,"rel"),"bookmark"))||
             foreignScope(h)||responsiveVisibilityAmbiguity(h))return DetachedNativeArticleCard.init;
         const stop=facts.nodes[i].subtreeEnd;
         if(stop<=i||stop>end)return DetachedNativeArticleCard.init;
@@ -439,7 +485,7 @@ unittest {
         "traffic plan. Residents can submit questions at the scheduled public meeting. ";
     enum body="<p>"~p1~p1~p1~"</p><p>"~p2~p2~p2~"</p>";
     string card(string href,string label,string prefix="",string suffix=""){
-        return "<article>"~prefix~"<h3><a href='"~href~"'>"~label~"</a></h3>"~suffix~"</article>";
+        return "<article>"~prefix~"<h3><a rel='bookmark' href='"~href~"'>"~label~"</a></h3>"~suffix~"</article>";
     }
     enum alabel="RELATED school construction update";
     enum blabel="RELATED municipal power outage update";
@@ -505,6 +551,12 @@ unittest {
         auto f=analyzeSemanticHtml(p.tree);auto baseline=extractMainContentMarkdown(p.tree);
         assert(!detachNativeArticleCardsFromFacts(p.tree,f,baseline.status,baseline.node).cards.length);
     }
+    auto withMetadata=parseHtml(cast(const(ubyte)[])page(head,heading,
+        card(aurl,alabel,"","<span class='byline'>By <a href='/writer'>Editor</a></span>"~
+            "<time datetime='2026-12-05T12:00:00Z'>December 5, 2026</time>")~second));
+    assert(withMetadata.isParsed);
+    auto mf=analyzeSemanticHtml(withMetadata.tree);auto mp=extractMainContentMarkdown(withMetadata.tree);
+    assert(detachNativeArticleCardsFromFacts(withMetadata.tree,mf,mp.status,mp.node).cards.length==2);
     // A correct preserved projection is all-or-nothing. Unknown URL aliases,
     // another article identity, noncard textual content or presentation
     // ambiguity never justify source separation.
@@ -520,6 +572,13 @@ unittest {
         page(head,heading,card("https://news.example.test/bridge-repairs/../other",alabel)~second),
         page(head,heading,card("https://other.example.test/school-project/",alabel)~second),
         page(head,heading,card(aurl,alabel)~card(aurl,blabel)),
+        page(head,heading,"<article><h3><a rel='author' href='"~aurl~"'>"~alabel~"</a></h3></article>"~second),
+        page(head,heading,"<article><h3><a rel='license' href='"~aurl~"'>"~alabel~"</a></h3></article>"~second),
+        page(head,heading,"<article><h3><a rel='bookmark author' href='"~aurl~"'>"~alabel~"</a></h3></article>"~second),
+        page(head,heading,"<article><h3><a rel='bookmark' download href='"~aurl~"'>"~alabel~"</a></h3></article>"~second),
+        page(head,heading,card(aurl,alabel,"","<span>Substantive unlinked span report contains local facts and testimony.</span>")~second),
+        page(head,heading,card(aurl,alabel,"","<span class='byline'>Substantive unlinked report disguised as a byline.</span>")~second),
+        page(head,heading,card(aurl,alabel,"","<time datetime='nonsense'>Substantive unlinked report</time>")~second),
         page(head,heading,card(aurl,alabel,"<p>Substantive independent report.</p>")~second),
         page(head,heading,card(aurl,alabel,"<div itemprop='author'>Foreign metadata</div>")~second),
         page(head,heading,card(aurl,alabel,"<div hidden>Unrelated hidden text</div>")~second),

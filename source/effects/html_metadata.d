@@ -278,9 +278,12 @@ private bool graphContainerType(string name) pure {
 private bool schemaContextUri(string value, bool vocabulary = false) pure {
     foreach (origin; ["https://schema.org", "http://schema.org",
             "https://www.schema.org", "http://www.schema.org"]) {
-        if (value == origin ~ "/") return true;
-        if (!vocabulary && (value == origin || value == origin ~ "/docs/jsonldcontext.json"))
-            return true;
+        // A small historical publisher cohort uses the bare schema.org
+        // origin as @vocab without the slash. Honor this exact lexical
+        // schema declaration for compatibility; never treat an arbitrary
+        // same-host path/query or foreign namespace as equivalent.
+        if (value == origin || value == origin ~ "/") return true;
+        if (!vocabulary && value == origin ~ "/docs/jsonldcontext.json") return true;
     }
     return false;
 }
@@ -2808,6 +2811,7 @@ unittest {
     enum own = `"@type":"NewsArticle","headline":"Local report","author":{"@type":"Person","name":"Local writer"},"datePublished":"2026-02-01"`;
     foreach (context; [`"https://schema.org"`, `"http://www.schema.org/"`,
             `{"@vocab":"https://schema.org/","headline":"https://schema.org/headline"}`,
+            `{"@vocab":"http://schema.org"}`,
             `["https://schema.org",{"custom":"https://example.invalid/extension"}]`]) {
         auto m = extractFromHtml(`<script type="application/ld+json">{"@context":` ~ context ~ "," ~ own ~ "}</script>", true);
         assert(m.author.value == "Local writer" && m.title.value == "Local report" && m.date.value == "2026-02-01");
@@ -2815,6 +2819,7 @@ unittest {
     foreach (context; [`"https://foreign.invalid/vocabulary"`, `null`,
             `["https://schema.org","https://foreign.invalid/vocabulary"]`,
             `{"@vocab":"https://foreign.invalid/"}`,
+            `{"@vocab":"https://schema.org/unrelated"}`,
             `{"@vocab":"https://schema.org/","author":"https://foreign.invalid/actor"}`,
             `{"@vocab":"https://schema.org/","NewsArticle":"https://foreign.invalid/claim"}`,
             `["https://schema.org",{"@base":"https://foreign.invalid/"}]`,

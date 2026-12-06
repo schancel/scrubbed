@@ -9,6 +9,7 @@ import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDisc
     extractGeneralizedDiscussionBlocksFromFacts;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
 import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts;
+import effects.html_editorial_clusters : selectFragmentedEditorialClusterFromFacts, selectUnclassifiedEditorialClusterFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, SelectedContentWithSourceNodes;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, extractMainContentMarkdownWithSourceNodes, independentNewsArticleMarkdown;
@@ -69,9 +70,12 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool generalizeAlternates;
     bool generalizeDiscussion;
     bool repairSourceTableHeaders;
+    bool recoverFragmentedEditorial;
+    bool recoverUnclassifiedEditorial;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
-            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeDiscussion, bool repairSourceTableHeaders) immutable {
+            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeDiscussion, bool repairSourceTableHeaders,
+            bool recoverFragmentedEditorial, bool recoverUnclassifiedEditorial) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -85,6 +89,8 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.generalizeAlternates = generalizeAlternates;
         this.generalizeDiscussion = generalizeDiscussion;
         this.repairSourceTableHeaders = repairSourceTableHeaders;
+        this.recoverFragmentedEditorial = recoverFragmentedEditorial;
+        this.recoverUnclassifiedEditorial = recoverUnclassifiedEditorial;
     }
 }
 
@@ -562,7 +568,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     if (exclusions.length) projected = project(exclusions);
     const ref primaryTree = exclusions.length ? projected.tree : source;
     SelectedContentWithSourceNodes primaryMap;
-    immutable wantSourceMap = ownership !is null && ownership.includeRegionEvidence;
+    immutable wantSourceMap = ownership !is null && (ownership.includeRegionEvidence ||
+        ownership.recoverFragmentedEditorial || ownership.recoverUnclassifiedEditorial);
     auto primary = wantSourceMap ? extractMainContentMarkdownWithSourceNodes(primaryTree, options, primaryMap) :
         extractMainContentMarkdown(primaryTree, options);
     size_t origin = primary.node;
@@ -619,11 +626,58 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         }
     }
 
+    // Source ordinals must remain a superset of the actual prior mapped
+    // selection. Same-owner recovered fragments never replace an independently
+    // retained projected region based only on text length or a score.
+    bool retainsMap(scope const(size_t)[] candidate, scope const(size_t)[] prior,
+            bool priorIsProjected = false) pure {
+        if (!candidate.length || !prior.length) return false;
+        size_t i;
+        foreach (p; prior) {
+            if (priorIsProjected && p >= projected.origins.length) return false;
+            const src = priorIsProjected ? projected.origins[p] : p;
+            while (i < candidate.length && candidate[i] < src) ++i;
+            if (i == candidate.length || candidate[i] != src) return false;
+            ++i;
+        }
+        return true;
+    }
+
     string markdown;
     bool ownedSelected;
     if (ownership !is null && ownership.ownedEditorial) {
         auto expanded = selectOwnedEditorialFromFacts(source, analysis, exclusions, options.preserveJoinControls);
         if (expanded.selected && (!protectedAlternateReroute || expanded.region.sourceRoot == protectedOwner)) {
+            if (ownership.repairSourceTableHeaders)
+                repairSelectedTableHeadersFromFacts(source, analysis, expanded.region, exclusions);
+        } else expanded.selected = false;
+        // An explicit native article owner is mandatory for the first route;
+        // the separate no-owner route can only remain unclassified. Do not
+        // run either for forum-only or structured-data-only primary results.
+        if (!hasForum && primary.status == MainContentStatus.selected && origin != size_t.max) {
+            if (ownership.recoverFragmentedEditorial) {
+                auto recovered = selectFragmentedEditorialClusterFromFacts(source, analysis, origin, exclusions);
+                if (recovered.sourceNodes.length && recovered.kind == SemanticRegionKind.article &&
+                        (!protectedAlternateReroute || recovered.sourceRoot == protectedOwner) &&
+                        retainsMap(recovered.sourceNodes, primaryMap.sourceNodes,
+                            !protectedAlternateReroute && exclusions.length != 0) &&
+                        (!expanded.selected || (expanded.region.sourceRoot == recovered.sourceRoot &&
+                            retainsMap(recovered.sourceNodes, expanded.region.sourceNodes)))) {
+                    expanded.region = recovered;
+                    expanded.selected = true;
+                }
+            }
+            if (!expanded.selected && !protectedAlternateReroute && ownership.recoverUnclassifiedEditorial) {
+                auto recovered = selectUnclassifiedEditorialClusterFromFacts(source, analysis, origin, exclusions);
+                if (recovered.sourceNodes.length && recovered.kind == SemanticRegionKind.other &&
+                        recovered.compatibilityFallback &&
+                        retainsMap(recovered.sourceNodes, primaryMap.sourceNodes, exclusions.length != 0)) {
+                    expanded.region = recovered;
+                    expanded.selected = true;
+                }
+            }
+        }
+        if (expanded.selected) {
             if (ownership.repairSourceTableHeaders)
                 repairSelectedTableHeadersFromFacts(source, analysis, expanded.region, exclusions);
             result.regions ~= expanded.region;
@@ -776,6 +830,12 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto generalizeAlternates = "generalize-alternates" in options;
     auto generalizeDiscussion = "generalize-discussion" in options;
     auto repairSourceHeaders = "repair-source-table-headers" in options;
+    auto recoverFragmented = "recover-fragmented-editorial" in options;
+    auto recoverUnclassified = "recover-unclassified-editorial" in options;
+    bool enableRecoverFragmented = recoverFragmented !is null && recoverFragmented.asBoolean;
+    bool enableRecoverUnclassified = recoverUnclassified !is null && recoverUnclassified.asBoolean;
+    enforce(!(enableRecoverFragmented || enableRecoverUnclassified) || (editorial !is null && editorial.asBoolean),
+        "fragmented/unclassified recovery requires owned-editorial");
     bool enableRepairHeaders = repairSourceHeaders !is null && repairSourceHeaders.asBoolean;
     enforce(!enableRepairHeaders || ((editorial !is null && editorial.asBoolean) && (evidence !is null && evidence.asBoolean)),
         "repair-source-table-headers requires owned-editorial and include-region-evidence");
@@ -799,7 +859,8 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
-            editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeDiscussion, enableRepairHeaders));
+            editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeDiscussion, enableRepairHeaders,
+            enableRecoverFragmented, enableRecoverUnclassified));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -868,7 +929,9 @@ static this() {
          OptionDeclaration("generalize-discussion", OptionType.boolean),
          OptionDeclaration("include-alternates", OptionType.boolean),
          OptionDeclaration("generalize-alternates", OptionType.boolean),
-         OptionDeclaration("owned-editorial", OptionType.boolean)],
+         OptionDeclaration("owned-editorial", OptionType.boolean),
+         OptionDeclaration("recover-fragmented-editorial", OptionType.boolean),
+         OptionDeclaration("recover-unclassified-editorial", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;

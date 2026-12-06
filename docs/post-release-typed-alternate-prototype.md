@@ -1,9 +1,9 @@
 # Isolated typed source-text evidence prototype
 
 Base: reviewed alternate collector af83fda354b188b4b155fb36cd59c13949832a6f.
-Frozen prototype: a1af966566f4be1361b0cdec31a957fc4794ed6f,
+Frozen prototype: c567f4832ea0f2696828b0f48ec7d0f305e83a16,
 native probe SHA256
-`6cabfaef9a4050f79f4aa697d5ab836631cc19a3e5d7fdff34587f38bfc776a7`.
+`9c79399b3b57a9a26d6b4c18b0743a370cb153316c7d200b3c353c3e9bcac389`.
 This branch is **not an accepted integration candidate**.
 
 ## Hypothesis and outcome
@@ -39,8 +39,10 @@ opaque native fallback/hidden class and unclosed serialized
 envelope counterexamples, independently confirmed. Corrected
 a1af966 rejects opaque native path tags and known hidden class
 markers and abstains when enclosing serialized grammar is
-unclosed. Authored negatives and positive cases pass all 9 native
-modules.
+unclosed. The final c567f48 correction extends the opacity and hidden
+class test through the declared owner and document ancestors, without
+forbidding legitimate owner typing. All nine native modules pass;
+the exact final probe repeats the aggregate counts below.
 
 ## Development results and decision
 

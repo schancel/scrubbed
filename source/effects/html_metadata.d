@@ -571,6 +571,43 @@ private bool sourceDocumentUrl(string candidate, string source, string origin) p
     return candidate == source[0 .. end];
 }
 
+// A typed article with an explicit, different document locator is not
+// metadata authority for the captured source. A unique same-origin canonical
+// link is an independent explicit alias, never an inferred URL. Missing
+// locators leave the existing typed-entry evidence intact.
+private string explicitCanonicalAlias(const ref MetadataField field, string origin) pure {
+    string canonical;
+    foreach (ref const candidate; field.candidates) {
+        if (candidate.rule != "link:canonical" && candidate.rule != "link:canonical:source-origin")
+            continue;
+        if (urlOrigin(candidate.value) != origin) return null;
+        if (canonical.length && canonical != candidate.value) return null;
+        canonical = candidate.value;
+    }
+    return field.invalidEvidence || field.overflow ? null : canonical;
+}
+
+private string resolveStructuredLocator(string raw, string origin, bool baseTrusted) pure {
+    auto rooted = resolveRootCanonical(raw, origin, baseTrusted);
+    return rooted.length ? rooted : (urlOrigin(raw) == origin ? raw : null);
+}
+
+private bool compatibleArticleLocator(const ref JSONValue entry, string source, string origin,
+        bool baseTrusted, string canonicalAlias, out string identified) pure {
+    if (!origin.length) return true; // no trusted context; no new authority
+    foreach (key; ["mainEntityOfPage", "url"]) {
+        auto field = key in entry.object;
+        if (field is null) continue;
+        auto raw = key == "mainEntityOfPage" ? mainEntityPageUrl(*field) :
+            (field.type == JSONType.string ? field.str : null);
+        auto url = resolveStructuredLocator(raw, origin, baseTrusted);
+        if (!sourceDocumentUrl(url, source, origin) && !(url.length && url == canonicalAlias))
+            return false;
+        identified = url;
+    }
+    return true;
+}
+
 // A conservative BCP47 syntax validator for declared language tags. No
 // translation of natural-language names or guessing from locale/publisher.
 private string declaredLanguageTag(string raw) pure {
@@ -1245,6 +1282,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     MetadataField structuredPublisher, structuredLanguage;
     size_t headEditorialEntries;
     bool headJsonComplete = true;
+    auto canonicalAlias = reconcileSourceEvidence ? explicitCanonicalAlias(result.url, origin) : null;
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element) continue;
         if (node.name == "script" && attribute(node, "type") == "application/ld+json") {
@@ -1274,6 +1312,22 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
             auto idMap = ldJsonIdMap(entries);
             foreach (entry; entries) {
                 if (!isArticleAuthorType(entry)) continue;
+                string structuredLocator;
+                if (reconcileSourceEvidence &&
+                        !compatibleArticleLocator(entry, trustedSourceUrl, origin, baseTrusted,
+                            canonicalAlias, structuredLocator)) {
+                    // Record rejected field evidence without borrowing its
+                    // names/dates/text into the source candidates.
+                    result.title.invalidEvidence |= ("headline" in entry.object) !is null;
+                    result.author.invalidEvidence |= ("author" in entry.object) !is null;
+                    result.date.invalidEvidence |= ("datePublished" in entry.object) !is null;
+                    result.modifiedDate.invalidEvidence |= ("dateModified" in entry.object) !is null;
+                    if (inHead) {
+                        structuredPublisher.invalidEvidence |= ("publisher" in entry.object) !is null;
+                        structuredLanguage.invalidEvidence |= ("inLanguage" in entry.object) !is null;
+                    }
+                    continue;
+                }
                 if (inHead) {
                     ++headEditorialEntries;
                     auto entity = "mainEntityOfPage" in entry.object;
@@ -1283,6 +1337,10 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
                             entityPage = candidate;
                             entityNode = i;
                         }
+                    }
+                    if (reconcileSourceEvidence && !entityPage.length && structuredLocator.length) {
+                        entityPage = structuredLocator;
+                        entityNode = i;
                     }
                     auto publisher = "publisher" in entry.object;
                     if (publisher !is null) {
@@ -2324,5 +2382,42 @@ unittest {
         assert(parsed.isParsed);
         auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/notice", true);
         assert(m.title.value == "Civic schedule - Council services portal");
+    }
+}
+
+// Explicit other-document identity cannot confer editorial metadata authority.
+unittest {
+    import effects.html_tree : parseHtml;
+    enum head = `<head><title>Captured local report</title><script type="application/ld+json">`;
+    enum tail = `</script></head><body><p>Captured substantive report.</p></body>`;
+    enum foreign = `{"@type":"NewsArticle","mainEntityOfPage":"https://example.invalid/other","headline":"Other title","author":"Other writer","datePublished":"2026-01-01","dateModified":"2026-01-03","publisher":{"@type":"Organization","name":"Other publisher"},"inLanguage":"fa"}`;
+    enum own = `{"@type":"NewsArticle","url":"https://example.invalid/capture","author":"Local writer","datePublished":"2026-02-01","dateModified":"2026-02-03","publisher":{"@type":"Organization","name":"Local publisher"},"inLanguage":"ar"}`;
+    auto parsed = parseHtml(cast(const(ubyte)[])(head ~ "[" ~ foreign ~ "," ~ own ~ "]" ~ tail));
+    auto old = extractHtmlMetadata(parsed.tree, "https://example.invalid/capture");
+    auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/capture", true);
+    assert(old.author.status == "ambiguous");
+    assert(m.title.value == "Captured local report");
+    assert(m.author.value == "Local writer" && m.date.value == "2026-02-01");
+    assert(m.modifiedDate.value == "2026-02-03");
+    assert(m.publisherName.value == "Local publisher" && m.declaredLanguage.value == "ar");
+    assert(m.url.value == "https://example.invalid/capture");
+    auto onlyForeign = parseHtml(cast(const(ubyte)[])(head ~ foreign ~ tail));
+    auto absent = extractHtmlMetadata(onlyForeign.tree, "https://example.invalid/capture", true);
+    assert(absent.author.status == "invalid" && !absent.author.value.length);
+    assert(!absent.date.value.length && !absent.modifiedDate.value.length);
+    assert(!absent.publisherName.value.length && !absent.declaredLanguage.value.length);
+    auto noContext = extractHtmlMetadata(onlyForeign.tree, null, true);
+    assert(noContext.author.value == "Other writer"); // context omitted, no capture assertion
+
+    enum aliasHtml = `<head><link rel="canonical" href="/canonical"><script type="application/ld+json">{"@type":"Article","mainEntityOfPage":"https://example.invalid/canonical","author":"Alias writer"}</script></head>`;
+    auto aliasParsed = parseHtml(cast(const(ubyte)[])aliasHtml);
+    auto knownAlias = extractHtmlMetadata(aliasParsed.tree, "https://example.invalid/capture", true);
+    assert(knownAlias.author.value == "Alias writer" && knownAlias.url.value == "https://example.invalid/canonical");
+    foreach (locators; [
+        `"url":"https://remote.invalid/capture"`,
+        `"mainEntityOfPage":{"@type":"Comment","@id":"https://example.invalid/capture"}`,
+        `"url":"https://example.invalid/capture","mainEntityOfPage":"https://example.invalid/other"`]) {
+        auto bad = parseHtml(cast(const(ubyte)[])(head ~ `{"@type":"Article","author":"Foreign writer",` ~ locators ~ "}" ~ tail));
+        assert(!extractHtmlMetadata(bad.tree, "https://example.invalid/capture", true).author.value.length);
     }
 }

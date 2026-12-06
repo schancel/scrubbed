@@ -1,0 +1,128 @@
+[
+  {
+    "aggregate_rows": 36,
+    "artifact": "gen-metadata-r1-dev.jsonl",
+    "run": "r1-dev",
+    "runtime": "be29888",
+    "sha256": "c883ea581f09e853fb7359a056d17ef1e736afbcf9cde57791ece7c083e51a96"
+  },
+  {
+    "aggregate_rows": 36,
+    "artifact": "gen-metadata-r2-dev.jsonl",
+    "run": "r2-dev",
+    "runtime": "4bb6d95",
+    "sha256": "fc1119030d9b64ed8279e0181aa687a5c42a99050295eba35a07340d075c1e58"
+  },
+  {
+    "aggregate_rows": 30,
+    "artifact": "gen-metadata-r2-historical-validation.jsonl",
+    "run": "r2-historical-validation",
+    "runtime": "4bb6d95",
+    "sha256": "6d0bd88237f857f490ff1392222ac73cbdffdf20c98d95772040979e8d6f7741"
+  },
+  {
+    "aggregate_rows": 36,
+    "artifact": "gen-metadata-r3-dev.jsonl",
+    "run": "r3-dev",
+    "runtime": "a7f2f97",
+    "sha256": "149dffc3038bf32fdbca034843720a1931c28bba6385e4bcb841534e4b608d89"
+  },
+  {
+    "aggregate_rows": 36,
+    "artifact": "gen-metadata-r3-freshdev.jsonl",
+    "run": "r3-freshdev",
+    "runtime": "a7f2f97",
+    "sha256": "1bf4425b286c48bfbeb4eba9c3c8c719d6a2e718afc01690a61742cf2a18c786"
+  },
+  {
+    "aggregate_rows": 30,
+    "artifact": "gen-metadata-r3-historical-validation.jsonl",
+    "run": "r3-historical-validation",
+    "runtime": "a7f2f97",
+    "sha256": "d7c4c8d85a722792d722fe43b2569e351363a7c571b8d68540f3bfd83b3f6f2b"
+  },
+  {
+    "aggregate_rows": 2967,
+    "artifact": "gen-metadata-r4-rejected-broad-dev.jsonl",
+    "run": "r4-rejected-broad-dev",
+    "runtime": "688612c",
+    "sha256": "6468b272648753d1275dcc58f71e45cb6d30c9514c4164129098d6b4f0df54e5"
+  },
+  {
+    "aggregate_rows": 36,
+    "artifact": "gen-metadata-r4-freshdev.jsonl",
+    "run": "r4-freshdev",
+    "runtime": "688612c",
+    "sha256": "997ef25c596d340a82572d542a5204e9c83b428463ce9b6e4ee8d39b4c1edf7f"
+  },
+  {
+    "aggregate_rows": 2967,
+    "artifact": "gen-metadata-r5-broad-dev.jsonl",
+    "run": "r5-broad-dev",
+    "runtime": "f7386f2",
+    "sha256": "4ae6475ab6ebcddb58bc9aeb4a57c53068e3f4e1dcb907a56a6c03985b951f06"
+  },
+  {
+    "aggregate_rows": 49,
+    "artifact": "gen-metadata-r5-freshdev.jsonl",
+    "run": "r5-freshdev",
+    "runtime": "f7386f2",
+    "sha256": "c886e0d745f7cde57dc8f6dd7895bc7040f3991c3bc15f07891005421ffa9638"
+  },
+  {
+    "aggregate_rows": 2968,
+    "artifact": "gen-metadata-r6-broad-dev.jsonl",
+    "run": "r6-broad-dev",
+    "runtime": "5518292",
+    "sha256": "b4e4a0a0ba1c23768cc130818320784b9646e03215c5eafbc447edc73fbda6f3"
+  },
+  {
+    "aggregate_rows": 802,
+    "artifact": "gen-metadata-r6-broad-validation.jsonl",
+    "run": "r6-broad-validation",
+    "runtime": "5518292",
+    "sha256": "65294f8ce9da384ec02b94b0f0d125008523a4a9e30810505e992e243697ed6b"
+  },
+  {
+    "aggregate_rows": 49,
+    "artifact": "gen-metadata-r6-freshdev.jsonl",
+    "run": "r6-freshdev",
+    "runtime": "5518292",
+    "sha256": "1c0d3750a140fb321d8fbb9c1679439a4d8c97b86eaa8543b94925dcfc349342"
+  },
+  {
+    "aggregate_rows": 37,
+    "artifact": "gen-metadata-r6-historical-small-dev.jsonl",
+    "run": "r6-historical-small-dev",
+    "runtime": "5518292",
+    "sha256": "874a0d1c02b5067ab5a71f96f5ac4097bc7c5f2a1167d21cf6c5ec1d6cb2f729"
+  },
+  {
+    "aggregate_rows": 31,
+    "artifact": "gen-metadata-r6-historical-small-validation.jsonl",
+    "run": "r6-historical-small-validation",
+    "runtime": "5518292",
+    "sha256": "a5d814a34127bd572dd1b650b360dca03e5223e3a56c30accea220bc13975e77"
+  },
+  {
+    "aggregate_rows": 2968,
+    "artifact": "gen-metadata-r7-broad-dev.jsonl",
+    "run": "r7-broad-dev",
+    "runtime": "998236d",
+    "sha256": "47fe235ca18d2c63d69817f2ec1fdf4baa7f63a833c92eed421c8860a4eb83e7"
+  },
+  {
+    "aggregate_rows": 802,
+    "artifact": "gen-metadata-r7-broad-validation.jsonl",
+    "run": "r7-broad-validation",
+    "runtime": "998236d",
+    "sha256": "002c41b6baf47c4e4c8dc0fd571799328dd711d800d7389d3b6fcba38de0b230"
+  },
+  {
+    "aggregate_rows": 49,
+    "artifact": "gen-metadata-r7-freshdev.jsonl",
+    "run": "r7-freshdev",
+    "runtime": "998236d",
+    "sha256": "1c0d3750a140fb321d8fbb9c1679439a4d8c97b86eaa8543b94925dcfc349342"
+  }
+]

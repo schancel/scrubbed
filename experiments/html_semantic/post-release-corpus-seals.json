@@ -68,6 +68,19 @@
       "sha256": "2e4ba3d97679a3c43beedaeaf6bea129f42bd3d22b6f860d5ad7f0dade146904",
       "tables": 1
     },
+    "editorial-final-alternate": {
+      "alternates": 6,
+      "families": 1,
+      "kind": "editorial",
+      "languages": {
+        "en": 6
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 6,
+      "posts": 0,
+      "sha256": "6725e4eee93c1d52cab0765fb5f9d3e72175c7cbdba369ac170df2aef993e484",
+      "tables": 0
+    },
     "editorial-final-supplement": {
       "alternates": 0,
       "families": 1,

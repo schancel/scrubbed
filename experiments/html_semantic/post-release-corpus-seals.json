@@ -1,0 +1,153 @@
+{
+  "dev": {
+    "editorial-dev": {
+      "alternates": 0,
+      "families": 3,
+      "kind": "editorial",
+      "languages": {
+        "en": 19
+      },
+      "meaningful_lazy_images": 18,
+      "pages": 19,
+      "posts": 0,
+      "sha256": "889d083810e4c2a53bb24dc6d66e978b4dd3cac6565bd13b154524a49899ae3f",
+      "tables": 0
+    },
+    "editorial-dev-supplement": {
+      "alternates": 0,
+      "families": 2,
+      "kind": "editorial",
+      "languages": {
+        "ar": 9,
+        "zh": 7
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 16,
+      "posts": 0,
+      "sha256": "bb7c35e68068659bdf8b327a5132cbf80939cde74eb33e7f9a7ee01a88ec1544",
+      "tables": 0
+    },
+    "editorial-dev-supplement2": {
+      "alternates": 9,
+      "families": 2,
+      "kind": "editorial",
+      "languages": {
+        "en": 18
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 18,
+      "posts": 0,
+      "sha256": "fcf1754e160b9fe8f372fa46959194e12ff79f38cf15f5363f4fb2dcea871102",
+      "tables": 9
+    },
+    "forum-dev": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "mixed",
+      "languages": {
+        "de": 5
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 5,
+      "posts": 17,
+      "sha256": "8f490fc0e8f8057864cc55380ae11545e1a02e7f50045962abf95fdbb96d4bc5",
+      "tables": 0
+    }
+  },
+  "final": {
+    "editorial-final": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "editorial",
+      "languages": {
+        "en": 9
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 9,
+      "posts": 0,
+      "sha256": "2e4ba3d97679a3c43beedaeaf6bea129f42bd3d22b6f860d5ad7f0dade146904",
+      "tables": 1
+    },
+    "editorial-final-supplement": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "editorial",
+      "languages": {
+        "en": 3
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 3,
+      "posts": 0,
+      "sha256": "149ffd85693659421b03541e80601e3949174e9438d51c1f3dab61a3653065a0",
+      "tables": 9
+    },
+    "forum-final": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "mixed",
+      "languages": {
+        "en": 6
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 6,
+      "posts": 28,
+      "sha256": "06c2431a27c13cff546c8c13f5ffec913671ef9a913cef1d22c3fd16c69eb98d",
+      "tables": 0
+    },
+    "forum-final-supplement": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "mixed",
+      "languages": {
+        "en": 8
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 8,
+      "posts": 40,
+      "sha256": "dbf10228a3a46bec9f8f68b4695d31b28ec79b341dcf91cadcd42134b3fbfe95",
+      "tables": 0
+    }
+  },
+  "validation": {
+    "editorial-validation": {
+      "alternates": 0,
+      "families": 2,
+      "kind": "editorial",
+      "languages": {
+        "da": 9,
+        "ru": 9
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 18,
+      "posts": 0,
+      "sha256": "64b23d037030bff8f38c01d6aff42609d27d001966cf18e7a4c9768c676e1fd1",
+      "tables": 14
+    },
+    "editorial-validation-supplement": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "editorial",
+      "languages": {
+        "en": 7
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 7,
+      "posts": 0,
+      "sha256": "137753a6c87492eaca8cbc58769a0ab2e28ec064a6f29382434f7450c04f4e6c",
+      "tables": 0
+    },
+    "forum-validation": {
+      "alternates": 0,
+      "families": 1,
+      "kind": "mixed",
+      "languages": {
+        "en": 8
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 8,
+      "posts": 34,
+      "sha256": "d36fa9d06f199c51dbfadfa67559d18ff00be1ae5ffdb5091d5453ed17d8a66f",
+      "tables": 0
+    }
+  }
+}

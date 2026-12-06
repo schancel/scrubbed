@@ -822,6 +822,8 @@ private bool safeShapeAttributes(string attrs, string tag, bool closing) pure {
             continue;
         }
         if (asciiEqualIgnoreCase(att.name,"class") || asciiEqualIgnoreCase(att.name,"id")) {
+            import std.algorithm.searching : canFind;
+            if (att.value.canFind('&')) return false; // encoded role tokens must not bypass the source-shape veto
             foreach (foreign; ["hidden","hide","mfp-hide","sr-only","visually-hidden","comment","comments",
                     "commentlist","discussion","reply","replies","related","recommendations","sidebar","ads","ad",
                     "advertisement","advertising"])
@@ -927,7 +929,7 @@ private bool appendStrictSerializedText(T)(ref T output, string raw) pure {
 private Projection paragraphProjection(string payload, bool decodedMarkup = false, bool observeShape = false) pure {
     Projection outp;
     auto text = appender!string;
-    string[] stack;
+    string[] stack, shapeStack;
     struct Outer { string name; bool opaque, shapeForbidden; }
     Outer[] outer;
     size_t opaqueOuter, forbiddenOuter;
@@ -936,13 +938,6 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
     size_t p;
     static bool knownInline(string name) pure {
         foreach (n; ["a","span","em","strong","b","i","u","s","small","sub","sup","mark","abbr","cite","q"])
-            if (asciiEqualIgnoreCase(name,n)) return true;
-        return false;
-    }
-    static bool forbiddenShapeTag(string name) pure {
-        foreach (n; ["textarea","title","noscript","xmp","iframe","noembed","noframes","plaintext",
-                "form","button","select","option","dialog","aside","nav","header","footer",
-                "template","script","style","pre","code","object"])
             if (asciiEqualIgnoreCase(name,n)) return true;
         return false;
     }
@@ -996,12 +991,29 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 if (folded.canFind(bad)) suspiciousAttributes = true;
         }
         const unsafeShapeAttrs=observeShape && !safeShapeAttributes(attrs,name,closing);
-        if (observeShape && inParagraph && unsafeShapeAttrs) paragraphShapeUnsafe=true;
+        if (observeShape && inParagraph) {
+            if (unsafeShapeAttrs) paragraphShapeUnsafe=true;
+            if (!asciiEqualIgnoreCase(name,"p")) {
+                if (knownInline(name)) {
+                    if (!closing) {
+                        bool nestedAnchor;
+                        if (asciiEqualIgnoreCase(name,"a"))
+                            foreach (ancestor; shapeStack)
+                                if (asciiEqualIgnoreCase(ancestor,"a")) nestedAnchor=true;
+                        if (nestedAnchor || shapeStack.length>=maxDepth) paragraphShapeUnsafe=true;
+                        else shapeStack~=name;
+                    } else if (!shapeStack.length || !asciiEqualIgnoreCase(shapeStack[$-1],name))
+                        paragraphShapeUnsafe=true;
+                    else shapeStack.length--;
+                } else if (closing || !(asciiEqualIgnoreCase(name,"br") || asciiEqualIgnoreCase(name,"img")))
+                    paragraphShapeUnsafe=true;
+            }
+        }
         if (asciiEqualIgnoreCase(name,"p")) {
             if (!closing) {
                 if (inParagraph) { outp.incomplete = true; paragraphOpaque = true; paragraphNested=true; }
                 else {
-                    paragraphNested=false; paragraphShapeUnsafe=forbiddenOuter!=0 || unsafeShapeAttrs;
+                    paragraphNested=false; paragraphShapeUnsafe=forbiddenOuter!=0 || unsafeShapeAttrs; shapeStack.length=0;
                     inParagraph = true; begin = tagStart; text = appender!string;
                     paragraphOpaque = suspiciousAttributes || opaqueOuter; stack.length = 0;
                 }
@@ -1009,7 +1021,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 if (!inParagraph) { outp.incomplete = true; continue; }
                 if (decodedMarkup && suspiciousAttributes) paragraphOpaque = true;
                 auto normalized = normalize(text.data);
-                if (observeShape && !paragraphNested && !paragraphShapeUnsafe && !stack.length && normalized.length &&
+                if (observeShape && !paragraphNested && !paragraphShapeUnsafe && !shapeStack.length && normalized.length &&
                         outp.observedParagraphs < maxAlternateParagraphs) {
                     ++outp.observedParagraphs;
                     outp.observedTextBytes += normalized.length;
@@ -1037,7 +1049,6 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 asciiEqualIgnoreCase(name,"template"));
             if (inParagraph) {
                 outp.incomplete = true; paragraphOpaque = true;
-                if (observeShape && forbiddenShapeTag(name)) paragraphShapeUnsafe=true;
             } else if (!rawText) {
                 // Exact paragraph matching is only available through known
                 // transparent wrappers. Unknown/hidden outer scopes are
@@ -1051,7 +1062,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 if (!closing && !voidTag) {
                     if (outer.length >= maxDepth) { outp.incomplete = true; break; }
                     bool opaque = !transparent || suspiciousAttributes;
-                    const shapeForbidden=observeShape && (forbiddenShapeTag(name) || unsafeShapeAttrs);
+                    const shapeForbidden=observeShape && (!transparent || unsafeShapeAttrs);
                     outer ~= Outer(name,opaque,shapeForbidden);
                     if (shapeForbidden) ++forbiddenOuter;
                     if (opaque) { ++opaqueOuter; outp.incomplete = true; }
@@ -2328,6 +2339,15 @@ unittest {
     foreach (wrapper; ["<div hidden>", "<div style='display:none'>", "<div itemscope itemtype='https://schema.org/Comment'>"])
         assert(!hasProof(build(wrapper ~ "<p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></div>")));
     assert(!hasProof(build("<p hidden>" ~ p1 ~ "</p><p hidden>" ~ p2 ~ p1 ~ "</p>")));
+    foreach (wrapper; ["<div class='hidd&#101;n'>", "<div class='com&#109;ents'>"])
+        assert(!hasProof(build(wrapper ~ "<p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></div>")));
+    assert(!hasProof(build("<details><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></details>")));
+    assert(!hasProof(build("<canvas><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></canvas>")));
+    foreach (outer; ["svg","math","foreign-wrapper","blockquote"])
+        assert(!hasProof(build("<"~outer~"><p>"~p1~"</p><p>"~p2~p1~"</p></"~outer~">")));
+    assert(!hasProof(build("<p><svg>" ~ p1 ~ "</svg></p><p><math>" ~ p2 ~ p1 ~ "</math></p>")));
+
+
     assert(!hasProof(source.replace("</textarea>","</textarea><div contenteditable='true'>Editor</div>")));
     assert(!hasProof(source.replace("</textarea>","</textarea><button type='submit'>Submit</button>")));
     assert(!hasProof(source.replace("class='form-control'","class='form-control' aria-disabled='true'")));

@@ -67,4 +67,46 @@ Ordinary event digest parity is required against the exact same mode and
 cohort. The probe also executes an untimed initial verification pass, so
 counts include two visits per development input.
 
-Matched ordinary and counted campaigns and compiler profile are pending.
+Historical R1 campaign: 105-page development cohort, six balanced repetitions,
+six modes, one/four workers; 18,900 ordinary and 18,900 instrumented timed
+attempts. Full exact event digests (including output lineage, IDs, emitted
+and failed metadata, side-effect-free replay, bytes) and event totals match
+across candidate/reference at both worker counts:
+`gen-resource-mapped-historical-refactor-parity.json`. Ordinary/counted
+runtime parity also verified.
+
+| Same-profile candidate/reference | Matched ordinary p95 ratio 1/4 | Matched throughput ratio 1/4 | Matched stage GC bytes/doc ratio 1/4 | Counted D GC alloc request ratio 1 worker |
+|---|---:|---:|---:|---:|
+| Full architecture | .825/.981 | 1.206/1.109 | .996/.995 | .991 |
+| Region-only | 1.016/1.022 | .907/.901 | .996/.988 | .988 |
+| Fused control (no map) | 1.102/1.013 | .923/1.054 | 1.000/1.002 | 1.000 |
+
+Absolute p95 and wall throughput highly variable because other workers were
+active. Full improves in this session, region throughput worsens, and the
+unchanged fused control itself varies around parity. Do not claim a uniform
+speed improvement. Native parse counts remain exactly the same for every
+same-stage pair (92/105); counted D GC requests decrease ~0.9% full, ~1.2%
+region-only, unchanged fused one-worker control.
+
+Compiler front-end counters, exact independent native run on 105 inputs
+twice (preflight verification plus one-worker timed pass). Full ordinary
+event digests of these separately instrumented binaries match the ordinary
+campaign; invocation counts are not elapsed time, allocation counts or
+sampled partial stacks.
+
+| Tracked function | Full prior→candidate | Region-only prior→candidate | Fused prior→candidate |
+|---|---:|---:|---:|
+| selectedContentTreeWithSiblings | 748→614 | 474→332 | 332→332 |
+| linkSiblings | 656→522 | 428→286 | 286→286 |
+| consentOverlayIndex | 736→602 | 468→326 | 326→326 |
+| selectedContentTree | 144→0 | 142→0 | 142→142 |
+| selectedContentTreeWithSourceNodes | 222→232 | 142→142 | 0→0 |
+
+Actual selection-projection calls drop 134 (full) or 142 (region-only), a
+~18–30% reduction in calls to the retained-subtree pruning function across
+that mode. Map entry count increases slightly for full because the mapped
+primary may be discarded when a separate independently owned region wins;
+this is the bounded tradeoff. The fused control is completely unchanged.
+Evidence: `gen-resource-mapped-historical-profile.json` and companion
+normal/counted/refactor parity files. Fresh same-profile replication,
+including explicit source/render options, is pending.

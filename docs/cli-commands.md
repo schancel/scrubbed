@@ -18,6 +18,12 @@ scrubbed            # no verb: prints help and exits 2, does not run
 scrubbed --input input.txt --output clean.txt   # also prints help and exits 2
 ```
 
+Two experimental explicit commands, `columnar-export` and `columnar-verify`,
+run the bounded licensed editorial Parquet source-event adapter. They require
+a strict typed input schema, an approved profile and immutable producer pins;
+they do not change the generic pipeline or support native Arrow IPC. See
+[the columnar transport contract and examples](columnar-transport.md).
+
 Ordinary local file/tree runs also accept ordered v3 composition:
 
 ```sh

@@ -2292,19 +2292,35 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     return extractMainContentImpl(tree, includeComments, mode, preserveJoinControls, null);
 }
 
+private struct MainContentProjectionIndexes {
+    const(size_t)[] previousSibling;
+    const(size_t)[] nextSibling;
+    const(ubyte)[] consent;
+}
+
 /// Package-only, exact selected-winner projection. The same selector owns
 /// and uses the original sibling/consent indexes; only an explicit mapped
-/// caller materializes the final winning subtree with those existing facts.
+/// caller receives those indexes. Materialize after the selector returns
+/// so speculative scoring arrays do not overlap the final projection's
+/// lifetime. No candidate tree or scoring arrays escape the selector.
 package(effects) MainContentResult extractMainContentWithSourceNodes(
         const ref HtmlTree tree, bool includeComments, ExtractionMode mode,
         bool preserveJoinControls, out SelectedContentWithSourceNodes mapped) pure {
     scope(failure) mapped = SelectedContentWithSourceNodes.init;
-    return extractMainContentImpl(tree, includeComments, mode, preserveJoinControls, &mapped);
+    MainContentProjectionIndexes indexes;
+    auto result = extractMainContentImpl(tree, includeComments, mode, preserveJoinControls, &indexes);
+    if (result.status == MainContentStatus.selected) {
+        assert(indexes.previousSibling.length == tree.nodes.length &&
+            indexes.nextSibling.length == tree.nodes.length && indexes.consent.length == tree.nodes.length);
+        mapped.tree = selectedContentTreeWithSiblings(tree, result.node, mode,
+            indexes.previousSibling, indexes.nextSibling, indexes.consent, null, &mapped.sourceNodes);
+    }
+    return result;
 }
 
 private MainContentResult extractMainContentImpl(const ref HtmlTree tree, bool includeComments,
         ExtractionMode mode, bool preserveJoinControls,
-        scope SelectedContentWithSourceNodes* mapped) pure {
+        scope MainContentProjectionIndexes* indexes) pure {
     MainContentResult result;
     const n = tree.nodes.length;
     if (n == 0) {
@@ -2539,9 +2555,8 @@ private MainContentResult extractMainContentImpl(const ref HtmlTree tree, bool i
             result.node = alternative.node;
             result.score = alternative.score;
             result.text = alternativeText;
-            if (mapped !is null)
-                mapped.tree = selectedContentTreeWithSiblings(tree, result.node, mode, prev, next,
-                    consent, null, &mapped.sourceNodes);
+            if (indexes !is null)
+                *indexes = MainContentProjectionIndexes(prev, next, consent);
             return result;
         }
         thresholdFallback = true;
@@ -2934,9 +2949,8 @@ private MainContentResult extractMainContentImpl(const ref HtmlTree tree, bool i
     result.node = best.node;
     result.score = best.score;
     result.text = collapsing.writer.bytes.idup;
-    if (mapped !is null)
-        mapped.tree = selectedContentTreeWithSiblings(tree, result.node, mode, prevSibling, nextSibling,
-            consent, null, &mapped.sourceNodes);
+    if (indexes !is null)
+        *indexes = MainContentProjectionIndexes(prevSibling, nextSibling, consent);
     return result;
 }
 

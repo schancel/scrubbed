@@ -142,3 +142,33 @@ basis for a larger scoring/cache/allocator rewrite from these results.
 Evidence: `gen-resource-mapped-fresh-{normal,counted}.jsonl`,
 `gen-resource-mapped-fresh-profile.json`, and
 `gen-resource-mapped-fresh-parity.json`.
+
+Exact correction `757259f262f3a908df0baf6dcedcd7ea8eb6fb9b` addresses the
+independently reproduced internal helper issue where an out map could remain
+populated if Markdown rendering throws its output bound. Actual admitted
+synthetic 3.6MB article with 600,000 repeated escaped words reaches the
+renderer bound; regression failed before at empty-map assertion, passed
+after scope(failure) clear (47/47 targeted native modules). Production
+quarantine was already atomic. On all 34 fresh development captures,
+2,720 ordinary + 2,720 counted attempts across same-stage full and
+region-only reference/corrected profiles preserve complete event identity
+and totals, both worker counts; no quality behavior change.
+Evidence: `gen-resource-map-correction-{normal,counted,parity}.*`.
+
+## R2: reuse selector-owned sibling/consent indexes
+
+Hypothesis: the accepted R1 path still rebuilds sibling and consent
+indexes to generate mapped final projection, even though the same internal
+legacy selector owns those exact indexes while evaluating its actual
+winner. The proposed package-only mapped companion routes through the
+existing selection core; at each of the two selected DOM return points,
+it materializes the winning subtree with the original sibling/consent
+arrays. No attempt to reuse a speculative candidate's subtree or mask:
+final selection and pruning semantics remain unchanged. Public/default
+callers pass no map and must not regress. The already-authored R1
+structured fallback, abstention, renderer-limit and stage fidelity tests
+continue to apply; additionally, target the generic short-winner recovery
+early selected return independently so its mapping cannot be omitted.
+Measure actual full event parity, compiler invocation counts and fresh
+same-stage resource cost before deciding; if no practical gain or contract
+complexity outweighs it, preserve rejection and retain R1 alone.

@@ -59,7 +59,7 @@ $(OUT)/libzstd_compress.a: $(COMPRESS_OBJECTS)
 
 $(OUT)/%.o: %.c $(HEADERS)
 	mkdir -p $(dir $@)
-	$(CC) -O2 -DXXH_NAMESPACE=ZSTD_ -DZSTD_DISABLE_ASM -DDEBUGLEVEL=0 -I. -c $< -o $@
+	$(CC) -O2 -fPIC -fstack-protector-strong -Wp,-U_FORTIFY_SOURCE,-D_FORTIFY_SOURCE=2 -DXXH_NAMESPACE=ZSTD_ -DZSTD_DISABLE_ASM -DDEBUGLEVEL=0 -I. -c $< -o $@
 
 clean:
 	rm -f $(DECOMPRESS_OBJECTS) $(COMPRESS_OBJECTS) $(OUT)/libzstd_decompress.a $(OUT)/libzstd_compress.a

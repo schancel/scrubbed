@@ -261,16 +261,16 @@ private struct BorrowedBuf(T) {
     size_t len;
     size_t cap;
 
-    void grow(size_t need) @trusted pure nothrow {
+    void grow(size_t need) @trusted pure {
         size_t nextCap = cap == 0 ? 256 : cap * 2;
         while (nextCap < need) nextCap *= 2;
         auto nextPtr = cast(T*) pureRealloc(ptr, nextCap * T.sizeof);
-        if (nextPtr is null) assert(0, "out of memory");
+        if (nextPtr is null) throw new BoundaryFault(HtmlFailureReason.nativeParse);
         ptr = nextPtr;
         cap = nextCap;
     }
 
-    size_t push(T value) @trusted pure nothrow {
+    size_t push(T value) @trusted pure {
         if (len == cap) grow(len + 1);
         ptr[len] = value;
         return len++;

@@ -1,0 +1,12 @@
+LIBSCRUBBED_1.0 {
+  global:
+    scrubbed_init;
+    scrubbed_free;
+    scrubbed_fix_mojibake;
+    scrubbed_extract_main_content;
+    scrubbed_structured_extract;
+    scrubbed_scan_pii;
+    scrubbed_detect_language;
+  local:
+    *;
+};

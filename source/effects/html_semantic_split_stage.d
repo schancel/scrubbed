@@ -2467,9 +2467,12 @@ unittest {
     import std.json : parseJSON;
     enum prefix = `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"owned-editorial":true,"include-region-evidence":true`;
     enum suffix = `},"filters":[]}]}`;
-    auto base = compileJob(parseJobJson(prefix ~ suffix));
-    auto tiePlan = compileJob(parseJobJson(prefix ~ `,"recover-equivalent-editorial-ties":true` ~ suffix));
-    auto listPlan = compileJob(parseJobJson(prefix ~ `,"recover-complete-native-list":true` ~ suffix));
+    auto baseSpec = parseJobJson(prefix ~ suffix);
+    auto tieSpec = parseJobJson(prefix ~ `,"recover-equivalent-editorial-ties":true` ~ suffix);
+    auto listSpec = parseJobJson(prefix ~ `,"recover-complete-native-list":true` ~ suffix);
+    auto base = compileJob(baseSpec);
+    auto tiePlan = compileJob(tieSpec);
+    auto listPlan = compileJob(listSpec);
     auto doc = Document(SourceLocator("synthetic","fixture","post-editorial"),OutputName("page.html"));
     StageDocument input(string source) {
         return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])source)]));

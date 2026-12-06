@@ -295,3 +295,33 @@ python3 experiments/html_semantic/generalization_native_gates.py "$FROZEN_RUNTIM
 No final or validation corpus is admitted by these resource/gate tools;
 all benchmark manifests must be explicit dev-only, authored checks use
 synthetic fixtures exclusively.
+
+## Provisional integrated stage preflight (not final)
+
+Exact provisional integration `ca2f64c` with mask495 (all enabled candidate
+flags except metadata) passed combined actual native ownership, MinHash,
+metadata invariance, cancellation, atomic failure, malformed second input and
+backing-lifetime proof. Separate actual registered-stage positive probe
+requires affirmative evidence of each enabled option, not simply a compiled
+job or nonempty content: exact four independently owned editorial fragments
+and role; restored same-table header/grid; exact declared widget payload and
+canonical structured alternate separate from primary; conventional forum
+bodies/author/posted role; document and primary-column support table grids
+with unrelated notes excluded. Every positive contrasted against the relevant
+prior prerequisite profile, including author/time unknown and editorial
+invariance where applicable. All eight positive assertions passed.
+
+On 43 fresh dev captures, 7,740 ordinary timed attempts on this provisional
+runtime: prior-old full and full-source complete event identities exactly
+match #673 at one/four workers. Generalized vs candidate prior-option full
+matched ordinary p95 ratio 1.08/1.21, stage GC bytes/doc ratio 1.32/1.31;
+explicit source variant 1.18/1.08 and 1.32/1.32. Quality-induced content
+digest differences are intentionally not normalized away. These are
+prospective measurements, not final accepted costs.
+
+Newer exact provisional `9f05e5f` with all mask511 passed all nine authored
+actual stage positives, adding explicit reconciled Chinese title, author,
+published and modified times, publisher, canonical and declared language;
+original source-stage provenance and editorial bytes remain unchanged.
+Evidence: `gen-resource-provisional-ca2-{positive,ownership,normal,old-parity}.*`
+and `gen-resource-provisional-meta-positive.json`. No final data used.

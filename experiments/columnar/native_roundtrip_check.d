@@ -2,7 +2,7 @@
 /// restored Parquet columns, not a self-comparison of encoded row bytes.
 module experiments.columnar.native_roundtrip_check;
 
-import experiments.columnar.columnar_transport;
+import effects.columnar_transport;
 import domain.document : Document, SourceLocator, OutputName;
 import domain.document_metadata : StandardMetadataKey;
 import composition.job_executor : runCompiledJob;

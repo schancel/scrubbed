@@ -237,6 +237,19 @@ def main():
             summaries.append({"profile":profile,"source_authors":authors,"source_region":region,
                               **{k:v for k,v in result.items() if k != "semantic_sha256"}})
 
+        if args.root_cli:
+            # Private-path flags must not be intercepted by generic journal routing.
+            forbidden = root / "PRIVATE-JOURNAL"
+            result = subprocess.run(run_cmd(root_input, root/"extra-out.parquet", ROOT, [])
+                + ["--error-journal", str(forbidden)], capture_output=True)
+            assert result.returncode != 0 and not forbidden.exists()
+            assert not (root/"extra-out.parquet").exists()
+            assert b"PRIVATE-JOURNAL" not in result.stderr + result.stdout
+            for verb in ["columnar-export", "columnar-verify"]:
+                result = subprocess.run([binary, verb, "--help"],capture_output=True)
+                assert result.returncode == 0 and b"--producer-commit" in result.stdout
+            negative += 1
+
         # Authored invalid input schemas, malformed payload/late failure and
         # duplicate capture IDs must expose no final file and no temp artifact.
         invalid_records = input_records([(HEAD+ARTICLE).encode(), None])
@@ -274,6 +287,9 @@ def main():
         ]:
             bad=[dict(r) for r in rows]; bad[index][field]=value
             variants.append(pa.Table.from_pylist(bad,schema=EVENTS))
+        bad=[dict(r) for r in rows]
+        bad[retained_at].update(signature=None,signature_stage=None,signature_state="absent")
+        variants.append(pa.Table.from_pylist(bad,schema=EVENTS))
         variants.append(pa.Table.from_pylist([r for i,r in enumerate(rows) if i!=withheld_at],schema=EVENTS))
         variants.append(base.drop(["title_state"]))
         for j,tab in enumerate(variants):

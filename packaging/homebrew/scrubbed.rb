@@ -46,6 +46,11 @@ class Scrubbed < Formula
     # tarball (experiments/package_core/check.d) -- kept discoverable
     # alongside the installed binary rather than dropped.
     doc.install "THIRD_PARTY_NOTICES.md", "LICENSE", "third_party"
+    # The pinned historical release predates native Parquet. New release
+    # notice manifests explicitly require this additional subtree.
+    if (doc/"THIRD_PARTY_NOTICES.md").read.include?("parquet-d/third_party/thrift/NOTICE")
+      (doc/"parquet-d").install "parquet-d/third_party"
+    end
 
     # The release tarball's own bundled completions/ directory bakes each
     # script's own resolved `thisExePath()` (source/cli_commands.d's
@@ -64,6 +69,12 @@ class Scrubbed < Formula
   test do
     assert_match "scrubbed #{version}", shell_output("#{bin}/scrubbed --version")
     assert_match "Usage: scrubbed", shell_output("#{bin}/scrubbed --help")
+
+    if (doc/"THIRD_PARTY_NOTICES.md").read.include?("parquet-d/third_party/thrift/NOTICE")
+      %w[thrift/LICENSE thrift/NOTICE thrift/README.md zstd/LICENSE zstd/README.md].each do |notice|
+        assert_predicate doc/"parquet-d/third_party"/notice, :file?
+      end
+    end
 
     # Real mojibake-repair smoke test (a genuine Windows-1252-as-UTF-8
     # round trip, not just a line-ending check) -- the same golden

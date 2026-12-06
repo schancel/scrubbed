@@ -211,7 +211,14 @@ private ActorKind bylineTypeKind(string name) pure {
     // Some publishers spell the explicit actor type "person".
     switch (asciiMetadataKey(name)) {
         case "person": return ActorKind.person;
-        case "organization": case "newsmediaorganization": return ActorKind.organization;
+        case "organization": case "newsmediaorganization":
+        case "corporation": case "governmentorganization":
+        case "educationalorganization": case "ngo":
+        case "researchorganization": case "onlinebusiness":
+        case "consortium": case "fundingscheme":
+        case "sportsorganization": case "workersunion":
+        case "mediaorganization": case "librarysystem":
+            return ActorKind.organization;
         default: return ActorKind.invalid;
     }
 }
@@ -712,8 +719,6 @@ private string declaredLanguageTag(string raw) pure {
     auto value = asciiMetadataKey(normalized(raw));
     if (!value.length || value.length > 128) return null;
     import std.string : split;
-    auto parts = value.split("-");
-    if (!parts.length) return null;
     bool letters(string s) pure {
         if (!s.length) return false;
         foreach (c; s) if (c < 'a' || c > 'z') return false;
@@ -729,6 +734,22 @@ private string declaredLanguageTag(string raw) pure {
         foreach (c; s) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
         return true;
     }
+    // Normalize common POSIX/underscore BCP 47 primary[-script][-region] forms
+    // (e.g. de_DE -> de-de, zh_Hant_TW -> zh-hant-tw) while rejecting mixed
+    // separators, empty subtags, extensions, or private-use underscore tags.
+    if (value.indexOf('_') >= 0) {
+        if (value.indexOf('-') >= 0) return null;
+        auto uparts = value.split("_");
+        if (uparts.length < 2 || uparts.length > 3) return null;
+        if (uparts[0].length < 2 || uparts[0].length > 3 || !letters(uparts[0])) return null;
+        size_t ui = 1;
+        if (ui < uparts.length && uparts[ui].length == 4 && letters(uparts[ui])) ++ui;
+        if (ui < uparts.length && ((uparts[ui].length == 2 && letters(uparts[ui])) ||
+                (uparts[ui].length == 3 && digits(uparts[ui])))) ++ui;
+        return ui == uparts.length ? uparts.join("-") : null;
+    }
+    auto parts = value.split("-");
+    if (!parts.length) return null;
     if (parts[0] == "x") {
         if (parts.length == 1) return null;
         foreach (p; parts[1 .. $]) if (!alnum(p)) return null;
@@ -1568,6 +1589,13 @@ private void offerDublinCoreMetadata(ref HtmlMetadata result, const ref HtmlTree
     }
 }
 
+private bool isLdJsonScriptType(string raw) pure {
+    if (!raw.length) return false;
+    auto semi = raw.indexOf(';');
+    auto media = semi >= 0 ? raw[0 .. semi] : raw;
+    return asciiMetadataKey(normalized(media)) == "application/ld+json";
+}
+
 // Preserve the same context-filtered bounded entry rules for both the
 // historical per-script traversal and the new complete direct-head snapshot.
 private JSONValue[] structuredEntries(JSONValue root, bool reconcileSourceEvidence) pure {
@@ -1576,8 +1604,17 @@ private JSONValue[] structuredEntries(JSONValue root, bool reconcileSourceEviden
     if (root.type == JSONType.array) entries = root.array;
     else if (root.type == JSONType.object) {
         auto graphField = "@graph" in root.object;
-        entries = (graphField !is null && graphField.type == JSONType.array &&
-            validTypedObject(root, &graphContainerType, true)) ? graphField.array : [root];
+        if (graphField !is null && graphField.type == JSONType.array &&
+                validTypedObject(root, &graphContainerType, true)) {
+            entries = graphField.array;
+        } else {
+            entries = [root];
+            auto mainEntity = "mainEntity" in root.object;
+            if (mainEntity !is null && validTypedObject(root, &graphContainerType, false)) {
+                if (mainEntity.type == JSONType.object) entries ~= *mainEntity;
+                else if (mainEntity.type == JSONType.array) entries ~= mainEntity.array;
+            }
+        }
     }
     if (!reconcileSourceEvidence) return entries;
     const rootContext = root.type == JSONType.object && ("@context" in root.object) !is null;
@@ -1600,7 +1637,7 @@ private bool multipleHeadStructuredBlocks(const ref HtmlTree tree, size_t head) 
     size_t count;
     foreach (ref const node; tree.nodes[head + 1 .. endOf(tree, head)]) {
         if (node.kind != HtmlNodeKind.element || node.parentIndex != head ||
-                node.name != "script" || attribute(node, "type") != "application/ld+json")
+                node.name != "script" || !isLdJsonScriptType(attribute(node, "type")))
             continue;
         if (++count == 2) return true;
     }
@@ -1618,7 +1655,7 @@ private HeadStructuredSnapshot snapshotHeadStructured(const ref HtmlTree tree,
     foreach (i; head + 1 .. endOf(tree, head)) {
         const ref node = tree.nodes[i];
         if (node.kind != HtmlNodeKind.element || node.parentIndex != head ||
-                node.name != "script" || attribute(node, "type") != "application/ld+json")
+                node.name != "script" || !isLdJsonScriptType(attribute(node, "type")))
             continue;
         auto scriptText = directChildText(tree, i);
         if (!scriptText.length) continue;
@@ -1831,7 +1868,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     }
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element) continue;
-        if (node.name == "script" && attribute(node, "type") == "application/ld+json") {
+        if (node.name == "script" && isLdJsonScriptType(attribute(node, "type"))) {
             const inHead = head != size_t.max && node.parentIndex == head;
             if (!inHead && foreignMetadataContext(tree, i, false)) continue;
             JSONValue[] entries;
@@ -2815,9 +2852,9 @@ unittest {
     assert(!m.publisherName.value.length && !m.declaredLanguage.value.length);
     m = extractFromHtml(`<body><script type="application/ld+json">{"@type":"NewsArticle","publisher":"Reader Publisher","inLanguage":"en"}</script></body>`);
     assert(!m.publisherName.value.length && !m.declaredLanguage.value.length);
-    foreach (tag; ["ar", "zh-Hant-TW", "sr-Latn", "en-US-u-ca-gregory", "x-private"])
+    foreach (tag; ["ar", "zh-Hant-TW", "sr-Latn", "en-US-u-ca-gregory", "x-private", "en_US", "de_DE"])
         assert(declaredLanguageTag(tag).length);
-    foreach (tag; ["Arabic", "en_US", "en--US", "en-x", "en-u", "en-07", "en-US-US"])
+    foreach (tag; ["Arabic", "en__US", "en--US", "en-x", "en-u", "en-07", "en-US-US"])
         assert(!declaredLanguageTag(tag).length);
 }
 
@@ -3257,4 +3294,33 @@ unittest {
         auto no = extractHtmlMetadata(negative, "https://example.invalid/notice", true, true);
         assert(no.title.value == prior.title.value);
     }
+}
+
+// #685: Underscore BCP 47 language tags (e.g. de_DE -> de-de) and inline
+// JSON-LD publisher extraction (WebPage.mainEntity, Organization subtypes,
+// application/ld+json with charset parameter).
+unittest {
+    // Underscore language tag normalization
+    auto m = extractFromHtml(`<html lang="de_DE"><head><title>Ferry</title></head></html>`);
+    assert(m.declaredLanguage.value == "de-de" && !m.declaredLanguage.conflict);
+    auto agree = extractFromHtml(`<html lang="de_DE"><head><script type="application/ld+json">` ~
+        `{"@context":"https://schema.org","@type":"NewsArticle","inLanguage":"de-DE"}` ~
+        `</script></head></html>`);
+    assert(agree.declaredLanguage.value == "de-de" && !agree.declaredLanguage.conflict);
+    assert(declaredLanguageTag("zh_Hant_TW") == "zh-hant-tw");
+    assert(declaredLanguageTag("sr_Latn") == "sr-latn");
+    assert(declaredLanguageTag("es_419") == "es-419");
+    foreach (bad; ["en__US", "en_US-foo", "en-US_foo", "_en", "en_", "en_07", "en_US_US", "x_private", "en_u_ca_gregory"])
+        assert(!declaredLanguageTag(bad).length, bad);
+
+    // Inline JSON-LD Article.publisher.name via WebPage.mainEntity, Organization subtype, and parameterized type
+    auto webPage = extractFromHtml(`<head><script type="application/ld+json">` ~
+        `{"@context":"https://schema.org","@type":"WebPage","mainEntity":{"@type":"Article","publisher":{"@type":"Organization","name":"Harbor Gazette"}}}` ~
+        `</script></head>`, true);
+    assert(webPage.publisherName.value == "Harbor Gazette");
+
+    auto govOrg = extractFromHtml(`<head><script type="application/ld+json; charset=utf-8">` ~
+        `{"@context":"https://schema.org","@type":"Article","publisher":{"@type":"GovernmentOrganization","name":"Maritime Authority"}}` ~
+        `</script></head>`, true);
+    assert(govOrg.publisherName.value == "Maritime Authority");
 }

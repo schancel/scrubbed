@@ -172,6 +172,79 @@ package bool isOwnedEditorialSelectionFromFacts(const ref HtmlTree source,
     return substantive;
 }
 
+/// Prove whether an already-selected compatibility region has a single,
+/// unambiguous native/typed editorial article owner with substantive non-link
+/// prose and no unblocked peer article siblings in its container (ruling out
+/// multi-article index listings, nav-only pages, forum threads, and thin stubs).
+package size_t ownedArticleOwnerFromFacts(const ref HtmlTree source,
+        const ref SemanticAnalysis facts,
+        scope const(size_t)[] selectedSourceNodes) pure {
+    if (!validFacts(source, facts) || !selectedSourceNodes.length ||
+            selectedSourceNodes.length > source.nodes.length) return none;
+    const baselineRoot = selectedSourceNodes[0];
+    if (baselineRoot >= source.nodes.length) return none;
+    size_t owner = none;
+    for (size_t p = baselineRoot; p != none; p = source.nodes[p].parentIndex) {
+        if (articleOwner(source.nodes[p])) {
+            if (owner != none || blockedPathNode(source, facts, p, p)) return none;
+            owner = p;
+        } else if (blockedPathNode(source, facts, p, p) || scopePresent(source.nodes[p])) {
+            return none;
+        }
+    }
+    if (owner == none) return none;
+    if (!isOwnedEditorialSelectionFromFacts(source, facts, owner, selectedSourceNodes))
+        return none;
+
+    // Require substantive non-link body prose (not a heading-only or thin stub
+    // and not a link-dominated directory card).
+    size_t nonLinkBytes, nonHeadingNonLinkBytes, linkBytes;
+    foreach (p; selectedSourceNodes) {
+        if (source.nodes[p].kind != HtmlNodeKind.text) continue;
+        const bytes = facts.nodes[p].ownTextBytes;
+        if (!bytes) continue;
+        if (facts.nodes[p].has(SemanticNodeFlag.inLink)) {
+            linkBytes += bytes;
+            continue;
+        }
+        nonLinkBytes += bytes;
+        bool inHeading;
+        for (size_t a = source.nodes[p].parentIndex; a != none && a >= owner; a = source.nodes[a].parentIndex) {
+            if (facts.nodes[a].has(SemanticNodeFlag.heading)) { inHeading = true; break; }
+            if (a == owner) break;
+        }
+        if (!inHeading) nonHeadingNonLinkBytes += bytes;
+    }
+    if (nonHeadingNonLinkBytes < 80 || nonLinkBytes < linkBytes) return none;
+
+    // Reject multi-article index listings: if the enclosing <main> (or <body> /
+    // document root when outside <main>) contains another independent, unblocked
+    // article owner outside `owner`'s subtree, do not classify as a single article.
+    size_t container = none;
+    size_t bodyContainer = none;
+    size_t rootContainer = none;
+    for (size_t p = source.nodes[owner].parentIndex; p != none; p = source.nodes[p].parentIndex) {
+        if (facts.nodes[p].has(SemanticNodeFlag.main)) { container = p; break; }
+        if (bodyContainer == none && source.nodes[p].name == "body") bodyContainer = p;
+        rootContainer = p;
+    }
+    if (container == none) container = bodyContainer != none ? bodyContainer : rootContainer;
+    if (container != none) {
+        const containerEnd = facts.nodes[container].subtreeEnd;
+        const ownerEnd = facts.nodes[owner].subtreeEnd;
+        for (size_t i = container + 1; i < containerEnd;) {
+            if (i == owner) { i = ownerEnd; continue; }
+            if (blockedPathNode(source, facts, i, i)) {
+                i = facts.nodes[i].subtreeEnd;
+                continue;
+            }
+            if (articleOwner(source.nodes[i])) return none;
+            ++i;
+        }
+    }
+    return owner;
+}
+
 private struct WorkingTree {
     HtmlTree tree;
     size_t[] origins;

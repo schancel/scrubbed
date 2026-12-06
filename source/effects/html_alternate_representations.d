@@ -208,12 +208,13 @@ private bool explicitHidden(const ref HtmlNode n) pure {
 /// JSON script/head are normally invisible; explicit hidden attributes and
 /// foreign scopes still veto an independently claimed structured body.
 private bool ownedPath(const ref HtmlTree tree, const ref SemanticAnalysis a, size_t at,
-        bool jsonSource = false, bool trackerEnvelope = false) pure {
+        bool jsonSource = false, bool trackerEnvelope = false, bool flatStrict = false) pure {
     size_t depth;
     for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
         if (p >= tree.nodes.length || ++depth > maxDepth+1) return false;
         const ref n = tree.nodes[p];
-        if (explicitHidden(n) || (trackerEnvelope ? trackerForeign(n) : foreignNode(n))) return false;
+        if (explicitHidden(n) || (trackerEnvelope ? trackerForeign(n) :
+                foreignNode(n) || (flatStrict && trackerForeign(n)))) return false;
         if (a.nodes[p].has(SemanticNodeFlag.discussion) ||
                 a.nodes[p].has(SemanticNodeFlag.reply) ||
                 a.nodes[p].has(SemanticNodeFlag.nav)) return false;
@@ -653,9 +654,9 @@ private struct Witness {
 
 private bool witnessPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
         size_t at, size_t root, bool trackerEnvelope = false, bool flatStrict = false) pure {
-    if (!ownedPath(tree,a,at,false,trackerEnvelope)) return false;
+    if (!ownedPath(tree,a,at,false,trackerEnvelope,flatStrict)) return false;
     for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
-        if ((flatStrict && trackerForeign(tree.nodes[p])) || republishRole(tree.nodes[p]) || tree.nodes[p].name == "textarea" || tree.nodes[p].name == "form")
+        if (republishRole(tree.nodes[p]) || tree.nodes[p].name == "textarea" || tree.nodes[p].name == "form")
             return false;
         if (p == root) return true;
         // Distinct nested article roots cannot be borrowed from an enclosing
@@ -671,7 +672,7 @@ private Witness[] witnesses(const ref HtmlTree tree, const ref SemanticAnalysis 
         out bool incomplete, bool trackerEnvelope = false, bool flatStrict = false) pure {
     Witness[] outp;
     if (root >= tree.nodes.length || tree.nodes[root].kind != HtmlNodeKind.element ||
-            !ownedPath(tree,a,root,false,trackerEnvelope)) { incomplete = true; return outp; }
+            !ownedPath(tree,a,root,false,trackerEnvelope,flatStrict)) { incomplete = true; return outp; }
     const end = a.nodes[root].subtreeEnd;
     if (end <= root || end > tree.nodes.length) { incomplete = true; return outp; }
     for (size_t i = root; i < end; ++i) {
@@ -1768,5 +1769,8 @@ unittest {
     assert(!run("<article><p>" ~ p1 ~ "</p><p hidden>" ~ p2 ~ "</p></article>",raw).records[0].flattenedTextComparison);
     assert(!run("<article><p>" ~ p1 ~ "</p><dialog open><p>" ~ p2 ~ "</p></dialog></article>",raw).records[0].flattenedTextComparison);
     assert(!run("<article><p>" ~ p1 ~ "</p><details><p>" ~ p2 ~ "</p></details></article>",raw).records[0].flattenedTextComparison);
+    assert(!run("<dialog open>" ~ article ~ "</dialog>",raw).records[0].flattenedTextComparison);
+    assert(!run("<details>" ~ article ~ "</details>",raw).records[0].flattenedTextComparison);
+    assert(!run("<fieldset>" ~ article ~ "</fieldset>",raw).records[0].flattenedTextComparison);
     assert(!run("<article><p>" ~ p1 ~ "</p><p>" ~ p1 ~ "</p><p>" ~ p2 ~ "</p></article>",raw).records[0].flattenedTextComparison);
 }

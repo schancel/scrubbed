@@ -37,3 +37,72 @@ failed-payload metadata difference. Ownership profiles remain explicit
 comparison references with their previously versioned mask and options.
 
 Baseline measurement pending.
+
+## Released historical-development baseline
+
+The immutable v1.2.0 runtime was compiled with normal and counted native
+Lexbor instrumentation. Only the 46 previously approved development pages
+were used, never any prior holdout or new validation/final. Ten balanced
+rotations with one and four workers for ten main modes; four rotations
+for four ownership modes; 53,360 timed native attempts total. All 28
+worker-mode output digests match counted and ordinary runs. In each
+46-page cycle, 42 records emitted, three quarantined before parse, and one
+quarantined after parse. Counted parse calls per attempt fell from 1.8696
+(sequential) to 0.9348 (fused); emitted content and metadata values matched
+exactly, while intentional failure-payload differences remain visible.
+These measurements are local shared-workstation observations under load,
+not standalone process/CLI latency or a new held-out quality estimate.
+
+| Actual released main mode, 1 worker | p50 ms | p95 ms | RSS MiB | Docs/s incl. verifier |
+|---|---:|---:|---:|---:|
+| Raw plain | 1.80 | 3.32 | 26.58 | 564 |
+| Metadata + sequential plain | 3.65 | 6.32 | 54.31 | 300 |
+| Fused plain | 1.99 | 3.42 | 29.61 | 524 |
+| Raw Markdown | 1.82 | 3.73 | 27.28 | 527 |
+| Metadata + sequential Markdown | 3.67 | 6.29 | 53.92 | 286 |
+| Fused Markdown | 2.02 | 3.78 | 34.59 | 482 |
+| Sequential explicit renderer | 3.65 | 6.43 | 53.81 | 290 |
+| Fused explicit renderer | 1.99 | 3.77 | 34.45 | 493 |
+| Sequential auto charset | 3.76 | 6.38 | 53.84 | 287 |
+| Fused auto charset | 2.10 | 3.83 | 34.58 | 487 |
+| Ownership default | 2.48 | 4.67 | 50.52 | 398 |
+| Ownership fused | 2.50 | 5.44 | 52.70 | 361 |
+| Ownership mask511 | 4.18 | 12.98 | 53.06 | 176 |
+| Ownership mask511 source | 3.81 | 9.90 | 50.60 | 216 |
+
+Complete worker metrics, paired ratios, exact cohort/artifact hashes and
+parse counts: `experiments/html_semantic/evidence/post-release-v120-historical-baseline.json`.
+
+## Released native Parquet flat-package scaling
+
+This is the standalone existing `parquet-d` package, **not** a released
+root CLI adapter. The authored synthetic seven-column (ordinal, content,
+nullable title, word count, nullable score/retained, SHA-256 fingerprint)
+fixture checks every value in both directions against PyArrow 25.0.1 and
+DuckDB 1.5.6. Cases use null/empty/Unicode distinctions and deterministic
+repeated or hash-derived high-entropy content. Three independent process
+runs for each of nine cases (2k, 20k, 100k rows at 1024 content bytes,
+1MiB native row-group target, repeat/zstd, entropy/zstd, entropy/uncompressed).
+All 162 processes verified, with identical writer SHA-256 across repetitions.
+
+| Native writer, synthetic rows | Profile/codec | Peak RSS MiB | Median generation + write s |
+|---|---|---:|---:|
+| 2k | repeat/zstd | 8.9 | 0.019 |
+| 20k | repeat/zstd | 12.8 | 0.115 |
+| 100k | repeat/zstd | 18.8 | 0.775 |
+| 2k | entropy/zstd | 12.3 | 0.037 |
+| 20k | entropy/zstd | 28.8 | 0.284 |
+| 100k | entropy/zstd | 113.4 | 1.838 |
+| 2k | entropy/uncompressed | 10.6 | 0.025 |
+| 20k | entropy/uncompressed | 47.6 | 0.466 |
+| 100k | entropy/uncompressed | 213.9 | 1.215 |
+
+The released `ParquetWriter` limits uncompressed row-group buffering but
+accumulates the finished file in memory. Entropy and uncompressed growth
+show why a file-oriented writer matters. Native reader memory also grows
+with touched memory-mapped file pages; no claim of bounded total RSS is
+made. PyArrow and DuckDB RSS include interpreter and native library startup;
+all read timing includes cell verification and synthetic generation.
+These results are not a pure compressor or competing-engine speed claim.
+Full per-process resource evidence and synthetic file hashes:
+`experiments/html_semantic/evidence/post-release-parquet-flat-baseline.json`.

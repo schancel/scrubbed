@@ -1,0 +1,267 @@
+{
+  "input_seals": [
+    "3a583c75f56537aa4293708054ca0c33553d57dd11a884d50fd1d32c0cdca594",
+    "c8d2dc4f18e14e6e834b17f0a9e3e1b04fa7493b6a63fe3ba5d675fa58ff754c",
+    "c92eeee18c37d66aa50d980491dada8387071f86c91ba93739b405fb1bf170e2"
+  ],
+  "cohorts": {
+    "editorial-final": {
+      "seal": "3a583c75f56537aa4293708054ca0c33553d57dd11a884d50fd1d32c0cdca594",
+      "kind": "editorial",
+      "pages": 22,
+      "domains": 4,
+      "families": 4,
+      "languages": {
+        "en": 13,
+        "fa": 7,
+        "zh": 2
+      }
+    },
+    "editorial-final-supplement": {
+      "seal": "c92eeee18c37d66aa50d980491dada8387071f86c91ba93739b405fb1bf170e2",
+      "kind": "editorial",
+      "pages": 8,
+      "domains": 1,
+      "families": 1,
+      "languages": {
+        "en": 8
+      }
+    },
+    "forum-final": {
+      "seal": "c8d2dc4f18e14e6e834b17f0a9e3e1b04fa7493b6a63fe3ba5d675fa58ff754c",
+      "kind": "mixed",
+      "pages": 8,
+      "domains": 1,
+      "families": 1,
+      "languages": {
+        "en": 8
+      }
+    }
+  },
+  "corpus_registry_sha": "c7dcfb6c19523a59a685ef5c111c3a37ccee7525ad384164e76dcfea2deafe22",
+  "plan_sha": "b8b3ada353b978d589f836c2df8667e49468f6c751decdc51ae80f57b2965929",
+  "modes": {
+    "legacy": {
+      "commit": "9781f210c10af8adc7ce6fde159676425d81dae3",
+      "route": "legacy",
+      "options": {}
+    },
+    "prior": {
+      "commit": "5eb24db6abfe59112c043c47b4f8d6ea3fa6ca49",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true
+      }
+    },
+    "candidate-old-options": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true
+      }
+    },
+    "only-generalize-alternates": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true,
+        "generalize-alternates": true
+      }
+    },
+    "only-generalize-discussion": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true,
+        "generalize-discussion": true
+      }
+    },
+    "only-generalize-structured-alternates": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true,
+        "generalize-structured-alternates": true
+      }
+    },
+    "only-include-document-support": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true,
+        "include-document-support": true
+      }
+    },
+    "only-include-primary-column-support": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true,
+        "include-document-support": true,
+        "include-primary-column-support": true
+      }
+    },
+    "only-reconcile-source-evidence": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true,
+        "reconcile-source-evidence": true
+      }
+    },
+    "only-recover-fragmented-editorial": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true,
+        "recover-fragmented-editorial": true
+      }
+    },
+    "only-recover-unclassified-editorial": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true,
+        "recover-unclassified-editorial": true
+      }
+    },
+    "only-repair-source-table-headers": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true,
+        "repair-source-table-headers": true
+      }
+    },
+    "combined": {
+      "commit": "b34b951037d4b382ec0486130d827344b183014a",
+      "route": "ownership",
+      "options": {
+        "annotate-source-metadata": true,
+        "include-alternates": true,
+        "include-discussion-graph": true,
+        "include-region-evidence": true,
+        "owned-editorial": true,
+        "source-url-from-record-key": true,
+        "include-source-identity": true,
+        "preserve-join-controls": true,
+        "generalize-alternates": true,
+        "generalize-discussion": true,
+        "generalize-structured-alternates": true,
+        "include-document-support": true,
+        "include-primary-column-support": true,
+        "reconcile-source-evidence": true,
+        "recover-fragmented-editorial": true,
+        "recover-unclassified-editorial": true,
+        "repair-source-table-headers": true
+      }
+    }
+  },
+  "lexbor_sha": "29bd87363848a765cb7c5daec70ba5e693f6cfc5c7c0a418d6ecfa32d1f6c466",
+  "binaries": {
+    "legacy": "60456a0f241412acb418359105c5eed46739915df97b8513ce8061d20c4e8b7b",
+    "prior": "a220b841f8a2e9951987350fc7f117d99aaf4cb298094dbb3ad302a4a72ad62f",
+    "candidate-old-options": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696",
+    "only-generalize-alternates": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696",
+    "only-generalize-discussion": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696",
+    "only-generalize-structured-alternates": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696",
+    "only-include-document-support": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696",
+    "only-include-primary-column-support": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696",
+    "only-reconcile-source-evidence": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696",
+    "only-recover-fragmented-editorial": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696",
+    "only-recover-unclassified-editorial": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696",
+    "only-repair-source-table-headers": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696",
+    "combined": "9f98d53b8cce10d56f7efe8880aee2b4b29a547d62848299d391b41a4b62e696"
+  },
+  "evaluation_commit": "c2667e96caa71e4d794889f3e321d9eb1ef28491",
+  "projection_evaluator_commit": "762c6f92cb2ffe30fe0f8e86cf56943c9d381d60",
+  "smoke_rows": 651,
+  "activation_smoke": {
+    "recover-fragmented-editorial": "native-positive-isolated-and-combined; disabled-prior-exact",
+    "recover-unclassified-editorial": "native-positive-isolated-and-combined; disabled-prior-exact",
+    "repair-source-table-headers": "native-positive-isolated-and-combined; disabled-prior-exact",
+    "include-document-support": "native-positive-isolated-and-combined; disabled-prior-exact",
+    "include-primary-column-support": "native-positive-isolated-and-combined; disabled-prior-exact",
+    "generalize-alternates": "native-positive-isolated-and-combined; disabled-prior-exact",
+    "generalize-structured-alternates": "native-positive-isolated-and-combined; disabled-prior-exact",
+    "generalize-discussion": "native-positive-isolated-and-combined; disabled-prior-exact",
+    "reconcile-source-evidence": "native-positive-isolated-and-combined; disabled-prior-exact"
+  }
+}

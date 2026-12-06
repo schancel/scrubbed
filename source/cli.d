@@ -1151,15 +1151,25 @@ private bool isWarcInputPath(string path, out WarcFileFormat format) {
     return false;
 }
 
-private bool planHasStageImplementation(ref RuntimePlanV1 plan, string implementation) {
-    if (plan.isDispatch) {
-        foreach (ref stage; plan.dispatch.common.stages)
-            if (stage.declaration.key == implementation) return true;
-        return false;
+private bool stageListHasSourceMetadataAnnotation(const(JobStageSpec)[] stages) {
+    foreach (ref stage; stages) {
+        if (stage.implementation == "html-metadata-annotate")
+            return true;
+        if (auto opt = "annotate-source-metadata" in stage.options) {
+            if (opt.type == JobOptionType.boolean && opt.asBoolean())
+                return true;
+        }
     }
-    foreach (ref stage; plan.linear.stages)
-        if (stage.declaration.key == implementation) return true;
     return false;
+}
+
+private bool planHasSourceMetadataAnnotation(ref RuntimePlanV1 plan) {
+    if (plan.isDispatch) {
+        auto spec = parseDispatchJobJsonV1(plan.canonical);
+        return stageListHasSourceMetadataAnnotation(spec.common.stages);
+    }
+    auto spec = parseJobJson(plan.canonical);
+    return stageListHasSourceMetadataAnnotation(spec.stages);
 }
 
 private DocumentMetadata attachWarcMetadata(DocumentMetadata metadata,
@@ -1289,8 +1299,7 @@ private int runWarcInput(string inputPath, WarcFileFormat format,
         }
     }
 
-    const bool attachStandardMeta = !planHasStageImplementation(runtimePlan,
-        "html-metadata-annotate");
+    const bool attachStandardMeta = !planHasSourceMetadataAnnotation(runtimePlan);
     auto converter = new WarcDocumentConverter(inputPath);
     size_t succeeded, failed, quarantined, skipped;
     size_t[string] quarantineReasons;
@@ -1354,6 +1363,21 @@ private int runWarcInput(string inputPath, WarcFileFormat format,
                 final switch (event.kind) {
                     case EventKind.emitted:
                         if (jsonlOutput) {
+                            auto text = cast(string) event.payload.content.copy();
+                            try {
+                                validate(text);
+                            } catch (UTFException error) {
+                                ++quarantined;
+                                auto reason = invalidEncodingReason(error);
+                                ++quarantineReasons[quarantineReasonCategory(reason)];
+                                if (explain) {
+                                    auto explainLine = explanationRecord(inputPath, outputPath,
+                                        chainLabel, "quarantined", reason);
+                                    if (stdoutJsonl) stderr.writeln(explainLine);
+                                    else writeln(explainLine);
+                                }
+                                break;
+                            }
                             JSONValue recordJson = JSONValue(string[string].init);
                             recordJson["source_key"] = JSONValue(
                                 attempt.document.source.sourceKey);
@@ -1361,8 +1385,7 @@ private int runWarcInput(string inputPath, WarcFileFormat format,
                             recordJson["warc_date"] = JSONValue(attempt.warcDate);
                             recordJson["output_name"] = JSONValue(
                                 event.payload.document.outputName.text);
-                            recordJson["text"] = JSONValue(
-                                cast(string) event.payload.content.copy());
+                            recordJson["text"] = JSONValue(text);
                             auto line = recordJson.toString() ~ "\n";
                             if (!dryRun) {
                                 if (stdoutJsonl) {
@@ -6157,4 +6180,74 @@ unittest {
         sidecarText.canFind("warc-target-uri") &&
         sidecarText.canFind("warc-date"),
         "WARC metadata sidecar must contain WARC-Target-URI and WARC-Date");
+
+    // 4. Regression: WARC + html-main-content with annotate-source-metadata=true on
+    //    HTML containing <link rel="canonical"> and <meta property="article:published_time">
+    //    must not collide with pre-populated standard url/date fields.
+    {
+        auto annotatedHtml = appender!string;
+        annotatedHtml.put("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n");
+        annotatedHtml.put(`<html><head><title>Annotated Story</title>`);
+        annotatedHtml.put(`<link rel="canonical" href="https://canonical.example.org/story">`);
+        annotatedHtml.put(`<meta property="article:published_time" content="2026-11-15">`);
+        annotatedHtml.put(`</head><body><article><h1>Annotated Story</h1><p>`);
+        foreach (_; 0 .. 12) annotatedHtml.put(sentence);
+        annotatedHtml.put(`</p></article></body></html>`);
+
+        auto annWarc = buildPath(rootDir, "annotated.warc.gz");
+        write(annWarc, gzipMember(makeWarcRecord("response", "ann-1",
+            "https://example.org/annotated-story", "2026-12-06T03:00:00Z",
+            "application/http; msgtype=response",
+            cast(const(ubyte)[]) annotatedHtml.data)));
+        auto annOutDir = buildPath(rootDir, "ann-out");
+        auto annSideDir = buildPath(rootDir, "ann-side");
+        auto annExit = runApp(["scrubbed", "--input", annWarc, "--output", annOutDir,
+            "--sidecar-output", annSideDir,
+            "--stage", "main=html-main-content",
+            "--stage-option", "annotate-source-metadata=true",
+            "--stage", "pub=document-metadata-publish"]);
+        requireCli(annExit == 0,
+            "WARC + html-main-content annotate-source-metadata=true must succeed without standard-field collision");
+        auto annSidecar = buildPath(annSideDir,
+            "record-000001-example-org-annotated-story.html.document-metadata.json");
+        requireCli(exists(annSidecar), "annotated WARC sidecar must exist");
+        auto annSideText = readText(annSidecar);
+        requireCli(annSideText.canFind("https://canonical.example.org/story") &&
+            annSideText.canFind("2026-11-15") &&
+            annSideText.canFind("warc-target-uri") &&
+            annSideText.canFind("warc-date"),
+            "annotated WARC sidecar must preserve HTML canonical url/date and WARC extension provenance");
+    }
+
+    // 5. Regression: WARC JSONL output must validate UTF-8 and quarantine non-UTF-8
+    //    payloads instead of emitting raw invalid UTF-8 bytes into JSONL.
+    {
+        auto invalidBlock = (cast(const(ubyte)[]) "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n") ~
+            cast(const(ubyte)[]) [0xFF, 0xFE, 0x80];
+        auto validBlock = cast(const(ubyte)[]) "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nvalid utf8 text";
+        ubyte[] mixedGz;
+        mixedGz ~= gzipMember(makeWarcRecord("response", "bad-utf8",
+            "https://example.org/bad-utf8", "2026-12-06T04:00:00Z",
+            "application/http; msgtype=response", invalidBlock));
+        mixedGz ~= gzipMember(makeWarcRecord("response", "good-utf8",
+            "https://example.org/good-utf8", "2026-12-06T04:01:00Z",
+            "application/http; msgtype=response", validBlock));
+        auto mixedWarc = buildPath(rootDir, "mixed-utf8.warc.gz");
+        write(mixedWarc, mixedGz);
+
+        auto mixedJsonl = buildPath(rootDir, "mixed-utf8.jsonl");
+        auto mixedExit = runApp(["scrubbed", "--input", mixedWarc, "--output", mixedJsonl,
+            "--stage", "pass=text-transform"]);
+        requireCli(mixedExit == 1,
+            "WARC JSONL run with invalid UTF-8 payload must quarantine and exit 1");
+        auto rawOut = readText(mixedJsonl);
+        validate(rawOut);
+        auto lines = rawOut.splitLines();
+        requireCli(lines.length == 1,
+            "WARC JSONL output must omit quarantined non-UTF-8 record and emit only the valid one");
+        auto parsed = parseJSON(lines[0]);
+        requireCli(parsed["target_uri"].str == "https://example.org/good-utf8" &&
+            parsed["text"].str == "valid utf8 text",
+            "valid UTF-8 record must still be emitted cleanly in WARC JSONL");
+    }
 }

@@ -39,3 +39,13 @@ author 25/25, canonical and site 30/30, language 24/30, published calendar
 day 21/27, modified day 12/20, publisher 0/12. No lazy positives in final.
 The candidate therefore does not claim broad final editorial improvement,
 universal forum support, or complete source metadata recovery.
+
+Independent coordinator cross-check after final: all three published aggregate,
+freeze and SUCCESS checksums match the custodian's reported hashes; public
+aggregate 1,811 rows confirms 30 editorial pages, prior and combined macro
+F1 0.9329903959674773 and micro F1 0.9813550666486018, 14 forum pages and 68
+expected bodies with none recovered, exact alternate payload 6/6 and residual
+28/28, false-known-residual count 126→73, witness spans 96→149. Re-reviewed
+exact frozen runtime 9c60052 is composed of byte-identical independently
+reviewed stage/transport/package code and no unreviewed material feature
+changes. Final admission is consumed and must not be repeated.

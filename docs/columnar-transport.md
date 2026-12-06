@@ -321,3 +321,28 @@ lazy witnesses and injected unapproved region author were rejected. See
 [aggregate proof](../experiments/columnar/evidence/generalized-profile-interop.json).
 This is an authored-only interoperability and policy proof, not corpus quality
 evidence. No release or native Arrow IPC capability is implied.
+
+## Intentional schema boundary and next typed transport contract
+
+The native standard metadata domain currently has exactly four keys (title,
+author, date, URL), all represented here with explicit value/state/source
+columns. Source reconciliation can also yield source language, publisher,
+site name, modification date, source identity and richer conflict evidence
+outside that standard-key domain. They are **not** implicitly admitted by
+either licensed schema-v1 profile. Nor is the licensed transport a full
+private article/reaction/alternate archive. The generalized profile preserves
+the exact permitted source-region section (including corroborated lazy
+image evidence) but still withholds unclassified editorial candidates and
+all reader/alternate payload; an extraction success is not a licensing
+decision.
+
+A future explicit internal source-metadata relation should use a versioned
+producer/profile/capture/child key and typed nullable per-field values with
+separate present/absent/withheld/ambiguous state and source-stage provenance.
+Keep source publication and modification literals separate from the typed
+UTC observation timestamp; do not cast ambiguous source literals to UTC.
+Define permitted fields individually, test equivalence to exact native
+evidence and reject unknown schema/roles. Any private full-event relation
+requires separate custody/retention/deletion authorization; it must not be
+consumed by the licensed exporter by default. This is distinct from
+FairGazette's existing k-anonymous rollup product and from Arrow IPC support.

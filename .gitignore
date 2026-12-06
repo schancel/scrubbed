@@ -1,5 +1,5 @@
 .dub
-scrubbed
+/scrubbed
 scrubbed-test-*
 scrubbed.so
 scrubbed.dylib

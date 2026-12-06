@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>scrubbed</title>
-    <meta name="description" content="Local tools for cleaning web text into training and evaluation corpora: encoding repair, content extraction, PII scanning, language ID, and deduplication.">
+    <meta name="description" content="Fast, deterministic, bounded-memory static-HTML, WARC/1.1, and text-cleaning engine — available as a native CLI binary and embeddable C/Rust/Python shared library (libscrubbed).">
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1a1a1a; line-height: 1.6; background: #fff; }
@@ -62,18 +62,25 @@
         .install-label { margin: 0.75rem 0 0.35rem; font: 0.72rem monospace; text-transform: uppercase; letter-spacing: 1px; color: #666; }
         .usage-group { margin: 1.5rem 0; }
         .usage-group h3 { margin-bottom: 0.45rem; font-family: monospace; font-size: 0.8rem; }
+        .scope-grid { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; }
+        .scope-card { flex: 1 1 280px; border: 1px solid #ddd; padding: 1rem; }
+        .scope-card h3 { font-family: monospace; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 0.6rem; }
+        .scope-card.is { border-color: #1a1a1a; }
+        .scope-card ul { padding-left: 1.1rem; font-size: 0.9rem; }
+        .scope-card li { margin-bottom: 0.45rem; }
     </style>
 </head>
 <body>
 <main>
     <header>
         <h1>scrubbed</h1>
-        <p class="tagline">One native binary for turning raw web pages into clean training and evaluation data.</p>
+        <p class="tagline">Fast, deterministic, bounded-memory HTML, WARC, and text cleaning — as a native CLI binary or embeddable C, Rust, and Python library.</p>
         <nav class="jump" aria-label="Jump to section">
             <ul>
-                <li><a href="#why">Why</a></li>
+                <li><a href="#why">Scope</a></li>
                 <li><a href="#see-it-work">Demo</a></li>
                 <li><a href="#verified">Benchmarks</a></li>
+                <li><a href="#bindings">C / Rust / Python</a></li>
                 <li><a href="#install">Install</a></li>
                 <li><a href="#usage">Usage</a></li>
                 <li><a href="#status">Status</a></li>
@@ -82,15 +89,35 @@
         <div class="links header-links">
             <a href="https://github.com/schancel/scrubbed" target="_blank" rel="noopener">Source</a>
             <a href="https://github.com/schancel/scrubbed#readme" target="_blank" rel="noopener">README</a>
+            <a href="https://github.com/schancel/scrubbed/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+            <a href="https://github.com/schancel/scrubbed/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
         </div>
     </header>
 
-    <h2 id="why">Why</h2>
-    <p>Encoding damage, boilerplate, personal information (PII), and duplicate pages quietly degrade training data. Fixing them often means chaining several Python tools. Their dependencies may conflict and force separate environments. Deployment can also involve building or pulling large container images before the first document is processed.</p>
-    <p>scrubbed puts encoding repair, main-content extraction, and PII scanning in one native binary, with language ID and near-duplicate decisions as optional stages. That means one artifact to deploy and fewer handoffs between tools.</p>
+    <h2 id="why">What scrubbed is &mdash; and is not</h2>
+    <p>Cleaning scraped web data usually means gluing together separate Python packages (<code>ftfy</code>, <code>trafilatura</code>, <code>langdetect</code>, <code>Presidio</code>, <code>datasketch</code>), paying for interpreter startup, copies between stages, and large container images. <strong>scrubbed</strong> consolidates the deterministic static-HTML and text-cleaning layer into one native engine &mdash; runnable as a single CLI binary or embedded in-process via <code>libscrubbed</code> from C, Rust, or Python.</p>
+    <div class="scope-grid">
+        <div class="scope-card is">
+            <h3>What scrubbed IS</h3>
+            <ul>
+                <li><strong>Static HTML, WARC/1.1 &amp; text engine:</strong> mojibake repair, boilerplate-stripped extraction (plain text, Markdown, CSV, XML, TEI XML), structured field extraction, ownership-aware splitting, model-free language ID, L1 PII scan/mask/redact, and MinHash near-dedup.</li>
+                <li><strong>Bounded-memory &amp; deterministic:</strong> predictable RSS, strict byte limits, atomic writes, resumable manifests, and reproducible output.</li>
+                <li><strong>CLI + embeddable library:</strong> stream files, JSONL, or <code>.warc</code>/<code>.warc.gz</code>/<code>.warc.zst</code> archives on the CLI, or call <code>libscrubbed</code> directly from C, Rust, or Python workers.</li>
+            </ul>
+        </div>
+        <div class="scope-card">
+            <h3>What scrubbed is NOT</h3>
+            <ul>
+                <li><strong>Not a headless browser:</strong> no JavaScript execution or SPA rendering (not a Firecrawl/Playwright replacement).</li>
+                <li><strong>Not an OCR / PDF layout engine:</strong> does not replace Docling or Unstructured for scanned PDFs or slide decks.</li>
+                <li><strong>Not neural NER / legal de-identification:</strong> <code>pii-four-class</code> is deterministic L1 pattern/checksum matching (email, phone, card, IPv4) &mdash; a fast pre-filter, not standalone HIPAA/GDPR NER.</li>
+                <li><strong>Not a cluster scheduler:</strong> run it inside your Ray, DataTrove, Spark, Slurm, or Kubernetes workers.</li>
+            </ul>
+        </div>
+    </div>
 
-    <h2 id="fit">Where this fits in a training pipeline</h2>
-    <p>scrubbed collects pages, cleans files to text, and transforms selected fields in existing JSONL streams.</p>
+    <h2 id="fit">Where this fits in a pipeline</h2>
+    <p>scrubbed crawls static pages, streams WARC/1.1 archives, cleans HTML/text directories, transforms selected JSONL fields, or runs in-process inside Rust/Python/C workers.</p>
     <div class="pipeline-steps">
         <div class="step here">Collect<br><span style="font-size:0.78rem;font-weight:normal;">scrubbed crawl</span></div>
         <div class="arrow">&rarr;</div>
@@ -149,7 +176,7 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
     <p>Repairs encoding damage, extracts the article, captures metadata, scans for common PII, and writes an audit sidecar.</p>
 
     <h2 id="verified">Benchmarks and comparison checks</h2>
-    <p class="note">Methods: <a href="https://github.com/schancel/scrubbed/blob/main/benchmarks/ftfy_corpus.d" target="_blank" rel="noopener">ftfy correctness</a>, <a href="https://github.com/schancel/scrubbed/blob/main/benchmarks/external_comparator.d" target="_blank" rel="noopener">language and PII</a>, <a href="https://github.com/schancel/scrubbed/tree/main/examples/pipeline-benchmark" target="_blank" rel="noopener">matched pipeline and extraction</a>, and <a href="https://github.com/schancel/scrubbed/blob/main/benchmarks/mojibake_scale.d" target="_blank" rel="noopener">mojibake speed</a>.</p>
+    <p class="note">All timings below were measured on a single <strong>Apple Silicon (M4)</strong> machine using reproducible scripts in this repo: <a href="https://github.com/schancel/scrubbed/tree/main/examples/pipeline-benchmark" target="_blank" rel="noopener">matched pipeline &amp; extraction (<code>run.sh</code>)</a>, <a href="https://github.com/schancel/scrubbed/blob/main/benchmarks/ftfy_corpus.d" target="_blank" rel="noopener">ftfy correctness</a>, <a href="https://github.com/schancel/scrubbed/blob/main/benchmarks/external_comparator.d" target="_blank" rel="noopener">language and PII</a>, and <a href="https://github.com/schancel/scrubbed/blob/main/benchmarks/mojibake_scale.d" target="_blank" rel="noopener">mojibake speed</a>. Speed benchmarks used Trafilatura 2.4.0; the 525-article held-out F1 evaluation was run against pinned Trafilatura 2.2.0.</p>
     <h3 class="comparison-heading">Overall matched pipeline &amp; footprint</h3>
     <div class="stats">
         <div class="stat-card">
@@ -178,8 +205,8 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
         </div>
         <div class="stat-card">
             <span class="big">92&times;</span>
-            <span class="label">pii-four-class vs. Microsoft Presidio</span>
-            <p>2,000 documents (email, phone, card, IPv4): scrubbed <strong>0.105s</strong> / <strong>26.9&nbsp;MiB</strong> RSS vs. Presidio&nbsp;2.2.366 (spaCy&nbsp;sm) at <strong>9.65s</strong> / <strong>163.7&nbsp;MiB</strong> RSS, with <strong>21/21</strong> exact fixture agreement.</p>
+            <span class="label">L1 4-class PII pre-filter vs. Presidio / spaCy pipeline</span>
+            <p>2,000 documents (email, phone, card, IPv4): scrubbed <strong>0.105s</strong> / <strong>26.9&nbsp;MiB</strong> RSS vs. Presidio&nbsp;2.2.366 (spaCy&nbsp;sm) at <strong>9.65s</strong> / <strong>163.7&nbsp;MiB</strong> RSS, with <strong>21/21</strong> exact fixture agreement. Measures deterministic L1 pattern/checksum pre-filtering against Presidio's full spaCy pipeline overhead &mdash; not neural NER equivalence.</p>
         </div>
         <div class="stat-card">
             <span class="big">8.1&times;</span>
@@ -203,25 +230,51 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
         </div>
         <div class="stat-card">
             <span class="big">1.33&times; / 9.7 MiB</span>
-            <span class="label">WARC/1.1 extraction (D library) vs. fastwarc + Resiliparse &amp; warcio + Trafilatura</span>
-            <p>400 gzipped WARC/1.1 HTTP records (11.4&nbsp;MiB HTML): scrubbed&nbsp;1.5.0's <code>warc-reader</code> + zero-copy Lexbor tree ran in <strong>0.115s</strong> / <strong>9.7&nbsp;MiB</strong> RSS vs. fastwarc&nbsp;2.1.0 + Resiliparse&nbsp;2.1.0 (0.153s / 28.2&nbsp;MiB) and warcio&nbsp;1.8.2 + Trafilatura&nbsp;2.4.0 (1.363s / 45.2&nbsp;MiB).</p>
+            <span class="label">WARC/1.1 extraction vs. fastwarc + Resiliparse &amp; warcio + Trafilatura</span>
+            <p>400 gzipped WARC/1.1 HTTP records (11.4&nbsp;MiB HTML): scrubbed's <code>warc-reader</code> + zero-copy Lexbor tree ran in <strong>0.115s</strong> / <strong>9.7&nbsp;MiB</strong> RSS vs. fastwarc&nbsp;2.1.0 + Resiliparse&nbsp;2.1.0 (0.153s / 28.2&nbsp;MiB) and warcio&nbsp;1.8.2 + Trafilatura&nbsp;2.4.0 (1.363s / 45.2&nbsp;MiB). Also available directly on the CLI via <code>scrubbed run --input shard.warc.gz</code>.</p>
         </div>
     </div>
 
+    <h2 id="bindings">Embed in C, Rust, or Python (<code>libscrubbed</code>)</h2>
+    <p>Build the self-contained shared library (7 exported <code>scrubbed_*</code> symbols, zero <code>libcurl</code> or shared-druntime dependencies, automatic thread attach/detach for foreign OS threads):</p>
+    <pre>dub build --compiler=ldc2 --build=release --config=ffi</pre>
+
+    <div class="usage-group">
+        <h3>Rust (<a href="https://github.com/schancel/scrubbed/tree/main/bindings/rust" target="_blank" rel="noopener">bindings/rust</a>)</h3>
+        <pre>use scrubbed::{extract_main_content_markdown, fix_mojibake, scan_pii, ExtractOutcome};
+
+let repaired = fix_mojibake("Hello â€” donâ€™t stop")?;
+if let ExtractOutcome::Selected(md) = extract_main_content_markdown(html_bytes)? {
+    println!("{md}");
+}
+let pii = scan_pii("Email alice@example.com", true)?;</pre>
+    </div>
+
+    <div class="usage-group">
+        <h3>Python (<a href="https://github.com/schancel/scrubbed/tree/main/bindings/python" target="_blank" rel="noopener">bindings/python</a>, zero dependencies)</h3>
+        <pre>import scrubbed
+
+text = scrubbed.fix_mojibake("schÃ¶n")
+md = scrubbed.extract_main_content(html, markdown=True)
+data = scrubbed.structured_extract(html)
+cleaned, flagged = scrubbed.scan_pii("Email alice@example.com", redact=True)
+lang = scrubbed.detect_language("The quick brown fox jumps over the lazy dog.")</pre>
+    </div>
+    <p class="note">C header: <a href="https://github.com/schancel/scrubbed/blob/main/include/scrubbed.h" target="_blank" rel="noopener">include/scrubbed.h</a>. Rust and Python bindings are safe to call from worker pools (<code>std::thread</code>, Tokio, Rayon, <code>ThreadPoolExecutor</code>).</p>
+
     <h2 id="also-shipped">Other capabilities</h2>
     <ul>
-        <li>Main-content or full-page Markdown export, preserving headings, tables, lists, links, and emphasis.</li>
+        <li>Direct CLI WARC/1.1 streaming (<code>.warc</code>, <code>.warc.gz</code>, <code>.warc.zst</code>) on <code>scrubbed run</code> into per-record output directories or JSONL with <code>WARC-Target-URI</code> and <code>WARC-Date</code> metadata.</li>
+        <li>Main-content or full-page Markdown export, plus CSV, generic XML, and TEI P5 XML, preserving headings, tables, lists, links, and emphasis.</li>
         <li>Opt-in ownership-aware HTML splitting (<code>html-ownership-split</code>) separating editorial articles, reader discussions, forums, and structured evidence sections (<code>semantic-document:v1</code>, <code>ownership-region:v1</code>, <code>alternate-representations:v1</code>, <code>discussion-graph:v1</code>).</li>
-        <li>Deterministic structured field extraction (<code>html-structured-extract</code>) across Schema.org JSON-LD, HTML Microdata, meta tags, EN/ES heuristics, and declarative CSS/regex <code>field-specs</code> (15,356&nbsp;docs/s standalone; 5,149&nbsp;docs/s in a full 5-stage JSONL pass with inline <code>_scrubbed.fields</code> and opt-in <code>pii-four-class</code> <code>mode=text:redact</code>).</li>
+        <li>Deterministic structured field extraction (<code>html-structured-extract</code>) across Schema.org JSON-LD, HTML Microdata, meta tags, EN/ES heuristics, and declarative CSS/regex <code>field-specs</code> (15,356&nbsp;docs/s standalone; 5,149&nbsp;docs/s in a full 5-stage JSONL pass with inline <code>_scrubbed.fields</code> and opt-in <code>pii-four-class</code> <code>mode=redact</code>).</li>
         <li>Bounded CLI JSONL split-fanout (<code>--jsonl-split-fanout</code>) with per-child <code>document-metadata:v2</code> sidecars and atomic per-root quarantine.</li>
         <li>Bounded native Parquet export and verification (<code>columnar-export</code> / <code>columnar-verify</code>) with streaming RSS bounds and PyArrow/DuckDB reciprocal interop.</li>
-        <li>PII report, mask, and redact modes for email, phone, card, and IPv4 data.</li>
+        <li>L1 PII report, mask, and redact modes for email, phone, card, and IPv4 data.</li>
         <li>Exact-byte and native MinHash deduplication for document shards.</li>
-        <li>Deterministic, model-free language identification.</li>
-        <li>Quality signals for repetitive or malformed text.</li>
-        <li>HTML entity decoding, text normalization, and selective JSONL streaming.</li>
-        <li>Parallel file processing, atomic output, and resumable runs.</li>
-        <li>A local, multithreaded, resumable crawler.</li>
+        <li>Deterministic, model-free language identification (17 languages: 11 Latin-script + 6 Brahmic-family).</li>
+        <li>Quality signals for repetitive or malformed text, HTML entity decoding (all 2,231 WHATWG named references), and resumable local runs.</li>
+        <li>Minimal non-root <a href="https://github.com/schancel/scrubbed/blob/main/Dockerfile" target="_blank" rel="noopener">Dockerfile</a>, <a href="https://github.com/schancel/scrubbed/blob/main/SECURITY.md" target="_blank" rel="noopener">SECURITY.md</a>, and CycloneDX 1.5 SBOM generator (<code>scripts/generate_sbom.d</code>).</li>
     </ul>
 
     <h2 id="examples">Examples</h2>
@@ -258,23 +311,32 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
     </div>
 
     <div class="usage-group">
-        <h3>Common commands</h3>
+        <h3>Common commands &amp; WARC/1.1 streaming</h3>
         <pre>./scrubbed clean-web-document --input page.html --output page.txt
 ./scrubbed clean-web-document --input pages/ --output clean/ --threads 4
 ./scrubbed extract --input page.html --output article.md \
     --format main-content-markdown
+./scrubbed run --list-stages
+./scrubbed run --input shard.warc.gz --output - \
+    --stage main=html-main-content
 ./scrubbed crawl --seeds seeds.txt --corpus-dir crawled/ \
     --db crawl.sqlite --concurrency 4 --max-pages 200</pre>
     </div>
 
     <div class="usage-group">
-        <h3>Custom pipeline</h3>
+        <h3>Custom pipeline (untyped stage options)</h3>
         <pre>./scrubbed run --input page.html --output page.out \
     --sidecar-output page.document-metadata.json \
     --stage clean=text-transform --filter fix-mojibake \
     --stage extract=html-main-content \
-    --stage scan=pii-four-class \
+    --stage scan=pii-four-class --stage-option mode=redact \
     --stage publish=document-metadata-publish</pre>
+    </div>
+
+    <div class="usage-group">
+        <h3>Container image</h3>
+        <pre>docker build -t scrubbed .
+docker run --rm -i scrubbed clean-web-document --help</pre>
     </div>
 
     <div class="usage-group">
@@ -309,7 +371,7 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
     <p class="note">Support is optional; the project remains fully open.</p>
 
     <footer>
-        <p><a href="https://github.com/schancel/scrubbed/blob/main/LICENSE" target="_blank" rel="noopener">MIT licensed</a> &middot; <a href="https://github.com/schancel/scrubbed" target="_blank" rel="noopener">Source</a> &middot; <a href="https://github.com/schancel/scrubbed/tree/main/benchmarks" target="_blank" rel="noopener">Verify the numbers yourself</a> &middot; <a href="https://github.com/schancel/scrubbed/issues" target="_blank" rel="noopener">Open issues</a> &middot; <a href="https://schancel.github.io" target="_blank" rel="noopener">#!blag</a></p>
+        <p><a href="https://github.com/schancel/scrubbed/blob/main/LICENSE" target="_blank" rel="noopener">MIT licensed</a> &middot; <a href="https://github.com/schancel/scrubbed" target="_blank" rel="noopener">Source</a> &middot; <a href="https://github.com/schancel/scrubbed/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a> &middot; <a href="https://github.com/schancel/scrubbed/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a> &middot; <a href="https://github.com/schancel/scrubbed/blob/main/CITATION.cff" target="_blank" rel="noopener">Cite</a> &middot; <a href="https://github.com/schancel/scrubbed/tree/main/benchmarks" target="_blank" rel="noopener">Verify the numbers yourself</a> &middot; <a href="https://github.com/schancel/scrubbed/issues" target="_blank" rel="noopener">Open issues</a> &middot; <a href="https://schancel.github.io" target="_blank" rel="noopener">#!blag</a></p>
     </footer>
 </main>
 <script>

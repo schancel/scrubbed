@@ -97,6 +97,46 @@ private bool blocked(const ref HtmlTree source, const ref SemanticAnalysis facts
     return false;
 }
 
+/// Explicit responsive/presentation marker segments establish ambiguity
+/// about which DOM copy is visible, not permission to remove a copy. The
+/// experimental expansion abstains; it never chooses visibility from CSS
+/// classes alone. Detection is language/vendor independent.
+private bool responsiveVisibilityAmbiguity(const ref HtmlNode node) pure {
+    foreach (field; ["class","id"]) {
+        const value = attribute(node,field);
+        size_t at;
+        while (at < value.length) {
+            while (at < value.length && tokenSpace(value[at])) ++at;
+            const begin=at;
+            while (at < value.length && !tokenSpace(value[at])) ++at;
+            const token=value[begin..at];
+            bool visibility, device;
+            for (size_t p=0; p<token.length;) {
+                while (p<token.length && (token[p]=='-' || token[p]=='_' || token[p]==':')) ++p;
+                const start=p;
+                while (p<token.length && token[p]!='-' && token[p]!='_' && token[p]!=':') ++p;
+                const part=token[start..p];
+                foreach (marker; ["hidden","hide","visible","show"])
+                    visibility |= asciiEqual(part,marker);
+                foreach (marker; ["desktop","mobile","tablet","print","responsive","sm","md","lg","xl","2xl"])
+                    device |= asciiEqual(part,marker);
+            }
+            if (visibility && device) return true;
+        }
+    }
+    return false;
+}
+
+private size_t directChildContaining(const ref HtmlTree source, size_t ancestor, size_t child) pure {
+    while (child>ancestor && child<source.nodes.length) {
+        const parent=source.nodes[child].parentIndex;
+        if (parent==ancestor) return child;
+        if (parent==none || parent>=child) break;
+        child=parent;
+    }
+    return none;
+}
+
 private size_t unicodeUnits(string text) pure nothrow @nogc {
     import std.uni : isSpace, isControl, isFormat;
     import std.utf : decode, UseReplacementDchar;
@@ -188,11 +228,12 @@ private bool closeTitleContext(const ref HtmlTree source, const ref SemanticAnal
         auto tag = source.nodes[p].name;
         if (tag == "body" || tag == "html" || tag == "head") break;
         if (p <= headline && headline < facts.nodes[p].subtreeEnd) {
-            if (blocked(source,facts,p,none,true) || facts.nodes[p].has(SemanticNodeFlag.articleBody)) return false;
+            if (blocked(source,facts,p,none,true) || facts.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                    responsiveVisibilityAmbiguity(source.nodes[p])) return false;
             size_t h;
             for (size_t q = headline; q != p;) {
                 if (blocked(source,facts,q,none,true) ||
-                        facts.nodes[q].has(SemanticNodeFlag.articleBody)) return false;
+                        facts.nodes[q].has(SemanticNodeFlag.articleBody) || responsiveVisibilityAmbiguity(source.nodes[q])) return false;
                 auto next = source.nodes[q].parentIndex;
                 if (next == none || next >= q || ++h > 3) return false;
                 q = next;
@@ -248,7 +289,11 @@ private SemanticRegion recoverClusterFromFacts(
     if (unclassified && headline == none) return SemanticRegion.init;
     const priorLanguage = nearestLanguage(source, legacyRoot);
     for (size_t p = legacyRoot; p != owner; p = source.nodes[p].parentIndex)
-        if (blocked(source, facts, p, owner)) return SemanticRegion.init;
+        if (blocked(source, facts, p, owner) || responsiveVisibilityAmbiguity(source.nodes[p]))
+            return SemanticRegion.init;
+    if (owner != none)
+        for (size_t p=owner; p!=none; p=source.nodes[p].parentIndex)
+            if (responsiveVisibilityAmbiguity(source.nodes[p])) return SemanticRegion.init;
     size_t ownerEnd = unclassified ? n : facts.nodes[owner].subtreeEnd;
     if (ownerEnd <= legacyRoot || ownerEnd > n) return SemanticRegion.init;
     size_t previousEnd;
@@ -262,7 +307,7 @@ private SemanticRegion recoverClusterFromFacts(
 
     // Most pages need no work. The initial witness count is deliberately
     // inexpensive and later checked on the actual retained source map.
-    size_t cluster = none;
+    size_t cluster = none, anchor = none;
     for (size_t p = source.nodes[legacyRoot].parentIndex; p != owner;
             p = source.nodes[p].parentIndex) {
         if (bodyOwner != none && p < bodyOwner) break;
@@ -272,6 +317,11 @@ private SemanticRegion recoverClusterFromFacts(
         if (end <= legacyRoot || end > ownerEnd ||
                 facts.nodes[p].visibleTextBytes < 2UL * facts.nodes[legacyRoot].visibleTextBytes)
             continue;
+        size_t directAnchor = none;
+        if (unclassified) {
+            directAnchor = directChildContaining(source,p,legacyRoot);
+            if (directAnchor==none || source.nodes[directAnchor].name!="div") continue;
+        }
         size_t preliminary;
         for (size_t i = p + 1; i < end;) {
             const next = facts.nodes[i].subtreeEnd;
@@ -281,9 +331,11 @@ private SemanticRegion recoverClusterFromFacts(
             if ((source.nodes[i].name == "div" || source.nodes[i].name == "section" ||
                     source.nodes[i].name == "blockquote") &&
                     f.paragraphCount != 0 && f.visibleTextBytes >= 80 &&
-                    f.linkTextBytes * 4UL <= f.visibleTextBytes && !blocked(source, facts, i, owner))
+                    f.linkTextBytes * 4UL <= f.visibleTextBytes && !blocked(source, facts, i, owner) &&
+                    (!unclassified || (source.nodes[i].name=="div" &&
+                     attribute(source.nodes[i],"class")==attribute(source.nodes[directAnchor],"class"))))
                 ++preliminary;
-            if (preliminary >= 3) { cluster = p; break; }
+            if (preliminary >= 3) { cluster = p; anchor = directAnchor; break; }
             i = next;
         }
         if (cluster != none) break; // never broaden to a more remote ancestor
@@ -319,7 +371,9 @@ private SemanticRegion recoverClusterFromFacts(
             continue;
         }
         if ((facts.nodes[i].has(SemanticNodeFlag.articleBody) && i != bodyOwner) ||
-                ambiguousLanguage(source,i,priorLanguage,!unclassified)) return SemanticRegion.init;
+                ambiguousLanguage(source,i,priorLanguage,!unclassified) ||
+                (facts.nodes[i].visibleTextBytes>=80 && responsiveVisibilityAmbiguity(source.nodes[i])))
+            return SemanticRegion.init;
         mask[i-owner] = true;
         ++i;
     }
@@ -343,11 +397,15 @@ private SemanticRegion recoverClusterFromFacts(
         if (end <= i || end > clusterEnd) return SemanticRegion.init;
         if (mask[i-owner] && (source.nodes[i].name == "div" ||
                 source.nodes[i].name == "section" || source.nodes[i].name == "blockquote")) {
-            size_t u, prose, links;
+            size_t u, prose, links, images, paragraphs;
             size_t paragraphEnd;
             foreach (j; i+1 .. end) {
                 if (!mask[j-owner]) continue;
-                if (source.nodes[j].name == "p") paragraphEnd = facts.nodes[j].subtreeEnd;
+                if (source.nodes[j].name == "p") {
+                    paragraphEnd = facts.nodes[j].subtreeEnd;
+                    ++paragraphs;
+                }
+                if (source.nodes[j].name == "img") ++images;
                 if (source.nodes[j].kind != HtmlNodeKind.text) continue;
                 size_t value = unicodeUnits(source.nodes[j].text);
                 u += value;
@@ -357,7 +415,19 @@ private SemanticRegion recoverClusterFromFacts(
             // A generic wrapper is a witness only if it has actual retained,
             // substantially unlinked paragraph content. Do not count card
             // headings, alt labels, menus or aggregate parent byte lengths.
-            if (prose >= 40 && prose * 2 >= u && links * 4 <= u) {
+            const strong = prose >= 40 && prose * 2 >= u && links * 4 <= u;
+            bool matching = !unclassified || (source.nodes[i].name=="div" &&
+                attribute(source.nodes[i],"class")==attribute(source.nodes[anchor],"class"));
+            if (unclassified && !matching) {
+                // Generic layout alone cannot unite independently displayed
+                // sections/pages. Retain explicit quotation or compact image
+                // context in this compatibility projection, but no such
+                // region can count as a repeated prose witness.
+                if (source.nodes[i].name=="section" && u>=40) return SemanticRegion.init;
+                if (strong && source.nodes[i].name=="div" &&
+                        !(images==1 && paragraphs<=2 && prose<=160)) return SemanticRegion.init;
+            }
+            if (strong && matching) {
                 ++witnesses;
                 paragraphUnits += prose;
             }
@@ -489,6 +559,11 @@ unittest {
         output.canFind("17:30") && !output.canFind("COMPLEMENTARY NOTICE") &&
         !output.canFind("GLOBAL NAVIGATION") && !output.canFind("OTHER ARTICLE") &&
         !output.canFind("HIDDEN NOT BODY") && !output.canFind("COMPOUND HIDDEN NOT BODY"), output);
+    auto responsive = parseHtml(cast(const(ubyte)[])("<article><section class='layout-hidden-desktop layout-hidden-mobile'>" ~
+        fragments ~ "</section></article>"));
+    auto responsiveFacts = analyzeSemanticHtml(responsive.tree);
+    auto responsiveLegacy = extractMainContentMarkdown(responsive.tree);
+    assert(!selectFragmentedEditorialClusterFromFacts(responsive.tree,responsiveFacts,responsiveLegacy.node).tree.nodes.length);
     auto excluded = selectFragmentedEditorialClusterFromFacts(parsed.tree,facts,baseline.node,[excludedCorrection]);
     assert(excluded.tree.nodes.length && !excluded.sourceNodes.canFind(excludedCorrection));
     assert(!selectFragmentedEditorialClusterFromFacts(parsed.tree,facts,baseline.node,[baseline.node]).tree.nodes.length);
@@ -605,7 +680,16 @@ unittest {
     auto output=renderMarkdownFrom(normalized,0);
     assert(output.canFind("FIRST") && output.canFind("SECOND") && output.canFind("THIRD") &&
         output.canFind("FOURTH") && !output.canFind("OTHER ARTICLE") && !output.canFind("MODAL NOT INCLUDED"));
+    enum pages = "<div><section class='active'><p>" ~ p1 ~ p1 ~ "</p></section>" ~
+        "<section><p>" ~ p2 ~ "</p></section><section><p>" ~ p3 ~ "</p></section>" ~
+        "<section><p>" ~ p4 ~ "</p></section><article><p>OTHER ARTICLE</p></article></div>";
+    enum competing = "<div><div class='primary'><p>" ~ p1 ~ p1 ~ "</p></div>" ~
+        "<div class='primary'><p>" ~ p2 ~ "</p></div>" ~
+        "<div class='primary'><p>" ~ p3 ~ "</p></div>" ~
+        "<div class='other-layout'><p>" ~ p4 ~ "</p></div><article><p>OTHER ARTICLE</p></article></div>";
     foreach (bad; [
+            doc(meta,heading,pages),
+            doc(meta,heading,competing),
             doc("",heading,fragments),
             doc(meta,"<h1>Conflicting title</h1>",fragments),
             doc(meta ~ "<meta property='og:type' content='website'>",heading,fragments),

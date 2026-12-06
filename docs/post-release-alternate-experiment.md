@@ -119,3 +119,31 @@ released options, lexical only, UI only, and both:
 Neither result establishes an independently positive gain. Do not use
 the private validation pages, identifiers, or protocol information to
 tune. New protocol work requires a distinct admitted development family.
+
+## Prospective development replay
+
+A distinct publisher family with six original editorials and six
+independently source-labeled native static republish payloads was
+admitted **after** af83fda froze. It is development only, not an
+independent final or validation partition. The existing exact
+runtime, without tuning, recorded:
+
+| Metric | Released options | + lexical |
+|---|---:|---:|
+| Exact raw payload | 6/6 | 6/6 |
+| Required residual labels retained | 33/33 | 33/33 |
+| Known-corroborated markers left in residual | 80 | 18 |
+| Exact witness spans | 81 | 143 |
+| Invalid ranges / unmatched records | 0 | 0 |
+
+All four prior option combinations remained byte-identical.
+This is positive prospective development evidence for the lexical
+comparison, not evidence of additional representation discovery.
+The remaining 18 markers have no exact source paragraph match
+under independent DOM observation. Corresponding source text occurs
+in captions, headings and inline regions; the paragraph-only
+comparison must not upgrade those into paragraph or ownership
+proofs. Typed cross-structure evidence is a distinct future question,
+not grounds to erase residuals or expand authority. The newly
+admitted family uses the existing declared tracker protocol;
+it does not establish a new protocol-discovery hypothesis.

@@ -273,3 +273,28 @@ independent validation is still the deciding boundary. Exact aggregate
 `evidence/gen-alternate-resource-4c0ea40.json`. No prior or current
 fresh validation/final identity disclosed. The previous consumed final
 appears only in historical regression numbers.
+
+## Final authority guard and convergence
+
+Independent review of R6 established that the complementary presentation
+waiver must not also waive a separately typed/dependent Microdata object.
+`ef0934e` and `ff5aacedb1403bed1621e6c458eed3601173dd3e` veto any
+itemscope/itemtype/itemprop claim within the exact widget and intervening
+sidebar presentation shell; the independent owner remains separately
+proven. Authored WebPage/relatedLink and dependent label/intervening wrapper
+negatives pass all nine native modules. Actual new dev7/7, historical
+17/17 and generic typed historical7/7 exact raw remain unchanged.
+See `evidence/gen-alternate-guarded-ff5aace.json`.
+
+**Convergence boundary:** independent validation showed no material gain
+in three substantive rounds R4 (new structured declarations), R5 (flat
+text corroboration), and R6 (owned sidebar presentation), despite real
+developer-source positives. Repeated independent widget failures cannot
+authorize a broader hidden/foreign inference; the remaining work is a
+new corpus/source protocol boundary, not more threshold tuning. Keep both
+new protocols explicitly experimental and independently gated or reject
+for adoption. R2 and R5 runtime variants are rejected and preserved as
+separate branches. Do not interpret the 7/7 newly obtained development
+controls or the 17/17 previously consumed historical controls as fresh
+validation. Do not claim general alternate discovery or enable either
+option by default without separately validated evidence.

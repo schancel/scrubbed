@@ -12,6 +12,64 @@ import effects.html_owned_regions : isOwnedEditorialSelectionFromFacts;
 
 private enum none = size_t.max;
 
+private bool asciiEqual(string a, string b) pure nothrow @nogc {
+    if (a.length != b.length) return false;
+    foreach (i, ch; a) {
+        char c = ch, d = b[i];
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (d >= 'A' && d <= 'Z') d += 'a' - 'A';
+        if (c != d) return false;
+    }
+    return true;
+}
+
+private bool tokenSpace(char c) pure nothrow @nogc {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
+private bool hasToken(string values, string wanted) pure nothrow @nogc {
+    size_t p;
+    while (p < values.length) {
+        while (p < values.length && tokenSpace(values[p])) ++p;
+        auto start = p;
+        while (p < values.length && !tokenSpace(values[p])) ++p;
+        if (asciiEqual(values[start .. p], wanted)) return true;
+    }
+    return false;
+}
+
+private string languagePrimary(string lang) pure nothrow @nogc {
+    size_t end;
+    while (end < lang.length && lang[end] != '-') ++end;
+    return lang[0 .. end];
+}
+
+private string nearestLanguage(const ref HtmlTree tree, size_t i) pure {
+    for (size_t p = i; p != none; p = tree.nodes[p].parentIndex) {
+        auto lang = attribute(tree.nodes[p], "lang");
+        if (!lang.length) lang = attribute(tree.nodes[p], "xml:lang");
+        if (lang.length) return languagePrimary(lang);
+    }
+    return null;
+}
+
+/// A new detached language-labelled block is ambiguity, not proof of either
+/// editorial ownership or foreign text. Abstain rather than drop it or mix
+/// it into the primary. Inline words and explicit quotes remain intact.
+private bool ambiguousLanguage(const ref HtmlTree source, size_t i, string primary) pure {
+    const ref node = source.nodes[i];
+    if (node.name != "div" && node.name != "section" &&
+            node.name != "p" && node.name != "article") return false;
+    auto lang = attribute(node, "lang");
+    auto xml = attribute(node, "xml:lang");
+    if (lang.length && xml.length && !asciiEqual(languagePrimary(lang),languagePrimary(xml))) return true;
+    if (!lang.length) lang = xml;
+    if (!lang.length || asciiEqual(languagePrimary(lang),primary)) return false;
+    for (size_t p = node.parentIndex; p != none; p = source.nodes[p].parentIndex)
+        if (source.nodes[p].name == "blockquote" || source.nodes[p].name == "q") return false;
+    return true;
+}
+
 private bool blocked(const ref HtmlTree source, const ref SemanticAnalysis facts,
         size_t i, size_t owner) pure {
     const ref n = source.nodes[i];
@@ -24,16 +82,18 @@ private bool blocked(const ref HtmlTree source, const ref SemanticAnalysis facts
         foreach (ref const a; n.attributes) if (a.name == "itemscope") return true;
     }
     foreach (tag; ["aside", "header", "footer", "nav", "form", "textarea", "button",
-            "select", "input", "iframe"])
+            "select", "input", "iframe", "dialog", "menu"])
         if (n.name == tag) return true;
-    foreach (name; ["class", "id"]) {
-        auto value = attribute(n, name);
-        import std.array : split;
-        foreach (token; value.split)
-            foreach (marker; ["commentlist", "messageList", "wp-block-comments", "forum",
-                    "forum-post", "comment-list", "reader-comments"])
-                if (token == marker) return true;
-    }
+    foreach (role; ["dialog", "alertdialog", "feed", "toolbar", "menu", "menubar",
+            "tablist", "listbox", "application", "navigation", "complementary",
+            "search", "banner", "contentinfo"])
+        if (hasToken(attribute(n, "role"),role)) return true;
+    foreach (ref const a; n.attributes)
+        if (a.name == "popover" || (a.name == "aria-modal" && asciiEqual(a.value,"true"))) return true;
+    foreach (name; ["class", "id"])
+        foreach (marker; ["commentlist", "messageList", "wp-block-comments", "forum",
+                "forum-post", "comment-list", "reader-comments"])
+            if (hasToken(attribute(n,name),marker)) return true;
     return false;
 }
 
@@ -65,8 +125,12 @@ package SemanticRegion selectFragmentedEditorialClusterFromFacts(
     if (!facts.valid || n == 0 || n > maxNodes || facts.nodes.length != n ||
             legacyRoot >= n || source.nodes[legacyRoot].kind != HtmlNodeKind.element)
         return SemanticRegion.init;
-    size_t owner = none;
+    size_t owner = none, bodyOwner = none;
     for (size_t p = legacyRoot; p != none;) {
+        if (facts.nodes[p].has(SemanticNodeFlag.articleBody)) {
+            if (bodyOwner != none) return SemanticRegion.init;
+            bodyOwner = p;
+        }
         if (facts.nodes[p].has(SemanticNodeFlag.article)) {
             // Final shared validator establishes explicit owner authority,
             // including exclusive recognized microdata and foreign ancestors.
@@ -77,7 +141,9 @@ package SemanticRegion selectFragmentedEditorialClusterFromFacts(
         if (next != none && next >= p) return SemanticRegion.init;
         p = next;
     }
-    if (owner == none || owner == legacyRoot) return SemanticRegion.init;
+    if (owner == none || owner == legacyRoot || bodyOwner == legacyRoot) return SemanticRegion.init;
+    if (bodyOwner != none && bodyOwner < owner) return SemanticRegion.init;
+    const priorLanguage = nearestLanguage(source, legacyRoot);
     for (size_t p = legacyRoot; p != owner; p = source.nodes[p].parentIndex)
         if (blocked(source, facts, p, owner)) return SemanticRegion.init;
     const ownerEnd = facts.nodes[owner].subtreeEnd;
@@ -96,6 +162,7 @@ package SemanticRegion selectFragmentedEditorialClusterFromFacts(
     size_t cluster = none;
     for (size_t p = source.nodes[legacyRoot].parentIndex; p != owner;
             p = source.nodes[p].parentIndex) {
+        if (bodyOwner != none && p < bodyOwner) break;
         if (source.nodes[p].name != "div" && source.nodes[p].name != "section") continue;
         const end = facts.nodes[p].subtreeEnd;
         if (end <= legacyRoot || end > ownerEnd ||
@@ -143,6 +210,8 @@ package SemanticRegion selectFragmentedEditorialClusterFromFacts(
             i = end;
             continue;
         }
+        if ((facts.nodes[i].has(SemanticNodeFlag.articleBody) && i != bodyOwner) ||
+                ambiguousLanguage(source,i,priorLanguage)) return SemanticRegion.init;
         mask[i-owner] = true;
         ++i;
     }
@@ -299,4 +368,50 @@ unittest {
         auto nestedBaseline = extractMainContentMarkdown(nested.tree);
         assert(!selectFragmentedEditorialClusterFromFacts(nested.tree,nestedFacts,nestedBaseline.node).tree.nodes.length);
     }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import effects.html_main_content : sectioningBlockTag;
+    import effects.html_markdown : renderMarkdown;
+    import std.algorithm.searching : canFind;
+    enum prose = "The editorial report presents original evidence about the community budget and the deferred construction plan. " ~
+        "The independent accounting estimates are available at the library for residents seeking to verify them.";
+    enum blocks = "<div><div><p>Legacy winner " ~ prose ~ prose ~ "</p></div>" ~
+        "<div><p>Second " ~ prose ~ "</p></div><div><p>Third " ~ prose ~ "</p></div>" ~
+        "<div><p>Fourth " ~ prose ~ "</p></div><div><p>Fifth " ~ prose ~ "</p></div><article><p>Independent trailing article, not editorial.</p></article>";
+    foreach (foreign; ["<dialog><p>POISON</p></dialog>", "<dialog open><p>POISON</p></dialog>",
+            "<div role='dialog'><p>POISON</p></div>", "<div role='alertdialog'><p>POISON</p></div>",
+            "<div role='feed'><p>POISON</p></div>", "<div role='toolbar'><p>POISON</p></div>",
+            "<div aria-modal='true'><p>POISON</p></div>", "<div popover><p>POISON</p></div>"]) {
+        auto page = parseHtml(cast(const(ubyte)[])("<article lang='fa'>" ~ blocks ~ foreign ~ "</div></article>"));
+        auto facts = analyzeSemanticHtml(page.tree);
+        auto baseline = extractMainContentMarkdown(page.tree);
+        auto selected = selectFragmentedEditorialClusterFromFacts(page.tree,facts,baseline.node);
+        if (selected.tree.nodes.length) {
+            auto normalized = selected.tree;
+            normalized.nodes = normalized.nodes.dup;
+            foreach (ref n; normalized.nodes) if (sectioningBlockTag(n.name)) n.name = "div";
+            assert(!renderMarkdown(normalized).canFind("POISON"));
+        }
+    }
+    foreach (ambiguous; ["<div itemprop='articleBody'><p>Unrelated body field POISON</p></div>",
+            "<div lang='ru'><p>Detached alternate language POISON</p></div>"]) {
+        auto page = parseHtml(cast(const(ubyte)[])("<article lang='fa'>" ~ blocks ~ ambiguous ~ "</div></article>"));
+        const auto facts = analyzeSemanticHtml(page.tree);
+        const auto baseline = extractMainContentMarkdown(page.tree);
+        assert(!selectFragmentedEditorialClusterFromFacts(page.tree, facts, baseline.node).tree.nodes.length);
+    }
+    // Explicit inline foreign text and quotations are not a competing
+    // detached article. They remain evidence and must not disappear.
+    auto quotation = parseHtml(cast(const(ubyte)[])("<article lang='fa'>" ~ blocks ~
+        "<blockquote><p lang='ru'>Foreign quotation belongs to the report.</p></blockquote></div></article>"));
+    auto qfacts = analyzeSemanticHtml(quotation.tree);
+    auto qbaseline = extractMainContentMarkdown(quotation.tree);
+    auto qselected = selectFragmentedEditorialClusterFromFacts(quotation.tree,qfacts,qbaseline.node);
+    auto qt = qselected.tree;
+    qt.nodes=qt.nodes.dup;
+    foreach(ref node; qt.nodes) if(sectioningBlockTag(node.name)) node.name="div";
+    assert(qselected.tree.nodes.length && renderMarkdown(qt).canFind("Foreign quotation belongs"));
 }

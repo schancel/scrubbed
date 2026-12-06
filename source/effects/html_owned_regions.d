@@ -8,6 +8,7 @@ import effects.html_tree : HtmlTree, HtmlNode, HtmlNodeKind, HtmlAttribute, maxN
 import effects.html_tree_walk : attribute, white;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml;
 import effects.html_semantic_blocks : SemanticRegion, SemanticRegionKind;
+import effects.html_ownership_projection : sourceTableColumnWitnessesFromFacts;
 import effects.html_main_content : extractMainContent, MainContentStatus, ExtractionMode,
     selectedContentTreeWithSourceNodes;
 
@@ -467,6 +468,7 @@ package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
     bool changed;
     size_t restored;
     auto hasRetainedData = new bool[n];
+    auto retainedData = new bool[n];
     foreach (src; region.sourceNodes) {
         const ref cell = source.nodes[src];
         if (cell.kind != HtmlNodeKind.element || cell.name != "td") continue;
@@ -475,6 +477,7 @@ package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
         if (table == none || !keep[table] || !ownedTable(table) ||
                 !physicalCell(src, table) || !safeCellPath(src, table)) continue;
         hasRetainedData[table] = true;
+        retainedData[src] = true;
         if (!references.length) continue;
         size_t at;
         while (at < references.length) {
@@ -491,8 +494,11 @@ package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
     }
     // HTML also supplies explicit ordinary column ownership without IDREFs:
     // a native scope=col header in its own retained thead row, with a
-    // retained data-cell witness in that same physical table. Restrict this
-    // route to one source slot; ambiguous/group/multislot scope is not inferred.
+    // retained data-cell witness spanning its exact physical source column.
+    // Restrict this route to one source slot; malformed or hidden source
+    // geometry and ambiguous/group/multislot scope are not inferred.
+    auto builtScopeWitness = new bool[n];
+    auto witnessedHeaders = new bool[n];
     foreach (src; region.sourceRoot .. end) {
         const ref cell = source.nodes[src];
         if (cell.name != "th" || keep[src] || !equalAscii(attribute(cell,"scope"),"col")) continue;
@@ -511,6 +517,11 @@ package bool repairSelectedTableHeadersFromFacts(const ref HtmlTree source,
             auto found = id in ids;
             if (found is null || *found != src) continue;
         }
+        if (!builtScopeWitness[table]) {
+            builtScopeWitness[table] = true;
+            sourceTableColumnWitnessesFromFacts(source,facts,table,retainedData,witnessedHeaders);
+        }
+        if (!witnessedHeaders[src]) continue;
         if (++restored > 8192) return false;
         keep[src .. facts.nodes[src].subtreeEnd] = true;
         changed = true;
@@ -784,6 +795,27 @@ unittest {
         const f = analyzeSemanticHtml(bad.tree);
         assert(!repairSelectedTableHeadersFromFacts(bad.tree,f,r));
     }
+    // Physical column witness must correspond to a retained data cell, not
+    // merely any data cell elsewhere in a partially pruned grid. Hidden or
+    // malformed whole-source geometry cannot confer an implicit scope.
+    foreach (invalidData; [
+        "<td id='header-pruned' headers='missing'>2042</td>",
+        "<td hidden headers='missing'>2042</td>",
+        "<td colspan='bad' headers='missing'>2042</td>"
+    ]) {
+        auto bad = parseHtml(cast(const(ubyte)[])scopedPage.replace("<td headers='missing'>2042</td>",invalidData));
+        auto r = baseline(bad.tree);
+        const f = analyzeSemanticHtml(bad.tree);
+        assert(!repairSelectedTableHeadersFromFacts(bad.tree,f,r));
+    }
+    // A legitimate spanning retained cell does witness its occupied source
+    // columns; retained geometry includes exact declared spans.
+    auto spanning = parseHtml(cast(const(ubyte)[])scopedPage.replace(
+        "<td headers='missing'>2042</td><td headers='site'>North</td>",
+        "<td colspan='2'>2042 and North</td>"));
+    const spanFacts = analyzeSemanticHtml(spanning.tree);
+    auto spanRegion = baseline(spanning.tree);
+    assert(repairSelectedTableHeadersFromFacts(spanning.tree,spanFacts,spanRegion));
     auto wrongGroup = parseHtml(cast(const(ubyte)[])scopedPage.replace("<thead>","<tbody>").replace("</thead>","</tbody>"));
     auto wrongRegion = baseline(wrongGroup.tree);
     const wrongFacts = analyzeSemanticHtml(wrongGroup.tree);

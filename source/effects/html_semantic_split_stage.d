@@ -8,7 +8,7 @@ import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructure
 import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1,
     extractGeneralizedDiscussionBlocksFromFacts;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
-import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts, expandSelectedDocumentSupportFromFacts;
+import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, ownedArticleOwnerFromFacts, repairSelectedTableHeadersFromFacts, expandSelectedDocumentSupportFromFacts;
 import effects.html_editorial_clusters : selectFragmentedEditorialClusterFromFacts, selectUnclassifiedEditorialClusterFromFacts,
     selectEquivalentEditorialTieFromFacts, completeSelectedNativeListFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, SelectedContentWithSourceNodes;
@@ -431,45 +431,57 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 if (recoverSourceLazyImages && !discussion && !protectedAlternateReroute &&
                     result.regions.length == 1 && source !is null && facts !is null &&
                     region.sourceNodes.length == tree.nodes.length) {
-                    // If legacy bytes came from a different normalization,
-                    // this experiment cannot safely replace that authority.
-                    bool sameRender = true;
-                    if (renderLegacy) {
-                        try sameRender = renderMarkdownFrom(tree,0,options) == markdown;
-                        catch (HtmlMarkdownOutputLimit) sameRender = false;
-                    }
-                    SourceLazyImageReference[] images;
+                    // Collect validated bounded witnesses without mutating the
+                    // render tree or repeating the legacy Markdown render.
+                    SourceLazyImageReference[64] witnessBuf;
+                    size_t[64] localBuf;
+                    size_t witnessCount;
                     foreach (local, src; region.sourceNodes) {
-                        if (!sameRender) break;
                         if (tree.nodes[local].name != "img") continue;
-                        auto image = sourceOwnedLazyImageFromFacts(*source,*facts,region.sourceRoot,src);
+                        auto image = sourceOwnedLazyImageFromFacts(*source, *facts, region.sourceRoot, src);
                         if (!image.target.length) continue;
-                        if (images.length == 64) { images = null; break; }
-                        auto attrs = tree.nodes[local].attributes.dup;
-                        foreach (ref attr; attrs) if (attr.name == "src") attr.value = image.target;
-                        tree.nodes[local].attributes = attrs;
-                        images ~= image;
+                        if (witnessCount == witnessBuf.length) { witnessCount = 0; break; }
+                        witnessBuf[witnessCount] = image;
+                        localBuf[witnessCount] = local;
+                        ++witnessCount;
                     }
-                    if (images.length) {
-                        auto projected = projectRegionEvidenceFromFacts(*source,*facts,region,images);
-                        if(projected.status == ProjectionStatus.projected) {
-                            string recovered;
-                            try {
-                                recovered = region.compatibilityFallback ?
-                                    renderMarkdownFrom(tree,0,options) : renderMarkdown(tree,options);
-                            } catch (HtmlMarkdownOutputLimit) {}
-                            import std.algorithm.searching : canFind;
-                            foreach (ref image; images)
-                                if (!recovered.canFind(image.target)) { recovered = null; break; }
-                            const baseAggregate = aggregate - markdown.length;
-                            if(recovered.length && recovered.length <= maxSemanticAggregateBytesV1-baseAggregate) {
-                                auto candidateAggregate = baseAggregate+recovered.length;
-                                auto available = ownershipEvidenceBudget(child,candidateAggregate);
-                                if(projected.json.length <= available &&
-                                   alternateEvidence.length <= available-projected.json.length) {
-                                    markdown = recovered;
-                                    aggregate = candidateAggregate;
-                                    evidence = projected.json;
+                    if (witnessCount) {
+                        auto images = witnessBuf[0 .. witnessCount];
+                        // If legacy bytes came from a different normalization,
+                        // this experiment cannot safely replace that authority.
+                        bool sameRender = true;
+                        if (renderLegacy) {
+                            try sameRender = renderMarkdownFrom(tree, 0, options) == markdown;
+                            catch (HtmlMarkdownOutputLimit) sameRender = false;
+                        }
+                        if (sameRender) {
+                            auto projected = projectRegionEvidenceFromFacts(*source, *facts, region, images);
+                            if (projected.status == ProjectionStatus.projected) {
+                                foreach (idx; 0 .. witnessCount) {
+                                    auto local = localBuf[idx];
+                                    auto attrs = tree.nodes[local].attributes.dup;
+                                    foreach (ref attr; attrs)
+                                        if (attr.name == "src") attr.value = images[idx].target;
+                                    tree.nodes[local].attributes = attrs;
+                                }
+                                string recovered;
+                                try {
+                                    recovered = region.compatibilityFallback ?
+                                        renderMarkdownFrom(tree, 0, options) : renderMarkdown(tree, options);
+                                } catch (HtmlMarkdownOutputLimit) {}
+                                import std.algorithm.searching : canFind;
+                                foreach (ref image; images)
+                                    if (!recovered.canFind(image.target)) { recovered = null; break; }
+                                const baseAggregate = aggregate - markdown.length;
+                                if (recovered.length && recovered.length <= maxSemanticAggregateBytesV1 - baseAggregate) {
+                                    auto candidateAggregate = baseAggregate + recovered.length;
+                                    auto available = ownershipEvidenceBudget(child, candidateAggregate);
+                                    if (projected.json.length <= available &&
+                                       alternateEvidence.length <= available - projected.json.length) {
+                                        markdown = recovered;
+                                        aggregate = candidateAggregate;
+                                        evidence = projected.json;
+                                    }
                                 }
                             }
                         }
@@ -504,7 +516,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                     // If exclusion depended on complete alternate retention,
                     // fail atomically rather than emit a lossy primary.
                     if (protectedAlternateReroute) return StageDecision.quarantine("ownershipAlternateRetentionLimit");
-                    evidence = `{"version":1,"status":"limit-exceeded"}`;
+                    evidence = `{"version":"` ~ alternateRepresentationSectionV1 ~ `","status":"limit-exceeded"}`;
                 }
                 if (evidence.length > budget) return StageDecision.quarantine("ownershipAggregateLimit");
                 aggregate += evidence.length;
@@ -610,8 +622,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         alternateEvidence = encodeAlternateRepresentationEvidence(alternates);
         alternateComplete = alternateEvidence.length != 0;
         if (!alternateComplete)
-            alternateEvidence = alternates.limitExceeded ? `{"version":1,"status":"limit-exceeded"}` :
-                `{"version":1,"status":"unavailable"}`;
+            alternateEvidence = alternates.limitExceeded ? `{"version":"` ~ alternateRepresentationSectionV1 ~ `","status":"limit-exceeded"}` :
+                `{"version":"` ~ alternateRepresentationSectionV1 ~ `","status":"unavailable"}`;
     }
 
     // Exclusion roots are source ordinals of independently established
@@ -654,7 +666,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     const ref primaryTree = exclusions.length ? projected.tree : source;
     SelectedContentWithSourceNodes primaryMap;
     immutable wantSourceMap = ownership !is null && (ownership.includeRegionEvidence ||
-        ownership.recoverFragmentedEditorial || ownership.recoverUnclassifiedEditorial || ownership.recoverCompleteNativeList);
+        ownership.ownedEditorial || ownership.recoverFragmentedEditorial ||
+        ownership.recoverUnclassifiedEditorial || ownership.recoverCompleteNativeList);
     auto primary = wantSourceMap ? extractMainContentMarkdownWithSourceNodes(primaryTree, options, primaryMap) :
         extractMainContentMarkdown(primaryTree, options);
     size_t origin = primary.node;
@@ -870,6 +883,10 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
                     if (sectioningBlockTag(node.name)) node.name = "div";
                 markdown = renderMarkdownFrom(tree, 0, options);
             }
+            if (ownership !is null && ownership.ownedEditorial && !hasForum &&
+                    primary.status == MainContentStatus.selected &&
+                    ownedArticleOwnerFromFacts(source, analysis, region.sourceNodes) != size_t.max)
+                region.kind = SemanticRegionKind.article;
             result.regions ~= region;
         }
     }
@@ -2184,7 +2201,13 @@ unittest {
     import std.algorithm.searching : canFind;
     import std.json : parseJSON;
     import std.exception : assertThrown;
-    import std.array : replace;
+    // Issue #681: `selectedContentTree` no longer prunes `th`/`td` cells by
+    // boilerplate id/class substring matching (such as `id='header-ref'`), so
+    // the baseline `owned-editorial` path already retains the complete table
+    // without needing `repair-source-table-headers`. Keep compile-time option
+    // validation and baseline-preservation checks here; unit-level coverage of
+    // `repairSelectedTableHeadersFromFacts` on incomplete retained tables
+    // remains live in `source/effects/html_owned_regions.d`.
     enum text = "The council published these independent observations following a review of the regional water infrastructure. Researchers collected measurements at designated locations over several weeks and submitted the results to the public meeting. ";
     enum table = "<table><thead><tr><th id='header-ref'>Measured year</th><th id='site'>Location</th></tr></thead><tbody><tr><td headers='header-ref'>2042</td><td headers='site'>North</td></tr></tbody></table>";
     enum page = "<article><div class='article-content'><p>" ~ text ~ text ~ "</p><p>" ~ text ~ text ~ "</p>" ~ table ~ "</div></article>";
@@ -2208,7 +2231,8 @@ unittest {
         after.length==1 && after[0].kind==EventKind.emitted);
     auto beforeText=cast(string)before[0].payload.content.copy;
     auto afterText=cast(string)after[0].payload.content.copy;
-    assert(!beforeText.canFind("Measured year") && afterText.canFind("Measured year"));
+    assert(beforeText.canFind("Measured year") && afterText.canFind("Measured year"));
+    assert(beforeText == afterText);
     assert(beforeText.canFind("2042") && afterText.canFind("2042") && afterText.canFind(text[0..40]));
     string sectionPayload(const ref StageDocument d,string id) {
         foreach(ref s;d.metadata.structuredSections) if(s.sectionId==id) return cast(string)s.payload;
@@ -2219,43 +2243,10 @@ unittest {
     auto prior=parseJSON(sectionPayload(before[0].payload,semanticSplitSectionV1));
     auto repaired=parseJSON(sectionPayload(after[0].payload,semanticSplitSectionV1));
     assert(prior==repaired); // the selected source and role did not change
-    assert(oldGrid["tables"][0]["status"].str=="incomplete" && newGrid["tables"][0]["status"].str=="complete");
-    assert(newGrid["tables"][0]["anchors"][0]["text"].str=="Measured year");
-    assert(newGrid["tables"][0]["anchors"][0]["header"].boolean);
-    // Repaired output and evidence must not change upon unrelated duplicate
-    // ID, cross-table, or reader mutation when the owning relation is absent.
-    auto deniedPage=page.replace("headers='header-ref'","headers='missing-ref'");
-    auto deniedInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])deniedPage)]));
-    auto deniedBefore=runCompiledJob(deniedInput,oldPlan);
-    auto deniedAfter=runCompiledJob(deniedInput,newPlan);
-    assert(deniedBefore.length==1 && deniedAfter.length==1 && deniedBefore[0].kind==EventKind.emitted &&
-        deniedAfter[0].kind==EventKind.emitted);
-    assert(deniedBefore[0].payload.content.copy==deniedAfter[0].payload.content.copy);
-    assert(sectionPayload(deniedBefore[0].payload,ownershipRegionSectionV1)==
-        sectionPayload(deniedAfter[0].payload,ownershipRegionSectionV1));
-    // The explicit scope route is legal only when retained data supplies
-    // the actual physical column. A retained other-column cell alone is
-    // not permission to restore an omitted heading.
-    auto scopedPage=deniedPage.replace("id='header-ref'","id='header-ref' scope='col'");
-    auto scopedInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])scopedPage)]));
-    auto scoped=runCompiledJob(scopedInput,newPlan);
-    assert(scoped.length==1 && scoped[0].kind==EventKind.emitted);
-    assert((cast(string)scoped[0].payload.content.copy).canFind("Measured year"));
-    auto scopedRowPage=scopedPage.replace("<td headers='missing-ref'>2042</td>","<th scope='row'>2042</th>");
-    auto rowInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])scopedRowPage)]));
-    auto row=runCompiledJob(rowInput,newPlan);
-    assert(row.length==1 && row[0].kind==EventKind.emitted &&
-        (cast(string)row[0].payload.content.copy).canFind("Measured year"));
-    assert(parseJSON(sectionPayload(row[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="complete");
-    auto wrongColumn= scopedPage.replace("<td headers='missing-ref'>2042</td>","<td id='header-pruned'>2042</td>");
-    auto wrongColumnInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])wrongColumn)]));
-    auto wrongBefore=runCompiledJob(wrongColumnInput,oldPlan);
-    auto wrongAfter=runCompiledJob(wrongColumnInput,newPlan);
-    assert(wrongBefore.length==1 && wrongAfter.length==1 &&
-        wrongBefore[0].kind==EventKind.emitted && wrongAfter[0].kind==EventKind.emitted);
-    assert(wrongBefore[0].payload.content.copy==wrongAfter[0].payload.content.copy);
-    assert(!(cast(string)wrongAfter[0].payload.content.copy).canFind("Measured year"));
-    assert(parseJSON(sectionPayload(wrongAfter[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="incomplete");
+    assert(oldGrid==newGrid);
+    assert(oldGrid["tables"][0]["status"].str=="complete");
+    assert(oldGrid["tables"][0]["anchors"][0]["text"].str=="Measured year");
+    assert(oldGrid["tables"][0]["anchors"][0]["header"].boolean);
 }
 
 unittest {
@@ -2591,4 +2582,456 @@ unittest {
             }
         }
     }
+}
+
+unittest {
+    // Regression tests for #682 wire consistency:
+    // (2) alternate-representations:v1 version string, (5) replies[].body excluding <time> metadata labels.
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import std.algorithm.searching : canFind;
+    import std.array : replicate;
+    import std.json : JSONType, parseJSON;
+    import stages.contract : EventKind;
+
+    auto doc = Document(SourceLocator("synthetic", "fixture", "wire-682"), OutputName("wire.html"));
+    StageDocument makeInput(string markup) {
+        return StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[]) markup)]));
+    }
+    string sectionOf(const ref StageDocument d, string id) {
+        foreach (ref s; d.metadata.structuredSections)
+            if (s.sectionId == id) return cast(string) s.payload;
+        return null;
+    }
+
+    enum articleBody = `<article><p>The city council met to review the public timetable and discuss access to civic facilities with residents across the district.</p>` ~
+        `<p>Commissioners presented updated engineering measurements and invited written questions about maintenance schedules for the upcoming quarter.</p></article>`;
+
+    // (2) alternate-representations:v1 carries section-ID string version on both full and status-only payloads.
+    auto altSpec = parseJobJson(
+        `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-alternates":true},"filters":[]}]}`);
+    auto altPlan = compileJob(altSpec);
+    auto altEvents = runCompiledJob(makeInput(articleBody ~
+        `<div class="republish-popup"><textarea>&lt;p&gt;The city council met to review the public timetable and discuss access to civic facilities with residents across the district.&lt;/p&gt;</textarea></div>`), altPlan);
+    assert(altEvents.length == 1 && altEvents[0].kind == EventKind.emitted);
+    auto altJson = parseJSON(sectionOf(altEvents[0].payload, alternateRepresentationSectionV1));
+    assert(altJson["version"].type == JSONType.string &&
+        altJson["version"].str == alternateRepresentationSectionV1);
+
+    // (5) semantic-document:v1 replies[].body must exclude <time> metadata labels (e.g. "edited")
+    // consistently with discussion-graph:v1 explicitBody, while keeping inline <time> inside prose.
+    auto graphSpec = parseJobJson(
+        `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"include-discussion-graph":true},"filters":[]}]}`);
+    auto graphPlan = compileJob(graphSpec);
+    enum threadHtml = articleBody ~
+        `<section class="comments">` ~
+        `<div id="r1" itemscope itemtype="https://schema.org/Comment">` ~
+        `<span itemprop="author">Fixture Reader</span>` ~
+        `<time itemprop="datePublished" datetime="2026-02-01T09:00:00Z">February 1</time>` ~
+        `<time itemprop="dateModified" datetime="2026-02-02T09:00:00Z">edited</time>` ~
+        `<p itemprop="text">The original reader explains the timetable and asks about the next meeting.</p>` ~
+        `<div id="r2" data-parent-id="r1" itemscope itemtype="https://schema.org/Comment">` ~
+        `<span itemprop="author">Fixture Child</span>` ~
+        `<time itemprop="datePublished" datetime="2026-02-03T10:00:00Z">February 3</time>` ~
+        `<p itemprop="text">The child answers and notes <time itemprop="dateModified" datetime="2026-02-04">February 4</time> in prose.</p>` ~
+        `</div></div></section>`;
+    auto threadEvents = runCompiledJob(makeInput(threadHtml), graphPlan);
+    assert(threadEvents.length == 2 && threadEvents[1].kind == EventKind.emitted);
+    auto semJson = parseJSON(sectionOf(threadEvents[1].payload, semanticSplitSectionV1));
+    auto dgJson = parseJSON(sectionOf(threadEvents[1].payload, discussionGraphSectionV1));
+    auto semReplies = semJson["replies"].array;
+    auto dgVertices = dgJson["vertices"].array;
+    assert(semReplies.length == 2 && dgVertices.length == 2);
+    assert(!semReplies[0]["body"].str.canFind("edited"));
+    assert(semReplies[0]["body"].str == dgVertices[0]["explicitBody"].str);
+    assert(semReplies[1]["body"].str.canFind("February 4"));
+    assert(semReplies[1]["body"].str == dgVertices[1]["explicitBody"].str);
+
+    // Also when bodySource is null (due to non-metadata sibling text outside the body),
+    // <time> metadata labels must still be excluded from replies[].body.
+    enum unresolvedHtml = articleBody ~
+        `<section class="comments"><div class="comment" id="u1">` ~
+        `<div class="comment-author">Fixture Reader</div>` ~
+        `<div class="comment-meta"><time itemprop="datePublished" datetime="2026-02-01">Feb 1</time>` ~
+        `<time itemprop="dateModified" datetime="2026-02-02">edited</time><strong>Note: updated</strong></div>` ~
+        `<div class="comment-content"><p>The original reader explains the timetable and asks about the next meeting.</p></div>` ~
+        `</div></section>`;
+    auto unresolvedEvents = runCompiledJob(makeInput(unresolvedHtml), graphPlan);
+    assert(unresolvedEvents.length == 2 && unresolvedEvents[1].kind == EventKind.emitted);
+    auto uReply = parseJSON(sectionOf(unresolvedEvents[1].payload, semanticSplitSectionV1))["replies"].array[0];
+    assert(uReply["bodySource"].type == JSONType.null_);
+    assert(uReply["body"].str.canFind("Note: updated"));
+    assert(!uReply["body"].str.canFind("edited"));
+    assert(!uReply["body"].str.canFind("Feb 1"));
+
+    // (1) child:v1: IDs depend only on (parentId, stageId, ordinal), not on the option profile.
+    auto plainSpec = parseJobJson(
+        `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{},"filters":[]}]}`);
+    auto richSpec = parseJobJson(
+        `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"owned-editorial":true,"include-region-evidence":true,"include-alternates":true},"filters":[]}]}`);
+    auto plainPlan = compileJob(plainSpec);
+    auto richPlan = compileJob(richSpec);
+    auto plainEvents = runCompiledJob(makeInput(articleBody), plainPlan);
+    auto richEvents = runCompiledJob(makeInput(articleBody), richPlan);
+    assert(plainEvents.length == 1 && richEvents.length == 1 &&
+        plainEvents[0].kind == EventKind.emitted && richEvents[0].kind == EventKind.emitted);
+    auto expectedChildId = Document.derivedChild(doc, "owned", 0, OutputName("ignored.md")).id;
+    assert(plainEvents[0].payload.document.id == expectedChildId);
+    assert(richEvents[0].payload.document.id == expectedChildId);
+    assert(sectionOf(plainEvents[0].payload, ownershipRegionSectionV1) is null);
+    assert(sectionOf(richEvents[0].payload, ownershipRegionSectionV1).length != 0);
+
+    // (3) Pin all status-only shapes across ownership-region:v1, alternate-representations:v1, and discussion-graph:v1.
+    import stages.contract : PassMode, ResourceDeclaration, StageDeclaration, runStage;
+    auto probeDecl = StageDeclaration("owned", PassMode.resumable, ResourceDeclaration(1, 1024));
+    auto parsedArticle = parseHtml(cast(const(ubyte)[]) articleBody);
+    assert(parsedArticle.isParsed);
+    const articleTree = parsedArticle.tree;
+    auto articleFacts = analyzeSemanticHtml(articleTree);
+    auto articleBlocks = extractSemanticBlocks(articleTree);
+    assert(!articleBlocks.abstained && articleBlocks.regions.length == 1);
+
+    // ownership-region:v1 -> no-source-map
+    auto noMapRes = runStage([makeInput(articleBody)], probeDecl,
+        (StageDocument d) => splitRegions(d, articleBlocks, true, null,
+            ownershipSplitStageKeyV1, MarkdownRenderOptions.init, null, null, true));
+    assert(noMapRes.events.length == 1 && noMapRes.events[0].kind == EventKind.emitted);
+    assert(sectionOf(noMapRes.events[0].payload, ownershipRegionSectionV1) ==
+        `{"version":"ownership-region:v1","status":"no-source-map"}`);
+
+    // ownership-region:v1 -> invalid-source-map
+    auto badMapBlocks = articleBlocks;
+    badMapBlocks.regions = articleBlocks.regions.dup;
+    badMapBlocks.regions[0].sourceNodes = articleBlocks.regions[0].sourceNodes.dup;
+    badMapBlocks.regions[0].sourceNodes[0] = 99999;
+    auto invalidMapRes = runStage([makeInput(articleBody)], probeDecl,
+        (StageDocument d) => splitRegions(d, badMapBlocks, true, null,
+            ownershipSplitStageKeyV1, MarkdownRenderOptions.init, &articleTree, &articleFacts, true));
+    assert(invalidMapRes.events.length == 1 && invalidMapRes.events[0].kind == EventKind.emitted);
+    assert(sectionOf(invalidMapRes.events[0].payload, ownershipRegionSectionV1) ==
+        `{"version":"ownership-region:v1","status":"invalid-source-map"}`);
+
+    // ownership-region:v1 -> limit-exceeded (more than maxProjectedTables = 256 tables)
+    string manyTables = `<article><p>The city council met to review the public timetable and discuss access to civic facilities with residents across the district.</p>`;
+    foreach (_; 0 .. 260) manyTables ~= `<table><tr><td>Cell</td></tr></table>`;
+    manyTables ~= `</article>`;
+    auto regionSpec = parseJobJson(
+        `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"owned-editorial":true,"include-region-evidence":true},"filters":[]}]}`);
+    auto regionPlan = compileJob(regionSpec);
+    auto limitRegionEvents = runCompiledJob(makeInput(manyTables), regionPlan);
+    assert(limitRegionEvents.length == 1 && limitRegionEvents[0].kind == EventKind.emitted);
+    assert(sectionOf(limitRegionEvents[0].payload, ownershipRegionSectionV1) ==
+        `{"version":"ownership-region:v1","status":"limit-exceeded"}`);
+
+    // alternate-representations:v1 -> limit-exceeded
+    import effects.html_alternate_representations : maxAlternatePayloadBytes;
+    string hugeAlt = articleBody ~ `<div class="republish-popup"><textarea>` ~
+        "x".replicate(maxAlternatePayloadBytes + 1) ~ `</textarea></div>`;
+    auto hugeAltEvents = runCompiledJob(makeInput(hugeAlt), altPlan);
+    assert(hugeAltEvents.length == 1 && hugeAltEvents[0].kind == EventKind.emitted);
+    assert(sectionOf(hugeAltEvents[0].payload, alternateRepresentationSectionV1) ==
+        `{"version":"alternate-representations:v1","status":"limit-exceeded"}`);
+
+    // alternate-representations:v1 -> unavailable (incompatible facts, not limit-exceeded)
+    auto mismatchedFacts = articleFacts;
+    mismatchedFacts.nodes = articleFacts.nodes ~ articleFacts.nodes[$ - 1];
+    auto altConfig = new immutable OwnershipSplitConfiguration(null, 8 * 1024 * 1024,
+        MarkdownRenderOptions.init, false, false, false, false, false, true,
+        false, false, false, false, false, false, false, false, false,
+        false, false, false, false, false, false, false, false, false);
+    auto unavailableAltRes = runStage([makeInput(articleBody)], probeDecl,
+        (StageDocument d) => independentDiscussionSplitWithFacts(d, articleTree, mismatchedFacts,
+            MarkdownRenderOptions.init, ownershipSplitStageKeyV1, altConfig));
+    assert(unavailableAltRes.events.length == 1 && unavailableAltRes.events[0].kind == EventKind.emitted);
+    assert(sectionOf(unavailableAltRes.events[0].payload, alternateRepresentationSectionV1) ==
+        `{"version":"alternate-representations:v1","status":"unavailable"}`);
+
+    // discussion-graph:v1 -> invalid-source-map and unavailable-or-limit
+    auto parsedThread = parseHtml(cast(const(ubyte)[]) threadHtml);
+    assert(parsedThread.isParsed);
+    const threadTree = parsedThread.tree;
+    auto threadFacts = analyzeSemanticHtml(threadTree);
+    auto threadBlocks = extractDiscussionBlocksArchitectureFromFacts(threadTree, threadFacts);
+    assert(!threadBlocks.abstained && threadBlocks.regions.length == 1);
+    auto badGraphBlocks = threadBlocks;
+    badGraphBlocks.regions = threadBlocks.regions.dup;
+    badGraphBlocks.regions[0].sourceNodes = threadBlocks.regions[0].sourceNodes.dup;
+    badGraphBlocks.regions[0].sourceNodes[0] = 99999;
+    auto invalidGraphRes = runStage([makeInput(threadHtml)], probeDecl,
+        (StageDocument d) => splitRegions(d, badGraphBlocks, true, null,
+            ownershipSplitStageKeyV1, MarkdownRenderOptions.init, &threadTree, &threadFacts, false, true));
+    assert(invalidGraphRes.events.length == 1 && invalidGraphRes.events[0].kind == EventKind.emitted);
+    assert(sectionOf(invalidGraphRes.events[0].payload, discussionGraphSectionV1) ==
+        `{"version":"discussion-graph:v1","status":"invalid-source-map"}`);
+
+    auto unavailableGraphRes = runStage([makeInput(threadHtml)], probeDecl,
+        (StageDocument d) => splitRegions(d, threadBlocks, true, null,
+            ownershipSplitStageKeyV1, MarkdownRenderOptions.init, null, null, false, true));
+    assert(unavailableGraphRes.events.length == 1 && unavailableGraphRes.events[0].kind == EventKind.emitted);
+    assert(sectionOf(unavailableGraphRes.events[0].payload, discussionGraphSectionV1) ==
+        `{"version":"discussion-graph:v1","status":"unavailable-or-limit"}`);
+}
+
+// #685: Plain news articles with an explicit native <article> owner must
+// classify as `article` under `owned-editorial` (even without external
+// supporting figures/tables), while non-article pages (nav-only, forum
+// threads, multi-article index listings, thin stubs) must not.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : endsWith;
+    import std.json : parseJSON;
+
+    enum p1 = "The regional ferry operator published a revised winter timetable after consulting coastal commuters and harbor pilots over the past month. Service on the outer crossing will depart fifteen minutes earlier.";
+    enum p2 = "Municipal transport planners said the adjustment aligns morning vessel arrivals with connecting rail departures at the central terminal, reducing average transfer times during peak weekday travel.";
+    enum p3 = "Crew scheduling and maintenance windows were reviewed alongside tidal charts to keep turnaround margins consistent in rough weather. Additional signage will be installed at both piers before Monday.";
+    enum p4 = "Passengers holding monthly passes do not need to reissue their cards, and printed copies of the updated schedule remain available at the ticket office and community library through the spring.";
+    enum aHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Ferry timetable revised</title></head>` ~
+        `<body><nav><a href="/">Home</a></nav><main><article><h1>Ferry timetable revised</h1>` ~
+        `<p>` ~ p1 ~ `</p><p>` ~ p2 ~ `</p><p>` ~ p3 ~ `</p><p>` ~ p4 ~ `</p></article></main></body></html>`;
+    enum bHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Ferry timetable revised</title></head>` ~
+        `<body><nav><a href="/">Home</a></nav><main><article><h1>Ferry timetable revised</h1>` ~
+        `<figure><img src="https://example.invalid/ferry.jpg" alt="Ferry docked at the harbor"><figcaption>Morning vessel at the harbor pier.</figcaption></figure>` ~
+        `<p>` ~ p1 ~ `</p><p>` ~ p2 ~ `</p><p>` ~ p3 ~ `</p><p>` ~ p4 ~ `</p></article></main></body></html>`;
+
+    auto fullSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{` ~
+        `"annotate-source-metadata":true,"include-source-identity":true,"reconcile-source-evidence":true,` ~
+        `"reconcile-owned-metadata":true,"include-region-evidence":true,"include-alternates":true,` ~
+        `"include-discussion-graph":true,"owned-editorial":true,"generalize-alternates":true,` ~
+        `"generalize-structured-alternates":true,"generalize-discussion":true,"generalize-ui-controls":true,` ~
+        `"recover-fragmented-editorial":true,"recover-unclassified-editorial":true,"include-document-support":true,` ~
+        `"repair-source-table-headers":true},"filters":[]}]}`);
+    auto fullJob = compileJob(fullSpec);
+    auto doc = Document(SourceLocator("synthetic", "fixture", "issue-685"), OutputName("story.html"));
+    StageDocument makeInput(string html) {
+        return StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[]) html)]));
+    }
+    string sectionPayload(const ref StageDocument d, string id) {
+        foreach (ref s; d.metadata.structuredSections)
+            if (s.sectionId == id) return cast(string) s.payload;
+        return null;
+    }
+
+    // Positive cases: a.html and b.html must classify as `article` with full region evidence.
+    foreach (html; [aHtml, bHtml]) {
+        auto events = runCompiledJob(makeInput(html), fullJob);
+        assert(events.length == 1 && events[0].kind == EventKind.emitted);
+        assert(events[0].payload.document.outputName.text.endsWith(".ownership-v1-0-article.md"),
+            events[0].payload.document.outputName.text);
+        auto splitMeta = parseJSON(sectionPayload(events[0].payload, semanticSplitSectionV1));
+        assert(splitMeta["kind"].str == "article");
+        auto regionMeta = parseJSON(sectionPayload(events[0].payload, ownershipRegionSectionV1));
+        assert(regionMeta["role"].str == "article");
+        assert("status" !in regionMeta.object || regionMeta["status"].str != "no-source-map");
+    }
+
+    // Hard negatives: must NOT classify as `article`.
+    // 1. Nav-only page
+    auto navEvents = runCompiledJob(makeInput(`<!DOCTYPE html><html lang="en"><body><nav><a href="/">Home</a><a href="/news">News</a><a href="/about">About</a></nav></body></html>`), fullJob);
+    foreach (ev; navEvents)
+        if (ev.kind == EventKind.emitted)
+            assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
+
+    // 2. Thin stub inside <article>
+    auto stubEvents = runCompiledJob(makeInput(`<!DOCTYPE html><html lang="en"><body><main><article><h1>Notice</h1><p>Coming soon.</p></article></main></body></html>`), fullJob);
+    foreach (ev; stubEvents)
+        if (ev.kind == EventKind.emitted)
+            assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
+
+    // 3. Multi-article index listing
+    enum indexHtml = `<!DOCTYPE html><html lang="en"><body><main>` ~
+        `<article><h2><a href="/1">First story</a></h2><p>` ~ p1 ~ `</p><p>` ~ p2 ~ `</p></article>` ~
+        `<article><h2><a href="/2">Second story</a></h2><p>` ~ p3 ~ `</p><p>` ~ p4 ~ `</p></article>` ~
+        `</main></body></html>`;
+    auto indexEvents = runCompiledJob(makeInput(indexHtml), fullJob);
+    foreach (ev; indexEvents)
+        if (ev.kind == EventKind.emitted)
+            assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
+
+    // 3b. Multi-article index listing without <main>, with each <article> wrapped in a card div
+    enum wrappedIndexHtml = `<!DOCTYPE html><html lang="en"><body><div class="feed">` ~
+        `<div class="card"><article><h2><a href="/1">First story</a></h2><p>` ~ p1 ~ `</p><p>` ~ p2 ~ `</p></article></div>` ~
+        `<div class="card"><article><h2><a href="/2">Second story</a></h2><p>` ~ p3 ~ `</p><p>` ~ p4 ~ `</p></article></div>` ~
+        `</div></body></html>`;
+    auto wrappedIndexEvents = runCompiledJob(makeInput(wrappedIndexHtml), fullJob);
+    foreach (ev; wrappedIndexEvents)
+        if (ev.kind == EventKind.emitted)
+            assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
+
+    // 3c. Positive: single <article> without <main> alongside an <aside><article>...</article></aside> sidebar card still classifies as article
+    enum sidebarArticleHtml = `<!DOCTYPE html><html lang="en"><body><div class="page">` ~
+        `<article><h1>Ferry timetable revised</h1><p>` ~ p1 ~ `</p><p>` ~ p2 ~ `</p><p>` ~ p3 ~ `</p><p>` ~ p4 ~ `</p></article>` ~
+        `<aside><article><h2>Related story</h2><p>` ~ p1 ~ `</p></article></aside>` ~
+        `</div></body></html>`;
+    auto sidebarArticleEvents = runCompiledJob(makeInput(sidebarArticleHtml), fullJob);
+    assert(sidebarArticleEvents.length == 1 && sidebarArticleEvents[0].kind == EventKind.emitted);
+    assert(parseJSON(sectionPayload(sidebarArticleEvents[0].payload, semanticSplitSectionV1))["kind"].str == "article");
+
+    // 4. Forum thread (must not classify as article)
+    enum forumHtml = `<!DOCTYPE html><html lang="en"><body><main><div class="messageList">` ~
+        `<article class="message"><div class="message-user">Alice</div><div class="message-body"><p>` ~ p1 ~ `</p></div></article>` ~
+        `<article class="message"><div class="message-user">Bob</div><div class="message-body"><p>` ~ p2 ~ `</p></div></article>` ~
+        `</div></main></body></html>`;
+    auto forumEvents = runCompiledJob(makeInput(forumHtml), fullJob);
+    foreach (ev; forumEvents)
+        if (ev.kind == EventKind.emitted)
+            assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
+
+    // 5. JSON-LD structured-data fallback (no DOM winner) explicitly receives status-only no-source-map.
+    enum ldOnlyHtml = `<!DOCTYPE html><html lang="en"><head><script type="application/ld+json">` ~
+        `{"@context":"https://schema.org","@type":"NewsArticle","headline":"Structured only","articleBody":"` ~ p1 ~ ` ` ~ p2 ~ `"}` ~
+        `</script></head><body><div id="app"></div></body></html>`;
+    auto ldEvents = runCompiledJob(makeInput(ldOnlyHtml), fullJob);
+    assert(ldEvents.length == 1 && ldEvents[0].kind == EventKind.emitted);
+    auto ldRegion = parseJSON(sectionPayload(ldEvents[0].payload, ownershipRegionSectionV1));
+    assert(ldRegion["status"].str == "no-source-map");
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import core.memory : GC;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import std.algorithm.searching : canFind;
+    import std.array : appender, replicate;
+    import std.base64 : Base64;
+    import std.conv : to;
+    import std.json : parseJSON;
+    import stages.contract : EventKind;
+
+    enum prefix = `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":`;
+    enum suffix = `,"filters":[]}]}`;
+    auto baseSpec = parseJobJson(prefix ~ `{"owned-editorial":true,"include-region-evidence":true}` ~ suffix);
+    auto candSpec = parseJobJson(prefix ~ `{"owned-editorial":true,"include-region-evidence":true,"recover-source-lazy-images":true}` ~ suffix);
+    auto baseline = compileJob(baseSpec);
+    auto candidate = compileJob(candSpec);
+    auto doc = Document(SourceLocator("synthetic", "fixture", "lazy-fast-path"), OutputName("lazy-fast-path.html"));
+    StageDocument input(string markup) {
+        return StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[]) markup)]));
+    }
+    string evidence(const ref StageDocument d) {
+        foreach (ref s; d.metadata.structuredSections)
+            if (s.sectionId == ownershipRegionSectionV1) return cast(string) s.payload;
+        return null;
+    }
+    string splitMeta(const ref StageDocument d) {
+        foreach (ref s; d.metadata.structuredSections)
+            if (s.sectionId == semanticSplitSectionV1) return cast(string) s.payload;
+        return null;
+    }
+
+    // 1. Compatibility-fallback ("other", renderLegacy == true) page with 0 eligible lazy images:
+    //    must skip the redundant legacy Markdown render and match baseline allocations & bytes.
+    enum prose = "County officials examined the regional water safety report and consulted residents about the findings. ";
+    auto legacyBody = appender!string;
+    legacyBody.put("<main><div><h1>Water safety report</h1>");
+    foreach (i; 0 .. 80) {
+        legacyBody.put("<p>");
+        legacyBody.put(prose);
+        legacyBody.put(prose);
+        legacyBody.put("</p>");
+    }
+    legacyBody.put("<figure><img src='https://example.invalid/normal.png' alt='Normal photo'><figcaption>Normal</figcaption></figure></div></main>");
+    auto legacyPage = legacyBody.data;
+
+    // Warm up both compiled jobs once.
+    auto warmBase = runCompiledJob(input(legacyPage), baseline);
+    auto warmCand = runCompiledJob(input(legacyPage), candidate);
+    assert(warmBase.length == 1 && warmCand.length == 1 &&
+        warmBase[0].kind == EventKind.emitted && warmCand[0].kind == EventKind.emitted);
+    // Confirm this fixture exercises the renderLegacy (compatibility-fallback + other) path.
+    auto metaJson = parseJSON(splitMeta(warmBase[0].payload));
+    assert(metaJson["kind"].str == "other");
+    assert(metaJson["selection"].str == "compatibility-fallback");
+    assert(warmBase[0].payload.content.copy == warmCand[0].payload.content.copy);
+    assert(evidence(warmBase[0].payload) == evidence(warmCand[0].payload));
+
+    size_t minBaseAlloc = size_t.max;
+    size_t minCandAlloc = size_t.max;
+    foreach (_; 0 .. 3) {
+        auto baseInput = input(legacyPage);
+        auto candInput = input(legacyPage);
+        GC.collect();
+        auto beforeBase = GC.allocatedInCurrentThread;
+        auto baseEvents = runCompiledJob(baseInput, baseline);
+        auto baseAlloc = GC.allocatedInCurrentThread - beforeBase;
+        GC.collect();
+        auto beforeCand = GC.allocatedInCurrentThread;
+        auto candEvents = runCompiledJob(candInput, candidate);
+        auto candAlloc = GC.allocatedInCurrentThread - beforeCand;
+        assert(baseEvents.length == 1 && candEvents.length == 1);
+        assert(baseEvents[0].payload.content.copy == candEvents[0].payload.content.copy);
+        assert(evidence(baseEvents[0].payload) == evidence(candEvents[0].payload));
+        if (baseAlloc < minBaseAlloc) minBaseAlloc = baseAlloc;
+        if (candAlloc < minCandAlloc) minCandAlloc = candAlloc;
+    }
+    // With 0 eligible lazy images, no redundant Markdown render (~30-100 KB) may occur.
+    assert(minCandAlloc <= minBaseAlloc + 4096);
+
+    // 2. Multiple eligible lazy images (2): both recovered, evidence matches baseline modulo lazyImageReferences.
+    enum svg = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'></svg>";
+    string placeholder = "data:image/svg+xml;base64," ~ Base64.encode(cast(const(ubyte)[]) svg).idup;
+    string makeFigure(size_t idx) {
+        auto t = "https://example.invalid/photo-" ~ idx.to!string ~ "-large.png";
+        auto s = "https://example.invalid/photo-" ~ idx.to!string ~ "-small.png";
+        return "<figure><img class='lazyload' src='" ~ placeholder ~ "' data-src='" ~ t ~
+            "' data-srcset='" ~ s ~ " 100w, " ~ t ~ " 900w' alt='Photo " ~ idx.to!string ~
+            "'><figcaption>Caption " ~ idx.to!string ~ "</figcaption></figure>";
+    }
+    auto multiPage = "<main><article><h1>Gallery</h1><p>" ~ prose.replicate(5) ~ "</p>" ~
+        makeFigure(1) ~ makeFigure(2) ~ "<p>" ~ prose.replicate(4) ~ "</p></article></main>";
+    auto multiBase = runCompiledJob(input(multiPage), baseline);
+    auto multiCand = runCompiledJob(input(multiPage), candidate);
+    assert(multiBase.length == 1 && multiCand.length == 1 &&
+        multiBase[0].kind == EventKind.emitted && multiCand[0].kind == EventKind.emitted);
+    auto multiMd = cast(string) multiCand[0].payload.content.copy;
+    assert(multiMd.canFind("https://example.invalid/photo-1-large.png"));
+    assert(multiMd.canFind("https://example.invalid/photo-2-large.png"));
+    auto multiA = parseJSON(evidence(multiBase[0].payload));
+    auto multiB = parseJSON(evidence(multiCand[0].payload));
+    assert(multiB["lazyImageReferences"].array.length == 2);
+    multiB.object.remove("lazyImageReferences");
+    assert(multiA == multiB);
+
+    // 3. Inclusive 64-image upper bound: all 64 witnesses recovered and projected.
+    string galleryPage(size_t count) {
+        auto bodyBuf = appender!string;
+        bodyBuf.put("<main><article><h1>Large gallery</h1><p>");
+        bodyBuf.put(prose.replicate(5));
+        bodyBuf.put("</p>");
+        foreach (idx; 0 .. count) bodyBuf.put(makeFigure(idx));
+        bodyBuf.put("<p>");
+        bodyBuf.put(prose.replicate(4));
+        bodyBuf.put("</p></article></main>");
+        return bodyBuf.data;
+    }
+    auto bound64Page = galleryPage(64);
+    auto bound64Base = runCompiledJob(input(bound64Page), baseline);
+    auto bound64Cand = runCompiledJob(input(bound64Page), candidate);
+    assert(bound64Base.length == 1 && bound64Cand.length == 1 &&
+        bound64Base[0].kind == EventKind.emitted && bound64Cand[0].kind == EventKind.emitted);
+    auto bound64Md = cast(string) bound64Cand[0].payload.content.copy;
+    assert(bound64Md.canFind("https://example.invalid/photo-0-large.png"));
+    assert(bound64Md.canFind("https://example.invalid/photo-63-large.png"));
+    auto bound64A = parseJSON(evidence(bound64Base[0].payload));
+    auto bound64B = parseJSON(evidence(bound64Cand[0].payload));
+    assert(bound64B["lazyImageReferences"].array.length == 64);
+    bound64B.object.remove("lazyImageReferences");
+    assert(bound64A == bound64B);
+
+    // 4. Exceeding the 64-image bound (65 eligible lazy images): must abstain cleanly
+    //    with byte-exact baseline content and evidence (no partial tree mutation).
+    auto capPage = galleryPage(65);
+    auto capBase = runCompiledJob(input(capPage), baseline);
+    auto capCand = runCompiledJob(input(capPage), candidate);
+    assert(capBase.length == 1 && capCand.length == 1 &&
+        capBase[0].kind == EventKind.emitted && capCand[0].kind == EventKind.emitted);
+    assert(capBase[0].payload.content.copy == capCand[0].payload.content.copy);
+    assert(evidence(capBase[0].payload) == evidence(capCand[0].payload));
 }

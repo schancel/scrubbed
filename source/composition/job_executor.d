@@ -87,6 +87,17 @@ StageEvent[] runCompiledJob(StageDocument input, const ref CompiledJob job) {
             events[0].kind == EventKind.quarantined) {
         // An earlier stage quarantined the document before the declared
         // terminal stage ever ran; no side output is owed.
+    } else if (producerOrdinal != size_t.max && job.allowsSplitSideOutput) {
+        if (events.length == 0)
+            throw new CompiledJobFailure(job.identity, producerId,
+                producerOrdinal, new Exception(
+                    "split side-output plan produced no events"));
+        foreach (ref event; events) {
+            if (event.kind == EventKind.emitted && event.sideOutputs.length != 1)
+                throw new CompiledJobFailure(job.identity, producerId,
+                    producerOrdinal, new Exception(
+                        "split side-output plan did not produce exactly one side output per emitted child"));
+        }
     } else if (producerOrdinal != size_t.max &&
             (events.length != 1 || events[0].sideOutputs.length != 1))
         throw new CompiledJobFailure(job.identity, producerId,
@@ -517,4 +528,30 @@ unittest {
     assert(quarantineBeforeTerminalEvents.length == 1 &&
         quarantineBeforeTerminalEvents[0].kind == EventKind.quarantined &&
         quarantineBeforeTerminalEvents[0].sideOutputs.length == 0);
+}
+
+// #680: split -> terminal side-output producer with allowSplitSideOutput=true
+// emits one side output per emitted child while retaining child lineage.
+unittest {
+    auto stages = testStages;
+    auto filters = testFilters;
+    auto splitPub = parseJobJson(`{"version":3,"stages":[` ~
+        `{"id":"fork","implementation":"split","options":{},"filters":[]},` ~
+        `{"id":"produce","implementation":"side-output-terminal",` ~
+        `"options":{},"filters":[]}]}`);
+    assertThrown(compileJob(splitPub, &stages, &filters));
+    auto plan = compileJob(splitPub, &stages, &filters, true);
+    auto doc = testDocument("hello");
+    auto rootId = doc.document.id;
+    auto events = runCompiledJob(doc, plan);
+    assert(events.length == 2);
+    foreach (i, event; events) {
+        assert(event.kind == EventKind.emitted);
+        assert(event.isChild);
+        assert(event.parentId == rootId);
+        assert(event.childOrdinal == i);
+        assert(event.payload.document.id != rootId);
+        assert(event.sideOutputs.length == 1);
+    }
+    assert(events[0].payload.document.id != events[1].payload.document.id);
 }

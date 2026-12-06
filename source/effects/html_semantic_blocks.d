@@ -930,10 +930,9 @@ private bool typedPostingAuxiliary(const ref HtmlTree tree,
 
 private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticAnalysis analysis,
         size_t textIndex, const ref SemanticReply reply, bool discussionOnly) pure {
-    // Modification dates are not the posting timestamp. Preserve their
-    // visible source text rather than treating them as selected metadata.
-    if (modificationTimeContext(tree, textIndex, reply.sourceRoot)) return false;
     bool interactive;
+    bool seenTime;
+    bool inProse;
     for (size_t p = tree.nodes[textIndex].parentIndex; p != size_t.max && p != reply.sourceRoot;
             p = tree.nodes[p].parentIndex) {
         const ref n = tree.nodes[p];
@@ -942,6 +941,15 @@ private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticA
                 provenAuthorLabel(tree, analysis, p, reply) ||
                 typedPostingAuxiliary(tree, analysis, p, reply))) return true;
         if (itemScope(n)) return false; // independently typed non-author evidence
+        const ref fact = analysis.nodes[p];
+        if ((fact.has(SemanticNodeFlag.paragraph) &&
+                !(classSuffix(n, "comment-meta") || classSuffix(n, "comment-metadata") ||
+                    classSuffix(n, "reply-meta"))) ||
+                fact.has(SemanticNodeFlag.quote) ||
+                fact.has(SemanticNodeFlag.code) ||
+                fact.has(SemanticNodeFlag.table))
+            inProse = true;
+        if (n.name == "time") seenTime = true;
         // A native button is explicit UI. Other elements need actual
         // interactive semantics and an explicit action role/marker; a
         // surrounding metadata/header class alone never explains text.
@@ -954,7 +962,7 @@ private bool acceptedReplayMetadata(const ref HtmlTree tree, const ref SemanticA
             if (classSuffix(n, marker)) return true;
         if (explicitForumPost(tree.nodes[reply.sourceRoot]) && classOrId(n, "privateControls")) return true;
     }
-    return false;
+    return seenTime && !inProse;
 }
 
 private struct ExplicitReplyEvidence {
@@ -3516,8 +3524,8 @@ unittest {
     import effects.html_tree : parseHtml;
     import std.algorithm.searching : canFind;
     // A modified timestamp is not initial publication. It must not
-    // become the reply's timestamp or conflict with explicit publication.
-    // Literal modification details remain in the owned contribution.
+    // become the reply's timestamp or conflict with explicit publication,
+    // and its <time> metadata label must not contaminate reply.body.
     enum published = `<time itemprop="datePublished" datetime="2026-01-01">Published Jan 1</time>`;
     enum modified = `<time itemprop="dateModified" datetime="2026-01-03">Edited Jan 3</time>`;
     foreach (attribution; [modified, published ~ modified, modified ~ published,
@@ -3532,7 +3540,8 @@ unittest {
         assert(result.regions.length == 1 && result.regions[0].replies.length == 1);
         auto reply = result.regions[0].replies[0];
         assert(reply.timestamp == (attribution.canFind("datePublished") ? "2026-01-01" : null));
-        assert(reply.body.canFind("Edited Jan 3"));
+        assert(!reply.body.canFind("Edited Jan 3"));
+        assert(reply.body.canFind("A resident describes the programme and local bus timetable."));
     }
     // The named-attribution-header exception must apply to initial
     // publication only, not its adjacent dateModified field.
@@ -3547,7 +3556,8 @@ unittest {
     auto result = extractDiscussionBlocks(parsed.tree, facts);
     auto reply = result.regions[0].replies[0];
     assert(reply.timestamp == "2026-01-01");
-    assert(reply.body.canFind("Edited Jan 3"));
+    assert(!reply.body.canFind("Edited Jan 3"));
+    assert(reply.body.canFind("The reader describes an independent local observation."));
 }
 
 unittest {

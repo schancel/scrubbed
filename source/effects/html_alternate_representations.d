@@ -422,8 +422,9 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
         }
         if (field !is null) { if (*field != size_t.max) return r; *field = i; }
     }
-    if (r.modal == size_t.max || r.content == size_t.max || r.label == size_t.max ||
-            !inside(a,r.content,r.modal) || !inside(a,r.label,r.content)) return r;
+    if (r.modal == size_t.max || r.label == size_t.max) return r;
+    const container = r.content != size_t.max ? r.content : r.modal;
+    if ((r.content != size_t.max && !inside(a,r.content,r.modal)) || !inside(a,r.label,container)) return r;
     const ref modal = tree.nodes[r.modal];
     if (modal.name != "div" || !asciiEqualIgnoreCase(attribute(modal,"role"),"dialog") ||
             !asciiEqualIgnoreCase(attribute(modal,"aria-modal"),"true") ||
@@ -496,8 +497,9 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
 
 private bool trackerPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
         size_t at, const ref TrackerScope scope_, out bool hidden) pure {
+    const container = scope_.content != size_t.max ? scope_.content : scope_.modal;
     if (!scope_.valid || (at != scope_.html && at != scope_.plainText) ||
-            !inside(a,at,scope_.content) || !hasAttribute(tree.nodes[at],"readonly") ||
+            !inside(a,at,container) || !hasAttribute(tree.nodes[at],"readonly") ||
             asciiEqualIgnoreCase(attribute(tree.nodes[at],"aria-readonly"),"false")) return false;
     return trackerScopePath(tree,a,at,scope_,hidden);
 }
@@ -1481,6 +1483,22 @@ private string schemaName(string type) pure {
     return type;
 }
 
+private string newsArticleType(const ref JSONValue node, bool compact) pure {
+    auto type = "@type" in node.object;
+    if (type is null) return null;
+    string specific;
+    void accept(string value) pure {
+        if (!schemaTerm(value,compact) || !allowedArticleType(value)) return;
+        auto name = schemaName(value);
+        if (!specific.length || specific == "NewsArticle") specific = name;
+    }
+    if (type.type == JSONType.string) { accept(type.str); return specific; }
+    if (type.type != JSONType.array) return null;
+    foreach (ref const value; type.array)
+        if (value.type == JSONType.string) accept(value.str);
+    return specific;
+}
+
 /// Generic typed article evidence requires independent page identity, unlike
 /// the previously reviewed narrowly typed NewsArticle route.
 private string genericArticleType(const ref JSONValue node, bool compact) pure {
@@ -1592,8 +1610,8 @@ private void collectBodies(ref const JSONValue node, ref StructuredBody[] bodies
         }
         bool news = exactNewsObject(node,compact);
         string generic;
-        if (!news && canonical.length) {
-            generic = genericArticleType(node,compact);
+        if (canonical.length) {
+            generic = news ? newsArticleType(node,compact) : genericArticleType(node,compact);
             if (generic.length && (!exactCanonicalBinding(node,compact,canonical) ||
                     (!compact && ("articleBody" in node.object) !is null))) generic = null;
         }
@@ -1872,7 +1890,7 @@ private string quoted(string value) pure {
 string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult result) pure {
     if (!result.valid || result.limitExceeded) return null;
     auto b = appender!string;
-    b.put("{\"version\":1,\"representations\":[");
+    b.put("{\"version\":\"" ~ alternateRepresentationSectionV1 ~ "\",\"representations\":[");
     foreach (i, ref const r; result.records) {
         if (i) b.put(',');
         b.put("{\"sourceNode\":"); b.put(to!string(r.sourceNode));
@@ -1950,6 +1968,8 @@ unittest {
     assert(parsed.tree.nodes[r.paragraphSpans[0].witnessNode].name == "p");
     auto wire = encodeAlternateRepresentationEvidence(result);
     auto decoded = parseJSON(wire);
+    assert(decoded["version"].type == JSONType.string &&
+        decoded["version"].str == alternateRepresentationSectionV1);
     assert(decoded["representations"].array[0]["payload"].str == r.payload);
     assert(wire == encodeAlternateRepresentationEvidence(result));
     auto publicResult = collectAlternateRepresentations(parsed.tree,[owner]);
@@ -2368,7 +2388,55 @@ unittest {
     assert(!hasProof(source.replace("</textarea>","</textarea><button type='submit'>Submit</button>")));
     assert(!hasProof(source.replace("class='form-control'","class='form-control' aria-disabled='true'")));
     assert(hasProof(build("<div class='source' style='direction: rtl;'><p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p></div>")));
+}
 
+// #685: JSON-LD NewsArticle subtypes emit declaredCanonicalPage under
+// generalize-structured-alternates when canonical binding holds, and
+// republication-tracker-tool-modal works without the -modal-content wrapper.
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.json : parseJSON;
+    enum canonical = "https://example.invalid/news/ferry";
+    enum visible = "<article><p>One source paragraph.</p><p>Correction is preserved.</p></article>";
+    foreach (newsType; ["NewsArticle", "ReportageNewsArticle", "AnalysisNewsArticle",
+            "OpinionNewsArticle", "ReviewNewsArticle", "BackgroundNewsArticle", "AskPublicNewsArticle"]) {
+        auto json = `{"@context":"https://schema.org","@type":"` ~ newsType ~ `","url":"` ~ canonical ~
+            `","articleBody":"One source paragraph.\nCorrection is preserved."}`;
+        auto html = "<head><link rel='canonical' href='" ~ canonical ~
+            "'><script type='application/ld+json'>" ~ json ~ "</script></head><body>" ~ visible ~ "</body>";
+        auto p = parseHtml(cast(const(ubyte)[]) html);
+        assert(p.isParsed);
+        size_t[] roots;
+        foreach (i, ref const n; p.tree.nodes) if (n.name == "article") roots ~= i;
+        auto gen = collectAlternateRepresentations(p.tree, roots, false, true);
+        assert(gen.records.length == 1);
+        assert(gen.records[0].sourcePageCanonicalNode != size_t.max, newsType);
+        assert(gen.records[0].sourceObjectType == newsType, newsType);
+        auto wire = parseJSON(encodeAlternateRepresentationEvidence(gen));
+        assert(wire["representations"].array[0]["sourceOwnerEvidence"].str == "declaredCanonicalPage");
+        assert(wire["representations"].array[0]["sourceObjectType"].str == newsType);
+        // Without generalizeStructuredBodies, legacy NewsArticle route stays unchanged.
+        auto legacy = collectAlternateRepresentations(p.tree, roots, false, false);
+        assert(legacy.records.length == 1 && legacy.records[0].sourcePageCanonicalNode == size_t.max);
+    }
 
-
+    // Republish control without inner -modal-content wrapper.
+    enum article = "<article id='post-42'><p>Source paragraph one.</p><p>Source paragraph two.</p></article>";
+    enum flatControls =
+        "<div id='republication-tracker-tool-modal' style='display:none' role='dialog' aria-modal='true' aria-labelledby='republish-modal-label' data-postid='42'>" ~
+        "<h2 id='republish-modal-label'>Republish this article</h2>" ~
+        "<textarea id='republication-tracker-tool-shareable-content' readonly>&lt;p&gt;Source paragraph one.&lt;/p&gt;&lt;p&gt;Source paragraph two.&lt;/p&gt;</textarea>" ~
+        "<textarea id='republication-tracker-tool-plain-text-content' readonly>Source paragraph one.\nSource paragraph two.</textarea>" ~
+        "</div>";
+    auto pFlat = parseHtml(cast(const(ubyte)[])("<main>" ~ article ~ flatControls ~ "</main>"));
+    assert(pFlat.isParsed);
+    size_t[] flatRoots;
+    foreach (i, ref const n; pFlat.tree.nodes) if (n.name == "article") flatRoots ~= i;
+    auto rFlat = collectAlternateRepresentations(pFlat.tree, flatRoots, true);
+    assert(rFlat.valid && rFlat.records.length == 2);
+    assert(rFlat.records[0].declaredPostIdentifier && rFlat.records[1].declaredPostIdentifier);
+    // Negative: missing data-postid or readonly still rejected.
+    import std.array : replace;
+    auto pBad = parseHtml(cast(const(ubyte)[])("<main>" ~ article ~ flatControls.replace("data-postid='42'", "") ~ "</main>"));
+    assert(collectAlternateRepresentations(pBad.tree, flatRoots, true).records.length == 0);
 }

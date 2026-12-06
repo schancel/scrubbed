@@ -785,7 +785,7 @@ unittest {
 
 unittest {
     import effects.html_tree : parseHtml;
-    import std.json : parseJSON;
+    import std.json : JSONType, parseJSON;
     auto parsed = parseHtml(cast(const(ubyte)[])`<article><table><tr><td>Before<table><tr><td>Nested</td></tr></table>After<hr>End</td></tr></table></article>`);
     auto facts=analyzeSemanticHtml(parsed.tree);
     auto r=fixtureRegion(parsed.tree,facts);
@@ -793,6 +793,19 @@ unittest {
     auto tables=parseJSON(e.json)["tables"].array;
     assert(tables[0]["anchors"].array[0]["text"].str=="Before After End");
     assert(tables[1]["anchors"].array[0]["text"].str=="Nested");
+
+    // Empty table cells emit "" (string, not null) with ownedTextComplete=true,
+    // matching columnar_transport.d's strict string invariant for anchor text.
+    auto emptyCell = parseHtml(cast(const(ubyte)[])`<article><table><tr><th>Label</th><td></td></tr></table></article>`);
+    assert(emptyCell.isParsed);
+    auto emptyFacts = analyzeSemanticHtml(emptyCell.tree);
+    auto emptyRegion = fixtureRegion(emptyCell.tree, emptyFacts);
+    auto emptyEvidence = projectRegionEvidence(emptyCell.tree, emptyRegion);
+    assert(emptyEvidence.status == ProjectionStatus.projected);
+    auto emptyAnchors = parseJSON(emptyEvidence.json)["tables"].array[0]["anchors"].array;
+    assert(emptyAnchors.length == 2);
+    assert(emptyAnchors[1]["text"].type == JSONType.string && emptyAnchors[1]["text"].str == "");
+    assert(emptyAnchors[1]["ownedTextComplete"].type == JSONType.true_);
 }
 
 unittest {

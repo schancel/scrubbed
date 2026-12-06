@@ -119,7 +119,10 @@ def save_json(path, obj):
 
 def run_to_file(args, output, label):
     with output.open("xb") as stream:
-        p = subprocess.run(args, stdout=stream, stderr=subprocess.PIPE, timeout=7200)
+        try:
+            p = subprocess.run(args, stdout=stream, stderr=subprocess.PIPE, timeout=7200)
+        except subprocess.TimeoutExpired:
+            raise ValueError(f"{label}: execution timed out; partial aggregate retained") from None
     if p.returncode:
         raise ValueError(f"{label}: execution failed with status {p.returncode}; partial aggregate retained")
 
@@ -152,10 +155,17 @@ def main():
         validate_modes(campaign["modes"], campaign["pairs"], args.cycles, campaign["repetitions"], args.cap)
     args.output_dir.mkdir(parents=True, exist_ok=False)
     probe_identity = {name: sha256file(PROBE_DIR / name) for name in PROBE_FILES}
+    harness = (*PROBE_FILES, "run_generalization_resource_campaign.py",
+               "parallel_resource_campaign.py", "followup_resource_evaluation.py",
+               "verify_parallel_resource_campaign.py", "generalization_resource_modes.py",
+               "generalization_selector_profile.py", "generalization_stack_campaign.py",
+               "followup_stack_profile.py")
+    harness_identity = {name: sha256file(PROBE_DIR / name) for name in harness}
     save_json(args.output_dir / "resource-plan.json", {
         **cohort_identity, "prior": prior, "reference": reference, "candidate": candidate,
         "mask": args.mask, "enabled_flags": flags, "cycles": args.cycles, "cap": args.cap,
-        "probe_sources_sha256": probe_identity, "campaigns": campaigns})
+        "probe_sources_sha256": probe_identity, "harness_source_sha256": harness_identity,
+        "campaigns": campaigns})
     dev = [str(args.manifest), "--lexbor", str(args.lexbor), "--repo", str(args.repo), "--cap", str(args.cap)]
     for manifest in args.mixed:
         dev.extend(("--mixed", str(manifest)))
@@ -202,8 +212,8 @@ def main():
         run_to_file([sys.executable, str(PROBE_DIR / "generalization_stack_campaign.py"), *profile_common],
                     stacks, "core wall stack profile")
         output_artifacts.extend((entries, stacks))
-    if probe_identity != {name: sha256file(PROBE_DIR / name) for name in PROBE_FILES}:
-        raise ValueError("campaign probe sources changed")
+    if harness_identity != {name: sha256file(PROBE_DIR / name) for name in harness}:
+        raise ValueError("campaign harness sources changed")
     receipt = {
         "candidate": candidate, "mask": args.mask, "old_profile_parity": old_profile_parity,
         "plan_sha256": sha256file(args.output_dir / "resource-plan.json"),

@@ -289,8 +289,14 @@ not actual total copy calls or bytes.
 
 Typical invocation after coordinator freezes exact runtime and mask:
 ```sh
-python3 experiments/html_semantic/run_generalization_resource_campaign.py "$DEV_EDITORIAL"   --mixed "$DEV_ADDITIONAL" --repo "$REPO" --lexbor "$LEXBOR_ARCHIVE"   --prior c8be4df03e4064805eea87a62df5916d1b2da1fd   --reference 5eb24db6abfe59112c043c47b4f8d6ea3fa6ca49   --candidate "$FROZEN_RUNTIME" --mask "$FROZEN_FLAGS_MASK" --output-dir "$NEW_EVIDENCE_DIR"   --profiles --profile-runtime "$LLVM_PROFILE_RUNTIME" --llvm-profdata "$LLVM_PROFDATA"
-python3 experiments/html_semantic/generalization_native_gates.py "$FROZEN_RUNTIME"   --repo "$REPO" --lexbor "$LEXBOR_ARCHIVE" --generalized-mask "$FROZEN_FLAGS_MASK"
+python3 experiments/html_semantic/run_generalization_resource_campaign.py "$DEV_EDITORIAL" \
+  --mixed "$DEV_ADDITIONAL" --repo "$REPO" --lexbor "$LEXBOR_ARCHIVE" \
+  --prior c8be4df03e4064805eea87a62df5916d1b2da1fd \
+  --reference 5eb24db6abfe59112c043c47b4f8d6ea3fa6ca49 \
+  --candidate "$FROZEN_RUNTIME" --mask "$FROZEN_FLAGS_MASK" --output-dir "$NEW_EVIDENCE_DIR" \
+  --profiles --profile-runtime "$LLVM_PROFILE_RUNTIME" --llvm-profdata "$LLVM_PROFDATA"
+python3 experiments/html_semantic/generalization_native_gates.py "$FROZEN_RUNTIME" \
+  --repo "$REPO" --lexbor "$LEXBOR_ARCHIVE" --generalized-mask "$FROZEN_FLAGS_MASK"
 ```
 No final or validation corpus is admitted by these resource/gate tools;
 all benchmark manifests must be explicit dev-only, authored checks use

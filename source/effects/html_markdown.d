@@ -313,6 +313,11 @@ private string markdownTarget(string target, bool inCell = false) pure {
     return writer.finish();
 }
 
+/// Canonical image destination spelling for a serialized native witness.
+package string serializedImageDestination(string target, bool inCell = false) pure {
+    return markdownTarget(target, inCell);
+}
+
 // GFM splits on pipes before parsing inline code spans or link targets.
 // In code, add one table escape regardless of prior literal backslashes:
 // the table parser removes exactly that escape and inline code preserves

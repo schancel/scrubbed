@@ -4,6 +4,7 @@
 /// never chooses ownership, appends editorial text, or changes legacy output.
 module effects.html_ownership_projection;
 
+import effects.html_source_image_reference : SourceLazyImageReference, sourceOwnedLazyImageFromFacts;
 import effects.html_tree : HtmlTree, HtmlNodeKind, maxNodes;
 import effects.html_tree_walk : attribute;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml, semanticNoNode;
@@ -323,6 +324,105 @@ package bool sourceTableColumnWitnessesFromFacts(const ref HtmlTree source,
     return true;
 }
 
+/// Explicit source geometry proof for a native table whose first physical
+/// tbody row is its column header row rather than a separate thead. This
+/// says nothing about page/region ownership; the caller must independently
+/// establish the same source document and exact safe retained map.
+///
+/// Every substantive body anchor occupies a declared column; empty trailing
+/// physical padding cells are preserved, never promoted into labelled
+/// columns. A blank native corner is permitted only when every body row
+/// supplies a visible explicit same-row source header in that column.
+package bool sourceTableScopedHeaderRowFromFacts(const ref HtmlTree source,
+        const ref SemanticAnalysis facts, size_t table) pure {
+    if (!facts.valid || source.nodes.length != facts.nodes.length ||
+            table >= source.nodes.length || source.nodes[table].name != "table" ||
+            source.nodes[table].kind != HtmlNodeKind.element ||
+            facts.nodes[table].has(SemanticNodeFlag.hidden) ||
+            facts.nodes[table].subtreeEnd <= table || facts.nodes[table].subtreeEnd > source.nodes.length)
+        return false;
+    // Geometry only: no selected-output score is awarded until the caller
+    // actually retains every source anchor and the exact map is emitted.
+    Grid structure;
+    size_t anchors;
+    if (!grid(source,facts,null,table,structure,anchors,true) ||
+            structure.status!="complete" || structure.rows<2 || structure.columns<2) return false;
+    bool meaningful(size_t root) pure {
+        import std.uni : isWhite;
+        foreach (i;root+1 .. facts.nodes[root].subtreeEnd) {
+            if (facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+            const ref node=source.nodes[i];
+            if (node.kind==HtmlNodeKind.text) {
+                try {
+                    foreach (dchar c;node.text) if (!isWhite(c)) return true;
+                } catch (UTFException) { return true; }
+            } else {
+                // An image, embedded expression or linked nontext item
+                // is not independently proven empty padding.
+                foreach (tag;["img","picture","svg","math","object","embed","iframe","canvas",
+                             "video","audio","input","button","table"])
+                    if (node.name==tag) return true;
+                if (node.name=="a" && attribute(node,"href").length) return true;
+            }
+        }
+        return false;
+    }
+    // Header values are source attributes, not inferred by cell position.
+    bool scopeMatches(string value,string expected) pure nothrow @nogc {
+        if (value.length!=expected.length) return false;
+        foreach(i,c;value) {
+            char lower=c>='A' && c<='Z'?cast(char)(c+('a'-'A')):c;
+            if (lower!=expected[i]) return false;
+        }
+        return true;
+    }
+    size_t headerWidth, labels;
+    bool corner;
+    foreach (const ref a;structure.anchors) {
+        if (a.row!=0) break;
+        if (!a.header || a.groupNode==none || source.nodes[a.groupNode].name!="tbody" ||
+                !scopeMatches(attribute(source.nodes[a.node],"scope"),"col") ||
+                a.rowSpan!=1 || a.columnSpan!=1 || a.column!=headerWidth) return false;
+        bool substantive=meaningful(a.node);
+        if (!substantive) {
+            if (a.column!=0 || corner) return false;
+            corner=true;
+        } else ++labels;
+        ++headerWidth;
+    }
+    if (headerWidth<2 || labels<2) return false;
+    auto covered=new bool[headerWidth];
+    auto rowData=new bool[structure.rows];
+    auto rowLabels=new bool[structure.rows];
+    foreach (const ref a;structure.anchors) {
+        if (!a.row) continue;
+        if (a.groupNode==none || source.nodes[a.groupNode].name!="tbody") return false;
+        const content=meaningful(a.node);
+        const finish=a.column+a.columnSpan;
+        if (finish>headerWidth) {
+            // Native ragged tables can have source-authored blank padding
+            // beyond the last explicit header. Do not infer its meaning,
+            // and do not admit meaningful or spanning unlabelled cells.
+            if (content || a.header || a.column<headerWidth ||
+                    a.columnSpan!=1 || a.rowSpan!=1) return false;
+            continue;
+        }
+        if (a.header) {
+            if (!scopeMatches(attribute(source.nodes[a.node],"scope"),"row") ||
+                    a.column!=0 || a.columnSpan!=1 || a.rowSpan!=1 || !content) return false;
+            rowLabels[a.row]=true;
+        } else {
+            if (corner && a.column==0) return false;
+            if (content) rowData[a.row]=true;
+        }
+        covered[a.column..finish]=true;
+    }
+    foreach (v;covered) if (!v) return false;
+    foreach (row;1..structure.rows)
+        if (!rowData[row] || (corner && !rowLabels[row])) return false;
+    return true;
+}
+
 private struct JsonBuffer {
     string value;
     bool over;
@@ -443,7 +543,7 @@ private void localField(ref JsonBuffer outbuf, const ref SemanticRegion region,
 // Trusted effects-only seam: facts must have been computed from this exact
 // immutable source. External consumers use the recomputing public overload.
 package ProjectionEvidence projectRegionEvidenceFromFacts(const ref HtmlTree source, const ref SemanticAnalysis facts,
-        const ref SemanticRegion region) pure {
+        const ref SemanticRegion region, scope const(SourceLazyImageReference)[] lazyImages = null) pure {
     size_t[] retained;
     if (!validMap(source, facts, region, retained)) return ProjectionEvidence.init;
     JsonBuffer outbuf;
@@ -501,7 +601,30 @@ package ProjectionEvidence projectRegionEvidenceFromFacts(const ref HtmlTree sou
             outbuf.number(region.sourceNodes[node]); outbuf.put("}");
         }
     } else outbuf.put(`null,"publishedDate":null,"modifiedDate":null`);
-    outbuf.put("}}");
+    outbuf.put("}");
+    if (lazyImages.length) {
+        if (lazyImages.length > 64) return ProjectionEvidence(ProjectionStatus.limitExceeded);
+        outbuf.put(`,"lazyImageReferences":[`);
+        size_t previous;
+        foreach (i, ref const image; lazyImages) {
+            if (image.node >= retained.length || image.figure >= retained.length ||
+                retained[image.node] == none || retained[image.figure] == none ||
+                (i && image.node <= previous) ||
+                sourceOwnedLazyImageFromFacts(source,facts,region.sourceRoot,image.node) != image)
+                return ProjectionEvidence.init;
+            previous = image.node;
+            if (i) outbuf.put(",");
+            outbuf.put(`{"node":`); outbuf.number(image.node);
+            outbuf.put(`,"figureNode":`); outbuf.number(image.figure);
+            outbuf.put(`,"articleOwnerNode":`); outbuf.number(image.articleOwner);
+            outbuf.put(`,"placeholder":`); outbuf.quoted(image.placeholder);
+            outbuf.put(`,"selectedAttribute":"data-src","target":`); outbuf.quoted(image.target);
+            outbuf.put(`,"matchedWidth":`); outbuf.number(image.matchedWidth);
+            outbuf.put("}");
+        }
+        outbuf.put("]");
+    }
+    outbuf.put("}");
     return outbuf.over ? ProjectionEvidence(ProjectionStatus.limitExceeded) :
         ProjectionEvidence(ProjectionStatus.projected, outbuf.value);
 }
@@ -670,4 +793,38 @@ unittest {
     auto tables=parseJSON(e.json)["tables"].array;
     assert(tables[0]["anchors"].array[0]["text"].str=="Before After End");
     assert(tables[1]["anchors"].array[0]["text"].str=="Nested");
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.array : replace;
+    enum header="<tr><th scope='col'>&nbsp;</th><th scope='col'>Depth</th><th scope='col'>Count</th></tr>";
+    enum first="<tr><th scope='row'>North</th><td>14</td><td>18</td><td></td></tr>";
+    enum second="<tr><th scope='row'>South</th><td>17</td><td>21</td></tr>";
+    enum table="<table><tbody>"~header~first~second~"</tbody></table>";
+    bool proof(string markup) {
+        auto parsed=parseHtml(cast(const(ubyte)[])markup);
+        assert(parsed.isParsed);
+        const facts=analyzeSemanticHtml(parsed.tree);
+        foreach(i,ref const node;parsed.tree.nodes)
+            if(node.name=="table") return sourceTableScopedHeaderRowFromFacts(parsed.tree,facts,i);
+        return false;
+    }
+    assert(proof(table));
+    assert(proof(table.replace("&nbsp;","Site")));
+    assert(proof(table.replace("scope='col'","scope='COL'")));
+    foreach (negative; [
+        table.replace("<th scope='row'>North</th>","<td>North</td>"),
+        table.replace("<th scope='row'>North</th>","<th>North</th>"),
+        table.replace("<td></td>","<td>Unlabelled substantive data</td>"),
+        table.replace("<td></td>","<td><img src='other.png'></td>"),
+        table.replace("<td></td>","<td colspan='2'></td>"),
+        table.replace("<td>18</td>","<td hidden>18</td>"),
+        table.replace("scope='col'","scope='colgroup'"),
+        table.replace("<th scope='col'>Count</th>","<th scope='col' colspan='2'>Count</th>"),
+        table.replace("<th scope='col'>Depth</th>","<th>Depth</th>"),
+        table.replace("<th scope='col'>Depth</th>","<td>Depth</td>"),
+        table.replace("<td>14</td><td>18</td>","<td></td><td></td>"),
+        table.replace("<td>14</td>","<td colspan='bad'>14</td>")
+    ]) assert(!proof(negative));
 }

@@ -1,0 +1,782 @@
+{
+  "exact_final_package_source_sha_equivalent": true,
+  "records": [
+    {
+      "buffered_peak_rss_bytes": 9830400,
+      "codec": "zstd",
+      "elapsed_ratio_max": 38.772636180228645,
+      "elapsed_ratio_median": 17.162383472979183,
+      "elapsed_ratio_min": 1.9132228499097537,
+      "profile": "repeat",
+      "repetitions": 4,
+      "rows": 2000,
+      "sha256": "d51267a64969564d7b1315ef6507397082714e31846ba65e7d520ac38ec96a91",
+      "streamed_peak_rss_bytes": 11419648,
+      "trials": [
+        {
+          "buffered": {
+            "bytes": 82879,
+            "elapsed_ns": 14870000,
+            "peak_rss_bytes": 9437184,
+            "process_wall_seconds": 0.04,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 82879,
+            "elapsed_ns": 576549100,
+            "peak_rss_bytes": 10518528,
+            "process_wall_seconds": 0.6,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 82879,
+            "elapsed_ns": 19436100,
+            "peak_rss_bytes": 9568256,
+            "process_wall_seconds": 0.02,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 82879,
+            "elapsed_ns": 616227900,
+            "peak_rss_bytes": 10240000,
+            "process_wall_seconds": 0.63,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 82879,
+            "elapsed_ns": 21330500,
+            "peak_rss_bytes": 9830400,
+            "process_wall_seconds": 0.02,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 82879,
+            "elapsed_ns": 40810000,
+            "peak_rss_bytes": 10698752,
+            "process_wall_seconds": 0.04,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 82879,
+            "elapsed_ns": 16396900,
+            "peak_rss_bytes": 9027584,
+            "process_wall_seconds": 0.02,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 82879,
+            "elapsed_ns": 42950700,
+            "peak_rss_bytes": 11419648,
+            "process_wall_seconds": 0.04,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        }
+      ]
+    },
+    {
+      "buffered_peak_rss_bytes": 13156352,
+      "codec": "zstd",
+      "elapsed_ratio_max": 1.7366970229734298,
+      "elapsed_ratio_median": 1.5799127594050992,
+      "elapsed_ratio_min": 1.4313708814170711,
+      "profile": "entropy",
+      "repetitions": 4,
+      "rows": 2000,
+      "sha256": "72c04eb6aff94147cda08adeadba9d0edc5fac36469c538412d2a096022d061e",
+      "streamed_peak_rss_bytes": 11616256,
+      "trials": [
+        {
+          "buffered": {
+            "bytes": 1162613,
+            "elapsed_ns": 41340000,
+            "peak_rss_bytes": 13156352,
+            "process_wall_seconds": 0.04,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 1162613,
+            "elapsed_ns": 61471600,
+            "peak_rss_bytes": 11534336,
+            "process_wall_seconds": 0.07,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 1162613,
+            "elapsed_ns": 32250300,
+            "peak_rss_bytes": 12877824,
+            "process_wall_seconds": 0.03,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 1162613,
+            "elapsed_ns": 56009000,
+            "peak_rss_bytes": 11534336,
+            "process_wall_seconds": 0.06,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 1162613,
+            "elapsed_ns": 34098500,
+            "peak_rss_bytes": 12861440,
+            "process_wall_seconds": 0.04,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 1162613,
+            "elapsed_ns": 48807600,
+            "peak_rss_bytes": 11616256,
+            "process_wall_seconds": 0.05,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 1162613,
+            "elapsed_ns": 37093600,
+            "peak_rss_bytes": 12288000,
+            "process_wall_seconds": 0.04,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 1162613,
+            "elapsed_ns": 62052000,
+            "peak_rss_bytes": 11534336,
+            "process_wall_seconds": 0.06,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        }
+      ]
+    },
+    {
+      "buffered_peak_rss_bytes": 11124736,
+      "codec": "uncompressed",
+      "elapsed_ratio_max": 3.4082829101268968,
+      "elapsed_ratio_median": 1.8226969811605023,
+      "elapsed_ratio_min": 1.3726277283652872,
+      "profile": "entropy",
+      "repetitions": 4,
+      "rows": 2000,
+      "sha256": "274cefa988b99f5006359f58736818202c47c142c49a12e780fcd801639aa618",
+      "streamed_peak_rss_bytes": 7258112,
+      "trials": [
+        {
+          "buffered": {
+            "bytes": 2254584,
+            "elapsed_ns": 24712600,
+            "peak_rss_bytes": 11108352,
+            "process_wall_seconds": 0.04,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 2254584,
+            "elapsed_ns": 33921200,
+            "peak_rss_bytes": 7241728,
+            "process_wall_seconds": 0.04,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 2254584,
+            "elapsed_ns": 19426600,
+            "peak_rss_bytes": 11091968,
+            "process_wall_seconds": 0.02,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 2254584,
+            "elapsed_ns": 32808200,
+            "peak_rss_bytes": 7225344,
+            "process_wall_seconds": 0.04,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 2254584,
+            "elapsed_ns": 76519000,
+            "peak_rss_bytes": 11108352,
+            "process_wall_seconds": 0.08,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 2254584,
+            "elapsed_ns": 260798400,
+            "peak_rss_bytes": 7258112,
+            "process_wall_seconds": 0.28,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 2254584,
+            "elapsed_ns": 56167000,
+            "peak_rss_bytes": 11124736,
+            "process_wall_seconds": 0.06,
+            "row_groups": 3,
+            "rows": 2000
+          },
+          "streamed": {
+            "bytes": 2254584,
+            "elapsed_ns": 109894400,
+            "peak_rss_bytes": 7241728,
+            "process_wall_seconds": 0.11,
+            "row_groups": 3,
+            "rows": 2000
+          }
+        }
+      ]
+    },
+    {
+      "buffered_peak_rss_bytes": 13713408,
+      "codec": "zstd",
+      "elapsed_ratio_max": 2.2154719897895085,
+      "elapsed_ratio_median": 1.8750601029159084,
+      "elapsed_ratio_min": 1.2818951127782605,
+      "profile": "repeat",
+      "repetitions": 4,
+      "rows": 20000,
+      "sha256": "66c670e9f599419285486e2c7fcf7e6f9c056fc363f492245678c9f4da5fd9cb",
+      "streamed_peak_rss_bytes": 11878400,
+      "trials": [
+        {
+          "buffered": {
+            "bytes": 814464,
+            "elapsed_ns": 138342000,
+            "peak_rss_bytes": 13713408,
+            "process_wall_seconds": 0.14,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 814464,
+            "elapsed_ns": 281324200,
+            "peak_rss_bytes": 11862016,
+            "process_wall_seconds": 0.28,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 814464,
+            "elapsed_ns": 160521100,
+            "peak_rss_bytes": 13221888,
+            "process_wall_seconds": 0.16,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 814464,
+            "elapsed_ns": 275547100,
+            "peak_rss_bytes": 11845632,
+            "process_wall_seconds": 0.28,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 814464,
+            "elapsed_ns": 120190100,
+            "peak_rss_bytes": 13238272,
+            "process_wall_seconds": 0.12,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 814464,
+            "elapsed_ns": 266277800,
+            "peak_rss_bytes": 11878400,
+            "process_wall_seconds": 0.27,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 814464,
+            "elapsed_ns": 142465400,
+            "peak_rss_bytes": 13221888,
+            "process_wall_seconds": 0.15,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 814464,
+            "elapsed_ns": 182625700,
+            "peak_rss_bytes": 11812864,
+            "process_wall_seconds": 0.18,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        }
+      ]
+    },
+    {
+      "buffered_peak_rss_bytes": 30179328,
+      "codec": "zstd",
+      "elapsed_ratio_max": 1.088832192863493,
+      "elapsed_ratio_median": 1.0414583888786972,
+      "elapsed_ratio_min": 0.7372606713610836,
+      "profile": "entropy",
+      "repetitions": 4,
+      "rows": 20000,
+      "sha256": "10b2b073d92307c284c76d4a237f0953049bee410c7fa67b754ec0337311e973",
+      "streamed_peak_rss_bytes": 12386304,
+      "trials": [
+        {
+          "buffered": {
+            "bytes": 11541138,
+            "elapsed_ns": 446254000,
+            "peak_rss_bytes": 30179328,
+            "process_wall_seconds": 0.46,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 11541138,
+            "elapsed_ns": 462926200,
+            "peak_rss_bytes": 12369920,
+            "process_wall_seconds": 0.47,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 11541138,
+            "elapsed_ns": 319795100,
+            "peak_rss_bytes": 29655040,
+            "process_wall_seconds": 0.32,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 11541138,
+            "elapsed_ns": 348203200,
+            "peak_rss_bytes": 12369920,
+            "process_wall_seconds": 0.35,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 11541138,
+            "elapsed_ns": 525830300,
+            "peak_rss_bytes": 30179328,
+            "process_wall_seconds": 0.53,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 11541138,
+            "elapsed_ns": 387674000,
+            "peak_rss_bytes": 12386304,
+            "process_wall_seconds": 0.39,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 11541138,
+            "elapsed_ns": 309543500,
+            "peak_rss_bytes": 30179328,
+            "process_wall_seconds": 0.31,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 11541138,
+            "elapsed_ns": 323645200,
+            "peak_rss_bytes": 12369920,
+            "process_wall_seconds": 0.33,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        }
+      ]
+    },
+    {
+      "buffered_peak_rss_bytes": 49954816,
+      "codec": "uncompressed",
+      "elapsed_ratio_max": 1.7541872817382462,
+      "elapsed_ratio_median": 1.0674819399097384,
+      "elapsed_ratio_min": 0.8033726191167324,
+      "profile": "entropy",
+      "repetitions": 4,
+      "rows": 20000,
+      "sha256": "219b14c11c3669715ec83b89e2e9db3fc0ecfd3656a2e0e9005d340ff7726879",
+      "streamed_peak_rss_bytes": 8028160,
+      "trials": [
+        {
+          "buffered": {
+            "bytes": 22541573,
+            "elapsed_ns": 213820100,
+            "peak_rss_bytes": 49938432,
+            "process_wall_seconds": 0.22,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 22541573,
+            "elapsed_ns": 375080500,
+            "peak_rss_bytes": 8011776,
+            "process_wall_seconds": 0.38,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 22541573,
+            "elapsed_ns": 510251100,
+            "peak_rss_bytes": 49938432,
+            "process_wall_seconds": 0.52,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 22541573,
+            "elapsed_ns": 422639800,
+            "peak_rss_bytes": 8028160,
+            "process_wall_seconds": 0.43,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 22541573,
+            "elapsed_ns": 274024000,
+            "peak_rss_bytes": 49938432,
+            "process_wall_seconds": 0.28,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 22541573,
+            "elapsed_ns": 358057900,
+            "peak_rss_bytes": 8028160,
+            "process_wall_seconds": 0.38,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 22541573,
+            "elapsed_ns": 384116900,
+            "peak_rss_bytes": 49954816,
+            "process_wall_seconds": 0.4,
+            "row_groups": 23,
+            "rows": 20000
+          },
+          "streamed": {
+            "bytes": 22541573,
+            "elapsed_ns": 308589000,
+            "peak_rss_bytes": 8028160,
+            "process_wall_seconds": 0.31,
+            "row_groups": 23,
+            "rows": 20000
+          }
+        }
+      ]
+    },
+    {
+      "buffered_peak_rss_bytes": 19693568,
+      "codec": "zstd",
+      "elapsed_ratio_max": 2.010543618203855,
+      "elapsed_ratio_median": 1.3787131206435066,
+      "elapsed_ratio_min": 0.6326699623416171,
+      "profile": "repeat",
+      "repetitions": 4,
+      "rows": 100000,
+      "sha256": "946517a3f36cbffe15dc6b94c68fecc127a3d6964fa9abc1428b0362ceab2e25",
+      "streamed_peak_rss_bytes": 12861440,
+      "trials": [
+        {
+          "buffered": {
+            "bytes": 4065147,
+            "elapsed_ns": 681255700,
+            "peak_rss_bytes": 19644416,
+            "process_wall_seconds": 0.7,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 4065147,
+            "elapsed_ns": 1369694300,
+            "peak_rss_bytes": 11976704,
+            "process_wall_seconds": 1.37,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 4065147,
+            "elapsed_ns": 1522662300,
+            "peak_rss_bytes": 19578880,
+            "process_wall_seconds": 1.53,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 4065147,
+            "elapsed_ns": 963342700,
+            "peak_rss_bytes": 12189696,
+            "process_wall_seconds": 0.97,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 4065147,
+            "elapsed_ns": 810424300,
+            "peak_rss_bytes": 19693568,
+            "process_wall_seconds": 0.81,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 4065147,
+            "elapsed_ns": 1248768500,
+            "peak_rss_bytes": 12861440,
+            "process_wall_seconds": 1.26,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 4065147,
+            "elapsed_ns": 881839700,
+            "peak_rss_bytes": 19677184,
+            "process_wall_seconds": 0.89,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 4065147,
+            "elapsed_ns": 1072796700,
+            "peak_rss_bytes": 11747328,
+            "process_wall_seconds": 1.08,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        }
+      ]
+    },
+    {
+      "buffered_peak_rss_bytes": 118964224,
+      "codec": "zstd",
+      "elapsed_ratio_max": 2.0245941375411145,
+      "elapsed_ratio_median": 1.5427582043721546,
+      "elapsed_ratio_min": 0.9336349966045359,
+      "profile": "entropy",
+      "repetitions": 4,
+      "rows": 100000,
+      "sha256": "ce8a369b836971e76f8ea3b40e4f4c3fd967738b16a0e72a9e2e5557a4c5b135",
+      "streamed_peak_rss_bytes": 13369344,
+      "trials": [
+        {
+          "buffered": {
+            "bytes": 57705111,
+            "elapsed_ns": 3637941500,
+            "peak_rss_bytes": 112263168,
+            "process_wall_seconds": 3.65,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 57705111,
+            "elapsed_ns": 3396509500,
+            "peak_rss_bytes": 13369344,
+            "process_wall_seconds": 3.42,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 57705111,
+            "elapsed_ns": 1592306100,
+            "peak_rss_bytes": 118964224,
+            "process_wall_seconds": 1.61,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 57705111,
+            "elapsed_ns": 3051478500,
+            "peak_rss_bytes": 12337152,
+            "process_wall_seconds": 3.07,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 57705111,
+            "elapsed_ns": 2185850500,
+            "peak_rss_bytes": 118947840,
+            "process_wall_seconds": 2.19,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 57705111,
+            "elapsed_ns": 2555536900,
+            "peak_rss_bytes": 12304384,
+            "process_wall_seconds": 2.56,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 57705111,
+            "elapsed_ns": 2423573500,
+            "peak_rss_bytes": 117129216,
+            "process_wall_seconds": 2.43,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 57705111,
+            "elapsed_ns": 4906752700,
+            "peak_rss_bytes": 12238848,
+            "process_wall_seconds": 4.91,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        }
+      ]
+    },
+    {
+      "buffered_peak_rss_bytes": 224313344,
+      "codec": "uncompressed",
+      "elapsed_ratio_max": 3.4494381020701836,
+      "elapsed_ratio_median": 1.607806598323561,
+      "elapsed_ratio_min": 0.6834315575579545,
+      "profile": "entropy",
+      "repetitions": 4,
+      "rows": 100000,
+      "sha256": "8a0d73204cafd7266118f6cf77b712580337c6845c073f173c5f973ac0ce6ff9",
+      "streamed_peak_rss_bytes": 8896512,
+      "trials": [
+        {
+          "buffered": {
+            "bytes": 112705646,
+            "elapsed_ns": 1606410000,
+            "peak_rss_bytes": 224313344,
+            "process_wall_seconds": 1.62,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 112705646,
+            "elapsed_ns": 2427185600,
+            "peak_rss_bytes": 8880128,
+            "process_wall_seconds": 2.44,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 112705646,
+            "elapsed_ns": 1289851700,
+            "peak_rss_bytes": 215957504,
+            "process_wall_seconds": 1.3,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 112705646,
+            "elapsed_ns": 4449263600,
+            "peak_rss_bytes": 8896512,
+            "process_wall_seconds": 4.45,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 112705646,
+            "elapsed_ns": 1200847100,
+            "peak_rss_bytes": 218808320,
+            "process_wall_seconds": 1.21,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 112705646,
+            "elapsed_ns": 2047054500,
+            "peak_rss_bytes": 8880128,
+            "process_wall_seconds": 2.05,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        },
+        {
+          "buffered": {
+            "bytes": 112705646,
+            "elapsed_ns": 3821172100,
+            "peak_rss_bytes": 224231424,
+            "process_wall_seconds": 3.83,
+            "row_groups": 111,
+            "rows": 100000
+          },
+          "streamed": {
+            "bytes": 112705646,
+            "elapsed_ns": 2611509600,
+            "peak_rss_bytes": 8749056,
+            "process_wall_seconds": 2.62,
+            "row_groups": 111,
+            "rows": 100000
+          }
+        }
+      ]
+    }
+  ],
+  "reference": "6ee56064ec72394d6288608ffb031edc62208dee",
+  "stream_package": "dfbdf848d9b1da8c81816e681bb80de5d6cb48c9",
+  "synthetic": true
+}

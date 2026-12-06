@@ -1,0 +1,2444 @@
+{
+  "cohort": "historical approved development only; never validation/final",
+  "phase": {
+    "main": {
+      "comparisons": [
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": false,
+          "comparison": true,
+          "mode": "sequential-plain",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 0.5788911475796019,
+              "median": 0.5311705327382874,
+              "min": 0.442581714784872,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 2.188621794871795,
+              "median": 2.090777779939056,
+              "min": 1.8022899957788097,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 2.216902480368077,
+              "median": 1.8527726718875597,
+              "min": 1.5564928178926059,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 2.1524277811923787,
+              "median": 2.028835116163309,
+              "min": 1.988465974625144,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 1.9387893878644693,
+              "median": 1.930583885490796,
+              "min": 1.9210066436575943,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 2.259469757999549,
+              "median": 1.8829070990261028,
+              "min": 1.7274404768169174,
+              "pairs": 10
+            }
+          },
+          "reference": "raw-plain",
+          "workers": 1
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": false,
+          "comparison": true,
+          "mode": "sequential-plain",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 0.6839908235604728,
+              "median": 0.47053289979065377,
+              "min": 0.2685679641618507,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 2.667134831460674,
+              "median": 2.0913523478527547,
+              "min": 1.8002985074626865,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 6.790253633513822,
+              "median": 2.348817414356761,
+              "min": 1.3196335542842057,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 1.1183136899365367,
+              "median": 1.0630150076701796,
+              "min": 1.0341842397336294,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 1.9689606616750253,
+              "median": 1.8913149643494038,
+              "min": 1.8197271877432872,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 3.7234522856097487,
+              "median": 2.1309740611833785,
+              "min": 1.4620079181684933,
+              "pairs": 10
+            }
+          },
+          "reference": "raw-plain",
+          "workers": 4
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": true,
+          "comparison": true,
+          "mode": "fused-plain",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 1.8228432244622612,
+              "median": 1.7624345404972743,
+              "min": 1.4599292486862967,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 0.59722730711967,
+              "median": 0.5500934827648669,
+              "min": 0.5392047978676144,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 0.657660491303117,
+              "median": 0.5453233278833278,
+              "min": 0.5021555495458233,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 1.0084498834498834,
+              "median": 0.5504384416495429,
+              "min": 0.45459721036151435,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 0.5711501921564305,
+              "median": 0.5635276567408013,
+              "min": 0.5605358049767157,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 0.6849647001043649,
+              "median": 0.5673970736619744,
+              "min": 0.5485935304694127,
+              "pairs": 10
+            }
+          },
+          "reference": "sequential-plain",
+          "workers": 1
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": true,
+          "comparison": true,
+          "mode": "fused-plain",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 2.4849219266417664,
+              "median": 1.8907105352905864,
+              "min": 1.2047117316048153,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 0.631443987392489,
+              "median": 0.502203078918511,
+              "min": 0.3356268479372185,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 1.2905316490259358,
+              "median": 0.46853655355639334,
+              "min": 0.2544990976623159,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 0.9181591003748438,
+              "median": 0.8726623191078593,
+              "min": 0.8181263970737654,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 0.5759619010681173,
+              "median": 0.5617943709082833,
+              "min": 0.5437317686995677,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 0.8300740947113419,
+              "median": 0.5290543126981928,
+              "min": 0.4024271303169047,
+              "pairs": 10
+            }
+          },
+          "reference": "sequential-plain",
+          "workers": 4
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": false,
+          "comparison": true,
+          "mode": "sequential-markdown",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 0.6620541978502668,
+              "median": 0.5552244513133724,
+              "min": 0.5234992986231964,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 2.250853630776235,
+              "median": 1.91328335740424,
+              "min": 1.5561933920142876,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 1.9562249591927585,
+              "median": 1.7401651276843464,
+              "min": 1.403546083413553,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 1.9976553341148886,
+              "median": 1.972390243902439,
+              "min": 1.9282934963868816,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 1.666889288684866,
+              "median": 1.6539021573111903,
+              "min": 1.650603641117082,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 1.910222234547402,
+              "median": 1.801189472637132,
+              "min": 1.5104503577608381,
+              "pairs": 10
+            }
+          },
+          "reference": "raw-markdown",
+          "workers": 1
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": false,
+          "comparison": true,
+          "mode": "sequential-markdown",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 0.7063140361154268,
+              "median": 0.5244770282189157,
+              "min": 0.3729638492361971,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 2.487801842170774,
+              "median": 2.229381364617218,
+              "min": 1.685577295333393,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 3.071323044038601,
+              "median": 1.6971473545149212,
+              "min": 1.101392583937918,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 1.1463353413654618,
+              "median": 1.0563723353241206,
+              "min": 1.010306807286673,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 1.6962784216842088,
+              "median": 1.6736662100320814,
+              "min": 1.6304410035799786,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 2.681225008932977,
+              "median": 1.906948272863756,
+              "min": 1.4158008320205302,
+              "pairs": 10
+            }
+          },
+          "reference": "raw-markdown",
+          "workers": 4
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": true,
+          "comparison": true,
+          "mode": "fused-markdown",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 1.788811143591699,
+              "median": 1.6997854573149827,
+              "min": 1.5799956121707417,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 0.5984779530744336,
+              "median": 0.5573484793528206,
+              "min": 0.4924324460449772,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 0.6780974005375895,
+              "median": 0.5985206067541251,
+              "min": 0.5484791018736251,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 0.6537444933920705,
+              "median": 0.6438050072477134,
+              "min": 0.6177237185056472,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 0.6366884917300983,
+              "median": 0.635217174456642,
+              "min": 0.6346211225848462,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 0.6329131500726823,
+              "median": 0.5883105193028086,
+              "min": 0.5590305067040955,
+              "pairs": 10
+            }
+          },
+          "reference": "sequential-markdown",
+          "workers": 1
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": true,
+          "comparison": true,
+          "mode": "fused-markdown",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 2.4203444209230947,
+              "median": 1.654159624359528,
+              "min": 1.3739647725528705,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 0.7093082562958241,
+              "median": 0.5328788438689124,
+              "min": 0.3895657177165157,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 1.1231154996800803,
+              "median": 0.654346110849523,
+              "min": 0.28859663487124904,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 1.1273992322456814,
+              "median": 1.0407157397814604,
+              "min": 0.9606781257358136,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 0.6507449538844667,
+              "median": 0.6302178234338012,
+              "min": 0.6187858160979725,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 0.7278206981551412,
+              "median": 0.6046602204367367,
+              "min": 0.4131643378336254,
+              "pairs": 10
+            }
+          },
+          "reference": "sequential-markdown",
+          "workers": 4
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": true,
+          "comparison": true,
+          "mode": "fused-render",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 1.7821446362667321,
+              "median": 1.6566474777617328,
+              "min": 1.5432818602661522,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 0.6119011342475029,
+              "median": 0.5427996561295085,
+              "min": 0.5044856459330144,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 0.6412598369120108,
+              "median": 0.5956047460480453,
+              "min": 0.5568921057258396,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 0.6677534084173088,
+              "median": 0.6410804008611463,
+              "min": 0.6204697013627138,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 0.6376143322776658,
+              "median": 0.6376143322776658,
+              "min": 0.6324953123863958,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 0.6479697751566531,
+              "median": 0.6036544472541775,
+              "min": 0.5611216843178438,
+              "pairs": 10
+            }
+          },
+          "reference": "sequential-render",
+          "workers": 1
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": true,
+          "comparison": true,
+          "mode": "fused-render",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 2.1823373115092934,
+              "median": 1.8234428583897369,
+              "min": 1.3259816187791322,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 0.7642921667311912,
+              "median": 0.5407109617298985,
+              "min": 0.4888949115793753,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 1.042316014742599,
+              "median": 0.5516581661220283,
+              "min": 0.31761783012798117,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 1.126774595267746,
+              "median": 1.0497767378497043,
+              "min": 0.9588344125809436,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 0.6391392022578521,
+              "median": 0.6303573996363626,
+              "min": 0.6205727729038141,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 0.7541582672320355,
+              "median": 0.5487959915411393,
+              "min": 0.45822430598888714,
+              "pairs": 10
+            }
+          },
+          "reference": "sequential-render",
+          "workers": 4
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": true,
+          "comparison": true,
+          "mode": "fused-auto",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 3.7214753471158724,
+              "median": 1.7059103380529919,
+              "min": 1.4234436705934046,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 0.6070138707144727,
+              "median": 0.5495744730120503,
+              "min": 0.4393653752462454,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 0.711381399841925,
+              "median": 0.6007878674372419,
+              "min": 0.12304208463644739,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 1.0219078046554084,
+              "median": 0.6383904304913284,
+              "min": 0.6055099648300117,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 0.6359268294134265,
+              "median": 0.6346211225848462,
+              "min": 0.6299373650454257,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 0.7025216527065805,
+              "median": 0.5862563725241999,
+              "min": 0.2687106340164246,
+              "pairs": 10
+            }
+          },
+          "reference": "sequential-auto",
+          "workers": 1
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": true,
+          "comparison": true,
+          "mode": "fused-auto",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 2.2125072733697686,
+              "median": 1.800792465031392,
+              "min": 1.408066730091271,
+              "pairs": 10
+            },
+            "p50_ns": {
+              "max": 0.6435501420540409,
+              "median": 0.583288930654512,
+              "min": 0.4249420304466176,
+              "pairs": 10
+            },
+            "p95_ns": {
+              "max": 1.006286120468523,
+              "median": 0.5671178406580301,
+              "min": 0.2586896810835063,
+              "pairs": 10
+            },
+            "rss_bytes": {
+              "max": 1.1264727097860063,
+              "median": 1.0450479592331918,
+              "min": 0.9161771351107094,
+              "pairs": 10
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 0.6479870076217799,
+              "median": 0.6310450709967446,
+              "min": 0.6146340800901812,
+              "pairs": 10
+            },
+            "wall_ns": {
+              "max": 0.7101936141443949,
+              "median": 0.5555224008226656,
+              "min": 0.45197591530487746,
+              "pairs": 10
+            }
+          },
+          "reference": "sequential-auto",
+          "workers": 4
+        }
+      ],
+      "input_contract": {
+        "binary_sha256": {
+          "fused-auto": "d44fe99ca0d42b4b212bbf9a2469de52ad2d0dafb640193b72d27c2749af8c64",
+          "fused-markdown": "d44fe99ca0d42b4b212bbf9a2469de52ad2d0dafb640193b72d27c2749af8c64",
+          "fused-plain": "d44fe99ca0d42b4b212bbf9a2469de52ad2d0dafb640193b72d27c2749af8c64",
+          "fused-render": "d44fe99ca0d42b4b212bbf9a2469de52ad2d0dafb640193b72d27c2749af8c64",
+          "raw-markdown": "d44fe99ca0d42b4b212bbf9a2469de52ad2d0dafb640193b72d27c2749af8c64",
+          "raw-plain": "d44fe99ca0d42b4b212bbf9a2469de52ad2d0dafb640193b72d27c2749af8c64",
+          "sequential-auto": "d44fe99ca0d42b4b212bbf9a2469de52ad2d0dafb640193b72d27c2749af8c64",
+          "sequential-markdown": "d44fe99ca0d42b4b212bbf9a2469de52ad2d0dafb640193b72d27c2749af8c64",
+          "sequential-plain": "d44fe99ca0d42b4b212bbf9a2469de52ad2d0dafb640193b72d27c2749af8c64",
+          "sequential-render": "d44fe99ca0d42b4b212bbf9a2469de52ad2d0dafb640193b72d27c2749af8c64"
+        },
+        "cohort": 46,
+        "compiler": "LDC - the LLVM D compiler (1.43.0):",
+        "cycles": 1,
+        "gc_request_instrumented": false,
+        "implementations": {
+          "fused-auto": "native-shared-article-auto",
+          "fused-markdown": "native-shared-article",
+          "fused-plain": "native-shared-plain",
+          "fused-render": "native-shared-article-all",
+          "raw-markdown": "html-main-content-markdown",
+          "raw-plain": "html-main-content",
+          "sequential-auto": "metadata-article-auto",
+          "sequential-markdown": "metadata-article",
+          "sequential-plain": "metadata-plain",
+          "sequential-render": "metadata-article-all"
+        },
+        "lexbor_sha256": "8e84d0c40509f6b669542cbf247fd78abc6ae9800ec68ea7a2d7ba2e41d366ed",
+        "linked_lexbor_sha256": "8e84d0c40509f6b669542cbf247fd78abc6ae9800ec68ea7a2d7ba2e41d366ed",
+        "manifest_sha256": [
+          "8f6ecf4dac105eb2ce6d1dba7eb9fd449a213695145518263175af01d0c7fa2d",
+          "4df8ea084f10045443c5f066e027be8102f733c50f771177f068cad85d9b0750",
+          "11c7f7cad355e8638dbdcb35fbec5e85616afaf94e221ed718d6558e1e90ab89",
+          "4fa7e3eabbfa340a127d88de4c4a2ff8b10002607898b51b2dd73666cd932f3c",
+          "fd5b2b872ce285c0ce61ae2aa3c8eb7af94b9d592668879d23ded28e2b301f4d",
+          "06549a0907b2c165c7ef2830820de6d1c4ca1062e5766497c06b24520db482ab"
+        ],
+        "ordered_input_sha256": "46fc798c6157d8fdfa2720a0ea915c41ef40b8d556caa9060a251beb8a4b7ca8",
+        "pairs": [
+          [
+            "sequential-plain",
+            "raw-plain"
+          ],
+          [
+            "fused-plain",
+            "sequential-plain"
+          ],
+          [
+            "sequential-markdown",
+            "raw-markdown"
+          ],
+          [
+            "fused-markdown",
+            "sequential-markdown"
+          ],
+          [
+            "fused-render",
+            "sequential-render"
+          ],
+          [
+            "fused-auto",
+            "sequential-auto"
+          ]
+        ],
+        "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+        "probe_sources_sha256": {
+          "followup_gc_counter.d": "32295552eeb5c69eb719cecf3b6db5f79a023f2310afc028cafdd1a1d13d168a",
+          "followup_lexbor_counter.d": "0e63beffe960f8cbe0ca8e38e693cba15d834e25823a2dbdb6758ca73f229458",
+          "followup_resource_probe.d": "202f909a64a93c6b373e3ad9128d6fcdf90d17a189ed1b49d7dd713b96cf6bde",
+          "generalization_resource_modes.d": "790d688c8d425d8b11327bfe9267cdf714675bf4870b1b2f465b689d19e81aa6",
+          "parallel_parse_counter.d": "55b4d32cb50457795497c2ebafc505f37bea306c7281471ef63261e3b359c15d"
+        },
+        "repetitions": 10,
+        "revisions": {
+          "fused-auto": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "fused-markdown": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "fused-plain": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "fused-render": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "raw-markdown": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "raw-plain": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "sequential-auto": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "sequential-markdown": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "sequential-plain": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "sequential-render": "6ee56064ec72394d6288608ffb031edc62208dee"
+        },
+        "size_counts": {
+          "medium": 32,
+          "small": 14
+        }
+      },
+      "parity": {
+        "cohort_output_sha256": {
+          "fused-auto/1": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "fused-auto/4": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "fused-markdown/1": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "fused-markdown/4": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "fused-plain/1": "d199ad2cf48408b331674c1d5a56eb27777630cc8a3b59876c973b451892fe8c",
+          "fused-plain/4": "d199ad2cf48408b331674c1d5a56eb27777630cc8a3b59876c973b451892fe8c",
+          "fused-render/1": "42bcd8d9b5f6e0b0011c143304de5abc0d3beed0ede6e0bc5a03fd2827560b69",
+          "fused-render/4": "42bcd8d9b5f6e0b0011c143304de5abc0d3beed0ede6e0bc5a03fd2827560b69",
+          "raw-markdown/1": "e390ac2f6fb92784fa9505fa08715f74f2f324b14f4a18f1884b83ce9740c421",
+          "raw-markdown/4": "e390ac2f6fb92784fa9505fa08715f74f2f324b14f4a18f1884b83ce9740c421",
+          "raw-plain/1": "c37f3c3bde5dc18afde6a5ae0de98236ff56c728235c41a6b7d0c139a15d7125",
+          "raw-plain/4": "c37f3c3bde5dc18afde6a5ae0de98236ff56c728235c41a6b7d0c139a15d7125",
+          "sequential-auto/1": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "sequential-auto/4": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "sequential-markdown/1": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "sequential-markdown/4": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "sequential-plain/1": "d199ad2cf48408b331674c1d5a56eb27777630cc8a3b59876c973b451892fe8c",
+          "sequential-plain/4": "d199ad2cf48408b331674c1d5a56eb27777630cc8a3b59876c973b451892fe8c",
+          "sequential-render/1": "42bcd8d9b5f6e0b0011c143304de5abc0d3beed0ede6e0bc5a03fd2827560b69",
+          "sequential-render/4": "42bcd8d9b5f6e0b0011c143304de5abc0d3beed0ede6e0bc5a03fd2827560b69"
+        },
+        "compared_modes": 10,
+        "counted_sha256": "abf436825382ffb5a601a412e361811f5805c6769946f8f7427b95043e900a3a",
+        "counted_timed_attempts": 23000,
+        "matched_worker_modes": 20,
+        "ordinary_sha256": "109b4e605bb62b1291dd59dd989f3bb01cf0a49b16bf62b63ec7d3bc46f7face",
+        "ordinary_timed_attempts": 23000,
+        "parity_verified": true
+      },
+      "parse_counters": [
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "fused-auto",
+          "native_parse_calls": 43,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "fused-markdown",
+          "native_parse_calls": 43,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "fused-plain",
+          "native_parse_calls": 43,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "fused-render",
+          "native_parse_calls": 43,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "raw-markdown",
+          "native_parse_calls": 43,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "raw-plain",
+          "native_parse_calls": 43,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 1.8695652173913044,
+          "mode": "sequential-auto",
+          "native_parse_calls": 86,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 1.8695652173913044,
+          "mode": "sequential-markdown",
+          "native_parse_calls": 86,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 1.8695652173913044,
+          "mode": "sequential-plain",
+          "native_parse_calls": 86,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 1.8695652173913044,
+          "mode": "sequential-render",
+          "native_parse_calls": 86,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "fused-auto",
+          "native_parse_calls": 172,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "fused-markdown",
+          "native_parse_calls": 172,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "fused-plain",
+          "native_parse_calls": 172,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "fused-render",
+          "native_parse_calls": 172,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "raw-markdown",
+          "native_parse_calls": 172,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "raw-plain",
+          "native_parse_calls": 172,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 1.8695652173913044,
+          "mode": "sequential-auto",
+          "native_parse_calls": 344,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 1.8695652173913044,
+          "mode": "sequential-markdown",
+          "native_parse_calls": 344,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 1.8695652173913044,
+          "mode": "sequential-plain",
+          "native_parse_calls": 344,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 1.8695652173913044,
+          "mode": "sequential-render",
+          "native_parse_calls": 344,
+          "native_parse_summary": true,
+          "workers": 4
+        }
+      ],
+      "summaries": [
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "42b23498b22546a233fb57047a4f9ba439ba5e02f01c00196dbd92613e47fe80",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "docs_per_second_with_verifier": 486.7369030701156,
+          "emitted": 42.0,
+          "gc_bytes": 81458208.0,
+          "gc_cycles": 8.0,
+          "gc_pause_ns": 491650.0,
+          "mode": "fused-auto",
+          "output_bytes": 294932.0,
+          "p50_ns": 2097950.0,
+          "p95_ns": 3829750.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 36257792.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 2780950.0,
+              "p95_ns": 3925250.0,
+              "stage_gc_bytes": 63433088.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 701300.0,
+              "p95_ns": 1546950.0,
+              "stage_gc_bytes": 8235904.0
+            }
+          },
+          "stage_gc_bytes": 71668992.0,
+          "stage_gc_bytes_per_doc": 1558021.5652173914,
+          "stage_ns": 93107950.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 812350.0,
+          "wall_ns": 94507150.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "42b23498b22546a233fb57047a4f9ba439ba5e02f01c00196dbd92613e47fe80",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "docs_per_second_with_verifier": 481.5860333372991,
+          "emitted": 42.0,
+          "gc_bytes": 81478688.0,
+          "gc_cycles": 8.0,
+          "gc_pause_ns": 483450.0,
+          "mode": "fused-markdown",
+          "output_bytes": 294932.0,
+          "p50_ns": 2022400.0,
+          "p95_ns": 3778300.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 36274176.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 2780750.0,
+              "p95_ns": 3854600.0,
+              "stage_gc_bytes": 63359360.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 691650.0,
+              "p95_ns": 1515400.0,
+              "stage_gc_bytes": 8330112.0
+            }
+          },
+          "stage_gc_bytes": 71689472.0,
+          "stage_gc_bytes_per_doc": 1558466.7826086956,
+          "stage_ns": 94232200.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 812500.0,
+          "wall_ns": 95518250.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "b667cca21da51574e35beb1b7366832a2318b3c678b107a7474d0dc4f49aa612",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "945747de19fe78b30b8224f17c470b95ab2c258e2610279fa5b365ca8af9dbd4",
+          "cohort_output_sha256": "d199ad2cf48408b331674c1d5a56eb27777630cc8a3b59876c973b451892fe8c",
+          "docs_per_second_with_verifier": 524.0500780866596,
+          "emitted": 42.0,
+          "gc_bytes": 63077200.0,
+          "gc_cycles": 10.0,
+          "gc_pause_ns": 543900.0,
+          "mode": "fused-plain",
+          "output_bytes": 250445.0,
+          "p50_ns": 1989350.0,
+          "p95_ns": 3422500.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 31047680.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 2615700.0,
+              "p95_ns": 3768750.0,
+              "stage_gc_bytes": 47209440.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 660400.0,
+              "p95_ns": 1402000.0,
+              "stage_gc_bytes": 6090480.0
+            }
+          },
+          "stage_gc_bytes": 53320400.0,
+          "stage_gc_bytes_per_doc": 1159139.1304347827,
+          "stage_ns": 86257150.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 832050.0,
+          "wall_ns": 87778050.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "8f8cd08894be753095b601b6e9fcf03dc9c0dcec38f3a214be78870d4f9b3ea1",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "42bcd8d9b5f6e0b0011c143304de5abc0d3beed0ede6e0bc5a03fd2827560b69",
+          "docs_per_second_with_verifier": 493.1333490870626,
+          "emitted": 42.0,
+          "gc_bytes": 81749584.0,
+          "gc_cycles": 8.0,
+          "gc_pause_ns": 458150.0,
+          "mode": "fused-render",
+          "output_bytes": 295355.0,
+          "p50_ns": 1994550.0,
+          "p95_ns": 3773150.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 36118528.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 2797900.0,
+              "p95_ns": 3876400.0,
+              "stage_gc_bytes": 63490992.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 684450.0,
+              "p95_ns": 1443800.0,
+              "stage_gc_bytes": 8469376.0
+            }
+          },
+          "stage_gc_bytes": 71960368.0,
+          "stage_gc_bytes_per_doc": 1564355.8260869565,
+          "stage_ns": 92014400.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 813400.0,
+          "wall_ns": 93281100.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "42b23498b22546a233fb57047a4f9ba439ba5e02f01c00196dbd92613e47fe80",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "b5a96df20140e7d7a2680b3c6793d19e41edda835f4fa341a5758fa0963c08b0",
+          "cohort_output_sha256": "e390ac2f6fb92784fa9505fa08715f74f2f324b14f4a18f1884b83ce9740c421",
+          "docs_per_second_with_verifier": 527.3491623440866,
+          "emitted": 42.0,
+          "gc_bytes": 77859856.0,
+          "gc_cycles": 13.0,
+          "gc_pause_ns": 754600.0,
+          "mode": "raw-markdown",
+          "output_bytes": 294932.0,
+          "p50_ns": 1818200.0,
+          "p95_ns": 3726250.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 28606464.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 2615350.0,
+              "p95_ns": 3735900.0,
+              "stage_gc_bytes": 60242752.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 653650.0,
+              "p95_ns": 1306400.0,
+              "stage_gc_bytes": 7994784.0
+            }
+          },
+          "stage_gc_bytes": 68237536.0,
+          "stage_gc_bytes_per_doc": 1483424.6956521738,
+          "stage_ns": 86020100.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 645100.0,
+          "wall_ns": 87234200.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "b667cca21da51574e35beb1b7366832a2318b3c678b107a7474d0dc4f49aa612",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "ec06cb6ec93688aa6aae39963bcb2e7f197720dfe0096e924f658a199312081b",
+          "cohort_output_sha256": "c37f3c3bde5dc18afde6a5ae0de98236ff56c728235c41a6b7d0c139a15d7125",
+          "docs_per_second_with_verifier": 563.5987772996091,
+          "emitted": 42.0,
+          "gc_bytes": 58640512.0,
+          "gc_cycles": 11.0,
+          "gc_pause_ns": 597000.0,
+          "mode": "raw-plain",
+          "output_bytes": 250445.0,
+          "p50_ns": 1798450.0,
+          "p95_ns": 3316650.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 27869184.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 2331350.0,
+              "p95_ns": 3549950.0,
+              "stage_gc_bytes": 43545040.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 619000.0,
+              "p95_ns": 1143350.0,
+              "stage_gc_bytes": 5493008.0
+            }
+          },
+          "stage_gc_bytes": 49038048.0,
+          "stage_gc_bytes_per_doc": 1066044.5217391304,
+          "stage_ns": 80416000.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 617950.0,
+          "wall_ns": 81618400.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "42b23498b22546a233fb57047a4f9ba439ba5e02f01c00196dbd92613e47fe80",
+          "cohort_failed_payload_sha256": "5d912adbae5a5f126cad2db2fd34cf93f29d14ac8489921b9f197840a4686dad",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "docs_per_second_with_verifier": 287.25143005154723,
+          "emitted": 42.0,
+          "gc_bytes": 122721920.0,
+          "gc_cycles": 15.0,
+          "gc_pause_ns": 871800.0,
+          "mode": "sequential-auto",
+          "output_bytes": 294932.0,
+          "p50_ns": 3761050.0,
+          "p95_ns": 6375600.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 56459264.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 4815300.0,
+              "p95_ns": 6805250.0,
+              "stage_gc_bytes": 100920880.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 1189300.0,
+              "p95_ns": 2298650.0,
+              "stage_gc_bytes": 12011056.0
+            }
+          },
+          "stage_gc_bytes": 112931936.0,
+          "stage_gc_bytes_per_doc": 2455042.086956522,
+          "stage_ns": 158501350.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 891900.0,
+          "wall_ns": 160138950.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "42b23498b22546a233fb57047a4f9ba439ba5e02f01c00196dbd92613e47fe80",
+          "cohort_failed_payload_sha256": "5d912adbae5a5f126cad2db2fd34cf93f29d14ac8489921b9f197840a4686dad",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "docs_per_second_with_verifier": 285.9248774495196,
+          "emitted": 42.0,
+          "gc_bytes": 122648192.0,
+          "gc_cycles": 15.0,
+          "gc_pause_ns": 870400.0,
+          "mode": "sequential-markdown",
+          "output_bytes": 294932.0,
+          "p50_ns": 3668950.0,
+          "p95_ns": 6288450.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 56541184.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 4753450.0,
+              "p95_ns": 6657800.0,
+              "stage_gc_bytes": 100920880.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 1207400.0,
+              "p95_ns": 2135900.0,
+              "stage_gc_bytes": 11949616.0
+            }
+          },
+          "stage_gc_bytes": 112858208.0,
+          "stage_gc_bytes_per_doc": 2453439.304347826,
+          "stage_ns": 159093950.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 881200.0,
+          "wall_ns": 160882600.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "b667cca21da51574e35beb1b7366832a2318b3c678b107a7474d0dc4f49aa612",
+          "cohort_failed_payload_sha256": "5d912adbae5a5f126cad2db2fd34cf93f29d14ac8489921b9f197840a4686dad",
+          "cohort_metadata_values_sha256": "945747de19fe78b30b8224f17c470b95ab2c258e2610279fa5b365ca8af9dbd4",
+          "cohort_output_sha256": "d199ad2cf48408b331674c1d5a56eb27777630cc8a3b59876c973b451892fe8c",
+          "docs_per_second_with_verifier": 299.79069187431344,
+          "emitted": 42.0,
+          "gc_bytes": 104504752.0,
+          "gc_cycles": 5.0,
+          "gc_pause_ns": 226750.0,
+          "mode": "sequential-plain",
+          "output_bytes": 250445.0,
+          "p50_ns": 3645950.0,
+          "p95_ns": 6322350.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 56950784.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 4465200.0,
+              "p95_ns": 6688000.0,
+              "stage_gc_bytes": 84533392.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 1201900.0,
+              "p95_ns": 2191350.0,
+              "stage_gc_bytes": 10213792.0
+            }
+          },
+          "stage_gc_bytes": 94747184.0,
+          "stage_gc_bytes_per_doc": 2059721.391304348,
+          "stage_ns": 151959050.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 852450.0,
+          "wall_ns": 153444300.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "8f8cd08894be753095b601b6e9fcf03dc9c0dcec38f3a214be78870d4f9b3ea1",
+          "cohort_failed_payload_sha256": "5d912adbae5a5f126cad2db2fd34cf93f29d14ac8489921b9f197840a4686dad",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "42bcd8d9b5f6e0b0011c143304de5abc0d3beed0ede6e0bc5a03fd2827560b69",
+          "docs_per_second_with_verifier": 290.44341400063286,
+          "emitted": 42.0,
+          "gc_bytes": 122648752.0,
+          "gc_cycles": 20.0,
+          "gc_pause_ns": 1078050.0,
+          "mode": "sequential-render",
+          "output_bytes": 295355.0,
+          "p50_ns": 3648800.0,
+          "p95_ns": 6432450.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 56426496.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 4584850.0,
+              "p95_ns": 6583200.0,
+              "stage_gc_bytes": 100909152.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 1206200.0,
+              "p95_ns": 2276200.0,
+              "stage_gc_bytes": 11949616.0
+            }
+          },
+          "stage_gc_bytes": 112858768.0,
+          "stage_gc_bytes_per_doc": 2453451.4782608696,
+          "stage_ns": 157124450.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 860600.0,
+          "wall_ns": 158393450.0,
+          "workers": 1
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "42b23498b22546a233fb57047a4f9ba439ba5e02f01c00196dbd92613e47fe80",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "docs_per_second_with_verifier": 620.3337421374338,
+          "emitted": 168.0,
+          "gc_bytes": 333578368.0,
+          "gc_cycles": 12.0,
+          "gc_pause_ns": 2244150.0,
+          "mode": "fused-auto",
+          "output_bytes": 1179728.0,
+          "p50_ns": 3801900.0,
+          "p95_ns": 17963350.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 73154560.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 4928650.0,
+              "p95_ns": 19162200.0,
+              "stage_gc_bytes": 260505088.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1171750.0,
+              "p95_ns": 11707700.0,
+              "stage_gc_bytes": 33644032.0
+            }
+          },
+          "stage_gc_bytes": 294421504.0,
+          "stage_gc_bytes_per_doc": 1600116.8695652173,
+          "stage_ns": 1046803550.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 10301950.0,
+          "wall_ns": 296636200.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "42b23498b22546a233fb57047a4f9ba439ba5e02f01c00196dbd92613e47fe80",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "docs_per_second_with_verifier": 527.6120724527827,
+          "emitted": 168.0,
+          "gc_bytes": 331161728.0,
+          "gc_cycles": 11.0,
+          "gc_pause_ns": 2115500.0,
+          "mode": "fused-markdown",
+          "output_bytes": 1179728.0,
+          "p50_ns": 3282250.0,
+          "p95_ns": 25805300.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 74022912.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 3879100.0,
+              "p95_ns": 30503000.0,
+              "stage_gc_bytes": 258620928.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1066750.0,
+              "p95_ns": 14722300.0,
+              "stage_gc_bytes": 33406464.0
+            }
+          },
+          "stage_gc_bytes": 292004864.0,
+          "stage_gc_bytes_per_doc": 1586982.9565217393,
+          "stage_ns": 1259545300.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 10980450.0,
+          "wall_ns": 348753900.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "b667cca21da51574e35beb1b7366832a2318b3c678b107a7474d0dc4f49aa612",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "945747de19fe78b30b8224f17c470b95ab2c258e2610279fa5b365ca8af9dbd4",
+          "cohort_output_sha256": "d199ad2cf48408b331674c1d5a56eb27777630cc8a3b59876c973b451892fe8c",
+          "docs_per_second_with_verifier": 677.0018414470337,
+          "emitted": 168.0,
+          "gc_bytes": 259245376.0,
+          "gc_cycles": 9.0,
+          "gc_pause_ns": 1672600.0,
+          "mode": "fused-plain",
+          "output_bytes": 1001780.0,
+          "p50_ns": 3141150.0,
+          "p95_ns": 16017650.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 68501504.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 3946900.0,
+              "p95_ns": 20328400.0,
+              "stage_gc_bytes": 194346880.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1004750.0,
+              "p95_ns": 9685700.0,
+              "stage_gc_bytes": 26022848.0
+            }
+          },
+          "stage_gc_bytes": 220218176.0,
+          "stage_gc_bytes_per_doc": 1196837.9130434783,
+          "stage_ns": 913145500.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 11746950.0,
+          "wall_ns": 271801550.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "8f8cd08894be753095b601b6e9fcf03dc9c0dcec38f3a214be78870d4f9b3ea1",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "42bcd8d9b5f6e0b0011c143304de5abc0d3beed0ede6e0bc5a03fd2827560b69",
+          "docs_per_second_with_verifier": 572.353873271504,
+          "emitted": 168.0,
+          "gc_bytes": 332595520.0,
+          "gc_cycles": 12.0,
+          "gc_pause_ns": 2151200.0,
+          "mode": "fused-render",
+          "output_bytes": 1181420.0,
+          "p50_ns": 3382700.0,
+          "p95_ns": 22596200.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 73449472.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 4718800.0,
+              "p95_ns": 25301600.0,
+              "stage_gc_bytes": 259227328.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1126450.0,
+              "p95_ns": 11703350.0,
+              "stage_gc_bytes": 33920512.0
+            }
+          },
+          "stage_gc_bytes": 293438656.0,
+          "stage_gc_bytes_per_doc": 1594775.3043478262,
+          "stage_ns": 1143383000.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 7764400.0,
+          "wall_ns": 322388850.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "42b23498b22546a233fb57047a4f9ba439ba5e02f01c00196dbd92613e47fe80",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "b5a96df20140e7d7a2680b3c6793d19e41edda835f4fa341a5758fa0963c08b0",
+          "cohort_output_sha256": "e390ac2f6fb92784fa9505fa08715f74f2f324b14f4a18f1884b83ce9740c421",
+          "docs_per_second_with_verifier": 613.0171344181181,
+          "emitted": 168.0,
+          "gc_bytes": 316796992.0,
+          "gc_cycles": 12.5,
+          "gc_pause_ns": 2372900.0,
+          "mode": "raw-markdown",
+          "output_bytes": 1179728.0,
+          "p50_ns": 3082450.0,
+          "p95_ns": 19956650.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 66691072.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 3895800.0,
+              "p95_ns": 25258200.0,
+              "stage_gc_bytes": 245933312.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1036800.0,
+              "p95_ns": 13462550.0,
+              "stage_gc_bytes": 31946368.0
+            }
+          },
+          "stage_gc_bytes": 278307712.0,
+          "stage_gc_bytes_per_doc": 1512541.9130434783,
+          "stage_ns": 1012191000.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 4613850.0,
+          "wall_ns": 300234000.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "b667cca21da51574e35beb1b7366832a2318b3c678b107a7474d0dc4f49aa612",
+          "cohort_failed_payload_sha256": "8c9be1e69fc81ad9ef9d072fe3019748a2083c4b1068bfbff4f601471b88a023",
+          "cohort_metadata_values_sha256": "ec06cb6ec93688aa6aae39963bcb2e7f197720dfe0096e924f658a199312081b",
+          "cohort_output_sha256": "c37f3c3bde5dc18afde6a5ae0de98236ff56c728235c41a6b7d0c139a15d7125",
+          "docs_per_second_with_verifier": 801.5009062909185,
+          "emitted": 168.0,
+          "gc_bytes": 245234176.0,
+          "gc_cycles": 10.0,
+          "gc_pause_ns": 1741150.0,
+          "mode": "raw-plain",
+          "output_bytes": 1001780.0,
+          "p50_ns": 2817500.0,
+          "p95_ns": 12965000.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 73695232.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 3600750.0,
+              "p95_ns": 15016450.0,
+              "stage_gc_bytes": 182153024.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 867000.0,
+              "p95_ns": 6879050.0,
+              "stage_gc_bytes": 24751168.0
+            }
+          },
+          "stage_gc_bytes": 206824320.0,
+          "stage_gc_bytes_per_doc": 1124045.2173913042,
+          "stage_ns": 817625900.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 12355350.0,
+          "wall_ns": 230865150.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "42b23498b22546a233fb57047a4f9ba439ba5e02f01c00196dbd92613e47fe80",
+          "cohort_failed_payload_sha256": "5d912adbae5a5f126cad2db2fd34cf93f29d14ac8489921b9f197840a4686dad",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "docs_per_second_with_verifier": 363.2160184976983,
+          "emitted": 168.0,
+          "gc_bytes": 507357696.0,
+          "gc_cycles": 18.0,
+          "gc_pause_ns": 3739400.0,
+          "mode": "sequential-auto",
+          "output_bytes": 1179728.0,
+          "p50_ns": 6531750.0,
+          "p95_ns": 31807350.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 71139328.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 8877750.0,
+              "p95_ns": 34478850.0,
+              "stage_gc_bytes": 415840448.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1966800.0,
+              "p95_ns": 16836250.0,
+              "stage_gc_bytes": 52887744.0
+            }
+          },
+          "stage_gc_bytes": 468197760.0,
+          "stage_gc_bytes_per_doc": 2544553.0434782607,
+          "stage_ns": 1811237150.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 12379500.0,
+          "wall_ns": 507438200.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "42b23498b22546a233fb57047a4f9ba439ba5e02f01c00196dbd92613e47fe80",
+          "cohort_failed_payload_sha256": "5d912adbae5a5f126cad2db2fd34cf93f29d14ac8489921b9f197840a4686dad",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "3ba201fc25d1aec224f68f611159ea29b1a56a61c072f120015f222656376a74",
+          "docs_per_second_with_verifier": 302.5849273061334,
+          "emitted": 168.0,
+          "gc_bytes": 503032320.0,
+          "gc_cycles": 18.0,
+          "gc_pause_ns": 3196250.0,
+          "mode": "sequential-markdown",
+          "output_bytes": 1179728.0,
+          "p50_ns": 6434750.0,
+          "p95_ns": 43970950.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 69664768.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 8769400.0,
+              "p95_ns": 49120350.0,
+              "stage_gc_bytes": 412307648.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1828200.0,
+              "p95_ns": 23262600.0,
+              "stage_gc_bytes": 51278016.0
+            }
+          },
+          "stage_gc_bytes": 463872384.0,
+          "stage_gc_bytes_per_doc": 2521045.5652173916,
+          "stage_ns": 2155323200.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 7969600.0,
+          "wall_ns": 608693700.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "b667cca21da51574e35beb1b7366832a2318b3c678b107a7474d0dc4f49aa612",
+          "cohort_failed_payload_sha256": "5d912adbae5a5f126cad2db2fd34cf93f29d14ac8489921b9f197840a4686dad",
+          "cohort_metadata_values_sha256": "945747de19fe78b30b8224f17c470b95ab2c258e2610279fa5b365ca8af9dbd4",
+          "cohort_output_sha256": "d199ad2cf48408b331674c1d5a56eb27777630cc8a3b59876c973b451892fe8c",
+          "docs_per_second_with_verifier": 382.48429155589895,
+          "emitted": 168.0,
+          "gc_bytes": 431269568.0,
+          "gc_cycles": 14.0,
+          "gc_pause_ns": 3042450.0,
+          "mode": "sequential-plain",
+          "output_bytes": 1001780.0,
+          "p50_ns": 6026500.0,
+          "p95_ns": 31915100.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 78839808.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 8519900.0,
+              "p95_ns": 36427900.0,
+              "stage_gc_bytes": 348709440.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1975100.0,
+              "p95_ns": 15442250.0,
+              "stage_gc_bytes": 43832960.0
+            }
+          },
+          "stage_gc_bytes": 392239296.0,
+          "stage_gc_bytes_per_doc": 2131735.304347826,
+          "stage_ns": 1840832700.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 14239100.0,
+          "wall_ns": 481090550.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "8f8cd08894be753095b601b6e9fcf03dc9c0dcec38f3a214be78870d4f9b3ea1",
+          "cohort_failed_payload_sha256": "5d912adbae5a5f126cad2db2fd34cf93f29d14ac8489921b9f197840a4686dad",
+          "cohort_metadata_values_sha256": "88b0a4e15ce189971fb23a586ff34e27aaff2aa9727fcc037de9503ef6fa0b16",
+          "cohort_output_sha256": "42bcd8d9b5f6e0b0011c143304de5abc0d3beed0ede6e0bc5a03fd2827560b69",
+          "docs_per_second_with_verifier": 315.8445177371717,
+          "emitted": 168.0,
+          "gc_bytes": 502635200.0,
+          "gc_cycles": 18.0,
+          "gc_pause_ns": 3294400.0,
+          "mode": "sequential-render",
+          "output_bytes": 1181420.0,
+          "p50_ns": 5864250.0,
+          "p95_ns": 44160350.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 70270976.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 8617800.0,
+              "p95_ns": 49159050.0,
+              "stage_gc_bytes": 411808128.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1838050.0,
+              "p95_ns": 17457550.0,
+              "stage_gc_bytes": 51667136.0
+            }
+          },
+          "stage_gc_bytes": 463475264.0,
+          "stage_gc_bytes_per_doc": 2518887.304347826,
+          "stage_ns": 2164813400.0,
+          "summary": true,
+          "trials": 10,
+          "verification_ns": 8277100.0,
+          "wall_ns": 582585150.0,
+          "workers": 4
+        }
+      ]
+    },
+    "ownership": {
+      "comparisons": [
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": true,
+          "cohort_metadata_values_sha256_equal": false,
+          "comparison": true,
+          "mode": "ownership-fused",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 0.9323586035061404,
+              "median": 0.928832560976321,
+              "min": 0.7976157356105581,
+              "pairs": 4
+            },
+            "p50_ns": {
+              "max": 1.2504578527941395,
+              "median": 1.0646410288828143,
+              "min": 0.9291220154164317,
+              "pairs": 4
+            },
+            "p95_ns": {
+              "max": 1.2857006239988524,
+              "median": 1.1816430178806523,
+              "min": 1.0254344425635862,
+              "pairs": 4
+            },
+            "rss_bytes": {
+              "max": 1.058016219588272,
+              "median": 1.0464243209168214,
+              "min": 1.0302752293577981,
+              "pairs": 4
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 1.0563213520170844,
+              "median": 1.0563213520170844,
+              "min": 1.0563213520170844,
+              "pairs": 4
+            },
+            "wall_ns": {
+              "max": 1.2537365492601784,
+              "median": 1.0766226099836258,
+              "min": 1.0725486912862645,
+              "pairs": 4
+            }
+          },
+          "reference": "ownership-default",
+          "workers": 1
+        },
+        {
+          "cohort_content_sha256_equal": true,
+          "cohort_failed_payload_sha256_equal": true,
+          "cohort_metadata_values_sha256_equal": false,
+          "comparison": true,
+          "mode": "ownership-fused",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 1.0830605092796595,
+              "median": 1.0439965291960702,
+              "min": 0.7846234896645453,
+              "pairs": 4
+            },
+            "p50_ns": {
+              "max": 1.2973567056204787,
+              "median": 1.20849486738188,
+              "min": 1.066814063848145,
+              "pairs": 4
+            },
+            "p95_ns": {
+              "max": 1.0960255697609784,
+              "median": 0.7990507878698992,
+              "min": 0.6976173510796795,
+              "pairs": 4
+            },
+            "rss_bytes": {
+              "max": 1.0921638468388246,
+              "median": 1.0329428231091935,
+              "min": 0.994142259414226,
+              "pairs": 4
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 1.0654029866363655,
+              "median": 1.062156455467003,
+              "min": 1.041051917444735,
+              "pairs": 4
+            },
+            "wall_ns": {
+              "max": 1.27449663841639,
+              "median": 0.9583130121734957,
+              "min": 0.9233094471010647,
+              "pairs": 4
+            }
+          },
+          "reference": "ownership-default",
+          "workers": 4
+        },
+        {
+          "cohort_content_sha256_equal": false,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": false,
+          "comparison": true,
+          "mode": "ownership-full",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 0.6154508557793598,
+              "median": 0.4854886447155965,
+              "min": 0.45943616549098315,
+              "pairs": 4
+            },
+            "p50_ns": {
+              "max": 1.830474738491509,
+              "median": 1.660882787859256,
+              "min": 1.283050578722055,
+              "pairs": 4
+            },
+            "p95_ns": {
+              "max": 3.7952470386968407,
+              "median": 2.549387424628537,
+              "min": 1.7321911773960104,
+              "pairs": 4
+            },
+            "rss_bytes": {
+              "max": 1.0156990521327014,
+              "median": 1.0092071955926982,
+              "min": 0.9640330188679245,
+              "pairs": 4
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 1.6074107856579662,
+              "median": 1.6073571310902648,
+              "min": 1.6041378570281826,
+              "pairs": 4
+            },
+            "wall_ns": {
+              "max": 2.176580937922759,
+              "median": 2.0602500124013186,
+              "min": 1.6248251027836769,
+              "pairs": 4
+            }
+          },
+          "reference": "ownership-fused",
+          "workers": 1
+        },
+        {
+          "cohort_content_sha256_equal": false,
+          "cohort_failed_payload_sha256_equal": false,
+          "cohort_metadata_values_sha256_equal": false,
+          "comparison": true,
+          "mode": "ownership-full",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 0.7565246151129855,
+              "median": 0.6140746533731753,
+              "min": 0.4916283223040851,
+              "pairs": 4
+            },
+            "p50_ns": {
+              "max": 1.8619269069403024,
+              "median": 1.5771429370745973,
+              "min": 1.5536719301843371,
+              "pairs": 4
+            },
+            "p95_ns": {
+              "max": 2.2422478432637267,
+              "median": 1.5004616443181549,
+              "min": 1.3681978046818384,
+              "pairs": 4
+            },
+            "rss_bytes": {
+              "max": 0.978714254998925,
+              "median": 0.9600759670015367,
+              "min": 0.9241744802282919,
+              "pairs": 4
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 1.641140607811148,
+              "median": 1.6188172680300161,
+              "min": 1.6036377104997905,
+              "pairs": 4
+            },
+            "wall_ns": {
+              "max": 2.0340569382035594,
+              "median": 1.6339503316105635,
+              "min": 1.3218340553937584,
+              "pairs": 4
+            }
+          },
+          "reference": "ownership-fused",
+          "workers": 4
+        },
+        {
+          "cohort_content_sha256_equal": false,
+          "cohort_failed_payload_sha256_equal": true,
+          "cohort_metadata_values_sha256_equal": false,
+          "comparison": true,
+          "mode": "ownership-full-source",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 1.4345168273110411,
+              "median": 1.175379805528673,
+              "min": 0.8943705379678979,
+              "pairs": 4
+            },
+            "p50_ns": {
+              "max": 1.0660527959651112,
+              "median": 0.9574590771206146,
+              "min": 0.8548284045271997,
+              "pairs": 4
+            },
+            "p95_ns": {
+              "max": 1.0068210490302991,
+              "median": 0.6158647529854807,
+              "min": 0.5923084662206348,
+              "pairs": 4
+            },
+            "rss_bytes": {
+              "max": 0.9743119266055046,
+              "median": 0.9584463152034844,
+              "min": 0.9510061242344707,
+              "pairs": 4
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 1.0065876101190498,
+              "median": 1.0045715793802734,
+              "min": 1.004538047283626,
+              "pairs": 4
+            },
+            "wall_ns": {
+              "max": 1.1181048095257065,
+              "median": 0.8684029513077423,
+              "min": 0.6970988286519232,
+              "pairs": 4
+            }
+          },
+          "reference": "ownership-full",
+          "workers": 1
+        },
+        {
+          "cohort_content_sha256_equal": false,
+          "cohort_failed_payload_sha256_equal": true,
+          "cohort_metadata_values_sha256_equal": false,
+          "comparison": true,
+          "mode": "ownership-full-source",
+          "paired_ratios": {
+            "docs_per_second_with_verifier": {
+              "max": 1.1043175604093272,
+              "median": 0.9058930366757938,
+              "min": 0.848367698381942,
+              "pairs": 4
+            },
+            "p50_ns": {
+              "max": 1.0652289002201232,
+              "median": 1.0196915713938455,
+              "min": 0.9324494764321122,
+              "pairs": 4
+            },
+            "p95_ns": {
+              "max": 1.618950202145856,
+              "median": 1.1666357225861181,
+              "min": 0.9099360195992415,
+              "pairs": 4
+            },
+            "rss_bytes": {
+              "max": 1.0278998242530755,
+              "median": 0.9883587951264245,
+              "min": 0.9511228533685601,
+              "pairs": 4
+            },
+            "stage_gc_bytes_per_doc": {
+              "max": 1.006404502127415,
+              "median": 1.0033219749019486,
+              "min": 0.9892954586696028,
+              "pairs": 4
+            },
+            "wall_ns": {
+              "max": 1.178734176121109,
+              "median": 1.1040676089367045,
+              "min": 0.9055366280957619,
+              "pairs": 4
+            }
+          },
+          "reference": "ownership-full",
+          "workers": 4
+        }
+      ],
+      "input_contract": {
+        "binary_sha256": {
+          "ownership-default": "306c0b9ea48c96220f778cb07463fa7e64c2783b97580a884aebf8ce95d9f953",
+          "ownership-full": "306c0b9ea48c96220f778cb07463fa7e64c2783b97580a884aebf8ce95d9f953",
+          "ownership-full-source": "306c0b9ea48c96220f778cb07463fa7e64c2783b97580a884aebf8ce95d9f953",
+          "ownership-fused": "306c0b9ea48c96220f778cb07463fa7e64c2783b97580a884aebf8ce95d9f953"
+        },
+        "cohort": 46,
+        "compiler": "LDC - the LLVM D compiler (1.43.0):",
+        "cycles": 1,
+        "gc_request_instrumented": false,
+        "implementations": {
+          "ownership-default": "ownership-default",
+          "ownership-full": "ownership-gen-all-511",
+          "ownership-full-source": "ownership-gen-source-511",
+          "ownership-fused": "ownership-fused"
+        },
+        "lexbor_sha256": "8e84d0c40509f6b669542cbf247fd78abc6ae9800ec68ea7a2d7ba2e41d366ed",
+        "linked_lexbor_sha256": "8e84d0c40509f6b669542cbf247fd78abc6ae9800ec68ea7a2d7ba2e41d366ed",
+        "manifest_sha256": [
+          "8f6ecf4dac105eb2ce6d1dba7eb9fd449a213695145518263175af01d0c7fa2d",
+          "4df8ea084f10045443c5f066e027be8102f733c50f771177f068cad85d9b0750",
+          "11c7f7cad355e8638dbdcb35fbec5e85616afaf94e221ed718d6558e1e90ab89",
+          "4fa7e3eabbfa340a127d88de4c4a2ff8b10002607898b51b2dd73666cd932f3c",
+          "fd5b2b872ce285c0ce61ae2aa3c8eb7af94b9d592668879d23ded28e2b301f4d",
+          "06549a0907b2c165c7ef2830820de6d1c4ca1062e5766497c06b24520db482ab"
+        ],
+        "ordered_input_sha256": "46fc798c6157d8fdfa2720a0ea915c41ef40b8d556caa9060a251beb8a4b7ca8",
+        "pairs": [
+          [
+            "ownership-fused",
+            "ownership-default"
+          ],
+          [
+            "ownership-full",
+            "ownership-fused"
+          ],
+          [
+            "ownership-full-source",
+            "ownership-full"
+          ]
+        ],
+        "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+        "probe_sources_sha256": {
+          "followup_gc_counter.d": "32295552eeb5c69eb719cecf3b6db5f79a023f2310afc028cafdd1a1d13d168a",
+          "followup_lexbor_counter.d": "0e63beffe960f8cbe0ca8e38e693cba15d834e25823a2dbdb6758ca73f229458",
+          "followup_resource_probe.d": "202f909a64a93c6b373e3ad9128d6fcdf90d17a189ed1b49d7dd713b96cf6bde",
+          "generalization_resource_modes.d": "790d688c8d425d8b11327bfe9267cdf714675bf4870b1b2f465b689d19e81aa6",
+          "parallel_parse_counter.d": "55b4d32cb50457795497c2ebafc505f37bea306c7281471ef63261e3b359c15d"
+        },
+        "repetitions": 4,
+        "revisions": {
+          "ownership-default": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "ownership-full": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "ownership-full-source": "6ee56064ec72394d6288608ffb031edc62208dee",
+          "ownership-fused": "6ee56064ec72394d6288608ffb031edc62208dee"
+        },
+        "size_counts": {
+          "medium": 32,
+          "small": 14
+        }
+      },
+      "parity": {
+        "cohort_output_sha256": {
+          "ownership-default/1": "6df760543fa14b15d10e044740af128e795652a1699b6a125193cbdc72b10244",
+          "ownership-default/4": "6df760543fa14b15d10e044740af128e795652a1699b6a125193cbdc72b10244",
+          "ownership-full-source/1": "edd53dcd3dd9a0a75524f3df1b633a0b3e725b0dee5925f4e5a2fb7a4bca0dfb",
+          "ownership-full-source/4": "edd53dcd3dd9a0a75524f3df1b633a0b3e725b0dee5925f4e5a2fb7a4bca0dfb",
+          "ownership-full/1": "502a96028eaa7b2d7e71518b1e579704cf54b34590dd640f2b1c0736e4b7c381",
+          "ownership-full/4": "502a96028eaa7b2d7e71518b1e579704cf54b34590dd640f2b1c0736e4b7c381",
+          "ownership-fused/1": "3ce6b03e8f49056092bc1d2b28211bd758eae0cec5a2af4ed79ea2a7e141b540",
+          "ownership-fused/4": "3ce6b03e8f49056092bc1d2b28211bd758eae0cec5a2af4ed79ea2a7e141b540"
+        },
+        "compared_modes": 4,
+        "counted_sha256": "ccbe9ef8d76584abf7170a790c431752b26eceab267ec3a9fa1a76b61afe4544",
+        "counted_timed_attempts": 3680,
+        "matched_worker_modes": 8,
+        "ordinary_sha256": "9f881f224247e9e762b7327c2d19ac8d61ace865af406f44f47c0638af3918e4",
+        "ordinary_timed_attempts": 3680,
+        "parity_verified": true
+      },
+      "parse_counters": [
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "ownership-default",
+          "native_parse_calls": 43,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "ownership-full",
+          "native_parse_calls": 43,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "ownership-full-source",
+          "native_parse_calls": 43,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "ownership-fused",
+          "native_parse_calls": 43,
+          "native_parse_summary": true,
+          "workers": 1
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "ownership-default",
+          "native_parse_calls": 172,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "ownership-full",
+          "native_parse_calls": 172,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "ownership-full-source",
+          "native_parse_calls": 172,
+          "native_parse_summary": true,
+          "workers": 4
+        },
+        {
+          "calls_per_attempt": 0.9347826086956522,
+          "mode": "ownership-fused",
+          "native_parse_calls": 172,
+          "native_parse_summary": true,
+          "workers": 4
+        }
+      ],
+      "summaries": [
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "8f835362cde936fc9ee1882b51cda103e2255e796dff24fc1638d16cd0bf4fe0",
+          "cohort_failed_payload_sha256": "2630e9db58df0b7379140afbe2df16effe42339d6942011d57b564399de1a609",
+          "cohort_metadata_values_sha256": "c82fa16aa95d0537359cbc7615fc75b381337cc6325fdae4a68e8616ebf5220a",
+          "cohort_output_sha256": "6df760543fa14b15d10e044740af128e795652a1699b6a125193cbdc72b10244",
+          "docs_per_second_with_verifier": 397.8667987966374,
+          "emitted": 42.0,
+          "gc_bytes": 81990960.0,
+          "gc_cycles": 4.0,
+          "gc_pause_ns": 357600.0,
+          "mode": "ownership-default",
+          "output_bytes": 294932.0,
+          "p50_ns": 2478750.0,
+          "p95_ns": 4667450.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 52977664.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 3210500.0,
+              "p95_ns": 4873400.0,
+              "stage_gc_bytes": 63533760.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 944850.0,
+              "p95_ns": 2280500.0,
+              "stage_gc_bytes": 8736096.0
+            }
+          },
+          "stage_gc_bytes": 72269856.0,
+          "stage_gc_bytes_per_doc": 1571083.8260869565,
+          "stage_ns": 114318450.0,
+          "summary": true,
+          "trials": 4,
+          "verification_ns": 811000.0,
+          "wall_ns": 115702000.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "ed321e78b695c1101dab23962897116a47459a57c86c25236e70d6f139ac2b6c",
+          "cohort_failed_payload_sha256": "15838e84f79aca566931c4891574d92a1871838e5073f9879c85c1698d00b39a",
+          "cohort_metadata_values_sha256": "54a11879dbcb06cd7e60596696dcf7f1b1751305c7f2614d7fd41aa2861aaec0",
+          "cohort_output_sha256": "502a96028eaa7b2d7e71518b1e579704cf54b34590dd640f2b1c0736e4b7c381",
+          "docs_per_second_with_verifier": 176.24974234261657,
+          "emitted": 43.0,
+          "gc_bytes": 133697888.0,
+          "gc_cycles": 6.0,
+          "gc_pause_ns": 525850.0,
+          "mode": "ownership-full",
+          "output_bytes": 417592.0,
+          "p50_ns": 4184200.0,
+          "p95_ns": 12978750.0,
+          "paired_to_legacy": {},
+          "quarantined": 3.0,
+          "rejected": 0.0,
+          "rss_bytes": 55640064.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 5432950.0,
+              "p95_ns": 17789450.0,
+              "stage_gc_bytes": 98897920.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 1616200.0,
+              "p95_ns": 4583000.0,
+              "stage_gc_bytes": 23769120.0
+            }
+          },
+          "stage_gc_bytes": 122705952.0,
+          "stage_gc_bytes_per_doc": 2667520.695652174,
+          "stage_ns": 245301100.0,
+          "summary": true,
+          "trials": 4,
+          "verification_ns": 6439650.0,
+          "wall_ns": 261014700.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "eada7106b8751b1f04c1604a801a4be834783067b7cedfec7f0036f5cff6b64f",
+          "cohort_failed_payload_sha256": "15838e84f79aca566931c4891574d92a1871838e5073f9879c85c1698d00b39a",
+          "cohort_metadata_values_sha256": "4bd9cca263173f7b2389d1c646595b08e5b748200066c9f017b0223515d5c88c",
+          "cohort_output_sha256": "edd53dcd3dd9a0a75524f3df1b633a0b3e725b0dee5925f4e5a2fb7a4bca0dfb",
+          "docs_per_second_with_verifier": 215.58538400564453,
+          "emitted": 43.0,
+          "gc_bytes": 134280352.0,
+          "gc_cycles": 6.0,
+          "gc_pause_ns": 609350.0,
+          "mode": "ownership-full-source",
+          "output_bytes": 418768.0,
+          "p50_ns": 3808500.0,
+          "p95_ns": 9898050.0,
+          "paired_to_legacy": {},
+          "quarantined": 3.0,
+          "rejected": 0.0,
+          "rss_bytes": 53059584.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 4846700.0,
+              "p95_ns": 10912750.0,
+              "stage_gc_bytes": 99407056.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 1454600.0,
+              "p95_ns": 8274400.0,
+              "stage_gc_bytes": 23859856.0
+            }
+          },
+          "stage_gc_bytes": 123266912.0,
+          "stage_gc_bytes_per_doc": 2679715.4782608696,
+          "stage_ns": 214632300.0,
+          "summary": true,
+          "trials": 4,
+          "verification_ns": 5684550.0,
+          "wall_ns": 220799000.0,
+          "workers": 1
+        },
+        {
+          "attempts": 46.0,
+          "cohort_content_sha256": "8f835362cde936fc9ee1882b51cda103e2255e796dff24fc1638d16cd0bf4fe0",
+          "cohort_failed_payload_sha256": "2630e9db58df0b7379140afbe2df16effe42339d6942011d57b564399de1a609",
+          "cohort_metadata_values_sha256": "363ad7ccc2c145fe0bfc4b7e3301a8be0bb8a2d30834d7588169905517c8f8d8",
+          "cohort_output_sha256": "3ce6b03e8f49056092bc1d2b28211bd758eae0cec5a2af4ed79ea2a7e141b540",
+          "docs_per_second_with_verifier": 361.1947997294318,
+          "emitted": 42.0,
+          "gc_bytes": 86254960.0,
+          "gc_cycles": 4.0,
+          "gc_pause_ns": 326700.0,
+          "mode": "ownership-fused",
+          "output_bytes": 294932.0,
+          "p50_ns": 2498650.0,
+          "p95_ns": 5440850.0,
+          "paired_to_legacy": {},
+          "quarantined": 4.0,
+          "rejected": 0.0,
+          "rss_bytes": 55255040.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 32.0,
+              "p50_ns": 3679800.0,
+              "p95_ns": 5662800.0,
+              "stage_gc_bytes": 67055120.0
+            },
+            "small": {
+              "attempts": 14.0,
+              "p50_ns": 1020050.0,
+              "p95_ns": 2312350.0,
+              "stage_gc_bytes": 9285072.0
+            }
+          },
+          "stage_gc_bytes": 76340192.0,
+          "stage_gc_bytes_per_doc": 1659569.391304348,
+          "stage_ns": 125707450.0,
+          "summary": true,
+          "trials": 4,
+          "verification_ns": 1098550.0,
+          "wall_ns": 127355200.0,
+          "workers": 1
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "8f835362cde936fc9ee1882b51cda103e2255e796dff24fc1638d16cd0bf4fe0",
+          "cohort_failed_payload_sha256": "2630e9db58df0b7379140afbe2df16effe42339d6942011d57b564399de1a609",
+          "cohort_metadata_values_sha256": "c82fa16aa95d0537359cbc7615fc75b381337cc6325fdae4a68e8616ebf5220a",
+          "cohort_output_sha256": "6df760543fa14b15d10e044740af128e795652a1699b6a125193cbdc72b10244",
+          "docs_per_second_with_verifier": 575.6158782166669,
+          "emitted": 168.0,
+          "gc_bytes": 335039680.0,
+          "gc_cycles": 10.5,
+          "gc_pause_ns": 3120050.0,
+          "mode": "ownership-default",
+          "output_bytes": 1179728.0,
+          "p50_ns": 3651400.0,
+          "p95_ns": 21249650.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 75194368.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 5219350.0,
+              "p95_ns": 26179850.0,
+              "stage_gc_bytes": 259306240.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1414200.0,
+              "p95_ns": 11419100.0,
+              "stage_gc_bytes": 36652416.0
+            }
+          },
+          "stage_gc_bytes": 296155264.0,
+          "stage_gc_bytes_per_doc": 1609539.4782608696,
+          "stage_ns": 1156189450.0,
+          "summary": true,
+          "trials": 4,
+          "verification_ns": 6329100.0,
+          "wall_ns": 320198700.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "ed321e78b695c1101dab23962897116a47459a57c86c25236e70d6f139ac2b6c",
+          "cohort_failed_payload_sha256": "15838e84f79aca566931c4891574d92a1871838e5073f9879c85c1698d00b39a",
+          "cohort_metadata_values_sha256": "54a11879dbcb06cd7e60596696dcf7f1b1751305c7f2614d7fd41aa2861aaec0",
+          "cohort_output_sha256": "502a96028eaa7b2d7e71518b1e579704cf54b34590dd640f2b1c0736e4b7c381",
+          "docs_per_second_with_verifier": 360.3098920972652,
+          "emitted": 172.0,
+          "gc_bytes": 555263360.0,
+          "gc_cycles": 16.0,
+          "gc_pause_ns": 6118700.0,
+          "mode": "ownership-full",
+          "output_bytes": 1670368.0,
+          "p50_ns": 7272350.0,
+          "p95_ns": 26223650.0,
+          "paired_to_legacy": {},
+          "quarantined": 12.0,
+          "rejected": 0.0,
+          "rss_bytes": 74498048.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 9104850.0,
+              "p95_ns": 30055650.0,
+              "stage_gc_bytes": 409153536.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 2954400.0,
+              "p95_ns": 16351250.0,
+              "stage_gc_bytes": 99258496.0
+            }
+          },
+          "stage_gc_bytes": 508160128.0,
+          "stage_gc_bytes_per_doc": 2761739.826086956,
+          "stage_ns": 1847442300.0,
+          "summary": true,
+          "trials": 4,
+          "verification_ns": 45728350.0,
+          "wall_ns": 516197300.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "eada7106b8751b1f04c1604a801a4be834783067b7cedfec7f0036f5cff6b64f",
+          "cohort_failed_payload_sha256": "15838e84f79aca566931c4891574d92a1871838e5073f9879c85c1698d00b39a",
+          "cohort_metadata_values_sha256": "4bd9cca263173f7b2389d1c646595b08e5b748200066c9f017b0223515d5c88c",
+          "cohort_output_sha256": "edd53dcd3dd9a0a75524f3df1b633a0b3e725b0dee5925f4e5a2fb7a4bca0dfb",
+          "docs_per_second_with_verifier": 328.4845364509945,
+          "emitted": 172.0,
+          "gc_bytes": 553921152.0,
+          "gc_cycles": 17.5,
+          "gc_pause_ns": 6180650.0,
+          "mode": "ownership-full-source",
+          "output_bytes": 1675072.0,
+          "p50_ns": 7465750.0,
+          "p95_ns": 34117350.0,
+          "paired_to_legacy": {},
+          "quarantined": 12.0,
+          "rejected": 0.0,
+          "rss_bytes": 74047488.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 9008200.0,
+              "p95_ns": 39371300.0,
+              "stage_gc_bytes": 407319360.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 3414150.0,
+              "p95_ns": 27593250.0,
+              "stage_gc_bytes": 99701312.0
+            }
+          },
+          "stage_gc_bytes": 506973568.0,
+          "stage_gc_bytes_per_doc": 2755291.1304347827,
+          "stage_ns": 2029547400.0,
+          "summary": true,
+          "trials": 4,
+          "verification_ns": 59237650.0,
+          "wall_ns": 560552000.0,
+          "workers": 4
+        },
+        {
+          "attempts": 184.0,
+          "cohort_content_sha256": "8f835362cde936fc9ee1882b51cda103e2255e796dff24fc1638d16cd0bf4fe0",
+          "cohort_failed_payload_sha256": "2630e9db58df0b7379140afbe2df16effe42339d6942011d57b564399de1a609",
+          "cohort_metadata_values_sha256": "363ad7ccc2c145fe0bfc4b7e3301a8be0bb8a2d30834d7588169905517c8f8d8",
+          "cohort_output_sha256": "3ce6b03e8f49056092bc1d2b28211bd758eae0cec5a2af4ed79ea2a7e141b540",
+          "docs_per_second_with_verifier": 573.5968409277284,
+          "emitted": 168.0,
+          "gc_bytes": 353144256.0,
+          "gc_cycles": 10.5,
+          "gc_pause_ns": 3458550.0,
+          "mode": "ownership-fused",
+          "output_bytes": 1179728.0,
+          "p50_ns": 4501850.0,
+          "p95_ns": 17435450.0,
+          "paired_to_legacy": {},
+          "quarantined": 16.0,
+          "rejected": 0.0,
+          "rss_bytes": 78110720.0,
+          "size_metrics": {
+            "medium": {
+              "attempts": 128.0,
+              "p50_ns": 6068100.0,
+              "p95_ns": 20590000.0,
+              "stage_gc_bytes": 275005504.0
+            },
+            "small": {
+              "attempts": 56.0,
+              "p50_ns": 1756600.0,
+              "p95_ns": 10434400.0,
+              "stage_gc_bytes": 38479680.0
+            }
+          },
+          "stage_gc_bytes": 313485184.0,
+          "stage_gc_bytes_per_doc": 1703723.8260869565,
+          "stage_ns": 1154422250.0,
+          "summary": true,
+          "trials": 4,
+          "verification_ns": 14551150.0,
+          "wall_ns": 321008300.0,
+          "workers": 4
+        }
+      ]
+    }
+  },
+  "release": "6ee56064ec72394d6288608ffb031edc62208dee"
+}

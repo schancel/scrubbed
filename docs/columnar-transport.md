@@ -59,6 +59,18 @@ Profiles:
   export content. Unclassified fallback, reader discussion, forum, unknown
   and failed events retain structural event identity/status but no content,
   size/hash, raw reason, author or evidence.
+- `licensed-ownership-generalized:v1`: a separate explicit experimental
+  profile retaining the all9 options exactly and adding eight reviewed
+  options: corroborated alternate markup, generalized UI controls,
+  conventional discussion, owned metadata reconciliation, scoped header row
+  support, equivalent editorial ties, complete native lists, and native
+  source lazy images. The ordinary profile's identifier and compiled options
+  do not change. The generalized profile uses the same article-only data
+  permission, child identity, source metadata semantics and native signature
+  stage; even positively recovered reader forums and compatibility fallback
+  prose/lists remain withheld. Changed primary Markdown receives its own exact
+  native signature. No extension/unknown source fields are automatically
+  admitted by new extraction stages.
 
 The licensed projection is **not** a lossless dump of all private events.
 It preserves exact admitted primary content bytes, explicit source title,
@@ -72,7 +84,17 @@ required state column: present (including a genuinely empty value), absent,
 or withheld; their nullable payload and provenance are consistent with that
 state. A region containing source-local author evidence is withheld in full
 if source-author export is not approved. No region or metadata is silently
-rewritten. Unknown wire fields or unsupported region authority are rejected.
+rewritten. Unknown wire fields or unsupported region authority are rejected. The generalized
+profile alone can admit the native `lazyImageReferences` extension on an
+explicitly approved article source-region. Its fixed shape, source ordinals
+and corresponding retained figure/image references, width, inert bounded
+empty SVG placeholder and canonical rendered image destination are checked;
+ordinary links, escaped literals, code and bare URL substring do not
+authorize a witness. Old profiles reject the additional key. This validates
+the scalar and retained-primary consistency of a pinned producer's evidence,
+not independent reachability of the original source tree. Source-region
+permission and independent license/rights review remain required.
+
 Reconstruction returns a DocumentMetadata with only admitted original
 standard fields and approved structured sections; all other extensions,
 metadata sidecars, raw alternate payload, discussion graph, individual
@@ -242,3 +264,85 @@ modules and hit the unchanged macOS PDF timeout test's "grandchild never
 started" assertion at pdf_execve.d:449 under concurrent build load. The
 same compiled test executable was rerun without source or test changes:
 112/112 modules passed. No change to that unrelated test was made.
+
+### Native Arrow IPC follow-up contract
+
+Parquet serves immutable compressed lake/object-store snapshots efficiently.
+Arrow IPC's principal distinct benefit is low-overhead exchange of typed
+record batches to a downstream analytics process with bounded buffering,
+rather than creating and decoding a second Parquet file merely for transient
+exchange. Arrow C Data/C Stream is a same-process ABI, not itself serialization.
+The [Arrow IPC format](https://arrow.apache.org/docs/format/Columnar.html#serialization-and-interprocess-communication-ipc)
+uses schema and record-batch FlatBuffers messages plus validity, offset and
+value buffers; accepting arbitrary Arrow schema is not interchangeable with
+the fixed policy-defined event schema.
+
+One viable implementation to evaluate is the Apache
+[nanoarrow IPC extension](https://arrow.apache.org/nanoarrow/0.8.0/reference/ipc.html)
+rather than a hand-built FlatBuffers parser or full Arrow C++ runtime.
+Evaluate an isolated pinned C IPC library, license/build/platform footprint,
+allocator semantics and explicit bounded input callbacks before any dependency
+is adopted. Refactor only the typed batch source/sink seam after demonstrating
+the existing native Parquet path is byte-identical. Initially accept only
+the same ordered flat capture and event fields, little-endian primitive
+int32/int64/bool/UTF8/binary and exact UTC microsecond timestamps; no dictionary,
+compression, nesting, arbitrary extension/custom metadata or implicit cast.
+Cap message metadata, body size, record count, individual values, cumulative
+stream bytes and every decoded buffer before allocating; validate offset
+monotonicity, lengths, validity bits and EOS. Reuse the same per-root admission,
+canonical typed digest, producer/approval pins and permission fields.
+Local file exports retain the same atomic verified no-replace publication;
+stdout/remote streaming cannot share that guarantee and is out of scope
+until an explicit consumer commit protocol and abort semantics are designed.
+Prove reciprocal native↔PyArrow IPC streams, same admitted payload and digest
+as native↔Parquet, independent invalid-schema/null/offset/truncation and
+over-budget cases, deterministic replay, and no leakage of reader or alternate
+payload. Compare wall throughput, first batch latency, RSS, bytes on disk
+and real cross-runtime/dependency overhead against the existing Parquet path.
+Only add the separate native IPC route if the evidence supports a useful
+measured capability. This is a design recommendation, not implemented support.
+
+### Generalized ownership profile evidence
+
+Exact authored native runtime candidate `ab8e035a2d0b2043c34fb88073a7214e137f6cae`
+on macOS arm64: seven native independent reference comparisons, 28 external
+reciprocal Parquet repacks, seven actual external Arrow IPC streams, seven
+DuckDB checks, 42 rejection cases, and four old-profile typed exact parity
+checks against the earlier executable (all columns identical excluding the
+deliberately different executable digest). Three new-profile permission cases
+each retained six article children with exact native content/signature and
+withheld four restricted terminal events. The native comparator proved the
+conventional forum graph, the existing discussion and alternate evidence,
+and both unclassified fallback recoveries were present internally but not
+exported. A recovered source-author reference was admitted only with author
+permission; the lazy image witness and original complete table grid were
+byte-exact native region evidence only with region permission. Five damaged
+lazy witnesses and injected unapproved region author were rejected. See
+[aggregate proof](../experiments/columnar/evidence/generalized-profile-interop.json).
+This is an authored-only interoperability and policy proof, not corpus quality
+evidence. No release or native Arrow IPC capability is implied.
+
+## Intentional schema boundary and next typed transport contract
+
+The native standard metadata domain currently has exactly four keys (title,
+author, date, URL), all represented here with explicit value/state/source
+columns. Source reconciliation can also yield source language, publisher,
+site name, modification date, source identity and richer conflict evidence
+outside that standard-key domain. They are **not** implicitly admitted by
+either licensed schema-v1 profile. Nor is the licensed transport a full
+private article/reaction/alternate archive. The generalized profile preserves
+the exact permitted source-region section (including corroborated lazy
+image evidence) but still withholds unclassified editorial candidates and
+all reader/alternate payload; an extraction success is not a licensing
+decision.
+
+A future explicit internal source-metadata relation should use a versioned
+producer/profile/capture/child key and typed nullable per-field values with
+separate present/absent/withheld/ambiguous state and source-stage provenance.
+Keep source publication and modification literals separate from the typed
+UTC observation timestamp; do not cast ambiguous source literals to UTC.
+Define permitted fields individually, test equivalence to exact native
+evidence and reject unknown schema/roles. Any private full-event relation
+requires separate custody/retention/deletion authorization; it must not be
+consumed by the licensed exporter by default. This is distinct from
+FairGazette's existing k-anonymous rollup product and from Arrow IPC support.

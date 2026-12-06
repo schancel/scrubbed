@@ -9,8 +9,10 @@ import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDisc
     extractGeneralizedDiscussionBlocksFromFacts;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
 import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts, expandSelectedDocumentSupportFromFacts;
-import effects.html_editorial_clusters : selectFragmentedEditorialClusterFromFacts, selectUnclassifiedEditorialClusterFromFacts;
+import effects.html_editorial_clusters : selectFragmentedEditorialClusterFromFacts, selectUnclassifiedEditorialClusterFromFacts,
+    selectEquivalentEditorialTieFromFacts, completeSelectedNativeListFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, SelectedContentWithSourceNodes;
+import effects.html_source_image_reference : SourceLazyImageReference, sourceOwnedLazyImageFromFacts;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, extractMainContentMarkdownWithSourceNodes, independentNewsArticleMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes, MarkdownRenderOptions;
@@ -75,12 +77,22 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool recoverUnclassifiedEditorial;
     bool includeDocumentSupport;
     bool includePrimaryColumnSupport;
+    bool includeScopedHeaderRowSupport;
+    bool recoverSourceLazyImages;
     bool reconcileSourceEvidence;
+    bool corroborateMarkupEntities;
+    bool generalizeUiControls;
+    bool additionalDiscussionProtocols;
+    bool reconcileOwnedMetadata;
+    bool recoverEquivalentEditorialTies;
+    bool recoverCompleteNativeList;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
             bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeStructuredAlternates, bool generalizeDiscussion, bool repairSourceTableHeaders,
             bool recoverFragmentedEditorial, bool recoverUnclassifiedEditorial,
-            bool includeDocumentSupport, bool includePrimaryColumnSupport, bool reconcileSourceEvidence) immutable {
+            bool includeDocumentSupport, bool includePrimaryColumnSupport, bool reconcileSourceEvidence,
+            bool corroborateMarkupEntities, bool generalizeUiControls, bool additionalDiscussionProtocols, bool reconcileOwnedMetadata, bool includeScopedHeaderRowSupport,
+            bool recoverEquivalentEditorialTies, bool recoverCompleteNativeList, bool recoverSourceLazyImages) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -99,7 +111,15 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.recoverUnclassifiedEditorial = recoverUnclassifiedEditorial;
         this.includeDocumentSupport = includeDocumentSupport;
         this.includePrimaryColumnSupport = includePrimaryColumnSupport;
+        this.includeScopedHeaderRowSupport = includeScopedHeaderRowSupport;
+        this.recoverSourceLazyImages = recoverSourceLazyImages;
         this.reconcileSourceEvidence = reconcileSourceEvidence;
+        this.corroborateMarkupEntities = corroborateMarkupEntities;
+        this.generalizeUiControls = generalizeUiControls;
+        this.additionalDiscussionProtocols = additionalDiscussionProtocols;
+        this.reconcileOwnedMetadata = reconcileOwnedMetadata;
+        this.recoverEquivalentEditorialTies = recoverEquivalentEditorialTies;
+        this.recoverCompleteNativeList = recoverCompleteNativeList;
     }
 }
 
@@ -284,7 +304,8 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         const(HtmlTree)* source = null, const(SemanticAnalysis)* facts = null,
         bool includeRegionEvidence = false, bool includeDiscussionGraph = false,
         string alternateEvidence = null, bool protectedAlternateReroute = false,
-        bool* protectedRetentionFailed = null, bool generalizeDiscussion = false) pure {
+        bool* protectedRetentionFailed = null, bool generalizeDiscussion = false,
+        bool additionalDiscussionProtocols = false, bool recoverSourceLazyImages = false) pure {
     if (protectedAlternateReroute && protectedRetentionFailed !is null) *protectedRetentionFailed = true;
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
@@ -404,6 +425,56 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                         case ProjectionStatus.limitExceeded: evidence = `{"version":"ownership-region:v1","status":"limit-exceeded"}`; break;
                     }
                 }
+                // Change only a render copy, with exact source provenance. A
+                // single editorial region and complete metadata budget make
+                // recovery atomic; prior selected bytes remain authoritative.
+                if (recoverSourceLazyImages && !discussion && !protectedAlternateReroute &&
+                    result.regions.length == 1 && source !is null && facts !is null &&
+                    region.sourceNodes.length == tree.nodes.length) {
+                    // If legacy bytes came from a different normalization,
+                    // this experiment cannot safely replace that authority.
+                    bool sameRender = true;
+                    if (renderLegacy) {
+                        try sameRender = renderMarkdownFrom(tree,0,options) == markdown;
+                        catch (HtmlMarkdownOutputLimit) sameRender = false;
+                    }
+                    SourceLazyImageReference[] images;
+                    foreach (local, src; region.sourceNodes) {
+                        if (!sameRender) break;
+                        if (tree.nodes[local].name != "img") continue;
+                        auto image = sourceOwnedLazyImageFromFacts(*source,*facts,region.sourceRoot,src);
+                        if (!image.target.length) continue;
+                        if (images.length == 64) { images = null; break; }
+                        auto attrs = tree.nodes[local].attributes.dup;
+                        foreach (ref attr; attrs) if (attr.name == "src") attr.value = image.target;
+                        tree.nodes[local].attributes = attrs;
+                        images ~= image;
+                    }
+                    if (images.length) {
+                        auto projected = projectRegionEvidenceFromFacts(*source,*facts,region,images);
+                        if(projected.status == ProjectionStatus.projected) {
+                            string recovered;
+                            try {
+                                recovered = region.compatibilityFallback ?
+                                    renderMarkdownFrom(tree,0,options) : renderMarkdown(tree,options);
+                            } catch (HtmlMarkdownOutputLimit) {}
+                            import std.algorithm.searching : canFind;
+                            foreach (ref image; images)
+                                if (!recovered.canFind(image.target)) { recovered = null; break; }
+                            const baseAggregate = aggregate - markdown.length;
+                            if(recovered.length && recovered.length <= maxSemanticAggregateBytesV1-baseAggregate) {
+                                auto candidateAggregate = baseAggregate+recovered.length;
+                                auto available = ownershipEvidenceBudget(child,candidateAggregate);
+                                if(projected.json.length <= available &&
+                                   alternateEvidence.length <= available-projected.json.length) {
+                                    markdown = recovered;
+                                    aggregate = candidateAggregate;
+                                    evidence = projected.json;
+                                }
+                            }
+                        }
+                    }
+                }
                 auto budget = ownershipEvidenceBudget(child, aggregate);
                 if (evidence.length > budget)
                     evidence = `{"version":"ownership-region:v1","status":"limit-exceeded"}`;
@@ -416,7 +487,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 auto budget = ownershipEvidenceBudget(child, aggregate);
                 string evidence;
                 if (source !is null && facts !is null) {
-                    auto graph = buildDiscussionGraphFromFacts(*source, *facts, region, generalizeDiscussion);
+                    auto graph = buildDiscussionGraphFromFacts(*source, *facts, region, generalizeDiscussion, additionalDiscussionProtocols);
                     if (graph.valid) evidence = encodeDiscussionGraphV1(graph, budget);
                     else evidence = `{"version":"discussion-graph:v1","status":"invalid-source-map"}`;
                 }
@@ -509,9 +580,10 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         immutable(OwnershipSplitConfiguration) ownership = null, bool allowProtectedReroute = true,
         bool allowGeneralizedDiscussion = true) pure {
     const bool generalizedDiscussion = ownership !is null && ownership.generalizeDiscussion && allowGeneralizedDiscussion;
+    const bool additionalDiscussionProtocols = generalizedDiscussion && ownership.additionalDiscussionProtocols;
     bool newlyAdmittedDiscussion;
     auto result = generalizedDiscussion ?
-        extractGeneralizedDiscussionBlocksFromFacts(source, analysis, &newlyAdmittedDiscussion) :
+        extractGeneralizedDiscussionBlocksFromFacts(source, analysis, &newlyAdmittedDiscussion, additionalDiscussionProtocols) :
         ownership !is null && ownership.includeDiscussionGraph ?
         extractDiscussionBlocksArchitectureFromFacts(source, analysis) : extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
@@ -533,7 +605,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             if (witnessRoots.length > 16) break;
         }
         alternates = collectAlternateRepresentationsTrusted(source, analysis, witnessRoots,
-            ownership.generalizeAlternates, ownership.generalizeStructuredAlternates);
+            ownership.generalizeAlternates, ownership.generalizeStructuredAlternates,
+            ownership.corroborateMarkupEntities, ownership.generalizeUiControls);
         alternateEvidence = encodeAlternateRepresentationEvidence(alternates);
         alternateComplete = alternateEvidence.length != 0;
         if (!alternateComplete)
@@ -581,7 +654,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     const ref primaryTree = exclusions.length ? projected.tree : source;
     SelectedContentWithSourceNodes primaryMap;
     immutable wantSourceMap = ownership !is null && (ownership.includeRegionEvidence ||
-        ownership.recoverFragmentedEditorial || ownership.recoverUnclassifiedEditorial);
+        ownership.recoverFragmentedEditorial || ownership.recoverUnclassifiedEditorial || ownership.recoverCompleteNativeList);
     auto primary = wantSourceMap ? extractMainContentMarkdownWithSourceNodes(primaryTree, options, primaryMap) :
         extractMainContentMarkdown(primaryTree, options);
     size_t origin = primary.node;
@@ -721,6 +794,28 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
                 }
             }
         }
+        // Do not supersede a proven owner or reinterpret projected/independent
+        // discussion sources. These opt-ins return only an unclassified exact
+        // native map, never inferred editorial authority.
+        if (!expanded.selected && !hasForum && !protectedAlternateReroute && !exclusions.length) {
+            if (ownership.recoverEquivalentEditorialTies && primary.status == MainContentStatus.abstainedTie) {
+                auto recovered = selectEquivalentEditorialTieFromFacts(source, analysis, primary.status,
+                    primary.candidates, primary.candidatesOverflow, exclusions);
+                if (recovered.sourceNodes.length && recovered.kind == SemanticRegionKind.other &&
+                        recovered.compatibilityFallback) {
+                    expanded.region = recovered;
+                    expanded.selected = true;
+                }
+            }
+            if (!expanded.selected && ownership.recoverCompleteNativeList && primary.status == MainContentStatus.selected) {
+                auto recovered = completeSelectedNativeListFromFacts(source, analysis, primary.status, origin, exclusions);
+                if (recovered.sourceNodes.length && recovered.kind == SemanticRegionKind.other &&
+                        recovered.compatibilityFallback && retainsMap(recovered.sourceNodes, primaryMap.sourceNodes)) {
+                    expanded.region = recovered;
+                    expanded.selected = true;
+                }
+            }
+        }
         if (expanded.selected) {
             // Unclassified editorial recovery has an exact source map but
             // no inferred article owner. Apply independently guarded native
@@ -730,7 +825,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             if (ownership.includeDocumentSupport && !protectedAlternateReroute &&
                     expanded.region.kind == SemanticRegionKind.other && expanded.region.compatibilityFallback)
                 expandSelectedDocumentSupportFromFacts(source, analysis, expanded.region, exclusions,
-                    ownership.includePrimaryColumnSupport);
+                    ownership.includePrimaryColumnSupport, ownership.includeScopedHeaderRowSupport);
             if (ownership.repairSourceTableHeaders)
                 repairSelectedTableHeadersFromFacts(source, analysis, expanded.region, exclusions);
             result.regions ~= expanded.region;
@@ -765,7 +860,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             bool supportChanged;
             bool headersChanged;
             if (ownership !is null && ownership.includeDocumentSupport && !protectedAlternateReroute)
-                supportChanged = expandSelectedDocumentSupportFromFacts(source, analysis, region, exclusions, ownership.includePrimaryColumnSupport);
+                supportChanged = expandSelectedDocumentSupportFromFacts(source, analysis, region, exclusions, ownership.includePrimaryColumnSupport, ownership.includeScopedHeaderRowSupport);
             if (ownership !is null && ownership.repairSourceTableHeaders)
                 headersChanged = repairSelectedTableHeadersFromFacts(source, analysis, region, exclusions);
             if (supportChanged || headersChanged) {
@@ -785,7 +880,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     auto decision = splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
         ownership !is null && ownership.includeRegionEvidence,
         ownership !is null && ownership.includeDiscussionGraph, alternateEvidence, protectedAlternateReroute,
-        &protectedRetentionFailed, generalizedDiscussion);
+        &protectedRetentionFailed, generalizedDiscussion, additionalDiscussionProtocols, ownership !is null && ownership.recoverSourceLazyImages);
     // No protected primary replacement is committed unless the complete
     // alternate section and every child fit atomically. Retry the original
     // source projection once, without excluding the control, if not.
@@ -865,7 +960,8 @@ private StageDecision applyOwnershipSplit(StageDocument input,
     if (!document.semantic.valid) return StageDecision.quarantine("semanticInvalidTree");
     if (configured.annotateSourceMetadata)
         input = annotateHtmlMetadataFromTree(input, document.tree,
-            configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence);
+            configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence,
+            configured.reconcileOwnedMetadata);
     try return independentDiscussionSplitWithFacts(input, document.tree, document.semantic,
         configured.renderOptions, ownershipSplitStageKeyV1, configured);
     catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
@@ -898,12 +994,20 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto recoverUnclassified = "recover-unclassified-editorial" in options;
     auto support = "include-document-support" in options;
     auto columnSupport = "include-primary-column-support" in options;
+    auto scopedSupport = "include-scoped-header-row-support" in options;
+    auto lazyImages = "recover-source-lazy-images" in options;
+    bool enableLazyImages = lazyImages !is null && lazyImages.asBoolean;
+    enforce(!enableLazyImages || ((editorial !is null && editorial.asBoolean) && (evidence !is null && evidence.asBoolean)),
+        "recover-source-lazy-images requires owned-editorial and include-region-evidence");
     bool enableSupport = support !is null && support.asBoolean;
     bool enableColumnSupport = columnSupport !is null && columnSupport.asBoolean;
+    bool enableScopedSupport = scopedSupport !is null && scopedSupport.asBoolean;
     enforce(!enableSupport || ((editorial !is null && editorial.asBoolean) && (evidence !is null && evidence.asBoolean)),
         "include-document-support requires owned-editorial and include-region-evidence");
     enforce(!enableColumnSupport || enableSupport,
         "include-primary-column-support requires include-document-support");
+    enforce(!enableScopedSupport || enableSupport,
+        "include-scoped-header-row-support requires include-document-support");
     bool enableRecoverFragmented = recoverFragmented !is null && recoverFragmented.asBoolean;
     bool enableRecoverUnclassified = recoverUnclassified !is null && recoverUnclassified.asBoolean;
     enforce(!(enableRecoverFragmented || enableRecoverUnclassified) || (editorial !is null && editorial.asBoolean),
@@ -922,6 +1026,24 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
     enforce(annotateSource || (!urlContext && !identity && !enableReconcileSource),
         "source metadata options require annotate-source-metadata");
+    auto corroborateMarkupEntitiesOption = "corroborate-alternate-markup" in options;
+    bool corroborateMarkupEntities = corroborateMarkupEntitiesOption !is null && corroborateMarkupEntitiesOption.asBoolean;
+    enforce(!corroborateMarkupEntities || (alternates !is null && alternates.asBoolean), "corroborate-alternate-markup requires include-alternates");
+    auto generalizeUiControlsOption = "generalize-ui-controls" in options;
+    bool generalizeUiControls = generalizeUiControlsOption !is null && generalizeUiControlsOption.asBoolean;
+    enforce(!generalizeUiControls || (alternates !is null && alternates.asBoolean), "generalize-ui-controls requires include-alternates");
+    auto additionalDiscussionProtocolsOption = "generalize-conventional-discussion" in options;
+    bool additionalDiscussionProtocols = additionalDiscussionProtocolsOption !is null && additionalDiscussionProtocolsOption.asBoolean;
+    enforce(!additionalDiscussionProtocols || (enableGeneralizeDiscussion), "generalize-conventional-discussion requires generalize-discussion");
+    auto reconcileOwnedMetadataOption = "reconcile-owned-metadata" in options;
+    bool reconcileOwnedMetadata = reconcileOwnedMetadataOption !is null && reconcileOwnedMetadataOption.asBoolean;
+    enforce(!reconcileOwnedMetadata || (enableReconcileSource), "reconcile-owned-metadata requires reconcile-source-evidence");
+    auto equivalentTies = "recover-equivalent-editorial-ties" in options;
+    auto completeList = "recover-complete-native-list" in options;
+    bool recoverEquivalentEditorialTies = equivalentTies !is null && equivalentTies.asBoolean;
+    bool recoverCompleteNativeList = completeList !is null && completeList.asBoolean;
+    enforce(!(recoverEquivalentEditorialTies || recoverCompleteNativeList) || (editorial !is null && editorial.asBoolean),
+        "editorial tie/list recovery requires owned-editorial");
     auto renderOptions = MarkdownRenderOptions(
         gfmHeaderlessTables: headerless !is null && headerless.asBoolean,
         gfmTableSpans: spans !is null && spans.asBoolean,
@@ -932,7 +1054,8 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
             editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeStructured, enableGeneralizeDiscussion, enableRepairHeaders,
-            enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport, enableReconcileSource));
+            enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport, enableReconcileSource,
+            corroborateMarkupEntities, generalizeUiControls, additionalDiscussionProtocols, reconcileOwnedMetadata, enableScopedSupport, recoverEquivalentEditorialTies, recoverCompleteNativeList, enableLazyImages));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -1007,7 +1130,15 @@ static this() {
          OptionDeclaration("recover-fragmented-editorial", OptionType.boolean),
          OptionDeclaration("recover-unclassified-editorial", OptionType.boolean),
          OptionDeclaration("include-document-support", OptionType.boolean),
-         OptionDeclaration("include-primary-column-support", OptionType.boolean)],
+         OptionDeclaration("include-primary-column-support", OptionType.boolean),
+         OptionDeclaration("corroborate-alternate-markup", OptionType.boolean),
+         OptionDeclaration("generalize-ui-controls", OptionType.boolean),
+         OptionDeclaration("generalize-conventional-discussion", OptionType.boolean),
+         OptionDeclaration("reconcile-owned-metadata", OptionType.boolean),
+         OptionDeclaration("include-scoped-header-row-support", OptionType.boolean),
+         OptionDeclaration("recover-equivalent-editorial-ties", OptionType.boolean),
+         OptionDeclaration("recover-complete-native-list", OptionType.boolean),
+         OptionDeclaration("recover-source-lazy-images", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
@@ -2210,7 +2341,9 @@ unittest {
     foreach (flag; ["recover-fragmented-editorial", "recover-unclassified-editorial",
             "repair-source-table-headers", "include-document-support", "include-primary-column-support",
             "generalize-alternates", "generalize-structured-alternates",
-            "generalize-discussion", "reconcile-source-evidence"]) {
+            "generalize-discussion", "reconcile-source-evidence",
+            "corroborate-alternate-markup", "generalize-ui-controls", "generalize-conventional-discussion", "reconcile-owned-metadata",
+            "recover-equivalent-editorial-ties", "recover-complete-native-list"]) {
         auto invalid = parseJobJson(prefix ~ "{\"" ~ flag ~ "\":true}" ~ suffix);
         assertThrown(compileJob(invalid));
         auto explicitOff = parseJobJson(prefix ~ "{\"" ~ flag ~ "\":false}" ~ suffix);
@@ -2260,4 +2393,202 @@ unittest {
             grid=true;
         }
     assert(grid);
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.array : replace, replicate;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import std.exception : assertThrown;
+    enum text="The engineers examined recorded water levels for several weeks after the regional safety consultation. ";
+    enum second="These separate explanatory notes belong to the document but are not part of the selected compatibility body. A different observer recorded additional context.";
+    enum table="<table><tbody><tr><th scope='col'>&nbsp;</th><th scope='col'>Depth</th><th scope='col'>Count</th></tr>"~
+        "<tr><th scope='row'>North</th><td>14</td><td>18</td><td></td></tr>"~
+        "<tr><th scope='row'>South</th><td>17</td><td>21</td></tr></tbody></table>";
+    auto body="<h1>Annual report</h1><ul><li>"~text.replicate(8)~"</li></ul><p>"~second~"</p>"~table;
+    auto page="<main>"~body~"</main>";
+    enum prefix="{\"version\":3,\"stages\":[{\"id\":\"owned\",\"implementation\":\"html-ownership-split\",\"options\":";
+    enum suffix=",\"filters\":[]}]}";
+    enum oldopts="{\"owned-editorial\":true,\"include-region-evidence\":true,\"include-document-support\":true,\"include-primary-column-support\":true}";
+    enum newopts="{\"owned-editorial\":true,\"include-region-evidence\":true,\"include-document-support\":true,\"include-primary-column-support\":true,\"include-scoped-header-row-support\":true}";
+    auto invalid=parseJobJson(prefix~"{\"include-scoped-header-row-support\":true}"~suffix);
+    assertThrown(compileJob(invalid));
+    auto oldSpec=parseJobJson(prefix~oldopts~suffix); auto newSpec=parseJobJson(prefix~newopts~suffix);
+    auto old=compileJob(oldSpec);auto candidate=compileJob(newSpec);
+    auto doc=Document(SourceLocator("synthetic","fixture","scoped-header-support"),OutputName("scoped.html"));
+    StageDocument input(string source) {
+        return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])source)]));
+    }
+    string sectionPayload(const ref StageDocument d,string id) {
+        foreach(ref s;d.metadata.structuredSections) if(s.sectionId==id) return cast(string)s.payload;
+        return null;
+    }
+    auto a=runCompiledJob(input(page),old);auto b=runCompiledJob(input(page),candidate);
+    assert(a.length==1 && b.length==1 && a[0].kind==EventKind.emitted && b[0].kind==EventKind.emitted);
+    assert(!(cast(string)a[0].payload.content.copy).canFind("Depth") &&
+        (cast(string)b[0].payload.content.copy).canFind("Depth"));
+    auto role=parseJSON(sectionPayload(b[0].payload,semanticSplitSectionV1));
+    assert(role["kind"].str=="other" && role["selection"].str=="compatibility-fallback");
+    auto grid=parseJSON(sectionPayload(b[0].payload,ownershipRegionSectionV1))["tables"][0];
+    assert(grid["status"].str=="complete" && grid["rows"].integer==3 &&
+        grid["columns"].integer==4 && grid["anchors"].array.length==10);
+    foreach(bad; [
+        page.replace("<main>","<div class='main_col'>").replace("</main>","</div>"),
+        page.replace(table,"<section role='tabpanel'>"~table~"</section>"),
+        page.replace(table,"<dialog open>"~table~"</dialog>"),
+        page.replace(table,"<div class='related-content'>"~table~"</div>"),
+        page.replace("<td></td>","<td>Unlabelled substantive data</td>"),
+        page.replace("<th scope='col'>Depth</th>","<th>Depth</th>")
+    ]) {
+        auto before=runCompiledJob(input(bad),old);auto after=runCompiledJob(input(bad),candidate);
+        assert(before.length==1 && after.length==1 &&
+            before[0].kind==EventKind.emitted && after[0].kind==EventKind.emitted);
+        assert(before[0].payload.content.copy==after[0].payload.content.copy &&
+            sectionPayload(before[0].payload,ownershipRegionSectionV1)==
+            sectionPayload(after[0].payload,ownershipRegionSectionV1));
+    }
+}
+
+// Package recovery helpers must also activate on real compiled V3 stage
+// jobs. The source region stays unclassified; no provenance promotion is
+// justified by duplicate equivalence or list completeness.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    enum prefix = `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"owned-editorial":true,"include-region-evidence":true`;
+    enum suffix = `},"filters":[]}]}`;
+    auto baseSpec = parseJobJson(prefix ~ suffix);
+    auto tieSpec = parseJobJson(prefix ~ `,"recover-equivalent-editorial-ties":true` ~ suffix);
+    auto listSpec = parseJobJson(prefix ~ `,"recover-complete-native-list":true` ~ suffix);
+    auto base = compileJob(baseSpec);
+    auto tiePlan = compileJob(tieSpec);
+    auto listPlan = compileJob(listSpec);
+    auto doc = Document(SourceLocator("synthetic","fixture","post-editorial"),OutputName("page.html"));
+    StageDocument input(string source) {
+        return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])source)]));
+    }
+    string role(const ref StageDocument d) {
+        foreach(ref s;d.metadata.structuredSections)
+            if(s.sectionId==semanticSplitSectionV1) return parseJSON(cast(string)s.payload)["kind"].str;
+        return null;
+    }
+    enum title="Municipal infrastructure review";
+    enum head="<title>"~title~" _ Public Record</title><meta name='description' content='"~title~"'>"~
+        "<meta name='publishdate' content='2026-12-05'>";
+    enum first="First, the independent engineering team presented the preliminary cost estimates to residents. "~
+        "The minutes contain the detailed schedule and the date for a follow-up public hearing. "~
+        "The report is available for review at the local archive.";
+    enum second="Second, residents asked how the proposed repairs would affect the surrounding neighborhood. "~
+        "The committee will discuss traffic access, school schedules and the timetable for public updates. "~
+        "Additional observations will be recorded in the next engineering inspection.";
+    enum body="<div class='document-copy'><p>"~first~"</p><p>"~second~"</p></div>";
+    enum page="<html lang='en'><head>"~head~"</head><body><div><form method='post' action='/print'><h1>"~title~
+        "</h1>"~body~"<textarea name='request'></textarea></form></div><section><h2>"~title~"</h2>"~body~"</section></body></html>";
+    auto prior=runCompiledJob(input(page),base);
+    auto tied=runCompiledJob(input(page),tiePlan);
+    assert(prior.length==1 && prior[0].kind!=EventKind.emitted);
+    assert(tied.length==1 && tied[0].kind==EventKind.emitted && role(tied[0].payload)=="other");
+    auto tieText=cast(string)tied[0].payload.content.copy;
+    assert(tieText.canFind("First,") && tieText.canFind("Second,") &&
+        tieText.canFind("local archive.") && tieText.canFind("engineering inspection."));
+    enum zhTitle="社区道路工程进度公告";
+    enum zhFirst="市民代表在公开会议上讨论道路工程进度，工程团队公布阶段性检查记录和后续工作安排。";
+    enum zhSecond="有关部门将继续记录现场测量结果，并在完成临时设施设置后更新交通组织方案。";
+    enum zhThird="公共会议记录明确列出了各项工程的职责、审查程序与预计完成时间，后续报告会向社区公开。";
+    enum listPage="<html lang='zh'><head><meta property='og:type' content='article'><meta property='og:title' content='"~
+        zhTitle~"'></head><body><form><div><h3>"~zhTitle~"</h3><div><p><span><ol><li>"~
+        zhFirst~zhFirst~zhFirst~"</li><li>"~zhSecond~zhSecond~zhSecond~"</li><li>"~zhThird~zhThird~
+        "</li></ol></span></p></div></div></form></body></html>";
+    auto incomplete=runCompiledJob(input(listPage),base);
+    auto complete=runCompiledJob(input(listPage),listPlan);
+    assert(incomplete.length==1 && incomplete[0].kind==EventKind.emitted);
+    assert(complete.length==1 && complete[0].kind==EventKind.emitted && role(complete[0].payload)=="other");
+    auto oldText=cast(string)incomplete[0].payload.content.copy;
+    auto newText=cast(string)complete[0].payload.content.copy;
+    assert(!oldText.canFind(zhSecond) || !oldText.canFind(zhThird));
+    assert(newText.canFind(zhFirst) && newText.canFind(zhSecond) && newText.canFind(zhThird));
+}
+
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import std.array : replicate, replace;
+    import std.base64 : Base64;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import stages.contract : EventKind;
+    import std.exception : assertThrown;
+    enum prefix=`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":`;
+    enum suffix=`,"filters":[]}]}`;
+    auto invalid=parseJobJson(prefix~`{"recover-source-lazy-images":true}`~suffix);
+    assertThrown(compileJob(invalid));
+    auto baselineSpec=parseJobJson(prefix~`{"owned-editorial":true,"include-region-evidence":true}`~suffix);
+    auto candidateSpec=parseJobJson(prefix~`{"owned-editorial":true,"include-region-evidence":true,"recover-source-lazy-images":true}`~suffix);
+    auto baseline=compileJob(baselineSpec);auto candidate=compileJob(candidateSpec);
+    enum svg="<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'></svg>";
+    string placeholder="data:image/svg+xml;base64,"~Base64.encode(cast(const(ubyte)[])svg).idup;
+    enum target="https://example.invalid/large.png";
+    auto img="<img class='lazyload' src='"~placeholder~"' data-src='"~target~"' data-srcset='https://example.invalid/small.png 100w, "~target~" 900w' alt='Editorial photograph'>";
+    enum prose="County officials examined the regional water safety report and consulted residents about the findings. ";
+    auto body="<h1>Water safety</h1><p>"~prose.replicate(5)~"</p><figure>"~img~"<figcaption>Editorial photograph</figcaption></figure><p>"~prose.replicate(4)~"</p>";
+    auto page="<main><article>"~body~"</article></main>";
+    auto doc=Document(SourceLocator("synthetic","fixture","lazy-image"),OutputName("lazy.html"));
+    StageDocument input(string markup) { return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])markup)])); }
+    string evidence(const ref StageDocument d) {
+        foreach(ref s;d.metadata.structuredSections) if(s.sectionId==ownershipRegionSectionV1) return cast(string)s.payload;
+        return null;
+    }
+    auto old=runCompiledJob(input(page),baseline);
+    auto recovered=runCompiledJob(input(page),candidate);
+    assert(old.length==1 && recovered.length==1 && old[0].kind==EventKind.emitted && recovered[0].kind==EventKind.emitted);
+    assert(!(cast(string)old[0].payload.content.copy).canFind(target));
+    assert((cast(string)recovered[0].payload.content.copy).canFind(target));
+    auto a=parseJSON(evidence(old[0].payload)); auto b=parseJSON(evidence(recovered[0].payload));
+    auto refs=b["lazyImageReferences"].array;
+    assert(refs.length==1 && refs[0]["target"].str==target && refs[0]["placeholder"].str==placeholder && refs[0]["matchedWidth"].integer==900);
+    b.object.remove("lazyImageReferences");
+    assert(a==b);
+    auto concordant=runCompiledJob(input(page.replace("<article>","<article role='article'>")),candidate);
+    assert(concordant.length==1 && concordant[0].kind==EventKind.emitted &&
+        (cast(string)concordant[0].payload.content.copy).canFind(target));
+    foreach (negative;[
+        page.replace("lazyload","unknown-loader"), page.replace(" 900w"," 100w"),
+        page.replace("<figure>","<figure hidden>"), page.replace("<figure>","<figure class='related-content'>"),
+        page.replace("<figure>","<figure class='messageList'>"),
+        page.replace("<figure>","<figure class='commentlist'>"),
+        page.replace("<figure>","<figure class='right_column'>"),
+        page.replace("<figure>","<figure aria-label='Related reports'>"),
+        page.replace("<figure>","<figure id='wp-block-comments'>"),
+        page.replace("<figure>","<figure aria-label='Right column'>"),
+        page.replace("<figure>","<figure aria-controls='some-panel'>"),
+        page.replace("<figure>","<div role='article'><figure>").replace("</figure>","</figure></div>"),
+        page.replace("<figure>","<figure aria-label='Reader replies'>"),
+        page.replace("<figure>","<div aria-label='Reader replies'><figure>").replace("</figure>","</figure></div>"),
+        page.replace("<figure>","<figure><article>").replace("</figure>","</article></figure>"),
+        page.replace("<article>","<div>").replace("</article>","</div>"),
+        page.replace("<figure>","<figure itemscope itemtype='https://schema.org/Product'>")
+    ]) {
+        auto x=runCompiledJob(input(negative),baseline); auto y=runCompiledJob(input(negative),candidate);
+        assert(x.length==y.length);
+        foreach(i,ref event;x) {
+            assert(event.kind==y[i].kind);
+            if(event.kind==EventKind.emitted) {
+                assert(event.payload.content.copy==y[i].payload.content.copy);
+                assert(evidence(event.payload)==evidence(y[i].payload));
+            }
+        }
+    }
 }

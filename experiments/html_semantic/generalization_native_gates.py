@@ -16,7 +16,7 @@ import sys
 import tarfile
 import tempfile
 
-from generalization_resource_modes import flags_for_mask
+from generalization_resource_modes import flags_for_mask, post_flags_for_mask
 from followup_resource_evaluation import sha256file
 from parallel_resource_campaign import (
     PROBE_DIR, PROBE_FILES, WORKTREE, build_binary, counted_archive, checked, resolve_revision,
@@ -30,6 +30,8 @@ RESOURCE_TESTS = (
     "test_generalization_refactor",
     "test_generalization_resource_modes",
     "test_generalization_resource_plan",
+    "test_post_release_resource_modes",
+    "test_post_release_resource_plan",
 )
 NATIVE_CONFIGS = (
     ("html-ownership-split", ()),
@@ -69,7 +71,7 @@ def test_count(report):
     if not match or not re.search(r"^OK\s*$", report, re.M):
         raise ValueError("resource test suite incomplete, skipped or failed")
     count = int(match[1])
-    if count < 34:  # 24 established native/resource tests + 10 new harness tests
+    if count < 38:  # 34 previous resource tests + 2 released one-to-one shared-parser tests
         raise ValueError("missing resource gate coverage")
     return count
 
@@ -89,7 +91,7 @@ def resource_tests(ordinary, counted):
             "binary_sha256": sha256file(ordinary), "counted_binary_sha256": sha256file(counted)}
 
 
-def native_checks(source, native, lexbor, mask):
+def native_checks(source, native, lexbor, mask, post_mask=None):
     probe = PROBE_DIR / "followup_ownership_probe.d"
     command(["ldc2", "-O2", "-gline-tables-only", "-preview=dip1000",
              "-Isource", f"-I{WORKTREE}", "-i", "-d-version=FollowupDiscussionStage",
@@ -98,6 +100,8 @@ def native_checks(source, native, lexbor, mask):
     if mask:
         configs.append(("html-ownership-split", ("--ownership-all", "--source-identity",
                         "--structure-all", f"--generalized-mask={mask}")))
+    if post_mask is not None:
+        configs.append(("html-ownership-split", ("--ownership-all", "--source-identity", "--structure-all", f"--post-mask={post_mask}")))
     result = []
     for stage, flags in configs:
         report = command([str(native), stage, *flags])
@@ -126,7 +130,7 @@ def positive_checks(source, binary, lexbor, mask):
     return {**result, "binary_sha256": sha256file(binary)}
 
 
-def cli_checks(source, output, mask):
+def cli_checks(source, output, mask, post_mask=None, retained_cli=None):
     binary = output / "normal-cli"
     hook = output / "manifest-hook-cli"
     env = os.environ.copy()
@@ -138,10 +142,19 @@ def cli_checks(source, output, mask):
     shutil.copy2(source / "scrubbed", hook)
     if sha256file(binary) == sha256file(hook):
         raise ValueError("manifest hook binary lacks distinct test harness")
+    shared_script = PROBE_DIR.parent / "html_main_content" / "check_shared_parse_cli.py"
+    shared_report = command([sys.executable, str(shared_script), str(binary)])
+    shared = json.loads(shared_report.stdout)
+    if (shared.get("stages") != 2 or shared.get("success_cli_runs") != 8 or
+            shared.get("selector_quarantine_cli_runs") != 4 or not shared.get("parity_verified")):
+        raise ValueError("released shared-parser CLI compatibility gate incomplete")
+    shared["binary_sha256"] = sha256file(binary)
     configs = list(CLI_CONFIGS)
     if mask:
         configs.append(("html-ownership-split", ("--ownership-all", "--structure-all",
                         f"--generalized-mask={mask}")))
+    if post_mask is not None:
+        configs.append(("html-ownership-split", ("--ownership-all", "--structure-all", f"--post-mask={post_mask}")))
     result = []
     for stage, flags in configs:
         report = command([sys.executable, str(PROBE_DIR / "check_followup_stage_cli.py"), str(binary),
@@ -157,7 +170,9 @@ def cli_checks(source, output, mask):
             raise ValueError("CLI compatibility proof missing V4 marker")
         result.append({"stage": stage, "flags": list(flags), "checks": checks,
                       "binary_sha256": sha256file(binary), "hook_sha256": sha256file(hook)})
-    return result
+    if retained_cli is not None:
+        shutil.copy2(binary, retained_cli)
+    return result, shared
 
 
 def main():
@@ -166,7 +181,13 @@ def main():
     p.add_argument("--repo", type=Path, default=WORKTREE)
     p.add_argument("--lexbor", type=Path, required=True)
     p.add_argument("--generalized-mask", type=int, default=0)
+    p.add_argument("--post-mask", type=int)
+    p.add_argument("--retain-cli", type=Path)
     args = p.parse_args()
+    if args.post_mask is not None:
+        post_flags_for_mask(args.post_mask)
+    if args.retain_cli is not None and args.retain_cli.exists():
+        p.error("retained CLI path must not exist")
     flags = flags_for_mask(args.generalized_mask)
     revision = resolve_revision(args.repo, args.revision)
     lexbor = args.lexbor.resolve(strict=True)
@@ -185,14 +206,15 @@ def main():
                    "verify_generalization_refactor.py", "generalization_native_gates.py",
                    "run_generalization_resource_campaign.py", "verify_parallel_resource_campaign.py",
                    "parallel_resource_campaign.py", "followup_resource_evaluation.py", "followup_stack_profile.py",
+                   "../html_main_content/check_shared_parse_cli.py",
                    *(name + ".py" for name in RESOURCE_TESTS))
         result = {"runtime": revision, "generalized_mask": args.generalized_mask,
-                  "generalized_flags": flags, "lexbor_sha256": sha256file(lexbor),
+                  "generalized_flags": flags, "post_mask": args.post_mask, "lexbor_sha256": sha256file(lexbor),
                   "harness_source_sha256": {name: sha256file(PROBE_DIR / name) for name in harness}}
         result["resource"] = resource_tests(ordinary, counted)
-        result["native"] = native_checks(source, output / "native-ownership", lexbor, args.generalized_mask)
+        result["native"] = native_checks(source, output / "native-ownership", lexbor, args.generalized_mask, args.post_mask)
         result["positive"] = positive_checks(source, output / "native-positive", lexbor, args.generalized_mask)
-        result["cli"] = cli_checks(source, output, args.generalized_mask)
+        result["cli"], result["shared_cli"] = cli_checks(source, output, args.generalized_mask, args.post_mask, args.retain_cli)
         if result["harness_source_sha256"] != {name: sha256file(PROBE_DIR / name) for name in harness}:
             raise ValueError("native gate harness sources changed during execution")
         result["all_passed"] = True

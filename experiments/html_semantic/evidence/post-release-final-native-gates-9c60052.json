@@ -1,0 +1,409 @@
+{
+  "all_passed": true,
+  "cli": [
+    {
+      "binary_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "checks": [
+        "html-ownership-split manifest crash after first child publication, explicit retry: PASS",
+        "html-ownership-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+        "html-ownership-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS"
+      ],
+      "flags": [],
+      "hook_sha256": "5f6dd71bfe148f50422583f23f978ac8ed590709ca8a79cd5da26d2455736381",
+      "stage": "html-ownership-split"
+    },
+    {
+      "binary_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "checks": [
+        "html-ownership-split manifest crash after first child publication, explicit retry: PASS",
+        "html-ownership-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+        "html-ownership-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS"
+      ],
+      "flags": [
+        "--fused"
+      ],
+      "hook_sha256": "5f6dd71bfe148f50422583f23f978ac8ed590709ca8a79cd5da26d2455736381",
+      "stage": "html-ownership-split"
+    },
+    {
+      "binary_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "checks": [
+        "html-ownership-split manifest crash after first child publication, explicit retry: PASS",
+        "html-ownership-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+        "html-ownership-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS"
+      ],
+      "flags": [
+        "--fused",
+        "--structure-all"
+      ],
+      "hook_sha256": "5f6dd71bfe148f50422583f23f978ac8ed590709ca8a79cd5da26d2455736381",
+      "stage": "html-ownership-split"
+    },
+    {
+      "binary_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "checks": [
+        "html-ownership-split manifest crash after first child publication, explicit retry: PASS",
+        "html-ownership-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+        "html-ownership-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS"
+      ],
+      "flags": [
+        "--ownership-all",
+        "--structure-all"
+      ],
+      "hook_sha256": "5f6dd71bfe148f50422583f23f978ac8ed590709ca8a79cd5da26d2455736381",
+      "stage": "html-ownership-split"
+    },
+    {
+      "binary_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "checks": [
+        "html-discussion-split manifest crash after first child publication, explicit retry: PASS",
+        "html-discussion-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+        "html-discussion-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS"
+      ],
+      "flags": [
+        "--structure-all"
+      ],
+      "hook_sha256": "5f6dd71bfe148f50422583f23f978ac8ed590709ca8a79cd5da26d2455736381",
+      "stage": "html-discussion-split"
+    },
+    {
+      "binary_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "checks": [
+        "html-semantic-split manifest crash after first child publication, explicit retry: PASS",
+        "html-semantic-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+        "html-semantic-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS"
+      ],
+      "flags": [],
+      "hook_sha256": "5f6dd71bfe148f50422583f23f978ac8ed590709ca8a79cd5da26d2455736381",
+      "stage": "html-semantic-split"
+    },
+    {
+      "binary_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "checks": [
+        "html-ownership-split manifest crash after first child publication, explicit retry: PASS",
+        "html-ownership-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+        "html-ownership-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS"
+      ],
+      "flags": [
+        "--ownership-all",
+        "--structure-all",
+        "--generalized-mask=511"
+      ],
+      "hook_sha256": "5f6dd71bfe148f50422583f23f978ac8ed590709ca8a79cd5da26d2455736381",
+      "stage": "html-ownership-split"
+    },
+    {
+      "binary_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+      "checks": [
+        "html-ownership-split manifest crash after first child publication, explicit retry: PASS",
+        "html-ownership-split v4 common-stage inventory: HTML pass bypasses fanout, incompatible raw route refused",
+        "html-ownership-split CLI split, option contract, ordinary collision refusal, manifest/journal replay, terminal guard, JSONL refusal: PASS"
+      ],
+      "flags": [
+        "--ownership-all",
+        "--structure-all",
+        "--post-mask=131071"
+      ],
+      "hook_sha256": "5f6dd71bfe148f50422583f23f978ac8ed590709ca8a79cd5da26d2455736381",
+      "stage": "html-ownership-split"
+    }
+  ],
+  "generalized_flags": [
+    "recover-fragmented-editorial",
+    "repair-source-table-headers",
+    "generalize-alternates",
+    "generalize-discussion",
+    "reconcile-source-evidence",
+    "recover-unclassified-editorial",
+    "include-document-support",
+    "include-primary-column-support",
+    "generalize-structured-alternates"
+  ],
+  "generalized_mask": 511,
+  "harness_source_sha256": {
+    "../html_main_content/check_shared_parse_cli.py": "ea85a0fc0ba274295d959357baaa2dbed9840986938836edba01d0a177e4be0d",
+    "check_followup_stage_cli.py": "977664d71608b4b630d0624540a88404c038c8232987a8e754d92c2c8871828e",
+    "followup_gc_counter.d": "32295552eeb5c69eb719cecf3b6db5f79a023f2310afc028cafdd1a1d13d168a",
+    "followup_lexbor_counter.d": "0e63beffe960f8cbe0ca8e38e693cba15d834e25823a2dbdb6758ca73f229458",
+    "followup_ownership_probe.d": "8b6c01252ac56f20fc4a1ce5ec0ecef0906ecddaca284d65484e64b4728e696c",
+    "followup_resource_evaluation.py": "b159119816872e6165a9970ce14ae17682fece7968a424fcba9d245de0f3ea9c",
+    "followup_resource_probe.d": "202f909a64a93c6b373e3ad9128d6fcdf90d17a189ed1b49d7dd713b96cf6bde",
+    "followup_stack_profile.py": "e2d9a083fd2ec585ababa391fc4ed05e0e3fd64ce6fb7342ac30021061a2d059",
+    "generalization_native_gates.py": "d5989923d0b2de442a4abdca0d7cce852a2a04c25b12dcdc1c214a71f3a71ed4",
+    "generalization_positive_probe.d": "2a2eb1de09f2540c1b08c69c14d0adbb2885d83d95406b9aa94d9c5bd5e669a9",
+    "generalization_resource_modes.d": "686dbee745d2d0488075f59101bc17b93fa4fd89515375470781f29c874b603a",
+    "generalization_resource_modes.py": "3491fb281ae073974ca03d8d65ca0014bb354d87ff1ac1b7cc60bf1f6572ee73",
+    "generalization_selector_profile.py": "aa757cd739d62962ead9099eb5c15928a6df30e6e2a8ff37841f8c7b13fbe313",
+    "parallel_parse_counter.d": "55b4d32cb50457795497c2ebafc505f37bea306c7281471ef63261e3b359c15d",
+    "parallel_resource_campaign.py": "03e0656fa40e867bdda9cbd664a515a929d10d3d339879595de2549954906409",
+    "run_generalization_resource_campaign.py": "e66d33d81d8b429ce8e9c004aabda4af108a42d8a60ab847c4057b20456d77d4",
+    "test_followup_resource_evaluation.py": "9b6d81c2da2c8f8d9f1c9ae30718c6c399caf7821d6098e69c8e59eb9b1073ed",
+    "test_followup_stack_profile.py": "8091db6529a47f67dfa45c2d892817ac2cf984104ef9a28c43a7f90b42cb3c8f",
+    "test_generalization_refactor.py": "c3cdeca8be0b272eef3a12faff676b87b5cf13d6ab8b6d8120234cd60f63ab90",
+    "test_generalization_resource_modes.py": "519adba16ef7a76ca92e13915bf384778c46aa7c7d635d2edbf35dc5b4c12003",
+    "test_generalization_resource_plan.py": "6f93a75e69be6c5421cbb596579c5e6ac9ed95149e22e2d91b325ea41cd6a474",
+    "test_generalization_selector_profile.py": "2031c710c5e4b3aafcf2ae6be21bfb4c2b0963833f22a2465caafc0c87b56e93",
+    "test_parallel_resource_campaign.py": "8c7bbff25085988e5e35fb1e3ef316e4fd39434022d6f7b132edce69912f7dd3",
+    "test_post_release_resource_modes.py": "02fead5801b4818320e912341a0240d058a23d435689a2875f6036301b5000d1",
+    "test_post_release_resource_plan.py": "3a1598d77212eefe4b566090509d834b55561549e1d300debf0b959c862ca205",
+    "verify_generalization_refactor.py": "f41fb47c3023e232279a55f0abbf208a5d4c1c8447cebe7658d99d229127e9d8",
+    "verify_parallel_resource_campaign.py": "5b873b5898f9ba665020b2d3620c886b7382a424047262983887573339759d35"
+  },
+  "lexbor_sha256": "8e84d0c40509f6b669542cbf247fd78abc6ae9800ec68ea7a2d7ba2e41d366ed",
+  "native": [
+    {
+      "binary_sha256": "1f1b4b144330b446a70c4d9852630d9c4686cc2f73a599e3accc4798e1452955",
+      "flags": [],
+      "result": {
+        "article_exact_legacy_checked": true,
+        "article_exact_mutation": true,
+        "article_exact_same_mode_bare": true,
+        "atomic_cancellation": true,
+        "atomic_failed_metadata_checked": false,
+        "discussion_changes": true,
+        "editorial_metadata": true,
+        "fixture_count": 3,
+        "fused": false,
+        "generalized_mask": 0,
+        "integrated_architecture_evidence_checked": false,
+        "lineage": true,
+        "malformed_next_source": true,
+        "ownership_all": false,
+        "real_minhash": true,
+        "released_source_ownership": true,
+        "replay": true,
+        "reply_author_timestamp_body_provenance": true,
+        "source_identity_optin": false,
+        "structure_optin": false
+      },
+      "stage": "html-ownership-split"
+    },
+    {
+      "binary_sha256": "1f1b4b144330b446a70c4d9852630d9c4686cc2f73a599e3accc4798e1452955",
+      "flags": [
+        "--fused"
+      ],
+      "result": {
+        "article_exact_legacy_checked": true,
+        "article_exact_mutation": true,
+        "article_exact_same_mode_bare": true,
+        "atomic_cancellation": true,
+        "atomic_failed_metadata_checked": true,
+        "discussion_changes": true,
+        "editorial_metadata": true,
+        "fixture_count": 3,
+        "fused": true,
+        "generalized_mask": 0,
+        "integrated_architecture_evidence_checked": false,
+        "lineage": true,
+        "malformed_next_source": true,
+        "ownership_all": false,
+        "real_minhash": true,
+        "released_source_ownership": true,
+        "replay": true,
+        "reply_author_timestamp_body_provenance": true,
+        "source_identity_optin": false,
+        "structure_optin": false
+      },
+      "stage": "html-ownership-split"
+    },
+    {
+      "binary_sha256": "1f1b4b144330b446a70c4d9852630d9c4686cc2f73a599e3accc4798e1452955",
+      "flags": [
+        "--fused",
+        "--source-identity",
+        "--structure-all"
+      ],
+      "result": {
+        "article_exact_legacy_checked": true,
+        "article_exact_mutation": true,
+        "article_exact_same_mode_bare": true,
+        "atomic_cancellation": true,
+        "atomic_failed_metadata_checked": true,
+        "discussion_changes": true,
+        "editorial_metadata": true,
+        "fixture_count": 3,
+        "fused": true,
+        "generalized_mask": 0,
+        "integrated_architecture_evidence_checked": false,
+        "lineage": true,
+        "malformed_next_source": true,
+        "ownership_all": false,
+        "real_minhash": true,
+        "released_source_ownership": true,
+        "replay": true,
+        "reply_author_timestamp_body_provenance": true,
+        "source_identity_optin": true,
+        "structure_optin": true
+      },
+      "stage": "html-ownership-split"
+    },
+    {
+      "binary_sha256": "1f1b4b144330b446a70c4d9852630d9c4686cc2f73a599e3accc4798e1452955",
+      "flags": [
+        "--ownership-all",
+        "--source-identity",
+        "--structure-all"
+      ],
+      "result": {
+        "article_exact_legacy_checked": false,
+        "article_exact_mutation": true,
+        "article_exact_same_mode_bare": true,
+        "atomic_cancellation": true,
+        "atomic_failed_metadata_checked": true,
+        "discussion_changes": true,
+        "editorial_metadata": true,
+        "fixture_count": 4,
+        "fused": true,
+        "generalized_mask": 0,
+        "integrated_architecture_evidence_checked": true,
+        "lineage": true,
+        "malformed_next_source": true,
+        "ownership_all": true,
+        "real_minhash": true,
+        "released_source_ownership": true,
+        "replay": true,
+        "reply_author_timestamp_body_provenance": true,
+        "source_identity_optin": true,
+        "structure_optin": true
+      },
+      "stage": "html-ownership-split"
+    },
+    {
+      "binary_sha256": "1f1b4b144330b446a70c4d9852630d9c4686cc2f73a599e3accc4798e1452955",
+      "flags": [
+        "--source-identity",
+        "--structure-all"
+      ],
+      "result": {
+        "article_exact_legacy_checked": true,
+        "article_exact_mutation": true,
+        "article_exact_same_mode_bare": true,
+        "atomic_cancellation": true,
+        "atomic_failed_metadata_checked": false,
+        "discussion_changes": true,
+        "editorial_metadata": true,
+        "fixture_count": 3,
+        "fused": false,
+        "generalized_mask": 0,
+        "integrated_architecture_evidence_checked": false,
+        "lineage": true,
+        "malformed_next_source": true,
+        "ownership_all": false,
+        "real_minhash": true,
+        "released_source_ownership": true,
+        "replay": true,
+        "reply_author_timestamp_body_provenance": true,
+        "source_identity_optin": true,
+        "structure_optin": true
+      },
+      "stage": "html-discussion-split"
+    },
+    {
+      "binary_sha256": "1f1b4b144330b446a70c4d9852630d9c4686cc2f73a599e3accc4798e1452955",
+      "flags": [
+        "--ownership-all",
+        "--source-identity",
+        "--structure-all",
+        "--generalized-mask=511"
+      ],
+      "result": {
+        "article_exact_legacy_checked": false,
+        "article_exact_mutation": true,
+        "article_exact_same_mode_bare": true,
+        "atomic_cancellation": true,
+        "atomic_failed_metadata_checked": true,
+        "discussion_changes": true,
+        "editorial_metadata": true,
+        "fixture_count": 4,
+        "fused": true,
+        "generalized_mask": 511,
+        "integrated_architecture_evidence_checked": true,
+        "lineage": true,
+        "malformed_next_source": true,
+        "ownership_all": true,
+        "real_minhash": true,
+        "released_source_ownership": true,
+        "replay": true,
+        "reply_author_timestamp_body_provenance": true,
+        "source_identity_optin": true,
+        "structure_optin": true
+      },
+      "stage": "html-ownership-split"
+    },
+    {
+      "binary_sha256": "1f1b4b144330b446a70c4d9852630d9c4686cc2f73a599e3accc4798e1452955",
+      "flags": [
+        "--ownership-all",
+        "--source-identity",
+        "--structure-all",
+        "--post-mask=131071"
+      ],
+      "result": {
+        "article_exact_legacy_checked": false,
+        "article_exact_mutation": true,
+        "article_exact_same_mode_bare": true,
+        "atomic_cancellation": true,
+        "atomic_failed_metadata_checked": true,
+        "discussion_changes": true,
+        "editorial_metadata": true,
+        "fixture_count": 4,
+        "fused": true,
+        "generalized_mask": 131071,
+        "integrated_architecture_evidence_checked": true,
+        "lineage": true,
+        "malformed_next_source": true,
+        "ownership_all": true,
+        "real_minhash": true,
+        "released_source_ownership": true,
+        "replay": true,
+        "reply_author_timestamp_body_provenance": true,
+        "source_identity_optin": true,
+        "structure_optin": true
+      },
+      "stage": "html-ownership-split"
+    }
+  ],
+  "positive": {
+    "binary_sha256": "6f190f9240be3bbb9f2a9820acefafc5a909a5c157b2ce00e5cb1965ebb3106a",
+    "mask": 511,
+    "positive_stage_checks": {
+      "generalize-alternates": true,
+      "generalize-discussion": true,
+      "generalize-structured-alternates": true,
+      "include-document-support": true,
+      "include-primary-column-support": true,
+      "reconcile-source-evidence": true,
+      "recover-fragmented-editorial": true,
+      "recover-unclassified-editorial": true,
+      "repair-source-table-headers": true
+    }
+  },
+  "post_mask": 131071,
+  "resource": {
+    "binary_sha256": "4de4141a5a8b1b248c4066693a042d27e1b2e63cdb4f48e1093b30c2925b57e3",
+    "counted_binary_sha256": "eca44b8bfa7454f6649c9dcce37d054af30fceeace3c9bb39c8a3d2e7561d392",
+    "passed": 38,
+    "skipped": 0,
+    "suite": [
+      "test_parallel_resource_campaign",
+      "test_followup_resource_evaluation",
+      "test_followup_stack_profile",
+      "test_generalization_selector_profile",
+      "test_generalization_refactor",
+      "test_generalization_resource_modes",
+      "test_generalization_resource_plan",
+      "test_post_release_resource_modes",
+      "test_post_release_resource_plan"
+    ],
+    "tests": 38
+  },
+  "runtime": "9c60052021b691cdd98ba458edc0d0b75ebfb2be",
+  "shared_cli": {
+    "binary_sha256": "2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08",
+    "parity_verified": true,
+    "selector_quarantine_cli_runs": 4,
+    "stages": 2,
+    "success_cli_runs": 8
+  }
+}

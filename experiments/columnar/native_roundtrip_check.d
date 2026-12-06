@@ -32,7 +32,7 @@ int main(string[] args) {
             expected ~= ExpectedRoot(runCompiledJob(StageDocument(doc, content), job));
         }
     });
-    long retained, withheld, regional, signature, alternate, reader;
+    long retained, withheld, regional, signature, alternate, reader, conventional, fallback;
     scanRows(args[2], eventSchema(), 64, (row) {
         auto root = &expected[cast(size_t)row[C.inputOrdinal].integer];
         if (root.absent) {
@@ -79,14 +79,32 @@ int main(string[] args) {
             if (native.sectionId == "discussion-graph:v1" &&
                     (cast(string)native.payload).canFind("PRIVATE READER")) ++reader;
         }
+        if (ctx.profile == generalizedOwnershipProfile && row[C.inputOrdinal].integer >= 10) {
+            auto body = cast(string) ev.payload.content.copy();
+            enforce(role == "other" && row[C.contentState].text == "withheld");
+            enforce(row[C.inputOrdinal].integer == 10 ?
+                body.canFind("First, the independent engineering team") && body.canFind("Second, residents asked") :
+                body.canFind("市民代表在公开会议上") && body.canFind("公共会议记录明确"));
+            ++fallback;
+        }
+        if (ctx.profile == generalizedOwnershipProfile && row[C.inputOrdinal].integer == 8) {
+            enforce(role == "forum" && row[C.contentState].text == "withheld");
+            foreach (ref native; ev.payload.metadata.structuredSections)
+                if (native.sectionId == "discussion-graph:v1" &&
+                    (cast(string)native.payload).canFind("PRIVATE READER 1") &&
+                    (cast(string)native.payload).canFind("PRIVATE READER 2"))
+                    ++conventional;
+        }
     });
+    if (ctx.profile == generalizedOwnershipProfile) enforce(conventional == 1 && fallback == 2);
     enforce(retained > 0 && signature == retained, "positive native signature denominator");
-    if (ctx.profile == ownershipProfile) {
+    if (isOwnershipProfile(ctx.profile)) {
         enforce(withheld > 0 && reader > 0 && alternate > 0, "positive restricted reader and alternate denominator");
         if (ctx.sourceRegion) enforce(regional > 0, "positive native source-region denominator");
     }
     writeln("native roundtrip retained=", retained, " signatures=", signature,
         " source_regions=", regional, " reader_payloads_withheld=", reader,
-        " alternate_payloads_withheld=", alternate, " emitted_restricted_rows=", withheld);
+        " alternate_payloads_withheld=", alternate, " emitted_restricted_rows=", withheld,
+        " conventional_forum_graphs_withheld=", conventional, " unclassified_fallbacks_withheld=", fallback);
     return 0;
 }

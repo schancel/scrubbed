@@ -48,8 +48,10 @@ private DocumentMetadata annotateSelectedExtension(DocumentMetadata metadata,
 /// resulting metadata is independently owned.
 package DocumentMetadata annotateHtmlMetadataFromTree(DocumentMetadata metadata,
         const ref HtmlTree tree, string trustedSourceUrl = null,
-        bool includeSourceIdentity = false, bool reconcileSourceEvidence = false) pure {
-    auto extracted = extractHtmlMetadata(tree, trustedSourceUrl, reconcileSourceEvidence);
+        bool includeSourceIdentity = false, bool reconcileSourceEvidence = false,
+        bool reconcileOwnedMetadata = false) pure {
+    auto extracted = extractHtmlMetadata(tree, trustedSourceUrl, reconcileSourceEvidence,
+        reconcileOwnedMetadata);
     metadata = annotateSelected(metadata, StandardMetadataKey.title, extracted.title);
     metadata = annotateSelected(metadata, StandardMetadataKey.author, extracted.author);
     metadata = annotateSelected(metadata, StandardMetadataKey.date, extracted.date);

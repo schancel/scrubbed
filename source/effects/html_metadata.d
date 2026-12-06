@@ -1367,6 +1367,69 @@ private void offerHeadDateAliases(ref HtmlMetadata result, const ref HtmlTree tr
     }
 }
 
+// Preserve the same context-filtered bounded entry rules for both the
+// historical per-script traversal and the new complete direct-head snapshot.
+private JSONValue[] structuredEntries(JSONValue root, bool reconcileSourceEvidence) pure {
+    if (reconcileSourceEvidence && !compatibleMetadataContext(root)) return null;
+    JSONValue[] entries;
+    if (root.type == JSONType.array) entries = root.array;
+    else if (root.type == JSONType.object) {
+        auto graphField = "@graph" in root.object;
+        entries = (graphField !is null && graphField.type == JSONType.array &&
+            validTypedObject(root, &graphContainerType, true)) ? graphField.array : [root];
+    }
+    if (!reconcileSourceEvidence) return entries;
+    const rootContext = root.type == JSONType.object && ("@context" in root.object) !is null;
+    JSONValue[] compatibleEntries;
+    foreach (entry; entries)
+        if (compatibleMetadataContext(entry, rootContext)) compatibleEntries ~= entry;
+    return compatibleEntries;
+}
+
+private struct HeadStructuredSnapshot {
+    JSONValue[][size_t] blocks;
+    JSONValue[] entries;
+    size_t bytesScanned;
+    size_t editorialEntries;
+    bool complete = true;
+}
+
+// JSON-LD node IDs have document scope; two direct-head scripts may describe
+// the same actor. Never borrow body/comment identities or fetch IDs remotely.
+// Keep the original overall JSON byte/parse-depth budget and parse each head
+// script once. Incomplete snapshots cannot establish cross-script authority.
+private HeadStructuredSnapshot snapshotHeadStructured(const ref HtmlTree tree,
+        size_t head) pure {
+    HeadStructuredSnapshot result;
+    if (head == size_t.max) return result;
+    foreach (i; head + 1 .. endOf(tree, head)) {
+        const ref node = tree.nodes[i];
+        if (node.kind != HtmlNodeKind.element || node.parentIndex != head ||
+                node.name != "script" || attribute(node, "type") != "application/ld+json")
+            continue;
+        auto scriptText = directChildText(tree, i);
+        if (!scriptText.length) continue;
+        if (scriptText.length > maxAuthorLdJsonAggregateBytes - result.bytesScanned) {
+            result.complete = false;
+            continue;
+        }
+        result.bytesScanned += scriptText.length;
+        JSONValue root;
+        try root = parseJSON(scriptText, maxAuthorLdJsonParseDepth, JSONOptions.strictParsing);
+        catch (Exception) {
+            result.complete = false;
+            continue;
+        }
+        auto entries = structuredEntries(root, true);
+        if (!entries.length) continue;
+        result.blocks[i] = entries;
+        result.entries ~= entries;
+        foreach (entry; entries)
+            if (isArticleAuthorType(entry, true)) ++result.editorialEntries;
+    }
+    return result;
+}
+
 /// Head evidence is eligible for every field except a few narrow,
 /// specifically-scoped exceptions (see the second pass below): a body
 /// `<a rel="license" href>` license link, and three author signals --
@@ -1377,8 +1440,9 @@ private void offerHeadDateAliases(ref HtmlMetadata result, const ref HtmlTree tr
 /// entries provide lower-priority headline and datePublished evidence. Node ordinals refer to
 /// HtmlTree pre-order.
 HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUrl = null,
-        bool reconcileSourceEvidence = false) pure {
+        bool reconcileSourceEvidence = false, bool reconcileOwnedMetadata = false) pure {
     HtmlMetadata result;
+    reconcileOwnedMetadata &= reconcileSourceEvidence;
     size_t head = size_t.max;
     foreach (i, node; tree.nodes) if (node.kind == HtmlNodeKind.element && node.name == "head") {
         head = i;
@@ -1541,42 +1605,45 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     size_t headEditorialEntries;
     bool headJsonComplete = true;
     auto canonicalAlias = reconcileSourceEvidence ? explicitCanonicalAlias(result.url, origin) : null;
+    HeadStructuredSnapshot headSnapshot;
+    ActorIdentity[string] ownedHeadActorMap;
+    bool useOwnedHeadActorMap;
+    if (reconcileOwnedMetadata) {
+        headSnapshot = snapshotHeadStructured(tree, head);
+        ldJsonBytesScanned = headSnapshot.bytesScanned;
+        headJsonComplete = headSnapshot.complete;
+        useOwnedHeadActorMap = headSnapshot.complete && headSnapshot.editorialEntries == 1;
+        if (useOwnedHeadActorMap) ownedHeadActorMap = ldJsonIdMap(headSnapshot.entries);
+    }
     foreach (i, node; tree.nodes) {
         if (node.kind != HtmlNodeKind.element) continue;
         if (node.name == "script" && attribute(node, "type") == "application/ld+json") {
             const inHead = head != size_t.max && node.parentIndex == head;
             if (!inHead && foreignMetadataContext(tree, i, false)) continue;
-            auto scriptText = directChildText(tree, i);
-            if (scriptText.length == 0) continue;
-            if (ldJsonBytesScanned + scriptText.length > maxAuthorLdJsonAggregateBytes) {
-                if (inHead) headJsonComplete = false;
-                continue;
-            }
-            ldJsonBytesScanned += scriptText.length;
-            JSONValue root;
-            try root = parseJSON(scriptText, maxAuthorLdJsonParseDepth, JSONOptions.strictParsing);
-            catch (Exception) {
-                if (inHead) headJsonComplete = false;
-                continue; // invalid JSON syntax: skip this block only
-            }
-            if (reconcileSourceEvidence && !compatibleMetadataContext(root)) continue;
             JSONValue[] entries;
-            if (root.type == JSONType.array) entries = root.array;
-            else if (root.type == JSONType.object) {
-                auto graphField = "@graph" in root.object;
-                entries = (graphField !is null && graphField.type == JSONType.array &&
-                    validTypedObject(root, &graphContainerType, true)) ? graphField.array : [root];
-            }
-            if (reconcileSourceEvidence) {
-                const rootContext = root.type == JSONType.object && ("@context" in root.object) !is null;
-                JSONValue[] compatibleEntries;
-                foreach (entry; entries) {
-                    if (compatibleMetadataContext(entry, rootContext)) compatibleEntries ~= entry;
+            if (reconcileOwnedMetadata && inHead) {
+                auto block = i in headSnapshot.blocks;
+                if (block is null) continue;
+                entries = *block;
+            } else {
+                auto scriptText = directChildText(tree, i);
+                if (scriptText.length == 0) continue;
+                if (ldJsonBytesScanned + scriptText.length > maxAuthorLdJsonAggregateBytes) {
+                    if (inHead) headJsonComplete = false;
+                    continue;
                 }
-                entries = compatibleEntries;
+                ldJsonBytesScanned += scriptText.length;
+                JSONValue root;
+                try root = parseJSON(scriptText, maxAuthorLdJsonParseDepth, JSONOptions.strictParsing);
+                catch (Exception) {
+                    if (inHead) headJsonComplete = false;
+                    continue; // invalid JSON syntax: skip this block only
+                }
+                entries = structuredEntries(root, reconcileSourceEvidence);
             }
             if (entries.length == 0) continue;
-            auto idMap = ldJsonIdMap(entries);
+            auto idMap = inHead && useOwnedHeadActorMap ?
+                ownedHeadActorMap : ldJsonIdMap(entries);
             // A sole mismatching locator may be an unproven canonical
             // alias, not proof of unrelated editorial ownership. Restrict
             // exclusion to a competing typed entity in the same graph
@@ -2835,4 +2902,31 @@ unittest {
     assert(!nested.author.value.length && nested.title.value == "Local report");
     auto separate = extractFromHtml(`<script type="application/ld+json">{"@context":"https://foreign.invalid/","@type":"Article","publisher":"Other"}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","publisher":{"@type":"Organization","name":"Local publisher"}}</script>`, true);
     assert(separate.publisherName.value == "Local publisher");
+}
+
+// A direct-head, unique article may reference a typed actor in another
+// direct-head JSON-LD block. Identity alone never becomes a display name.
+unittest {
+    import effects.html_tree : parseHtml;
+    enum article = `<script type="application/ld+json">{"@context":"https://schema.org","@type":"NewsArticle","headline":"Report title","author":{"@id":"#person"},"publisher":{"@id":"#organization"}}</script>`;
+    enum actors = `<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Person","@id":"#person","name":"Local writer"},{"@type":"Organization","@id":"#organization","name":"Independent publisher"}]}</script>`;
+    auto tree = parseHtml(cast(const(ubyte)[]) ("<head>" ~ article ~ actors ~ "</head>")).tree;
+    auto prior = extractHtmlMetadata(tree, null, true);
+    assert(!prior.author.value.length && !prior.publisherName.value.length);
+    auto candidate = extractHtmlMetadata(tree, null, true, true);
+    assert(candidate.author.value == "Local writer" && candidate.publisherName.value == "Independent publisher");
+    assert(candidate.author.rule == "ldjson:author" && candidate.publisherName.rule == "ldjson:publisher");
+    foreach (body; [
+        "<head>" ~ article ~ "</head><body>" ~ actors ~ "</body>",
+        "<head>" ~ article ~ `<script type="application/ld+json">{"@context":"https://foreign.invalid","@type":"Person","@id":"#person","name":"Foreign writer"}</script>` ~ "</head>",
+        "<head>" ~ article ~ actors ~ `<script type="application/ld+json">{malformed</script>` ~ "</head>",
+        "<head>" ~ article ~ actors ~ `<script type="application/ld+json">{"@type":"Article","headline":"Other article"}</script>` ~ "</head>",
+        "<head>" ~ article ~ actors ~ `<script type="application/ld+json">{"@type":"Person","@id":"#person","name":"Conflicting writer"}</script>` ~ "</head>"
+    ]) {
+        auto negative = parseHtml(cast(const(ubyte)[]) body).tree;
+        auto m = extractHtmlMetadata(negative, null, true, true);
+        assert(!m.author.value.length);
+    }
+    auto gated = extractHtmlMetadata(tree, null, false, true);
+    assert(!gated.author.value.length && !gated.publisherName.value.length);
 }

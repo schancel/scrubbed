@@ -73,13 +73,16 @@ private class HtmlMetadataAnnotateConfiguration : StageConfiguration {
     bool sourceUrlFromRecordKey;
     bool includeSourceIdentity;
     bool reconcileSourceEvidence;
+    bool reconcileOwnedMetadata;
     this(string charset, size_t byteLimit, bool sourceUrlFromRecordKey = false,
-            bool includeSourceIdentity = false, bool reconcileSourceEvidence = false) immutable {
+            bool includeSourceIdentity = false, bool reconcileSourceEvidence = false,
+            bool reconcileOwnedMetadata = false) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.sourceUrlFromRecordKey = sourceUrlFromRecordKey;
         this.includeSourceIdentity = includeSourceIdentity;
         this.reconcileSourceEvidence = reconcileSourceEvidence;
+        this.reconcileOwnedMetadata = reconcileOwnedMetadata;
     }
 }
 
@@ -104,7 +107,8 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
         return StageDecision.quarantine(reason);
     }
     return StageDecision.map(annotateHtmlMetadataFromTree(input, outcome.tree,
-        configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence));
+        configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence,
+        configured.reconcileOwnedMetadata));
 }
 
 /// Reused by explicit single-parse extraction paths. The tree is a borrowed,
@@ -114,10 +118,11 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
 /// owned DocumentMetadata contract; no HtmlTree or parser handle is retained.
 package StageDocument annotateHtmlMetadataFromTree(StageDocument input,
         const ref HtmlTree tree, bool sourceUrlFromRecordKey = false,
-        bool includeSourceIdentity = false, bool reconcileSourceEvidence = false) pure {
+        bool includeSourceIdentity = false, bool reconcileSourceEvidence = false,
+        bool reconcileOwnedMetadata = false) pure {
     auto trustedSourceUrl = sourceUrlFromRecordKey ? input.document.source.recordKey : null;
     input.metadata = annotateMetadataFromTree(input.metadata, tree, trustedSourceUrl,
-        includeSourceIdentity, reconcileSourceEvidence);
+        includeSourceIdentity, reconcileSourceEvidence, reconcileOwnedMetadata);
     // `content` is returned completely unmodified.
     return input;
 }
@@ -131,11 +136,15 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
     auto sourceContext = "source-url-from-record-key" in options;
     auto sourceIdentity = "include-source-identity" in options;
     auto reconcileSource = "reconcile-source-evidence" in options;
+    auto reconcileOwned = "reconcile-owned-metadata" in options;
+    const bool owned = reconcileOwned !is null && reconcileOwned.asBoolean;
+    const bool source = reconcileSource !is null && reconcileSource.asBoolean;
+    enforce(!owned || source, "reconcile-owned-metadata requires reconcile-source-evidence");
     return ConfiguredStageTransform(&applyHtmlMetadataAnnotate,
         new immutable HtmlMetadataAnnotateConfiguration(charset, byteLimit,
             sourceContext !is null && sourceContext.asBoolean,
             sourceIdentity !is null && sourceIdentity.asBoolean,
-            reconcileSource !is null && reconcileSource.asBoolean));
+            source, owned));
 }
 
 static this() {
@@ -151,7 +160,8 @@ static this() {
          OptionDeclaration("max-html-bytes", OptionType.integer),
          OptionDeclaration("source-url-from-record-key", OptionType.boolean),
          OptionDeclaration("include-source-identity", OptionType.boolean),
-         OptionDeclaration("reconcile-source-evidence", OptionType.boolean)], null, null, &factory,
+         OptionDeclaration("reconcile-source-evidence", OptionType.boolean),
+         OptionDeclaration("reconcile-owned-metadata", OptionType.boolean)], null, null, &factory,
         FilterPlacement.none, StageCardinality.oneToOne, SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.rawHtml;
@@ -663,5 +673,55 @@ unittest {
             enforce(x[0].payload.content.copy() == y[0].payload.content.copy());
             enforce(x[0].payload.metadata == prior && y[0].payload.metadata == prior);
         }
+    }
+}
+
+// New post-release metadata authority remains explicit and uses the same
+// shared nonregistration annotation helper, including exact sourceStage.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.executor : runCompiledStage;
+    import content.pieces : Content, ContentPiece;
+    import domain.document : Document, OutputName, SourceLocator;
+    import domain.document_metadata : encodeDocumentMetadataV2;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.exception : assertThrown;
+    enum stagePrefix = `{"version":3,"stages":[{"id":"metadata","implementation":"html-metadata-annotate","options":{`;
+    enum stageSuffix = `},"filters":[]}]}`;
+    auto invalid = parseJobJson(stagePrefix ~ `"reconcile-owned-metadata":true` ~ stageSuffix);
+    assertThrown!Exception(compileJob(invalid));
+    enum html = `<head><title>Local report</title><script type="application/ld+json">{"@type":"Article","publisher":{"@id":"#publisher"},"author":{"@id":"#writer"}}</script><script type="application/ld+json">{"@graph":[{"@type":"Organization","@id":"#publisher","name":"Source publisher"},{"@type":"Person","@id":"#writer","name":"Local writer"}]}</script></head><body><p>Source body.</p></body>`;
+    auto document = Document(SourceLocator("fixture:v1", "source", "https://example.invalid/report"), OutputName("page.html"));
+    auto parsed = parseHtml(cast(const(ubyte)[]) html);
+    assert(parsed.isParsed);
+    foreach (sourceContext; [false, true]) foreach (sourceIdentity; [false, true])
+    foreach (sourceEvidence; [false, true]) foreach (owned; [false, true]) {
+        if (owned && !sourceEvidence) continue;
+        auto flags = `"source-url-from-record-key":` ~ sourceContext.to!string ~
+            `,"include-source-identity":` ~ sourceIdentity.to!string ~
+            `,"reconcile-source-evidence":` ~ sourceEvidence.to!string ~
+            `,"reconcile-owned-metadata":` ~ owned.to!string;
+        auto spec = parseJobJson(stagePrefix ~ flags ~ stageSuffix);
+        auto plan = compileJob(spec);
+        auto input = StageDocument(document,
+            new Content([ContentPiece.own(cast(const(ubyte)[]) html)]));
+        auto events = runCompiledStage([input], plan.stages[0]).events;
+        assert(events.length == 1 && events[0].kind == EventKind.emitted);
+        auto standalone = events[0].payload;
+        auto sharedOutput = annotateHtmlMetadataFromTree(input, parsed.tree, sourceContext,
+            sourceIdentity, sourceEvidence, owned);
+        assert(encodeDocumentMetadataV2(document.id, standalone.metadata) ==
+            encodeDocumentMetadataV2(document.id, sharedOutput.metadata));
+        assert(standalone.content.copy() == input.content.copy());
+        assert(sharedOutput.metadata.hasStandardField(StandardMetadataKey.author) == owned);
+        if (owned) {
+            assert(sharedOutput.metadata.standardValue(StandardMetadataKey.author) == "Local writer");
+            assert(sharedOutput.metadata.standardSourceStage(StandardMetadataKey.author) == htmlMetadataAnnotateStageKeyV1);
+        }
+        string publisher;
+        foreach (ref const field; sharedOutput.metadata.extensionFields)
+            if (field.key == "publisher-name") publisher = cast(string)field.value;
+        assert(publisher == (owned && sourceIdentity ? "Source publisher" : ""));
     }
 }

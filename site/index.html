@@ -181,24 +181,10 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
             <span class="label">pii-four-class vs. Presidio</span>
             <p>Exact fixture agreement for email, phone, card, and IPv4 detection.</p>
         </div>
-    </div>
-
-    <h3 class="comparison-heading">v1.4.0 native extraction &amp; streaming Parquet</h3>
-    <div class="stats stage-comparisons">
         <div class="stat-card">
-            <span class="big">5.14 MiB</span>
-            <span class="label">Streaming Parquet peak RSS (100k rows, 112.7 MiB)</span>
-            <p>Bounded 128&nbsp;KiB streaming write buffer vs. 228.8&nbsp;MiB buffered RSS (<strong>0.915&times;</strong> elapsed time, byte-identical SHA-256). At 100k rows ZSTD: 9.03&nbsp;MiB RSS vs. 119.2&nbsp;MiB buffered (1.024&times; elapsed). Verified reciprocally against PyArrow 25.0.1 and DuckDB 1.5.6.</p>
-        </div>
-        <div class="stat-card">
-            <span class="big">-21.6% GC</span>
-            <span class="label">Full opt-in ownership profile vs. v1.3.0</span>
-            <p>Matched 70-page counted benchmark (8 rotations, 1 &amp; 4 workers): full opt-in GC/doc dropped to 0.785&times; (1w) / 0.795&times; (4w) and p50 to 0.899&times; / 0.882&times; with 100% content parity. Default <code>html-main-content-markdown</code> and fused shared-parse stay 1.000&times; GC and byte-identical.</p>
-        </div>
-        <div class="stat-card">
-            <span class="big">125 / 125</span>
-            <span class="label">CLI split-fanout &harr; sidecar identity parity</span>
-            <p>Verified across a fresh 117-page, 28-family multilingual corpus (including 44 sealed one-shot final pages): exact 1:1 stdout JSONL and <code>document-metadata:v2</code> sidecar child identity, atomic per-root quarantine, and unified section versions. <a href="https://github.com/schancel/scrubbed/blob/main/docs/v140-completion-audit.md" target="_blank" rel="noopener">v1.4.0 audit</a>.</p>
+            <span class="big">11.9 vs. 82.9 MiB</span>
+            <span class="label">Native Parquet streaming write vs. PyArrow &amp; DuckDB</span>
+            <p>Writing 100,000 high-entropy ZSTD rows (57.7&nbsp;MB): scrubbed peaked at 11.9&nbsp;MiB RSS (2.13s; 9.0&nbsp;MiB in v1.4.0) vs. PyArrow&nbsp;25.0.1 at 82.9&nbsp;MiB (3.39s, including interpreter startup). Every cell verified reciprocally with PyArrow&nbsp;25.0.1 and DuckDB&nbsp;1.5.6. <a href="https://github.com/schancel/scrubbed/blob/main/docs/post-release-runtime-performance.md" target="_blank" rel="noopener">Methodology</a>.</p>
         </div>
     </div>
 

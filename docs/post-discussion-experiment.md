@@ -85,3 +85,21 @@ is descriptive, not an estimate of general rollout impact. Both historical
 dev cohorts remained exactly equal across the two opt-in profiles:
 phpBB 30/30 exact bodies / graph IDs30; bbPress 21/21 identified, 18 exact,
 graph IDs15 (non-unique IDs remain absent). Both have 100% explicit-body F1.
+
+### Second independently admitted conventional family — rejected trial
+
+A newly approved distinct SMF-family dev sample of six complete pages and
+16 posts allows a new source-only hypothesis, beyond the previous historical
+SMF trial. Exact form action, same-topic per-post permalink, explicit message
+subject/body and profile routes were all structurally recognized. However,
+every page contains independent visible login-form help outside the candidate
+forum collection. Existing disjoint-primary safety vetoes all six, and the
+actual registered stage therefore remains 0/16, F1 0→0. The guard was not
+relaxed to force recovery. A distinct unassigned source-context carrier with
+exact provenance and unknown editorial authority is needed; existing
+reply-scoped outside-body or region projection cannot represent such context.
+The non-integrated source experiment is retained on
+`experiment/post-discussion-smf-rejected`, with synthetic full/minimal native
+stage positive tests, source-loss negatives, and exact independent login
+context abstention parity. Corpus custody reports no further distinct lawful
+complete dev family is currently approved. Blind/final stay untouched.

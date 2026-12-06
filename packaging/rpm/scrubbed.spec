@@ -111,6 +111,10 @@ install -Dm0644 %{scrubbed_pkgtree}/THIRD_PARTY_NOTICES.md \
     %{buildroot}%{_datadir}/licenses/%{name}/THIRD_PARTY_NOTICES.md
 mkdir -p %{buildroot}%{_datadir}/licenses/%{name}/third_party
 cp -a %{scrubbed_pkgtree}/third_party/. %{buildroot}%{_datadir}/licenses/%{name}/third_party/
+if grep -Fq 'parquet-d/third_party/thrift/NOTICE' %{scrubbed_pkgtree}/THIRD_PARTY_NOTICES.md; then
+    mkdir -p %{buildroot}%{_datadir}/licenses/%{name}/parquet-d/third_party
+    cp -a %{scrubbed_pkgtree}/parquet-d/third_party/. %{buildroot}%{_datadir}/licenses/%{name}/parquet-d/third_party/
+fi
 
 %check
 # Same runtime proof `experiments/package_core/check.d`'s own `verify`
@@ -120,6 +124,12 @@ cp -a %{scrubbed_pkgtree}/third_party/. %{buildroot}%{_datadir}/licenses/%{name}
 # wrong path) cannot slip through undetected.
 %{buildroot}%{_bindir}/scrubbed --version
 %{buildroot}%{_bindir}/scrubbed --help | grep -q '^Usage: scrubbed'
+if grep -Fq 'parquet-d/third_party/thrift/NOTICE' %{scrubbed_pkgtree}/THIRD_PARTY_NOTICES.md; then
+    for notice in thrift/LICENSE thrift/NOTICE thrift/README.md zstd/LICENSE zstd/README.md; do
+        cmp %{scrubbed_pkgtree}/parquet-d/third_party/"$notice" \
+            %{buildroot}%{_datadir}/licenses/%{name}/parquet-d/third_party/"$notice"
+    done
+fi
 
 %files
 # A single directory-level %%license entry (rather than one per file) so

@@ -122,6 +122,13 @@ HOME="$work_dir" rpmbuild -bb "$repo_root/packaging/rpm/scrubbed.spec" \
 mkdir -p "$output_dir"
 found=0
 while IFS= read -r -d '' rpm_file; do
+    if grep -Fq 'parquet-d/third_party/thrift/NOTICE' "$pkgtree/THIRD_PARTY_NOTICES.md"; then
+        # Also check the actual packaged members, not just the buildroot.
+        rpm_members=$(rpm -qlp "$rpm_file")
+        for notice in thrift/LICENSE thrift/NOTICE thrift/README.md zstd/LICENSE zstd/README.md; do
+            grep -Fxq "/usr/share/licenses/scrubbed/parquet-d/third_party/$notice" <<<"$rpm_members"
+        done
+    fi
     cp "$rpm_file" "$output_dir/"
     echo "build.sh: built $(basename "$rpm_file") -> $output_dir/"
     found=1

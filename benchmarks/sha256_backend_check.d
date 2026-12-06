@@ -50,6 +50,7 @@ private immutable InventoryEntry[] expectedInventory = [
     // Columnar content/revision/semantic digest and actual producer binary
     // pin share the existing native facade; no alternate backend/bypass.
     InventoryEntry("source/effects/columnar_file.d"),
+    InventoryEntry("source/effects/columnar_source_metadata.d"),
     InventoryEntry("source/effects/columnar_transport.d"),
     InventoryEntry("source/effects/compressibility_annotate_stage.d"),
     InventoryEntry("source/effects/dispatch_record.d"),

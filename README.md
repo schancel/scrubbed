@@ -39,10 +39,19 @@ dub build --build=release
 ./scrubbed clean-web-document --input page.html --output page.txt
 ./scrubbed clean-web-document --input pages/ --output clean/ --threads 4
 
-# Or compose your own stage/filter pipeline:
+# Or compose your own stage/filter pipeline (including structured field
+# extraction and opt-in PII redaction):
 ./scrubbed run --list-filters
 ./scrubbed run --input path/to/docs --output path/to/clean \
     --filters normalize-line-endings,strip-control
+./scrubbed run --input - --output - --jsonl-fields text --jsonl-meta-field _scrubbed \
+    --jsonl-on-quarantine passthrough --dataset-namespace jobs --source-key feed \
+    --max-jsonl-line-bytes 65536 --max-jsonl-output-bytes 131072 \
+    --stage clean=text-transform --filter fix-mojibake \
+    --stage sf=html-structured-extract \
+    --stage main=html-main-content \
+    --stage lang=language-id-detect \
+    --stage pii=pii-four-class --stage-option mode=text:redact
 
 # Print the version and exit:
 ./scrubbed --version
@@ -89,12 +98,12 @@ On Debian 12+ or Ubuntu 24.04+ (amd64 or arm64):
 
 ```sh
 arch="$(dpkg --print-architecture)"
-curl -fLO "https://github.com/schancel/scrubbed/releases/download/v1.0.0/scrubbed_1.0.0-1_${arch}.deb" &&
-sudo apt install "./scrubbed_1.0.0-1_${arch}.deb"
+curl -fLO "https://github.com/schancel/scrubbed/releases/download/v1.5.0/scrubbed_1.5.0-1_${arch}.deb" &&
+sudo apt install "./scrubbed_1.5.0-1_${arch}.deb"
 ```
 
 Omit `sudo` in a root shell. Direct archives are available on the
-[v1.0.0 release](https://github.com/schancel/scrubbed/releases/tag/v1.0.0).
+[v1.5.0 release](https://github.com/schancel/scrubbed/releases/tag/v1.5.0).
 `SHA256SUMS` is published for mirrors and reproducibility, not presented as
 authentication when downloaded from the same release as the artifacts.
 Signed workflow attestations are the release provenance mechanism. RPM

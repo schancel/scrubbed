@@ -271,3 +271,77 @@ unittest {
     assertThrown(capped.finish());
     assertThrown(capped.addRow([ParquetValue.binary([])]));
 }
+
+// Streaming bounded write buffer: byte-identical parity with in-memory finish()
+// across buffer sizes that exercise partial fills, exact boundary straddles,
+// oversized direct writes, multiple row groups, and zero-row files.
+unittest {
+    import std.file : tempDir, read, remove;
+    import std.path : buildPath;
+    import std.stdio : File;
+    import std.uuid : randomUUID;
+
+    auto schema = [
+        ColumnSpec("id", ColumnType.int64, false),
+        ColumnSpec("text", ColumnType.string_, false),
+        ColumnSpec("opt", ColumnType.string_),
+        ColumnSpec("raw", ColumnType.binary),
+        ColumnSpec("flag", ColumnType.boolean),
+    ];
+
+    // Invalid streamBufferBytes must be rejected.
+    auto badZero = WriterOptions.init;
+    badZero.streamBufferBytes = 0;
+    assertThrown(new ParquetWriter(schema, badZero));
+    auto badHuge = WriterOptions.init;
+    badHuge.streamBufferBytes = 2 * 1024 * 1024;
+    assertThrown(new ParquetWriter(schema, badHuge));
+
+    foreach (codec; [Compression.uncompressed, Compression.zstd]) {
+        foreach (bufBytes; [cast(size_t) 16, cast(size_t) 64, cast(size_t) 4096, cast(size_t) 128 * 1024]) {
+            auto opts = WriterOptions(codec);
+            opts.rowGroupTargetBytes = 512;
+            opts.streamBufferBytes = bufBytes;
+
+            auto mem = new ParquetWriter(schema, opts);
+            auto path = buildPath(tempDir(), "parquet-sbuf-" ~ randomUUID().toString);
+            scope(exit) remove(path);
+            auto file = File(path, "wb");
+            auto stream = new ParquetWriter(schema, file, opts);
+
+            foreach (i; 0 .. 40) {
+                auto payload = new ubyte[i == 17 ? 200 : (i % 13)];
+                foreach (j, ref b; payload) b = cast(ubyte)((i + j) & 0xff);
+                auto row = [
+                    ParquetValue(cast(long) i),
+                    ParquetValue("row-" ~ i.to!string ~ "-" ~ filler[0 .. (i * 7) % 120]),
+                    i % 3 == 0 ? ParquetValue.null_ : ParquetValue("opt-" ~ i.to!string),
+                    i % 4 == 0 ? ParquetValue.null_ : ParquetValue.binary(payload),
+                    i % 5 == 0 ? ParquetValue.null_ : ParquetValue((i & 1) == 0),
+                ];
+                mem.addRow(row);
+                stream.addRow(row);
+            }
+            stream.finishStream();
+            file.close();
+
+            const expected = mem.finish();
+            const actual = cast(const(ubyte)[]) read(path);
+            assert(actual == expected, "streaming buffer parity mismatch");
+        }
+    }
+
+    // Zero-row streaming file with bounded buffer matches in-memory bytes.
+    {
+        auto opts = WriterOptions(Compression.uncompressed);
+        opts.streamBufferBytes = 16;
+        auto mem = new ParquetWriter(schema, opts);
+        auto path = buildPath(tempDir(), "parquet-sbuf-empty-" ~ randomUUID().toString);
+        scope(exit) remove(path);
+        auto file = File(path, "wb");
+        auto stream = new ParquetWriter(schema, file, opts);
+        stream.finishStream();
+        file.close();
+        assert(cast(const(ubyte)[]) read(path) == mem.finish());
+    }
+}

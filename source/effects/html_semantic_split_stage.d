@@ -2561,6 +2561,9 @@ unittest {
     assert(refs.length==1 && refs[0]["target"].str==target && refs[0]["placeholder"].str==placeholder && refs[0]["matchedWidth"].integer==900);
     b.object.remove("lazyImageReferences");
     assert(a==b);
+    auto concordant=runCompiledJob(input(page.replace("<article>","<article role='article'>")),candidate);
+    assert(concordant.length==1 && concordant[0].kind==EventKind.emitted &&
+        (cast(string)concordant[0].payload.content.copy).canFind(target));
     foreach (negative;[
         page.replace("lazyload","unknown-loader"), page.replace(" 900w"," 100w"),
         page.replace("<figure>","<figure hidden>"), page.replace("<figure>","<figure class='related-content'>"),
@@ -2571,6 +2574,9 @@ unittest {
         page.replace("<figure>","<figure id='wp-block-comments'>"),
         page.replace("<figure>","<figure aria-label='Right column'>"),
         page.replace("<figure>","<figure aria-controls='some-panel'>"),
+        page.replace("<figure>","<div role='article'><figure>").replace("</figure>","</figure></div>"),
+        page.replace("<figure>","<figure aria-label='Reader replies'>"),
+        page.replace("<figure>","<div aria-label='Reader replies'><figure>").replace("</figure>","</figure></div>"),
         page.replace("<figure>","<figure><article>").replace("</figure>","</article></figure>"),
         page.replace("<article>","<div>").replace("</article>","</div>"),
         page.replace("<figure>","<figure itemscope itemtype='https://schema.org/Product'>")

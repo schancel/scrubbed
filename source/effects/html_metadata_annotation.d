@@ -28,7 +28,7 @@ enum htmlMetadataAnnotateDeclaredLanguageKeyV1 = "declared-language";
 private DocumentMetadata annotateSelected(DocumentMetadata metadata,
         StandardMetadataKey key, const ref MetadataField field) pure {
     if (field.status != "selected") return metadata;
-    return metadata.withStandardField(key, field.value,
+    return metadata.withStandardField(key, field.value.idup,
         htmlMetadataAnnotateStageKeyV1);
 }
 
@@ -39,7 +39,7 @@ private DocumentMetadata annotateSelectedExtension(DocumentMetadata metadata,
         string extensionKey, const ref MetadataField field) pure {
     if (field.status != "selected") return metadata;
     return metadata.withExtensionField(extensionKey,
-        cast(immutable(ubyte)[]) field.value, htmlMetadataAnnotateStageKeyV1);
+        cast(immutable(ubyte)[]) field.value.idup, htmlMetadataAnnotateStageKeyV1);
 }
 
 /// Reuse the exact annotate-stage selection and provenance for a parsed tree.

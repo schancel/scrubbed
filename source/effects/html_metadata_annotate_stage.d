@@ -56,8 +56,8 @@ public import effects.html_metadata_annotation : htmlMetadataAnnotateStageKeyV1,
     htmlMetadataAnnotateLicenseKeyV1, htmlMetadataAnnotateModifiedDateKeyV1,
     htmlMetadataAnnotatePublisherNameKeyV1, htmlMetadataAnnotateDeclaredLanguageKeyV1;
 import effects.html_metadata_annotation : annotateMetadataFromTree = annotateHtmlMetadataFromTree;
-import effects.html_tree : HtmlTree, HtmlFailureReason, checkedHtmlByteLimit,
-    defaultExtractHtmlBytes, parseHtml;
+import effects.html_tree : HtmlTree, HtmlFailure, HtmlFailureReason, checkedHtmlByteLimit,
+    defaultExtractHtmlBytes, parseHtml, withParsedHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
     StageDeclaration, StageDocument;
 import stages.registry : ConfiguredStageTransform, FilterPlacement,
@@ -95,20 +95,22 @@ private StageDecision applyHtmlMetadataAnnotate(StageDocument input,
     if (input.content.size > byteLimit)
         return StageDecision.quarantine("rawLimit");
     auto raw = input.content.copy();
-    auto outcome = parseHtml(raw, charset, input.document.source.recordKey, byteLimit);
-    if (!outcome.isParsed) {
-        auto failure = outcome.failure;
-        auto reason = failure.reason.to!string;
-        if (failure.reason == HtmlFailureReason.decode) {
-            reason ~= ":" ~ failure.decodeReason.to!string;
-            if (failure.hasOffendingOffset)
-                reason ~= "@" ~ failure.offendingOffset.to!string;
+    return withParsedHtml!(
+        (const ref HtmlTree tree) {
+            return StageDecision.map(annotateHtmlMetadataFromTree(input, tree,
+                configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence,
+                configured.reconcileOwnedMetadata));
+        },
+        (HtmlFailure failure) {
+            auto reason = failure.reason.to!string;
+            if (failure.reason == HtmlFailureReason.decode) {
+                reason ~= ":" ~ failure.decodeReason.to!string;
+                if (failure.hasOffendingOffset)
+                    reason ~= "@" ~ failure.offendingOffset.to!string;
+            }
+            return StageDecision.quarantine(reason);
         }
-        return StageDecision.quarantine(reason);
-    }
-    return StageDecision.map(annotateHtmlMetadataFromTree(input, outcome.tree,
-        configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence,
-        configured.reconcileOwnedMetadata));
+    )(raw, charset, input.document.source.recordKey, byteLimit);
 }
 
 /// Reused by explicit single-parse extraction paths. The tree is a borrowed,

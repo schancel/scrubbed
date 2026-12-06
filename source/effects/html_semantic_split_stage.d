@@ -12,6 +12,7 @@ import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditor
 import effects.html_editorial_clusters : selectFragmentedEditorialClusterFromFacts, selectUnclassifiedEditorialClusterFromFacts,
     selectEquivalentEditorialTieFromFacts, completeSelectedNativeListFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, SelectedContentWithSourceNodes;
+import effects.html_source_image_reference : SourceLazyImageReference, sourceOwnedLazyImageFromFacts;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
 import effects.html_main_content_markdown : extractMainContentMarkdown, extractMainContentMarkdownWithSourceNodes, independentNewsArticleMarkdown;
 import effects.html_markdown : renderMarkdown, renderMarkdownFrom, HtmlMarkdownOutputLimit, maxMarkdownBytes, MarkdownRenderOptions;
@@ -77,6 +78,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool includeDocumentSupport;
     bool includePrimaryColumnSupport;
     bool includeScopedHeaderRowSupport;
+    bool recoverSourceLazyImages;
     bool reconcileSourceEvidence;
     bool corroborateMarkupEntities;
     bool generalizeUiControls;
@@ -90,7 +92,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
             bool recoverFragmentedEditorial, bool recoverUnclassifiedEditorial,
             bool includeDocumentSupport, bool includePrimaryColumnSupport, bool reconcileSourceEvidence,
             bool corroborateMarkupEntities, bool generalizeUiControls, bool additionalDiscussionProtocols, bool reconcileOwnedMetadata, bool includeScopedHeaderRowSupport,
-            bool recoverEquivalentEditorialTies, bool recoverCompleteNativeList) immutable {
+            bool recoverEquivalentEditorialTies, bool recoverCompleteNativeList, bool recoverSourceLazyImages) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -110,6 +112,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.includeDocumentSupport = includeDocumentSupport;
         this.includePrimaryColumnSupport = includePrimaryColumnSupport;
         this.includeScopedHeaderRowSupport = includeScopedHeaderRowSupport;
+        this.recoverSourceLazyImages = recoverSourceLazyImages;
         this.reconcileSourceEvidence = reconcileSourceEvidence;
         this.corroborateMarkupEntities = corroborateMarkupEntities;
         this.generalizeUiControls = generalizeUiControls;
@@ -302,7 +305,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         bool includeRegionEvidence = false, bool includeDiscussionGraph = false,
         string alternateEvidence = null, bool protectedAlternateReroute = false,
         bool* protectedRetentionFailed = null, bool generalizeDiscussion = false,
-        bool additionalDiscussionProtocols = false) pure {
+        bool additionalDiscussionProtocols = false, bool recoverSourceLazyImages = false) pure {
     if (protectedAlternateReroute && protectedRetentionFailed !is null) *protectedRetentionFailed = true;
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
@@ -420,6 +423,56 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                         case ProjectionStatus.projected: evidence = projected.json; break;
                         case ProjectionStatus.invalidSourceMap: evidence = `{"version":"ownership-region:v1","status":"invalid-source-map"}`; break;
                         case ProjectionStatus.limitExceeded: evidence = `{"version":"ownership-region:v1","status":"limit-exceeded"}`; break;
+                    }
+                }
+                // Change only a render copy, with exact source provenance. A
+                // single editorial region and complete metadata budget make
+                // recovery atomic; prior selected bytes remain authoritative.
+                if (recoverSourceLazyImages && !discussion && !protectedAlternateReroute &&
+                    result.regions.length == 1 && source !is null && facts !is null &&
+                    region.sourceNodes.length == tree.nodes.length) {
+                    // If legacy bytes came from a different normalization,
+                    // this experiment cannot safely replace that authority.
+                    bool sameRender = true;
+                    if (renderLegacy) {
+                        try sameRender = renderMarkdownFrom(tree,0,options) == markdown;
+                        catch (HtmlMarkdownOutputLimit) sameRender = false;
+                    }
+                    SourceLazyImageReference[] images;
+                    foreach (local, src; region.sourceNodes) {
+                        if (!sameRender) break;
+                        if (tree.nodes[local].name != "img") continue;
+                        auto image = sourceOwnedLazyImageFromFacts(*source,*facts,region.sourceRoot,src);
+                        if (!image.target.length) continue;
+                        if (images.length == 64) { images = null; break; }
+                        auto attrs = tree.nodes[local].attributes.dup;
+                        foreach (ref attr; attrs) if (attr.name == "src") attr.value = image.target;
+                        tree.nodes[local].attributes = attrs;
+                        images ~= image;
+                    }
+                    if (images.length) {
+                        auto projected = projectRegionEvidenceFromFacts(*source,*facts,region,images);
+                        if(projected.status == ProjectionStatus.projected) {
+                            string recovered;
+                            try {
+                                recovered = region.compatibilityFallback ?
+                                    renderMarkdownFrom(tree,0,options) : renderMarkdown(tree,options);
+                            } catch (HtmlMarkdownOutputLimit) {}
+                            import std.algorithm.searching : canFind;
+                            foreach (ref image; images)
+                                if (!recovered.canFind(image.target)) { recovered = null; break; }
+                            const baseAggregate = aggregate - markdown.length;
+                            if(recovered.length && recovered.length <= maxSemanticAggregateBytesV1-baseAggregate) {
+                                auto candidateAggregate = baseAggregate+recovered.length;
+                                auto available = ownershipEvidenceBudget(child,candidateAggregate);
+                                if(projected.json.length <= available &&
+                                   alternateEvidence.length <= available-projected.json.length) {
+                                    markdown = recovered;
+                                    aggregate = candidateAggregate;
+                                    evidence = projected.json;
+                                }
+                            }
+                        }
                     }
                 }
                 auto budget = ownershipEvidenceBudget(child, aggregate);
@@ -827,7 +880,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     auto decision = splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
         ownership !is null && ownership.includeRegionEvidence,
         ownership !is null && ownership.includeDiscussionGraph, alternateEvidence, protectedAlternateReroute,
-        &protectedRetentionFailed, generalizedDiscussion, additionalDiscussionProtocols);
+        &protectedRetentionFailed, generalizedDiscussion, additionalDiscussionProtocols, ownership !is null && ownership.recoverSourceLazyImages);
     // No protected primary replacement is committed unless the complete
     // alternate section and every child fit atomically. Retry the original
     // source projection once, without excluding the control, if not.
@@ -942,6 +995,10 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto support = "include-document-support" in options;
     auto columnSupport = "include-primary-column-support" in options;
     auto scopedSupport = "include-scoped-header-row-support" in options;
+    auto lazyImages = "recover-source-lazy-images" in options;
+    bool enableLazyImages = lazyImages !is null && lazyImages.asBoolean;
+    enforce(!enableLazyImages || ((editorial !is null && editorial.asBoolean) && (evidence !is null && evidence.asBoolean)),
+        "recover-source-lazy-images requires owned-editorial and include-region-evidence");
     bool enableSupport = support !is null && support.asBoolean;
     bool enableColumnSupport = columnSupport !is null && columnSupport.asBoolean;
     bool enableScopedSupport = scopedSupport !is null && scopedSupport.asBoolean;
@@ -998,7 +1055,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
             editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeStructured, enableGeneralizeDiscussion, enableRepairHeaders,
             enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport, enableReconcileSource,
-            corroborateMarkupEntities, generalizeUiControls, additionalDiscussionProtocols, reconcileOwnedMetadata, enableScopedSupport, recoverEquivalentEditorialTies, recoverCompleteNativeList));
+            corroborateMarkupEntities, generalizeUiControls, additionalDiscussionProtocols, reconcileOwnedMetadata, enableScopedSupport, recoverEquivalentEditorialTies, recoverCompleteNativeList, enableLazyImages));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -1080,7 +1137,8 @@ static this() {
          OptionDeclaration("reconcile-owned-metadata", OptionType.boolean),
          OptionDeclaration("include-scoped-header-row-support", OptionType.boolean),
          OptionDeclaration("recover-equivalent-editorial-ties", OptionType.boolean),
-         OptionDeclaration("recover-complete-native-list", OptionType.boolean)],
+         OptionDeclaration("recover-complete-native-list", OptionType.boolean),
+         OptionDeclaration("recover-source-lazy-images", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
@@ -2455,4 +2513,65 @@ unittest {
     auto newText=cast(string)complete[0].payload.content.copy;
     assert(!oldText.canFind(zhSecond) || !oldText.canFind(zhThird));
     assert(newText.canFind(zhFirst) && newText.canFind(zhSecond) && newText.canFind(zhThird));
+}
+
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import std.array : replicate, replace;
+    import std.base64 : Base64;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    import stages.contract : EventKind;
+    import std.exception : assertThrown;
+    enum prefix=`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":`;
+    enum suffix=`,"filters":[]}]}`;
+    auto invalid=parseJobJson(prefix~`{"recover-source-lazy-images":true}`~suffix);
+    assertThrown(compileJob(invalid));
+    auto baselineSpec=parseJobJson(prefix~`{"owned-editorial":true,"include-region-evidence":true}`~suffix);
+    auto candidateSpec=parseJobJson(prefix~`{"owned-editorial":true,"include-region-evidence":true,"recover-source-lazy-images":true}`~suffix);
+    auto baseline=compileJob(baselineSpec);auto candidate=compileJob(candidateSpec);
+    enum svg="<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'></svg>";
+    string placeholder="data:image/svg+xml;base64,"~Base64.encode(cast(const(ubyte)[])svg).idup;
+    enum target="https://example.invalid/large.png";
+    auto img="<img class='lazyload' src='"~placeholder~"' data-src='"~target~"' data-srcset='https://example.invalid/small.png 100w, "~target~" 900w' alt='Editorial photograph'>";
+    enum prose="County officials examined the regional water safety report and consulted residents about the findings. ";
+    auto body="<h1>Water safety</h1><p>"~prose.replicate(5)~"</p><figure>"~img~"<figcaption>Editorial photograph</figcaption></figure><p>"~prose.replicate(4)~"</p>";
+    auto page="<main><article>"~body~"</article></main>";
+    auto doc=Document(SourceLocator("synthetic","fixture","lazy-image"),OutputName("lazy.html"));
+    StageDocument input(string markup) { return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])markup)])); }
+    string evidence(const ref StageDocument d) {
+        foreach(ref s;d.metadata.structuredSections) if(s.sectionId==ownershipRegionSectionV1) return cast(string)s.payload;
+        return null;
+    }
+    auto old=runCompiledJob(input(page),baseline);
+    auto recovered=runCompiledJob(input(page),candidate);
+    assert(old.length==1 && recovered.length==1 && old[0].kind==EventKind.emitted && recovered[0].kind==EventKind.emitted);
+    assert(!(cast(string)old[0].payload.content.copy).canFind(target));
+    assert((cast(string)recovered[0].payload.content.copy).canFind(target));
+    auto a=parseJSON(evidence(old[0].payload)); auto b=parseJSON(evidence(recovered[0].payload));
+    auto refs=b["lazyImageReferences"].array;
+    assert(refs.length==1 && refs[0]["target"].str==target && refs[0]["placeholder"].str==placeholder && refs[0]["matchedWidth"].integer==900);
+    b.object.remove("lazyImageReferences");
+    assert(a==b);
+    foreach (negative;[
+        page.replace("lazyload","unknown-loader"), page.replace(" 900w"," 100w"),
+        page.replace("<figure>","<figure hidden>"), page.replace("<figure>","<figure class='related-content'>"),
+        page.replace("<figure>","<figure><article>").replace("</figure>","</article></figure>"),
+        page.replace("<article>","<div>").replace("</article>","</div>"),
+        page.replace("<figure>","<figure itemscope itemtype='https://schema.org/Product'>")
+    ]) {
+        auto x=runCompiledJob(input(negative),baseline); auto y=runCompiledJob(input(negative),candidate);
+        assert(x.length==y.length);
+        foreach(i,ref event;x) {
+            assert(event.kind==y[i].kind);
+            if(event.kind==EventKind.emitted) {
+                assert(event.payload.content.copy==y[i].payload.content.copy);
+                assert(evidence(event.payload)==evidence(y[i].payload));
+            }
+        }
+    }
 }

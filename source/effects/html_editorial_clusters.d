@@ -767,6 +767,149 @@ package SemanticRegion selectEquivalentEditorialTieFromFacts(const ref HtmlTree 
     return output;
 }
 
+private bool listPathSafe(const ref HtmlTree source,const ref SemanticAnalysis facts,
+        size_t root) pure {
+    for(size_t p=root;p!=none;){
+        const next=source.nodes[p].parentIndex;
+        const bool outerForm=source.nodes[p].name=="form" && next<p &&
+            source.nodes[next].name=="body";
+        if(blocked(source,facts,p,none,false,outerForm) ||
+           facts.nodes[p].has(SemanticNodeFlag.articleBody) ||
+           responsiveVisibilityAmbiguity(source.nodes[p]) ||
+           attribute(source.nodes[p],"role").length)return false;
+        if(next!=none && next>=p)return false;
+        p=next;
+    }
+    return true;
+}
+
+private bool localListPublicationWitness(const ref HtmlTree source,
+        const ref SemanticAnalysis facts,size_t root) pure {
+    // Article type + exact heading corroborate the page's content, but
+    // neither may broaden the native list or create ownership authority.
+    // Count single explicit, non-conflicting head declarations only.
+    string title;bool declared,sawTitle;
+    foreach(i,ref const n;source.nodes){
+        if(n.name!="meta" || !inDocumentHead(source,i))continue;
+        const prop=attribute(n,"property");
+        if(asciiEqual(prop,"og:type")){
+            if(declared||!asciiEqual(attribute(n,"content"),"article"))return false;
+            declared=true;
+        }else if(asciiEqual(prop,"og:title")){
+            if(sawTitle)return false;
+            sawTitle=true;title=normalizedTitle(attribute(n,"content"));
+        }
+    }
+    if(!declared||!sawTitle||!title.length)return false;
+    size_t witness=none;
+    foreach(i,ref const n;source.nodes){
+        if(n.name!="h1"&&n.name!="h2"&&n.name!="h3"&&n.name!="h4")continue;
+        if(duplicateVisibleHeading(source,facts,i)!=title)continue;
+        if(witness!=none||!listPathSafe(source,facts,i))return false;
+        witness=i;
+    }
+    if(witness==none||witness>=root)return false;
+    // Bounded generic nesting: the heading and list must share a local
+    // ancestor, not merely be on the same page. Never use body/form as LCA.
+    size_t depth;
+    for(size_t p=root;p!=none&&depth<=16;++depth){
+        const tag=source.nodes[p].name;
+        if(tag=="body"||tag=="html"||tag=="form"||tag=="head")return false;
+        if(p<witness&&witness<facts.nodes[p].subtreeEnd){
+            size_t distance;
+            for(size_t q=witness;q!=p;){
+                const next=source.nodes[q].parentIndex;
+                if(next>=q||++distance>16)return false;
+                q=next;
+            }
+            return true;
+        }
+        const next=source.nodes[p].parentIndex;
+        if(next>=p)return false;
+        p=next;
+    }
+    return false;
+}
+
+/// Experimental structural closure of a selected direct native list item.
+/// Native OL/UL membership proves only list structure, not article ownership.
+/// Do not broaden a listing into surrounding generic wrappers or select an
+/// independently typed/interactive sibling. A body-level form is permitted
+/// solely as an outer document wrapper; local form scopes remain barriers.
+package SemanticRegion completeSelectedNativeListFromFacts(const ref HtmlTree source,
+        const ref SemanticAnalysis facts, MainContentStatus priorStatus,size_t priorRoot,
+        scope const(size_t)[] excludedRoots=null) pure {
+    const n=source.nodes.length;
+    if(priorStatus!=MainContentStatus.selected || excludedRoots.length ||
+        !facts.valid || n>maxNodes || facts.nodes.length!=n || priorRoot>=n ||
+        source.nodes[priorRoot].name!="li")return SemanticRegion.init;
+    const root=source.nodes[priorRoot].parentIndex;
+    if(root>=priorRoot || (source.nodes[root].name!="ol" && source.nodes[root].name!="ul"))
+        return SemanticRegion.init;
+    if(!listPathSafe(source,facts,root)||!localListPublicationWitness(source,facts,root))
+        return SemanticRegion.init;
+    const end=facts.nodes[root].subtreeEnd;
+    if(end<=root || end>n)return SemanticRegion.init;
+    auto retained=selectedContentTreeWithSourceNodes(source,root);
+    const auto prior=selectedContentTreeWithSourceNodes(source,priorRoot);
+    if(!retained.sourceNodes.length || retained.sourceNodes[0]!=root ||
+       !prior.sourceNodes.length || prior.sourceNodes[0]!=priorRoot)return SemanticRegion.init;
+    auto mask=new bool[end-root];
+    foreach(i;retained.sourceNodes){
+        if(i<root||i>=end)return SemanticRegion.init;
+        mask[i-root]=true;
+    }
+    foreach(i;prior.sourceNodes)
+        if(i<root||i>=end||!mask[i-root])return SemanticRegion.init;
+    size_t count,total,priorUnits;
+    const language=nearestLanguage(source,root);
+    for(size_t i=root+1;i<end;){
+        const stop=facts.nodes[i].subtreeEnd;
+        if(stop<=i||stop>end||source.nodes[i].parentIndex!=root)return SemanticRegion.init;
+        if(source.nodes[i].kind==HtmlNodeKind.text && !unicodeUnits(source.nodes[i].text)){
+            i=stop;continue;
+        }
+        if(source.nodes[i].name!="li" || !mask[i-root])return SemanticRegion.init;
+        size_t units,links;
+        foreach(j;i..stop){
+            const ref node=source.nodes[j];
+            if(blocked(source,facts,j,none) || responsiveVisibilityAmbiguity(node) ||
+                facts.nodes[j].has(SemanticNodeFlag.articleBody) ||
+                attribute(node,"role").length || ambiguousLanguage(source,j,language,false))
+                return SemanticRegion.init;
+            if(node.kind!=HtmlNodeKind.text){
+                // Allow only transparent phrasing/semantic inline nodes in
+                // a native item. Rich cards, nested sections, headings and
+                // embedded media are a different evidence problem.
+                if(node.kind==HtmlNodeKind.element && j!=i){
+                    bool phrasing;
+                    foreach(tag;["a","abbr","b","bdi","bdo","br","cite","code",
+                            "em","i","mark","q","s","small","span","strong","sub","sup","u"])
+                        phrasing|=node.name==tag;
+                    if(!phrasing)return SemanticRegion.init;
+                }
+                continue;
+            }
+            const u=unicodeUnits(node.text);
+            if(u&&!mask[j-root])return SemanticRegion.init;
+            units+=u;
+            if(facts.nodes[j].has(SemanticNodeFlag.inLink))links+=u;
+        }
+        // Navigation, indexes and short menu choices cannot supply evidence.
+        if(units<40 || links*10>units)return SemanticRegion.init;
+        if(i==priorRoot)priorUnits=units;
+        ++count;total+=units;i=stop;
+    }
+    if(count<2 || !priorUnits || total<2*priorUnits)return SemanticRegion.init;
+    SemanticRegion result;
+    result.kind=SemanticRegionKind.other;
+    result.compatibilityFallback=true;
+    result.sourceRoot=root;
+    result.tree=retained.tree;
+    result.sourceNodes=retained.sourceNodes;
+    return result;
+}
+
 unittest {
     import effects.html_tree : parseHtml;
     import effects.html_main_content_markdown : extractMainContentMarkdown;
@@ -1112,5 +1255,68 @@ unittest {
         auto fs=analyzeSemanticHtml(invalid.tree);auto base=extractMainContentMarkdown(invalid.tree);
         assert(!selectEquivalentEditorialTieFromFacts(invalid.tree,fs,base.status,
             base.candidates,base.candidatesOverflow).sourceNodes.length);
+    }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import effects.html_main_content_markdown : extractMainContentMarkdown;
+    import effects.html_markdown : renderMarkdownFrom;
+    import std.algorithm.searching : canFind;
+    enum title="社区道路工程进度公告";
+    enum first="市民代表在公开会议上讨论道路工程进度，工程团队公布阶段性检查记录和后续工作安排。";
+    enum second="有关部门将继续记录现场测量结果，并在完成临时设施设置后更新交通组织方案。";
+    enum third="公共会议记录明确列出了各项工程的职责、审查程序与预计完成时间，后续报告会向社区公开。";
+    enum head="<meta property='og:type' content='article'><meta property='og:title' content='"~title~"'>";
+    enum l1="<li>"~first~first~first~"</li>";
+    enum l2="<li>"~second~second~second~"</li>";
+    enum l3="<li>"~third~third~"</li>";
+    enum list="<ol>"~l1~l2~l3~"</ol>";
+    string page(string meta,string heading,string body){
+        return "<html lang='zh'><head>"~meta~"</head><body><form>"~
+            "<div>"~heading~"<div><p><span>"~body~"</span></p></div></div></form></body></html>";
+    }
+    enum h="<h3>"~title~"</h3>";
+    auto good=parseHtml(cast(const(ubyte)[])page(head,h,list));
+    assert(good.isParsed);
+    auto facts=analyzeSemanticHtml(good.tree);
+    auto old=extractMainContentMarkdown(good.tree);
+    assert(old.status==MainContentStatus.selected && good.tree.nodes[old.node].name=="li");
+    assert(!old.markdown.canFind(second) || !old.markdown.canFind(third));
+    auto now=completeSelectedNativeListFromFacts(good.tree,facts,old.status,old.node);
+    assert(now.kind==SemanticRegionKind.other && now.compatibilityFallback &&
+        good.tree.nodes[now.sourceRoot].name=="ol");
+    auto rendered=renderMarkdownFrom(now.tree,0);
+    assert(rendered.canFind(first)&&rendered.canFind(second)&&rendered.canFind(third));
+    foreach(i,ref const n;now.tree.nodes){
+        auto src=now.sourceNodes[i];
+        assert(n.kind==good.tree.nodes[src].kind&&n.text==good.tree.nodes[src].text&&
+            n.name==good.tree.nodes[src].name&&n.attributes==good.tree.nodes[src].attributes);
+        if(i)assert(now.sourceNodes[n.parentIndex]==good.tree.nodes[src].parentIndex);
+        else assert(src==now.sourceRoot&&n.parentIndex==size_t.max);
+    }
+    assert(!completeSelectedNativeListFromFacts(good.tree,facts,old.status,old.node,[old.node]).sourceNodes.length);
+    foreach(bad;[
+        page("",h,list),
+        page(head,"<h3>Other title</h3>",list),
+        page(head,h~h,list),
+        page(head,"<h3><span role='toolbar'>"~title~"</span></h3>",list),
+        page(head,"<div itemscope itemtype='https://schema.org/Product'>"~h~"</div>",list),
+        page(head,"<dialog open>"~h~"</dialog>",list),
+        page(head,h,"<ol>"~l1~"<li role='menuitem'>"~second~second~second~"</li>"~l3~"</ol>"),
+        page(head,h,"<ol>"~l1~"<li><h4>Independent card</h4>"~second~second~second~"</li>"~l3~"</ol>"),
+        page(head,h,"<ol>"~l1~"<li><a href='/other'>"~second~second~second~"</a></li>"~l3~"</ol>"),
+        page(head,h,"<ol>"~l1~"<li hidden>"~second~second~second~"</li>"~l3~"</ol>"),
+        page(head,h,"<ol>"~l1~"<li class='d-none d-md-block'>"~second~second~second~"</li>"~l3~"</ol>"),
+        page(head,h,"<ol>"~l1~"<li><input value='control'>"~second~second~second~"</li>"~l3~"</ol>"),
+        page(head,h,"<ol>"~l1~"<li>Brief menu</li>"~l3~"</ol>"),
+        page(head,h,"<div role='feed'>"~list~"</div>"),
+        page(head,h,"<article>"~list~"</article>"),
+        page(head,h,"<dialog open>"~list~"</dialog>"),
+        "<html><head>"~head~"</head><body>"~h~list~"</body></html>"]){
+        auto parsed=parseHtml(cast(const(ubyte)[])bad);
+        assert(parsed.isParsed);
+        auto f=analyzeSemanticHtml(parsed.tree);auto p=extractMainContentMarkdown(parsed.tree);
+        assert(!completeSelectedNativeListFromFacts(parsed.tree,f,p.status,p.node).sourceNodes.length);
     }
 }

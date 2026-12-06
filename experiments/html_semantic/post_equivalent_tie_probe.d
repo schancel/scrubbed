@@ -4,7 +4,7 @@ module effects.post_equivalent_tie_probe;
 import effects.html_tree:parseHtml,defaultExtractHtmlBytes;
 import effects.html_main_content_markdown:extractMainContentMarkdown;
 import effects.html_main_content:sectioningBlockTag;
-import effects.html_editorial_clusters:selectEquivalentEditorialTieFromFacts;
+import effects.html_editorial_clusters:selectEquivalentEditorialTieFromFacts,completeSelectedNativeListFromFacts;
 import effects.html_semantic_features:analyzeSemanticHtml;
 import effects.html_markdown:renderMarkdownFrom,MarkdownRenderOptions;
 import std.stdio:File,writeln;
@@ -19,10 +19,10 @@ void main(string[]args){
   else{
    auto baseline=extractMainContentMarkdown(p.tree,MarkdownRenderOptions(preserveJoinControls:true));
    status=baseline.status.to!string;text=baseline.markdown;
-   if(args[1]=="tie"){
+   if(args[1]=="tie" || args[1]=="list"){
     auto facts=analyzeSemanticHtml(p.tree);
-    auto candidate=selectEquivalentEditorialTieFromFacts(p.tree,facts,baseline.status,
-      baseline.candidates,baseline.candidatesOverflow);
+    auto candidate=args[1]=="tie"?selectEquivalentEditorialTieFromFacts(p.tree,facts,baseline.status,
+      baseline.candidates,baseline.candidatesOverflow):completeSelectedNativeListFromFacts(p.tree,facts,baseline.status,baseline.node);
     if(candidate.sourceNodes.length){
      foreach(ref n;candidate.tree.nodes)if(sectioningBlockTag(n.name))n.name="div";
      text=renderMarkdownFrom(candidate.tree,0,MarkdownRenderOptions(preserveJoinControls:true));

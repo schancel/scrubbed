@@ -101,3 +101,21 @@ Relative to enabled prior options, lexical median increases 7.55%
 and p95 21.50%; both median increases 4.47% and p95 22.70%. Do not
 claim a resource-gate pass based on this isolated noisy sub-pipeline
 run. Retain default-off and require full integrated resource evidence.
+
+## Independent post-freeze validation
+
+The corpus custodian ran the exact af83fda native probe with the
+released options, lexical only, UI only, and both:
+
+- 25 fresh pages across three independently acquired publisher families,
+  with no statically present alternate source payloads: zero emitted,
+  invalid, or unmatched evidence and exact disabled parity.
+- Four additional fresh pages in a disjoint fourth family with three
+  independently source-proven payloads and 31 residual paragraph labels:
+  all modes emitted zero; no wrong emission, no matching evidence, and
+  exact disabled parity. The missed payloads and residuals remain
+  unresolved; these are not successful extractions.
+
+Neither result establishes an independently positive gain. Do not use
+the private validation pages, identifiers, or protocol information to
+tune. New protocol work requires a distinct admitted development family.

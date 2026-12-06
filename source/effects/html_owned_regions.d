@@ -217,12 +217,18 @@ package size_t ownedArticleOwnerFromFacts(const ref HtmlTree source,
     }
     if (nonHeadingNonLinkBytes < 80 || nonLinkBytes < linkBytes) return none;
 
-    // Reject multi-article index listings: if the enclosing <main> (or parent
-    // container when outside <main>) contains another independent, unblocked
+    // Reject multi-article index listings: if the enclosing <main> (or <body> /
+    // document root when outside <main>) contains another independent, unblocked
     // article owner outside `owner`'s subtree, do not classify as a single article.
-    size_t container = source.nodes[owner].parentIndex;
-    for (size_t p = container; p != none; p = source.nodes[p].parentIndex)
+    size_t container = none;
+    size_t bodyContainer = none;
+    size_t rootContainer = none;
+    for (size_t p = source.nodes[owner].parentIndex; p != none; p = source.nodes[p].parentIndex) {
         if (facts.nodes[p].has(SemanticNodeFlag.main)) { container = p; break; }
+        if (bodyContainer == none && source.nodes[p].name == "body") bodyContainer = p;
+        rootContainer = p;
+    }
+    if (container == none) container = bodyContainer != none ? bodyContainer : rootContainer;
     if (container != none) {
         const containerEnd = facts.nodes[container].subtreeEnd;
         const ownerEnd = facts.nodes[owner].subtreeEnd;

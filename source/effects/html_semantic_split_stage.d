@@ -2677,6 +2677,25 @@ unittest {
         if (ev.kind == EventKind.emitted)
             assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
 
+    // 3b. Multi-article index listing without <main>, with each <article> wrapped in a card div
+    enum wrappedIndexHtml = `<!DOCTYPE html><html lang="en"><body><div class="feed">` ~
+        `<div class="card"><article><h2><a href="/1">First story</a></h2><p>` ~ p1 ~ `</p><p>` ~ p2 ~ `</p></article></div>` ~
+        `<div class="card"><article><h2><a href="/2">Second story</a></h2><p>` ~ p3 ~ `</p><p>` ~ p4 ~ `</p></article></div>` ~
+        `</div></body></html>`;
+    auto wrappedIndexEvents = runCompiledJob(makeInput(wrappedIndexHtml), fullJob);
+    foreach (ev; wrappedIndexEvents)
+        if (ev.kind == EventKind.emitted)
+            assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
+
+    // 3c. Positive: single <article> without <main> alongside an <aside><article>...</article></aside> sidebar card still classifies as article
+    enum sidebarArticleHtml = `<!DOCTYPE html><html lang="en"><body><div class="page">` ~
+        `<article><h1>Ferry timetable revised</h1><p>` ~ p1 ~ `</p><p>` ~ p2 ~ `</p><p>` ~ p3 ~ `</p><p>` ~ p4 ~ `</p></article>` ~
+        `<aside><article><h2>Related story</h2><p>` ~ p1 ~ `</p></article></aside>` ~
+        `</div></body></html>`;
+    auto sidebarArticleEvents = runCompiledJob(makeInput(sidebarArticleHtml), fullJob);
+    assert(sidebarArticleEvents.length == 1 && sidebarArticleEvents[0].kind == EventKind.emitted);
+    assert(parseJSON(sectionPayload(sidebarArticleEvents[0].payload, semanticSplitSectionV1))["kind"].str == "article");
+
     // 4. Forum thread (must not classify as article)
     enum forumHtml = `<!DOCTYPE html><html lang="en"><body><main><div class="messageList">` ~
         `<article class="message"><div class="message-user">Alice</div><div class="message-body"><p>` ~ p1 ~ `</p></div></article>` ~

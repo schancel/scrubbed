@@ -1,0 +1,298 @@
+{
+  "partition": "validation",
+  "cohorts": {
+    "editorial-validation": {
+      "kind": "editorial",
+      "manifest_sha256": "814444f29df4e9932ffc9c1315596e723c069100bb0ff8bf03654156d801fcdc",
+      "pages": 15,
+      "default_markdown_exact_parity_vs_v130": "15/15",
+      "default_markdown_v130": {
+        "pages": 15,
+        "nonempty": 0,
+        "macro_precision": 0.0,
+        "macro_recall": 0.0,
+        "macro_f1": 0.0,
+        "micro_f1": 0.0
+      },
+      "default_markdown_v140": {
+        "pages": 15,
+        "nonempty": 0,
+        "macro_precision": 0.0,
+        "macro_recall": 0.0,
+        "macro_f1": 0.0,
+        "micro_f1": 0.0
+      },
+      "split_cli_v130_flags": {
+        "pages": 15,
+        "macro_precision": 0.861265,
+        "macro_recall": 0.996729,
+        "macro_f1": 0.923346,
+        "micro_f1": 0.923912,
+        "primary_kinds": {
+          "other": 15
+        },
+        "publisher_name_present": 0,
+        "declared_language_present": 0,
+        "no_source_map_count": 0,
+        "liveblog_pages_activated": 0,
+        "liveblog_updates_extracted": 0,
+        "nested_card_pages_activated": 0,
+        "nested_cards_detached": 0,
+        "unassigned_context_pages": 0,
+        "discussion_graph_vertices": 0,
+        "wire_checks": {
+          "children": 15,
+          "identity_exact": 15,
+          "alt_version_string": 15,
+          "alt_version_nonstring": 0
+        }
+      },
+      "split_cli_v140_all_flags": {
+        "pages": 15,
+        "macro_precision": 0.861265,
+        "macro_recall": 0.996729,
+        "macro_f1": 0.923346,
+        "micro_f1": 0.923912,
+        "primary_kinds": {
+          "other": 15
+        },
+        "publisher_name_present": 0,
+        "declared_language_present": 0,
+        "no_source_map_count": 0,
+        "liveblog_pages_activated": 0,
+        "liveblog_updates_extracted": 0,
+        "nested_card_pages_activated": 0,
+        "nested_cards_detached": 0,
+        "unassigned_context_pages": 0,
+        "discussion_graph_vertices": 0,
+        "wire_checks": {
+          "children": 15,
+          "identity_exact": 15,
+          "alt_version_string": 15,
+          "alt_version_nonstring": 0
+        }
+      }
+    },
+    "editorial-validation-multilingual": {
+      "kind": "editorial",
+      "manifest_sha256": "4150df38097c88668810e63fa36749ed0d0e0fd1a968559f70e7e8ab4577ec7c",
+      "pages": 15,
+      "default_markdown_exact_parity_vs_v130": "15/15",
+      "default_markdown_v130": {
+        "pages": 15,
+        "nonempty": 0,
+        "macro_precision": 0.0,
+        "macro_recall": 0.0,
+        "macro_f1": 0.0,
+        "micro_f1": 0.0
+      },
+      "default_markdown_v140": {
+        "pages": 15,
+        "nonempty": 0,
+        "macro_precision": 0.0,
+        "macro_recall": 0.0,
+        "macro_f1": 0.0,
+        "micro_f1": 0.0
+      },
+      "split_cli_v130_flags": {
+        "pages": 15,
+        "macro_precision": 0.826296,
+        "macro_recall": 0.660098,
+        "macro_f1": 0.619477,
+        "micro_f1": 0.487442,
+        "primary_kinds": {
+          "article": 5,
+          "other": 10
+        },
+        "publisher_name_present": 0,
+        "declared_language_present": 0,
+        "no_source_map_count": 0,
+        "liveblog_pages_activated": 0,
+        "liveblog_updates_extracted": 0,
+        "nested_card_pages_activated": 0,
+        "nested_cards_detached": 0,
+        "unassigned_context_pages": 0,
+        "discussion_graph_vertices": 8,
+        "wire_checks": {
+          "children": 17,
+          "identity_exact": 17,
+          "alt_version_string": 15,
+          "alt_version_nonstring": 0
+        }
+      },
+      "split_cli_v140_all_flags": {
+        "pages": 15,
+        "macro_precision": 0.826296,
+        "macro_recall": 0.660098,
+        "macro_f1": 0.619477,
+        "micro_f1": 0.487442,
+        "primary_kinds": {
+          "article": 5,
+          "other": 10
+        },
+        "publisher_name_present": 0,
+        "declared_language_present": 0,
+        "no_source_map_count": 0,
+        "liveblog_pages_activated": 0,
+        "liveblog_updates_extracted": 0,
+        "nested_card_pages_activated": 0,
+        "nested_cards_detached": 0,
+        "unassigned_context_pages": 0,
+        "discussion_graph_vertices": 8,
+        "wire_checks": {
+          "children": 17,
+          "identity_exact": 17,
+          "alt_version_string": 15,
+          "alt_version_nonstring": 0
+        }
+      }
+    },
+    "forum-validation": {
+      "kind": "mixed",
+      "manifest_sha256": "068bc13df29c945572968ba4b8abd8e4035ba976f99c087fb59631a52fc8a479",
+      "pages": 4,
+      "default_markdown_exact_parity_vs_v130": "4/4",
+      "default_markdown_v130": {
+        "pages": 4,
+        "nonempty": 0,
+        "macro_precision": 0.0,
+        "macro_recall": 0.0,
+        "macro_f1": 0.0,
+        "micro_f1": 0.0
+      },
+      "default_markdown_v140": {
+        "pages": 4,
+        "nonempty": 0,
+        "macro_precision": 0.0,
+        "macro_recall": 0.0,
+        "macro_f1": 0.0,
+        "micro_f1": 0.0
+      },
+      "split_cli_v130_flags": {
+        "pages": 4,
+        "macro_precision": 0.769718,
+        "macro_recall": 0.996037,
+        "macro_f1": 0.865094,
+        "micro_f1": 0.899922,
+        "primary_kinds": {
+          "forum": 4
+        },
+        "publisher_name_present": 0,
+        "declared_language_present": 0,
+        "no_source_map_count": 0,
+        "liveblog_pages_activated": 0,
+        "liveblog_updates_extracted": 0,
+        "nested_card_pages_activated": 0,
+        "nested_cards_detached": 0,
+        "unassigned_context_pages": 0,
+        "discussion_graph_vertices": 16,
+        "wire_checks": {
+          "children": 4,
+          "identity_exact": 4,
+          "alt_version_string": 0,
+          "alt_version_nonstring": 0
+        }
+      },
+      "split_cli_v140_all_flags": {
+        "pages": 4,
+        "macro_precision": 0.769718,
+        "macro_recall": 0.996037,
+        "macro_f1": 0.865094,
+        "micro_f1": 0.899922,
+        "primary_kinds": {
+          "forum": 4
+        },
+        "publisher_name_present": 0,
+        "declared_language_present": 0,
+        "no_source_map_count": 0,
+        "liveblog_pages_activated": 0,
+        "liveblog_updates_extracted": 0,
+        "nested_card_pages_activated": 0,
+        "nested_cards_detached": 0,
+        "unassigned_context_pages": 0,
+        "discussion_graph_vertices": 16,
+        "wire_checks": {
+          "children": 4,
+          "identity_exact": 4,
+          "alt_version_string": 0,
+          "alt_version_nonstring": 0
+        }
+      }
+    },
+    "liveblog-validation": {
+      "kind": "liveblog",
+      "manifest_sha256": "28b5bb6731386b2425f658d42083a01e18096d0f73db902e353f9c724244ffed",
+      "pages": 3,
+      "default_markdown_exact_parity_vs_v130": "3/3",
+      "default_markdown_v130": {
+        "pages": 3,
+        "nonempty": 0,
+        "macro_precision": 0.0,
+        "macro_recall": 0.0,
+        "macro_f1": 0.0,
+        "micro_f1": 0.0
+      },
+      "default_markdown_v140": {
+        "pages": 3,
+        "nonempty": 0,
+        "macro_precision": 0.0,
+        "macro_recall": 0.0,
+        "macro_f1": 0.0,
+        "micro_f1": 0.0
+      },
+      "split_cli_v130_flags": {
+        "pages": 3,
+        "macro_precision": 1.0,
+        "macro_recall": 0.058475,
+        "macro_f1": 0.110194,
+        "micro_f1": 0.109499,
+        "primary_kinds": {
+          "other": 3
+        },
+        "publisher_name_present": 0,
+        "declared_language_present": 0,
+        "no_source_map_count": 0,
+        "liveblog_pages_activated": 0,
+        "liveblog_updates_extracted": 0,
+        "nested_card_pages_activated": 0,
+        "nested_cards_detached": 0,
+        "unassigned_context_pages": 0,
+        "discussion_graph_vertices": 0,
+        "wire_checks": {
+          "children": 3,
+          "identity_exact": 3,
+          "alt_version_string": 3,
+          "alt_version_nonstring": 0
+        }
+      },
+      "split_cli_v140_all_flags": {
+        "pages": 3,
+        "macro_precision": 1.0,
+        "macro_recall": 0.058475,
+        "macro_f1": 0.110194,
+        "micro_f1": 0.109499,
+        "primary_kinds": {
+          "other": 3
+        },
+        "publisher_name_present": 0,
+        "declared_language_present": 0,
+        "no_source_map_count": 0,
+        "liveblog_pages_activated": 0,
+        "liveblog_updates_extracted": 0,
+        "nested_card_pages_activated": 0,
+        "nested_cards_detached": 0,
+        "unassigned_context_pages": 0,
+        "discussion_graph_vertices": 0,
+        "wire_checks": {
+          "children": 3,
+          "identity_exact": 3,
+          "alt_version_string": 3,
+          "alt_version_nonstring": 0
+        }
+      }
+    }
+  },
+  "candidate_commit": "b51cfa7a8a8a8983da133d860218aaf08254d8f9",
+  "v130_binary_sha256": "cd4c4c5577d0f9186f03a776870b0cf0a1c9acd38aa775078fb076c6bd539f85",
+  "v140_binary_sha256": "5de6c708d25431b36c225b4ac65b0b097956df35ffe6fc19276468133343b364"
+}

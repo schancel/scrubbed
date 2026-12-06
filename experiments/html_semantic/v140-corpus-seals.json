@@ -1,0 +1,296 @@
+{
+  "dev": {
+    "editorial-dev": {
+      "families": 3,
+      "forum_engines": {},
+      "kind": "editorial",
+      "languages": {
+        "en": 15
+      },
+      "lazy_attr_images": 5,
+      "liveblog_updates": 0,
+      "main_article_h1_pages": 5,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 15,
+      "pages": 15,
+      "posts": 0,
+      "publisher_name_pages": 5,
+      "qa_pairs": 0,
+      "quotes": 0,
+      "sha256": "2cc0a254fe8e6d56463832052941ec03b250be55a405a5e05c07cbf315978264",
+      "tables": 0,
+      "underscore_lang_pages": 5
+    },
+    "editorial-dev-multilingual": {
+      "families": 3,
+      "forum_engines": {},
+      "kind": "editorial",
+      "languages": {
+        "ar": 2,
+        "de": 5,
+        "fa": 5
+      },
+      "lazy_attr_images": 4,
+      "liveblog_updates": 0,
+      "main_article_h1_pages": 0,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 7,
+      "pages": 12,
+      "posts": 0,
+      "publisher_name_pages": 2,
+      "qa_pairs": 0,
+      "quotes": 0,
+      "sha256": "807a9dda4ce2ab28f08eb18cdfed061325cc8ef299a21c22c2c3b3fa09e5d892",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    },
+    "faq-dev": {
+      "families": 1,
+      "forum_engines": {},
+      "kind": "qa-document",
+      "languages": {
+        "en": 1
+      },
+      "lazy_attr_images": 0,
+      "liveblog_updates": 0,
+      "main_article_h1_pages": 0,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 0,
+      "pages": 1,
+      "posts": 0,
+      "publisher_name_pages": 0,
+      "qa_pairs": 20,
+      "quotes": 0,
+      "sha256": "8f16d61061a08d5adacd8a014972535635930226cc631a6f30cd9238d26e4cd8",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    },
+    "forum-dev": {
+      "families": 2,
+      "forum_engines": {
+        "discourse": 4,
+        "phpbb": 1
+      },
+      "kind": "mixed",
+      "languages": {
+        "en": 5
+      },
+      "lazy_attr_images": 0,
+      "liveblog_updates": 0,
+      "main_article_h1_pages": 0,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 0,
+      "pages": 5,
+      "posts": 58,
+      "publisher_name_pages": 0,
+      "qa_pairs": 0,
+      "quotes": 0,
+      "sha256": "379396b895bc30c62c515650983b4ba2bab47f153fb844b40338fd0d82824b5a",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    },
+    "liveblog-dev": {
+      "families": 1,
+      "forum_engines": {},
+      "kind": "liveblog",
+      "languages": {
+        "fr": 3
+      },
+      "lazy_attr_images": 0,
+      "liveblog_updates": 51,
+      "main_article_h1_pages": 0,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 3,
+      "pages": 3,
+      "posts": 0,
+      "publisher_name_pages": 3,
+      "qa_pairs": 0,
+      "quotes": 1,
+      "sha256": "29e02c5437705e81244e4d98738b695669c6c8da56c1eb48842e197e701c061b",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    }
+  },
+  "final": {
+    "editorial-final": {
+      "families": 3,
+      "forum_engines": {},
+      "kind": "editorial",
+      "languages": {
+        "en": 15
+      },
+      "lazy_attr_images": 0,
+      "liveblog_updates": 0,
+      "main_article_h1_pages": 5,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 15,
+      "pages": 15,
+      "posts": 0,
+      "publisher_name_pages": 0,
+      "qa_pairs": 0,
+      "quotes": 3,
+      "sha256": "d31a0441340fad0a7bf0e6eb5fe707722142736351d06c499152ed331c9710b1",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    },
+    "editorial-final-multilingual": {
+      "families": 3,
+      "forum_engines": {},
+      "kind": "editorial",
+      "languages": {
+        "de": 5,
+        "fa": 5,
+        "ru": 5
+      },
+      "lazy_attr_images": 0,
+      "liveblog_updates": 0,
+      "main_article_h1_pages": 5,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 10,
+      "pages": 15,
+      "posts": 0,
+      "publisher_name_pages": 10,
+      "qa_pairs": 0,
+      "quotes": 1,
+      "sha256": "7b12ae092d426d9fa8b8651cf54874077bb472e73651638f803d80ed0bc5a8c6",
+      "tables": 24,
+      "underscore_lang_pages": 0
+    },
+    "forum-final": {
+      "families": 3,
+      "forum_engines": {
+        "discourse": 3,
+        "fluxbb": 5,
+        "phpbb": 4
+      },
+      "kind": "mixed",
+      "languages": {
+        "en": 12
+      },
+      "lazy_attr_images": 0,
+      "liveblog_updates": 0,
+      "main_article_h1_pages": 0,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 0,
+      "pages": 12,
+      "posts": 137,
+      "publisher_name_pages": 0,
+      "qa_pairs": 0,
+      "quotes": 0,
+      "sha256": "a424a76168b71919fe080366da284adc2e6009941a0c10848826346357f43015",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    },
+    "liveblog-final": {
+      "families": 1,
+      "forum_engines": {},
+      "kind": "liveblog",
+      "languages": {
+        "es": 2
+      },
+      "lazy_attr_images": 0,
+      "liveblog_updates": 26,
+      "main_article_h1_pages": 2,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 2,
+      "pages": 2,
+      "posts": 0,
+      "publisher_name_pages": 0,
+      "qa_pairs": 0,
+      "quotes": 0,
+      "sha256": "b54c20ff61ee81f1b48a4c858c084bf27e200345847f60204b98869fb01be410",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    }
+  },
+  "validation": {
+    "editorial-validation": {
+      "families": 3,
+      "forum_engines": {},
+      "kind": "editorial",
+      "languages": {
+        "en": 15
+      },
+      "lazy_attr_images": 2,
+      "liveblog_updates": 0,
+      "main_article_h1_pages": 4,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 10,
+      "pages": 15,
+      "posts": 0,
+      "publisher_name_pages": 0,
+      "qa_pairs": 0,
+      "quotes": 23,
+      "sha256": "814444f29df4e9932ffc9c1315596e723c069100bb0ff8bf03654156d801fcdc",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    },
+    "editorial-validation-multilingual": {
+      "families": 3,
+      "forum_engines": {},
+      "kind": "editorial",
+      "languages": {
+        "ar": 5,
+        "fr": 5,
+        "ru": 5
+      },
+      "lazy_attr_images": 0,
+      "liveblog_updates": 0,
+      "main_article_h1_pages": 5,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 5,
+      "pages": 15,
+      "posts": 0,
+      "publisher_name_pages": 5,
+      "qa_pairs": 0,
+      "quotes": 98,
+      "sha256": "4150df38097c88668810e63fa36749ed0d0e0fd1a968559f70e7e8ab4577ec7c",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    },
+    "forum-validation": {
+      "families": 1,
+      "forum_engines": {
+        "discourse": 4
+      },
+      "kind": "mixed",
+      "languages": {
+        "en": 4
+      },
+      "lazy_attr_images": 0,
+      "liveblog_updates": 0,
+      "main_article_h1_pages": 0,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 0,
+      "pages": 4,
+      "posts": 16,
+      "publisher_name_pages": 0,
+      "qa_pairs": 0,
+      "quotes": 0,
+      "sha256": "068bc13df29c945572968ba4b8abd8e4035ba976f99c087fb59631a52fc8a479",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    },
+    "liveblog-validation": {
+      "families": 1,
+      "forum_engines": {},
+      "kind": "liveblog",
+      "languages": {
+        "de": 3
+      },
+      "lazy_attr_images": 0,
+      "liveblog_updates": 60,
+      "main_article_h1_pages": 0,
+      "meaningful_lazy_images": 0,
+      "news_jsonld_pages": 3,
+      "pages": 3,
+      "posts": 0,
+      "publisher_name_pages": 3,
+      "qa_pairs": 0,
+      "quotes": 0,
+      "sha256": "28b5bb6731386b2425f658d42083a01e18096d0f73db902e353f9c724244ffed",
+      "tables": 0,
+      "underscore_lang_pages": 0
+    }
+  }
+}

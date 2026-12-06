@@ -431,45 +431,57 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 if (recoverSourceLazyImages && !discussion && !protectedAlternateReroute &&
                     result.regions.length == 1 && source !is null && facts !is null &&
                     region.sourceNodes.length == tree.nodes.length) {
-                    // If legacy bytes came from a different normalization,
-                    // this experiment cannot safely replace that authority.
-                    bool sameRender = true;
-                    if (renderLegacy) {
-                        try sameRender = renderMarkdownFrom(tree,0,options) == markdown;
-                        catch (HtmlMarkdownOutputLimit) sameRender = false;
-                    }
-                    SourceLazyImageReference[] images;
+                    // Collect validated bounded witnesses without mutating the
+                    // render tree or repeating the legacy Markdown render.
+                    SourceLazyImageReference[64] witnessBuf;
+                    size_t[64] localBuf;
+                    size_t witnessCount;
                     foreach (local, src; region.sourceNodes) {
-                        if (!sameRender) break;
                         if (tree.nodes[local].name != "img") continue;
-                        auto image = sourceOwnedLazyImageFromFacts(*source,*facts,region.sourceRoot,src);
+                        auto image = sourceOwnedLazyImageFromFacts(*source, *facts, region.sourceRoot, src);
                         if (!image.target.length) continue;
-                        if (images.length == 64) { images = null; break; }
-                        auto attrs = tree.nodes[local].attributes.dup;
-                        foreach (ref attr; attrs) if (attr.name == "src") attr.value = image.target;
-                        tree.nodes[local].attributes = attrs;
-                        images ~= image;
+                        if (witnessCount == witnessBuf.length) { witnessCount = 0; break; }
+                        witnessBuf[witnessCount] = image;
+                        localBuf[witnessCount] = local;
+                        ++witnessCount;
                     }
-                    if (images.length) {
-                        auto projected = projectRegionEvidenceFromFacts(*source,*facts,region,images);
-                        if(projected.status == ProjectionStatus.projected) {
-                            string recovered;
-                            try {
-                                recovered = region.compatibilityFallback ?
-                                    renderMarkdownFrom(tree,0,options) : renderMarkdown(tree,options);
-                            } catch (HtmlMarkdownOutputLimit) {}
-                            import std.algorithm.searching : canFind;
-                            foreach (ref image; images)
-                                if (!recovered.canFind(image.target)) { recovered = null; break; }
-                            const baseAggregate = aggregate - markdown.length;
-                            if(recovered.length && recovered.length <= maxSemanticAggregateBytesV1-baseAggregate) {
-                                auto candidateAggregate = baseAggregate+recovered.length;
-                                auto available = ownershipEvidenceBudget(child,candidateAggregate);
-                                if(projected.json.length <= available &&
-                                   alternateEvidence.length <= available-projected.json.length) {
-                                    markdown = recovered;
-                                    aggregate = candidateAggregate;
-                                    evidence = projected.json;
+                    if (witnessCount) {
+                        auto images = witnessBuf[0 .. witnessCount];
+                        // If legacy bytes came from a different normalization,
+                        // this experiment cannot safely replace that authority.
+                        bool sameRender = true;
+                        if (renderLegacy) {
+                            try sameRender = renderMarkdownFrom(tree, 0, options) == markdown;
+                            catch (HtmlMarkdownOutputLimit) sameRender = false;
+                        }
+                        if (sameRender) {
+                            auto projected = projectRegionEvidenceFromFacts(*source, *facts, region, images);
+                            if (projected.status == ProjectionStatus.projected) {
+                                foreach (idx; 0 .. witnessCount) {
+                                    auto local = localBuf[idx];
+                                    auto attrs = tree.nodes[local].attributes.dup;
+                                    foreach (ref attr; attrs)
+                                        if (attr.name == "src") attr.value = images[idx].target;
+                                    tree.nodes[local].attributes = attrs;
+                                }
+                                string recovered;
+                                try {
+                                    recovered = region.compatibilityFallback ?
+                                        renderMarkdownFrom(tree, 0, options) : renderMarkdown(tree, options);
+                                } catch (HtmlMarkdownOutputLimit) {}
+                                import std.algorithm.searching : canFind;
+                                foreach (ref image; images)
+                                    if (!recovered.canFind(image.target)) { recovered = null; break; }
+                                const baseAggregate = aggregate - markdown.length;
+                                if (recovered.length && recovered.length <= maxSemanticAggregateBytesV1 - baseAggregate) {
+                                    auto candidateAggregate = baseAggregate + recovered.length;
+                                    auto available = ownershipEvidenceBudget(child, candidateAggregate);
+                                    if (projected.json.length <= available &&
+                                       alternateEvidence.length <= available - projected.json.length) {
+                                        markdown = recovered;
+                                        aggregate = candidateAggregate;
+                                        evidence = projected.json;
+                                    }
                                 }
                             }
                         }
@@ -2591,4 +2603,121 @@ unittest {
             }
         }
     }
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import core.memory : GC;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import std.algorithm.searching : canFind;
+    import std.array : appender, replicate;
+    import std.base64 : Base64;
+    import std.conv : to;
+    import std.json : parseJSON;
+    import stages.contract : EventKind;
+
+    enum prefix = `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":`;
+    enum suffix = `,"filters":[]}]}`;
+    auto baseSpec = parseJobJson(prefix ~ `{"owned-editorial":true,"include-region-evidence":true}` ~ suffix);
+    auto candSpec = parseJobJson(prefix ~ `{"owned-editorial":true,"include-region-evidence":true,"recover-source-lazy-images":true}` ~ suffix);
+    auto baseline = compileJob(baseSpec);
+    auto candidate = compileJob(candSpec);
+    auto doc = Document(SourceLocator("synthetic", "fixture", "lazy-fast-path"), OutputName("lazy-fast-path.html"));
+    StageDocument input(string markup) {
+        return StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[]) markup)]));
+    }
+    string evidence(const ref StageDocument d) {
+        foreach (ref s; d.metadata.structuredSections)
+            if (s.sectionId == ownershipRegionSectionV1) return cast(string) s.payload;
+        return null;
+    }
+    string splitMeta(const ref StageDocument d) {
+        foreach (ref s; d.metadata.structuredSections)
+            if (s.sectionId == semanticSplitSectionV1) return cast(string) s.payload;
+        return null;
+    }
+
+    // 1. Compatibility-fallback ("other", renderLegacy == true) page with 0 eligible lazy images:
+    //    must skip the redundant legacy Markdown render and match baseline allocations & bytes.
+    enum prose = "County officials examined the regional water safety report and consulted residents about the findings. ";
+    auto legacyBody = appender!string;
+    legacyBody.put("<main><div><h1>Water safety report</h1>");
+    foreach (i; 0 .. 80) {
+        legacyBody.put("<p>");
+        legacyBody.put(prose);
+        legacyBody.put(prose);
+        legacyBody.put("</p>");
+    }
+    legacyBody.put("<figure><img src='https://example.invalid/normal.png' alt='Normal photo'><figcaption>Normal</figcaption></figure></div></main>");
+    auto legacyPage = legacyBody.data;
+
+    // Warm up both compiled jobs once.
+    auto warmBase = runCompiledJob(input(legacyPage), baseline);
+    auto warmCand = runCompiledJob(input(legacyPage), candidate);
+    assert(warmBase.length == 1 && warmCand.length == 1 &&
+        warmBase[0].kind == EventKind.emitted && warmCand[0].kind == EventKind.emitted);
+    // Confirm this fixture exercises the renderLegacy (compatibility-fallback + other) path.
+    auto metaJson = parseJSON(splitMeta(warmBase[0].payload));
+    assert(metaJson["kind"].str == "other");
+    assert(metaJson["selection"].str == "compatibility-fallback");
+    assert(warmBase[0].payload.content.copy == warmCand[0].payload.content.copy);
+    assert(evidence(warmBase[0].payload) == evidence(warmCand[0].payload));
+
+    auto baseInput = input(legacyPage);
+    auto candInput = input(legacyPage);
+    auto beforeBase = GC.allocatedInCurrentThread;
+    auto baseEvents = runCompiledJob(baseInput, baseline);
+    auto baseAlloc = GC.allocatedInCurrentThread - beforeBase;
+    auto beforeCand = GC.allocatedInCurrentThread;
+    auto candEvents = runCompiledJob(candInput, candidate);
+    auto candAlloc = GC.allocatedInCurrentThread - beforeCand;
+    assert(baseEvents.length == 1 && candEvents.length == 1);
+    assert(baseEvents[0].payload.content.copy == candEvents[0].payload.content.copy);
+    assert(evidence(baseEvents[0].payload) == evidence(candEvents[0].payload));
+    // With 0 eligible lazy images, no redundant Markdown render may occur.
+    assert(candAlloc == baseAlloc);
+
+    // 2. Multiple eligible lazy images (2): both recovered, evidence matches baseline modulo lazyImageReferences.
+    enum svg = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'></svg>";
+    string placeholder = "data:image/svg+xml;base64," ~ Base64.encode(cast(const(ubyte)[]) svg).idup;
+    string makeFigure(size_t idx) {
+        auto t = "https://example.invalid/photo-" ~ idx.to!string ~ "-large.png";
+        auto s = "https://example.invalid/photo-" ~ idx.to!string ~ "-small.png";
+        return "<figure><img class='lazyload' src='" ~ placeholder ~ "' data-src='" ~ t ~
+            "' data-srcset='" ~ s ~ " 100w, " ~ t ~ " 900w' alt='Photo " ~ idx.to!string ~
+            "'><figcaption>Caption " ~ idx.to!string ~ "</figcaption></figure>";
+    }
+    auto multiPage = "<main><article><h1>Gallery</h1><p>" ~ prose.replicate(5) ~ "</p>" ~
+        makeFigure(1) ~ makeFigure(2) ~ "<p>" ~ prose.replicate(4) ~ "</p></article></main>";
+    auto multiBase = runCompiledJob(input(multiPage), baseline);
+    auto multiCand = runCompiledJob(input(multiPage), candidate);
+    assert(multiBase.length == 1 && multiCand.length == 1 &&
+        multiBase[0].kind == EventKind.emitted && multiCand[0].kind == EventKind.emitted);
+    auto multiMd = cast(string) multiCand[0].payload.content.copy;
+    assert(multiMd.canFind("https://example.invalid/photo-1-large.png"));
+    assert(multiMd.canFind("https://example.invalid/photo-2-large.png"));
+    auto multiA = parseJSON(evidence(multiBase[0].payload));
+    auto multiB = parseJSON(evidence(multiCand[0].payload));
+    assert(multiB["lazyImageReferences"].array.length == 2);
+    multiB.object.remove("lazyImageReferences");
+    assert(multiA == multiB);
+
+    // 3. Exceeding the 64-image bound (65 eligible lazy images): must abstain cleanly
+    //    with byte-exact baseline content and evidence (no partial tree mutation).
+    auto capBody = appender!string;
+    capBody.put("<main><article><h1>Large gallery</h1><p>");
+    capBody.put(prose.replicate(5));
+    capBody.put("</p>");
+    foreach (idx; 0 .. 65) capBody.put(makeFigure(idx));
+    capBody.put("<p>");
+    capBody.put(prose.replicate(4));
+    capBody.put("</p></article></main>");
+    auto capBase = runCompiledJob(input(capBody.data), baseline);
+    auto capCand = runCompiledJob(input(capBody.data), candidate);
+    assert(capBase.length == 1 && capCand.length == 1 &&
+        capBase[0].kind == EventKind.emitted && capCand[0].kind == EventKind.emitted);
+    assert(capBase[0].payload.content.copy == capCand[0].payload.content.copy);
+    assert(evidence(capBase[0].payload) == evidence(capCand[0].payload));
 }

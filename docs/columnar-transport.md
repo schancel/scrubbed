@@ -301,3 +301,23 @@ payload. Compare wall throughput, first batch latency, RSS, bytes on disk
 and real cross-runtime/dependency overhead against the existing Parquet path.
 Only add the separate native IPC route if the evidence supports a useful
 measured capability. This is a design recommendation, not implemented support.
+
+### Generalized ownership profile evidence
+
+Exact authored native runtime candidate `ab8e035a2d0b2043c34fb88073a7214e137f6cae`
+on macOS arm64: seven native independent reference comparisons, 28 external
+reciprocal Parquet repacks, seven actual external Arrow IPC streams, seven
+DuckDB checks, 42 rejection cases, and four old-profile typed exact parity
+checks against the earlier executable (all columns identical excluding the
+deliberately different executable digest). Three new-profile permission cases
+each retained six article children with exact native content/signature and
+withheld four restricted terminal events. The native comparator proved the
+conventional forum graph, the existing discussion and alternate evidence,
+and both unclassified fallback recoveries were present internally but not
+exported. A recovered source-author reference was admitted only with author
+permission; the lazy image witness and original complete table grid were
+byte-exact native region evidence only with region permission. Five damaged
+lazy witnesses and injected unapproved region author were rejected. See
+[aggregate proof](../experiments/columnar/evidence/generalized-profile-interop.json).
+This is an authored-only interoperability and policy proof, not corpus quality
+evidence. No release or native Arrow IPC capability is implied.

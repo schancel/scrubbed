@@ -316,17 +316,20 @@ private size_t nearestMain(const ref HtmlTree tree, const ref SemanticAnalysis a
     return size_t.max;
 }
 
-private bool trackerForeign(const ref HtmlNode n, bool ownModal = false, bool header = false) pure {
+private bool publicationEnvelope(const ref HtmlNode n) pure {
     // Blog is an independently typed publication container, not a post.
     // Only an explicit outer document envelope (not a nested typed work,
     // mixed type or dependent property) is compatible with the exact
     // same-post identity proof. The previous path and foreign-scope policy
     // remain unchanged outside this tracker-specific authority.
     const type = attribute(n,"itemtype");
-    bool publicationEnvelope = (n.name == "body" || n.name == "html") &&
+    return (n.name == "body" || n.name == "html") && hasAttribute(n,"itemscope") &&
         (type == "https://schema.org/Blog" || type == "http://schema.org/Blog") &&
         !hasAttribute(n,"itemprop");
-    if (foreignNode(n,ownModal,header,publicationEnvelope)) return true;
+}
+
+private bool trackerForeign(const ref HtmlNode n, bool ownModal = false, bool header = false) pure {
+    if (foreignNode(n,ownModal,header,publicationEnvelope(n))) return true;
     if (n.name == "dialog" || (n.name == "details" && !hasAttribute(n,"open")))
         return true; // only reviewed div widget may be a modal exception
     const role = attribute(n,"role");
@@ -366,8 +369,10 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
     TrackerScope r;
     // One scan of the bounded tree; malformed duplicate identities cannot
     // make per-control quadratic scans or borrow a different source.
+    bool seenEnvelope;
     foreach (i, ref const n; tree.nodes) {
         if (n.kind != HtmlNodeKind.element) continue;
+        if (publicationEnvelope(n)) { if (seenEnvelope) return r; seenEnvelope = true; }
         size_t* field;
         switch (attribute(n,"id")) {
             case trackerModalId: field = &r.modal; break;
@@ -397,7 +402,7 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
     if (r.owner == size_t.max || !independentArticle(tree,a,r.owner) ||
             !ownedPath(tree,a,r.owner,false,true) || inside(a,r.owner,r.modal)) return r;
     for (size_t p = r.owner; p != size_t.max; p = tree.nodes[p].parentIndex) {
-        if (trackerForeign(tree.nodes[p]) || (p != r.owner &&
+        if (trackerForeign(tree.nodes[p]) || tree.nodes[p].name == "form" || (p != r.owner &&
                 (independentArticle(tree,a,p) || a.nodes[p].has(SemanticNodeFlag.articleBody)))) return r;
     }
     // If the modal is attached outside its owner (a common editorial
@@ -1283,6 +1288,8 @@ unittest {
     assert(run("<body itemscope itemtype='https://schema.org/Blog https://schema.org/Product'><main>" ~ article ~ controls ~ "</main></body>").records.length == 0);
     assert(run("<body itemscope itemtype='https://schema.org/Blog' itemprop='related'><main>" ~ article ~ controls ~ "</main></body>").records.length == 0);
     assert(run("<main><div itemscope itemtype='https://schema.org/Blog'>" ~ article ~ controls ~ "</div></main>").records.length == 0);
+    assert(run("<html itemscope itemtype='https://schema.org/Blog'><body itemscope itemtype='https://schema.org/Blog'><main>" ~ article ~ controls ~ "</main></body></html>").records.length == 0);
+    assert(run("<main><form>" ~ article ~ "</form>" ~ controls ~ "</main>").records.length == 0);
     auto onlyLiteral = run("<main>" ~ article ~ controls.replace("Editorial correction.</textarea>","Literal &lt;p&gt;not HTML&lt;/p&gt;.</textarea>") ~ "</main>");
     assert(onlyLiteral.records.length == 2 && onlyLiteral.records[1].payload[$-"Literal <p>not HTML</p>.".length .. $] == "Literal <p>not HTML</p>.");
     assert(onlyLiteral.records[1].paragraphSpans.length == 3 && onlyLiteral.records[1].paragraphSpans[$-1].witnessNode == size_t.max);

@@ -1661,7 +1661,8 @@ private ubyte[] discussionReplyMask(const ref HtmlTree tree, size_t root, size_t
         if ((inherited & replyBlocked) ||
                 (element && (node.name == "nav" || explicitlyHidden(node) || confirmedConsentOverlay(consent, i) ||
                     (node.name == "article" && !comment) || (foreign && comment) ||
-                    explicitChromeContainer(node, true) || keywordScoreFor(node, true) < 0.0))) {
+                    explicitChromeContainer(node, true) ||
+                    (node.name != "th" && node.name != "td" && keywordScoreFor(node, true) < 0.0)))) {
             mask[i - root] = replyBlocked;
         } else if (comment) {
             mask[i - root] = replyContent;

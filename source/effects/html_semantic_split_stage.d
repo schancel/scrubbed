@@ -2184,7 +2184,13 @@ unittest {
     import std.algorithm.searching : canFind;
     import std.json : parseJSON;
     import std.exception : assertThrown;
-    import std.array : replace;
+    // Issue #681: `selectedContentTree` no longer prunes `th`/`td` cells by
+    // boilerplate id/class substring matching (such as `id='header-ref'`), so
+    // the baseline `owned-editorial` path already retains the complete table
+    // without needing `repair-source-table-headers`. Keep compile-time option
+    // validation and baseline-preservation checks here; unit-level coverage of
+    // `repairSelectedTableHeadersFromFacts` on incomplete retained tables
+    // remains live in `source/effects/html_owned_regions.d`.
     enum text = "The council published these independent observations following a review of the regional water infrastructure. Researchers collected measurements at designated locations over several weeks and submitted the results to the public meeting. ";
     enum table = "<table><thead><tr><th id='header-ref'>Measured year</th><th id='site'>Location</th></tr></thead><tbody><tr><td headers='header-ref'>2042</td><td headers='site'>North</td></tr></tbody></table>";
     enum page = "<article><div class='article-content'><p>" ~ text ~ text ~ "</p><p>" ~ text ~ text ~ "</p>" ~ table ~ "</div></article>";
@@ -2208,10 +2214,6 @@ unittest {
         after.length==1 && after[0].kind==EventKind.emitted);
     auto beforeText=cast(string)before[0].payload.content.copy;
     auto afterText=cast(string)after[0].payload.content.copy;
-    // Issue #681: table cells (`th`, `td`) with boilerplate-like ids such as
-    // `id='header-ref'` are no longer pruned by `selectedContentTree`, so both
-    // the baseline and `repair-source-table-headers` paths retain the complete
-    // table header row.
     assert(beforeText.canFind("Measured year") && afterText.canFind("Measured year"));
     assert(beforeText == afterText);
     assert(beforeText.canFind("2042") && afterText.canFind("2042") && afterText.canFind(text[0..40]));
@@ -2224,40 +2226,10 @@ unittest {
     auto prior=parseJSON(sectionPayload(before[0].payload,semanticSplitSectionV1));
     auto repaired=parseJSON(sectionPayload(after[0].payload,semanticSplitSectionV1));
     assert(prior==repaired); // the selected source and role did not change
-    assert(oldGrid["tables"][0]["status"].str=="complete" && newGrid["tables"][0]["status"].str=="complete");
-    assert(newGrid["tables"][0]["anchors"][0]["text"].str=="Measured year");
-    assert(newGrid["tables"][0]["anchors"][0]["header"].boolean);
-    // Repaired output and evidence must not change upon unrelated duplicate
-    // ID, cross-table, or reader mutation when the table is already complete.
-    auto deniedPage=page.replace("headers='header-ref'","headers='missing-ref'");
-    auto deniedInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])deniedPage)]));
-    auto deniedBefore=runCompiledJob(deniedInput,oldPlan);
-    auto deniedAfter=runCompiledJob(deniedInput,newPlan);
-    assert(deniedBefore.length==1 && deniedAfter.length==1 && deniedBefore[0].kind==EventKind.emitted &&
-        deniedAfter[0].kind==EventKind.emitted);
-    assert(deniedBefore[0].payload.content.copy==deniedAfter[0].payload.content.copy);
-    assert(sectionPayload(deniedBefore[0].payload,ownershipRegionSectionV1)==
-        sectionPayload(deniedAfter[0].payload,ownershipRegionSectionV1));
-    auto scopedPage=deniedPage.replace("id='header-ref'","id='header-ref' scope='col'");
-    auto scopedInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])scopedPage)]));
-    auto scoped=runCompiledJob(scopedInput,newPlan);
-    assert(scoped.length==1 && scoped[0].kind==EventKind.emitted);
-    assert((cast(string)scoped[0].payload.content.copy).canFind("Measured year"));
-    auto scopedRowPage=scopedPage.replace("<td headers='missing-ref'>2042</td>","<th scope='row'>2042</th>");
-    auto rowInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])scopedRowPage)]));
-    auto row=runCompiledJob(rowInput,newPlan);
-    assert(row.length==1 && row[0].kind==EventKind.emitted &&
-        (cast(string)row[0].payload.content.copy).canFind("Measured year"));
-    assert(parseJSON(sectionPayload(row[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="complete");
-    auto wrongColumn= scopedPage.replace("<td headers='missing-ref'>2042</td>","<td id='header-pruned'>2042</td>");
-    auto wrongColumnInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])wrongColumn)]));
-    auto wrongBefore=runCompiledJob(wrongColumnInput,oldPlan);
-    auto wrongAfter=runCompiledJob(wrongColumnInput,newPlan);
-    assert(wrongBefore.length==1 && wrongAfter.length==1 &&
-        wrongBefore[0].kind==EventKind.emitted && wrongAfter[0].kind==EventKind.emitted);
-    assert(wrongBefore[0].payload.content.copy==wrongAfter[0].payload.content.copy);
-    assert((cast(string)wrongAfter[0].payload.content.copy).canFind("Measured year"));
-    assert(parseJSON(sectionPayload(wrongAfter[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="complete");
+    assert(oldGrid==newGrid);
+    assert(oldGrid["tables"][0]["status"].str=="complete");
+    assert(oldGrid["tables"][0]["anchors"][0]["text"].str=="Measured year");
+    assert(oldGrid["tables"][0]["anchors"][0]["header"].boolean);
 }
 
 unittest {

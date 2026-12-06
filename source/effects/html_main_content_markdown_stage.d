@@ -340,4 +340,42 @@ unittest {
     enforce(!hiddenMd.canFind("Secret") && !hiddenMd.canFind("Hidden") &&
         hiddenMd.canFind("| Location | \n|---|\n| North |"),
         "explicitly hidden table cells must still be excluded, got:\n" ~ hiddenMd);
+
+    // Table cells inside a DiscussionForumPosting (and its typed Comment replies)
+    // must likewise not be blocked by `discussionReplyMask`'s negative keyword check.
+    enum forumPage = "<div itemscope itemtype='https://schema.org/DiscussionForumPosting'>" ~
+        "<p>" ~ text ~ text ~ "</p>" ~ table ~
+        "<div itemprop='comment' itemscope itemtype='https://schema.org/Comment'>" ~
+        "<p>Independent follow-up observations from the community inspection.</p>" ~
+        "<table><thead><tr><th id='header-reply'>Reply year</th><th id='reply-site'>Zone</th></tr></thead>" ~
+        "<tbody><tr><td id='footer-val'>2043</td><td>South</td></tr></tbody></table>" ~
+        "</div></div>";
+    auto forumInput = StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[])forumPage)]));
+    auto forumResult = runCompiledStage([forumInput], plan.stages[0]);
+    enforce(forumResult.events.length == 1 && forumResult.events[0].kind == EventKind.emitted);
+    const forumMd = cast(string)forumResult.events[0].payload.content.copy();
+    enforce(forumMd.canFind("| Measured year | Location | \n|---|---|\n| 2042 | North |"),
+        "expected preserved table header row inside DiscussionForumPosting, got:\n" ~ forumMd);
+    enforce(forumMd.canFind("| Reply year | Zone | \n|---|---|\n| 2043 | South |"),
+        "expected preserved table cells inside DiscussionForumPosting Comment reply, got:\n" ~ forumMd);
+
+    // Non-cell table boilerplate invariants must remain pruned:
+    // `<table class="sidebar">`, `<tr class="footer">`, and `<nav>` inside a table.
+    enum prunedPage = "<article><div class='article-content'><p>" ~ text ~ text ~ "</p><p>" ~ text ~ text ~ "</p>" ~
+        "<table class='sidebar'><tr><th>Sidebar Heading</th><td>Sidebar Body</td></tr></table>" ~
+        "<table><thead><tr><th id='header-ref'>Measured year</th><th>Location</th></tr></thead>" ~
+        "<tbody><tr><td>2042</td><td>North<nav>Table Nav Link</nav></td></tr>" ~
+        "<tr class='footer'><td>Footer Row</td><td>Footer Note</td></tr></tbody></table></div></article>";
+    auto prunedInput = StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[])prunedPage)]));
+    auto prunedResult = runCompiledStage([prunedInput], plan.stages[0]);
+    enforce(prunedResult.events.length == 1 && prunedResult.events[0].kind == EventKind.emitted);
+    const prunedMd = cast(string)prunedResult.events[0].payload.content.copy();
+    enforce(!prunedMd.canFind("Sidebar Heading") && !prunedMd.canFind("Sidebar Body"),
+        "<table class='sidebar'> must remain pruned, got:\n" ~ prunedMd);
+    enforce(!prunedMd.canFind("Footer Row") && !prunedMd.canFind("Footer Note"),
+        "<tr class='footer'> must remain pruned, got:\n" ~ prunedMd);
+    enforce(!prunedMd.canFind("Table Nav Link"),
+        "<nav> inside a table must remain pruned, got:\n" ~ prunedMd);
+    enforce(prunedMd.canFind("| Measured year | Location | \n|---|---|\n| 2042 | North |"),
+        "non-boilerplate table content must survive alongside pruned table boilerplate, got:\n" ~ prunedMd);
 }

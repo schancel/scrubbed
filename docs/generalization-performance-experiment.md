@@ -342,3 +342,29 @@ stage checks at mask511. These remain prospective gates; final exact
 runtime must be independently frozen and rerun. Evidence:
 `gen-resource-provisional-ca2-native-gates.json` and
 `gen-resource-provisional-latest-positive.json`.
+
+## Frozen candidate native gates
+
+Exact reviewed runtime `b34b951037d4b382ec0486130d827344b183014a` and
+all nine opt-in evaluation flags (mask511). Immutable harness
+`16f21ca6b682f7967c9d474ffe4193cce1fc16d4`.
+Actual native/CLI gates completed successfully:
+- 34/34 ordinary/count-instrumented resource regression and harness tests,
+  no skips.
+- Six real native source ownership/metadata/MinHash configurations,
+  including full generalized source/render mode, replay, atomic failed
+  metadata, cancellation, malformed next source, and backing lifetime.
+- All nine independently authored actual registered-stage option positives;
+  each has a matching prior-profile contrast, not merely feature
+  compilation or nonempty output.
+- Seven real release-shaped CLI configurations + distinct
+  ManifestCliHarness binary: output collision refusal, crash after first
+  child and explicit retry, manifest/journal replay, terminal guard,
+  JSONL and V4 dispatch constraints.
+
+Receipt SHA-256
+`73e14140d675677a5ebe93c0a1ae07d08de55ea2bb9f09d7c2e8b51cb156696b`;
+`evidence/generalization-runtime-b34b951/native-gates.json` stores exact
+runtime, binary and harness source hashes. No release was performed.
+Full balanced final resource campaign follows separately on 46 fresh
+development captures (14 small, 32 medium); no final source cases admitted.

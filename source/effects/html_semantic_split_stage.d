@@ -722,6 +722,15 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             }
         }
         if (expanded.selected) {
+            // Unclassified editorial recovery has an exact source map but
+            // no inferred article owner. Apply independently guarded native
+            // document support to that recovered map too, rather than
+            // bypassing a separately proven sibling table when A and C
+            // are both enabled. A failed support proof leaves A unchanged.
+            if (ownership.includeDocumentSupport && !protectedAlternateReroute &&
+                    expanded.region.kind == SemanticRegionKind.other && expanded.region.compatibilityFallback)
+                expandSelectedDocumentSupportFromFacts(source, analysis, expanded.region, exclusions,
+                    ownership.includePrimaryColumnSupport);
             if (ownership.repairSourceTableHeaders)
                 repairSelectedTableHeadersFromFacts(source, analysis, expanded.region, exclusions);
             result.regions ~= expanded.region;
@@ -2207,4 +2216,48 @@ unittest {
         auto explicitOff = parseJobJson(prefix ~ "{\"" ~ flag ~ "\":false}" ~ suffix);
         compileJob(explicitOff); // false must not activate or require its predecessor
     }
+}
+
+// Combined unclassified recovery must preserve independently supported
+// sibling table as well as the newly retained editorial fragments.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+    enum fixture = `<html lang="fa"><head><meta property="og:type" content="article"><meta property="og:title" content="River engineering update"></head><body><main><h1>River engineering update</h1><div><div><p>FIRST Council officials released the full engineering inspection on Monday. The bridge repair schedule requires continued monitoring over the next six months, and the public consultation will be held at the municipal hall before the budget is submitted.FIRST Council officials released the full engineering inspection on Monday. The bridge repair schedule requires continued monitoring over the next six months, and the public consultation will be held at the municipal hall before the budget is submitted.</p></div><div><p>SECOND The construction engineer explained the design to residents in a separate briefing. The selected material minimizes maintenance costs and preserves pedestrian access during the rainy season, with two temporary pedestrian routes to be clearly marked by the contractor.</p></div><div><p>THIRD Several residents described a different concern about work at night. The procurement plan will include limits on operating hours near the school and hospital and publish updated progress measurements after each scheduled site visit.</p></div><div><p>FOURTH The public record also documents a follow-up meeting with the local transport board. The independent inspectors will maintain an open log of corrective actions and the full project documentation will remain available for review at the library.</p></div></div><table><thead><tr><th>Depth</th><th>Count</th></tr></thead><tbody><tr><td>14</td><td>18</td></tr></tbody></table></main></body></html>`;
+    enum prefix = `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{"owned-editorial":true,"include-region-evidence":true`;
+    enum suffix = `},"filters":[]}]}`;
+    auto root=Document(SourceLocator("synthetic","fixture","composed-support"),OutputName("page.html"));
+    auto input=StageDocument(root,new Content([ContentPiece.own(cast(const(ubyte)[])fixture)]));
+    auto execute(string flags) {
+        auto spec=parseJobJson(prefix~flags~suffix);
+        auto job=compileJob(spec);
+        return runCompiledJob(input,job);
+    }
+    auto a=execute(`,"recover-unclassified-editorial":true`);
+    auto c=execute(`,"include-document-support":true`);
+    auto combined=execute(`,"recover-unclassified-editorial":true,"include-document-support":true`);
+    assert(a.length==1 && c.length==1 && combined.length==1 &&
+        a[0].kind==EventKind.emitted && c[0].kind==EventKind.emitted && combined[0].kind==EventKind.emitted);
+    auto aText=cast(string)a[0].payload.content.copy;
+    auto cText=cast(string)c[0].payload.content.copy;
+    auto bothText=cast(string)combined[0].payload.content.copy;
+    assert(aText.canFind("FOURTH") && !aText.canFind("Depth"));
+    assert(!cText.canFind("FOURTH") && cText.canFind("Depth"));
+    assert(bothText.canFind("FIRST") && bothText.canFind("SECOND") && bothText.canFind("THIRD") &&
+        bothText.canFind("FOURTH") && bothText.canFind("Depth") && bothText.canFind("Count"));
+    bool grid;
+    foreach (ref section;combined[0].payload.metadata.structuredSections)
+        if (section.sectionId==ownershipRegionSectionV1) {
+            auto evidence=parseJSON(cast(string)section.payload);
+            assert(evidence["role"].str=="other" && evidence["tables"].array.length==1);
+            assert(evidence["tables"][0]["status"].str=="complete" &&
+                evidence["tables"][0]["anchors"].array.length==4);
+            grid=true;
+        }
+    assert(grid);
 }

@@ -53,7 +53,8 @@ void main() {
             (generalize?",\"generalize-discussion\":true}":"}");
         auto job=parseJobJson("{\"version\":3,\"stages\":[{\"id\":\"ownership\",\"implementation\":\"html-ownership-split\",\"options\":"~
             options~",\"filters\":[]},{\"id\":\"native-minhash\",\"implementation\":\"similarity-signature-annotate\",\"options\":{},\"filters\":[]}]}");
-        return runCompiledJob(StageDocument(source,new Content([ContentPiece.own(cast(const(ubyte)[])html)])),compileJob(job));
+        auto plan=compileJob(job);
+        return runCompiledJob(StageDocument(source,new Content([ContentPiece.own(cast(const(ubyte)[])html)])),plan);
     }
     enum head="<html><head><title>Independent Municipal Investigation</title>"~
         "<meta name='author' content='Editorial Byline'>"~

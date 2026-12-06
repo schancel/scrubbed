@@ -122,3 +122,29 @@ documented separately. Native Arrow IPC is still not claimed.
   6b9cc26b5d9378abdc67777287d647fc217cebcb (no production changes/deployment).
   Exact 9c60052 bridge SHA256:
   8a2f042aacc893571b9474ed5bf088a02f3399f8dd17ca5d4e2835e83f96a8ec.
+
+## Pre-final exact gate and admission
+
+At the coordinator pre-admission checkpoint, actual GitHub checks for
+standalone PR #683 head 5ecf622 and integrated PR #684 head c124228 were
+all successful (the conditional production migration comparison skipped
+as designed). The integrated source, parquet-d and root build dependency
+tree match 9c60052 exactly. Linux x86_64/arm64 native build/unit/architecture
+proof, the macOS production package/test gate, example suite and pinned
+corpus outcome gates passed. Portable dependency repair was based on observed
+GNU linker and frozen caller-evidence failures, not a bypass: Thrift's exact six
+qualified objects are forwarded to the root executable; the two new SHA
+facade callers were added to the inventory and native hardware evidence was
+regenerated from successful actual Linux runners. Core and Debian, Homebrew
+and RPM notice path closure independently reviewed. Actual isolated keg and
+RPM buildroot five-file byte checks passed; the RPM archive itself was not
+constructed because disposable Linux dependency provisioning stalled. There
+is no release claim.
+
+Final admission is authorized only for the exact immutable frozen runtime
+9c60052021b691cdd98ba458edc0d0b75ebfb2be, reviewed evaluator
+745b2dd0cd536bb2221c5ed68f55dd0959abf9a0, registry SHA256
+e4a6a461d1bfa09b7b34072c532131fd29647c243ddb39d9bd2ad6d65caddbee and
+plan SHA256 e99ef1a2b8ef9dc348c5b4ed74b391bf26228988b2cfdb61dbb21080342fa792,
+after exact prospective validation and authored activation checks. No
+candidate tuning after admission.

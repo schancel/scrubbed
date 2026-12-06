@@ -237,3 +237,48 @@ an implemented improvement. All profiles remain explicit opt-ins.
 Complete ordinary/counted run hashes, input/harness plan, allocation/counter,
 per-mode and paired p50/p95/throughput/RSS evidence:
 `experiments/html_semantic/evidence/post-release-final-resource-9c60052.json`.
+
+## Exact root columnar scaling and paired native writer
+
+The same retained normal release-build CLI binary from exact 9c60052
+functional gates was exercised on synthetic source captures, with 27 native
+exports (three repetitions × three fixed profiles × three size cohorts),
+27 native verifications, 27 independent PyArrow exact-schema and ordered
+cell content/signature/timestamp checks and 27 DuckDB row/byte/unique-ID
+checks. Every replay has identical file SHA-256 and schema-versioned semantic
+SHA-256, with no claim of native Arrow IPC. Earlier reciprocal Arrow-stream
+and Parquet-codec evidence remains separate from this larger dataset scale.
+
+| Synthetic rows × added paragraphs | Profile | Median export s | Peak RSS MiB | Output groups |
+|---|---|---:|---:|---:|
+| 256 × 4 | reviewed-root | 0.483 | 36.7 | 1 |
+| 256 × 4 | ownership-all9 | 0.457 | 38.8 | 1 |
+| 256 × 4 | ownership-generalized | 0.584 | 38.7 | 1 |
+| 2048 × 4 | reviewed-root | 4.175 | 45.9 | 5 |
+| 2048 × 4 | ownership-all9 | 6.425 | 43.1 | 7 |
+| 2048 × 4 | ownership-generalized | 4.848 | 43.1 | 7 |
+| 512 × 64 | reviewed-root | 4.825 | 54.7 | 8 |
+| 512 × 64 | ownership-all9 | 6.687 | 59.5 | 10 |
+| 512 × 64 | ownership-generalized | 6.260 | 59.5 | 10 |
+
+Generalized long cohort retains ~16.23 decimal MB content, produces ~1.72MB
+Parquet output; timings include decode, compiled native stage and MinHash,
+write/sync and complete output verification. Root verification alone median
+1.30s on this cohort. This is a bounded authored scale experiment, not a
+claim of release adoption, arbitrary-source privacy, or faster new mode.
+
+The independent matched writer experiment alternates buffered/streaming
+order for four repetitions and nine previously defined synthetic cases,
+72 timed native writes. All outputs remain byte-identical across revisions
+and repeats. No runtime package source difference exists between tested
+streaming commit dfbdf848 and exact 9c60052 (`git diff ... -- parquet-d/source`).
+At 100k rows entropy/zstd, peak RSS 113.5→12.8MiB, median elapsed ratio 1.54;
+entropy/uncompressed 213.9→8.5MiB, ratio 1.61; repeat/zstd 18.8→12.3MiB,
+ratio 1.38. At 20k entropy/zstd and uncompressed, elapsed ratios 1.04/1.07.
+Tiny 2k repeat/zstd timings are highly unstable (17.16 median ratio, range
+1.91–38.77) under shared host load; no universal speed advantage is claimed.
+The intended benefit is resident file-buffer elimination, not latency.
+
+Evidence:
+- `experiments/html_semantic/evidence/post-release-final-columnar-root-scale.json`
+- `experiments/html_semantic/evidence/post-release-paired-writer-scale.json`

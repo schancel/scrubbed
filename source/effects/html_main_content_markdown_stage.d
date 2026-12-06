@@ -39,6 +39,7 @@ import effects.html_main_content : HtmlMainContentOutputLimit, MainContentStatus
 import effects.html_main_content_markdown : extractMainContentMarkdown,
     MainContentMarkdownResult;
 import effects.html_markdown : HtmlMarkdownOutputLimit, MarkdownRenderOptions;
+import effects.html_metadata_annotation : annotateHtmlMetadataFromTree;
 import effects.html_tree : HtmlFailureReason, checkedHtmlByteLimit,
     defaultExtractHtmlBytes, parseHtml;
 import stages.contract : PassMode, ResourceDeclaration, StageDecision,
@@ -56,13 +57,15 @@ private class HtmlMainContentMarkdownConfiguration : StageConfiguration {
     bool gfmHeaderlessTables;
     bool gfmTableSpans;
     bool preserveJoinControls;
+    bool annotateSourceMetadata;
     this(string charset, size_t byteLimit, bool gfmHeaderlessTables, bool gfmTableSpans,
-            bool preserveJoinControls) immutable {
+            bool preserveJoinControls, bool annotateSourceMetadata) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.gfmHeaderlessTables = gfmHeaderlessTables;
         this.gfmTableSpans = gfmTableSpans;
         this.preserveJoinControls = preserveJoinControls;
+        this.annotateSourceMetadata = annotateSourceMetadata;
     }
 }
 
@@ -86,6 +89,12 @@ private StageDecision applyHtmlMainContentMarkdown(StageDocument input,
         }
         return StageDecision.quarantine(reason);
     }
+    // Match the sequential operation order (including annotation errors),
+    // but keep metadata local until extraction succeeds. A quarantine returns
+    // the original stage input rather than partially committed annotation.
+    auto metadata = input.metadata;
+    if (configured.annotateSourceMetadata)
+        metadata = annotateHtmlMetadataFromTree(metadata, outcome.tree);
     MainContentMarkdownResult result;
     try result = extractMainContentMarkdown(outcome.tree, MarkdownRenderOptions(
         gfmHeaderlessTables: configured.gfmHeaderlessTables,
@@ -104,10 +113,8 @@ private StageDecision applyHtmlMainContentMarkdown(StageDocument input,
     if (result.status != MainContentStatus.selected &&
             result.status != MainContentStatus.selectedStructuredData)
         return StageDecision.quarantine(result.status.to!string);
+    input.metadata = metadata;
     input.content = new Content([ContentPiece.own(cast(const(ubyte)[]) result.markdown)]);
-    // `input.metadata` (written by any prior stage) passes through
-    // completely untouched: this stage never reads or writes it, matching
-    // `html-main-content`'s own metadata handling.
     return StageDecision.map(input);
 }
 
@@ -123,9 +130,11 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
     const gfmTableSpans = spans !is null && spans.asBoolean;
     auto joinControls = "preserve-join-controls" in options;
     const preserveJoinControls = joinControls !is null && joinControls.asBoolean;
+    auto annotate = "annotate-source-metadata" in options;
+    const annotateSourceMetadata = annotate !is null && annotate.asBoolean;
     return ConfiguredStageTransform(&applyHtmlMainContentMarkdown,
         new immutable HtmlMainContentMarkdownConfiguration(charset, byteLimit, gfmHeaderlessTables, gfmTableSpans,
-            preserveJoinControls));
+            preserveJoinControls, annotateSourceMetadata));
 }
 
 static this() {
@@ -138,7 +147,8 @@ static this() {
          OptionDeclaration("max-html-bytes", OptionType.integer),
          OptionDeclaration("gfm-headerless-tables", OptionType.boolean),
          OptionDeclaration("gfm-table-spans", OptionType.boolean),
-         OptionDeclaration("preserve-join-controls", OptionType.boolean)], null, null, &factory,
+         OptionDeclaration("preserve-join-controls", OptionType.boolean),
+         OptionDeclaration("annotate-source-metadata", OptionType.boolean)], null, null, &factory,
         FilterPlacement.none, StageCardinality.oneToOne, SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
     registration.producesHtmlShape = HtmlOutputShape.nonHtml;

@@ -600,13 +600,22 @@ private bool titleWithSuffix(string title,string description) pure {
 
 /// A title claim cannot borrow a byline, date, unrelated microdata role or
 /// interactive/independent semantic role merely because its string matches.
-private bool titleClaimRoleSafe(const ref HtmlNode node, bool heading) pure {
+private bool titleClaimRoleSafe(const ref HtmlNode node, bool heading,
+        bool declaredMeta=false) pure {
     const item=attribute(node,"itemprop"),role=attribute(node,"role");
     if(item.length && !(heading&&asciiEqual(item,"headline")))return false;
     if(role.length && !(heading&&asciiEqual(role,"heading")))return false;
-    foreach(ref const a;node.attributes)
-        if(a.name=="itemscope" || a.name=="itemtype" || a.name=="itemref" ||
-           a.name=="itemid")return false;
+    foreach(ref const a;node.attributes) {
+        // Source RDFa and alternate HTML control/metadata claims are not
+        // transparent a second time merely because their text happens to
+        // equal the publication title. Reject presence, including empty.
+        foreach(key;["itemscope","itemtype","itemref","itemid","http-equiv",
+                "charset","typeof","about","rel","resource","rev","vocab",
+                "prefix","datatype"])
+            if(a.name==key)return false;
+        if(!declaredMeta&&(a.name=="name"||a.name=="property"||a.name=="content"))
+            return false;
+    }
     return true;
 }
 
@@ -614,8 +623,10 @@ private bool publicationMetaRoleSafe(const ref HtmlNode node,bool byProperty) pu
     // A single element with contradictory metadata roles is not two
     // independent corroborating witnesses. Do not interpret arbitrary dual
     // property/name declarations, even when one value matches the title.
-    return titleClaimRoleSafe(node,false) &&
-        !attribute(node,byProperty?"name":"property").length;
+    if(!titleClaimRoleSafe(node,false,true))return false;
+    foreach(ref const a;node.attributes)
+        if(a.name==(byProperty?"name":"property"))return false;
+    return true;
 }
 
 private string duplicatePublicationTitle(const ref HtmlTree source,
@@ -723,6 +734,10 @@ private bool duplicatePathSafe(const ref HtmlTree source,const ref SemanticAnaly
                 facts.nodes[p].has(SemanticNodeFlag.articleBody) ||
                 responsiveVisibilityAmbiguity(source.nodes[p]) ||
                 attribute(source.nodes[p],"itemprop").length ||
+                attribute(source.nodes[p],"property").length ||
+                attribute(source.nodes[p],"typeof").length ||
+                attribute(source.nodes[p],"about").length ||
+                attribute(source.nodes[p],"resource").length ||
                 hasToken(attribute(source.nodes[p],"role"),"form"))return false;
         auto next=source.nodes[p].parentIndex;if(next!=none&&next>=p)return false;p=next;
     }
@@ -811,8 +826,9 @@ private bool listPathSafe(const ref HtmlTree source,const ref SemanticAnalysis f
         if(blocked(source,facts,p,none,false,outerForm) ||
            facts.nodes[p].has(SemanticNodeFlag.articleBody) ||
            responsiveVisibilityAmbiguity(source.nodes[p]) ||
-           attribute(source.nodes[p],"itemprop").length ||
-           attribute(source.nodes[p],"role").length)return false;
+           !titleClaimRoleSafe(source.nodes[p], p==root &&
+               (source.nodes[p].name=="h1"||source.nodes[p].name=="h2"||
+                source.nodes[p].name=="h3"||source.nodes[p].name=="h4")))return false;
         if(next!=none && next>=p)return false;
         p=next;
     }
@@ -1264,6 +1280,10 @@ unittest {
     // Exact equivalent bodies cannot borrow identity from separate semantic
     // article scopes, dialogs, Product or reader contexts.
     foreach(bad;[
+        page("<meta property='og:type' content='article'><meta property='og:title' http-equiv='refresh' content='"~title~"'>",
+            formOpen,body,formClose,safeOpen,body,safeClose),
+        page(head,formOpen,body,formClose,"<section><h2 property='article:published_time'>"~title~"</h2>",body,safeClose),
+        page(head,formOpen,body,formClose,"<section><h2><span typeof='Person'>"~title~"</span></h2>",body,safeClose),
         page(head,formOpen,body,formClose,"<div class='d-none d-md-block'>"~safeOpen,body,safeClose~"</div>"),
         page(head,formOpen,body,formClose,"<section><h2 itemprop='author'>"~title~"</h2>",body,safeClose),
         page("<meta property='og:type' content='article'><meta property='og:title' itemprop='author' content='"~title~"'>",
@@ -1338,6 +1358,9 @@ unittest {
     assert(!completeSelectedNativeListFromFacts(good.tree,facts,old.status,old.node,[old.node]).sourceNodes.length);
     foreach(bad;[
         page("<meta property='og:type' content='article'><meta property='og:title' itemprop='author' content='"~title~"'>",h,list),
+        page("<meta property='og:type' content='article'><meta property='og:title' http-equiv='refresh' content='"~title~"'>",h,list),
+        page(head,"<h3 property='article:published_time'>"~title~"</h3>",list),
+        page(head,"<h3><span typeof='Person'>"~title~"</span></h3>",list),
         page(head,"<h3 itemprop='author'>"~title~"</h3>",list),
         page(head,"<h3><span itemprop='author'>"~title~"</span></h3>",list),
         page("",h,list),

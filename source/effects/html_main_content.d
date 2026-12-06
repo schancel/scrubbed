@@ -2289,6 +2289,22 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
 /// when explicitly requested, while retaining every extraction/size bound.
 MainContentResult extractMainContent(const ref HtmlTree tree, bool includeComments,
         ExtractionMode mode, bool preserveJoinControls) pure {
+    return extractMainContentImpl(tree, includeComments, mode, preserveJoinControls, null);
+}
+
+/// Package-only, exact selected-winner projection. The same selector owns
+/// and uses the original sibling/consent indexes; only an explicit mapped
+/// caller materializes the final winning subtree with those existing facts.
+package(effects) MainContentResult extractMainContentWithSourceNodes(
+        const ref HtmlTree tree, bool includeComments, ExtractionMode mode,
+        bool preserveJoinControls, out SelectedContentWithSourceNodes mapped) pure {
+    scope(failure) mapped = SelectedContentWithSourceNodes.init;
+    return extractMainContentImpl(tree, includeComments, mode, preserveJoinControls, &mapped);
+}
+
+private MainContentResult extractMainContentImpl(const ref HtmlTree tree, bool includeComments,
+        ExtractionMode mode, bool preserveJoinControls,
+        scope SelectedContentWithSourceNodes* mapped) pure {
     MainContentResult result;
     const n = tree.nodes.length;
     if (n == 0) {
@@ -2523,6 +2539,9 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
             result.node = alternative.node;
             result.score = alternative.score;
             result.text = alternativeText;
+            if (mapped !is null)
+                mapped.tree = selectedContentTreeWithSiblings(tree, result.node, mode, prev, next,
+                    consent, null, &mapped.sourceNodes);
             return result;
         }
         thresholdFallback = true;
@@ -2915,6 +2934,9 @@ MainContentResult extractMainContent(const ref HtmlTree tree, bool includeCommen
     result.node = best.node;
     result.score = best.score;
     result.text = collapsing.writer.bytes.idup;
+    if (mapped !is null)
+        mapped.tree = selectedContentTreeWithSiblings(tree, result.node, mode, prevSibling, nextSibling,
+            consent, null, &mapped.sourceNodes);
     return result;
 }
 
@@ -4955,4 +4977,38 @@ unittest {
     assert(noLdProse.isParsed);
     auto emptyLd = extractMainContent(noLdProse.tree, false, ExtractionMode.standard, true);
     assert(emptyLd.status != MainContentStatus.selectedStructuredData && emptyLd.text.length == 0);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.array : replicate;
+    // Exercise the generic short-winner recovery's early selected return,
+    // not just the ordinary winner at the end of the selector. The generic
+    // untyped wrapper has no positive keywords, so the explicit-body
+    // runner-up path cannot authorize it.
+    auto html = "<body><p class='content'>" ~ "SHORT ISOLATED TEXT. ".replicate(4) ~
+        "</p><div><p>" ~ "A civic report records details. ".replicate(4) ~
+        "</p><p>" ~ "Another witness provides facts. ".replicate(4) ~ "</p></div></body>";
+    auto parsed = parseHtml(cast(const(ubyte)[]) html);
+    assert(parsed.isParsed);
+    auto previous = extractMainContent(parsed.tree, false);
+    assert(previous.status == MainContentStatus.selected && previous.candidates.length);
+    assert(previous.candidates[0].textLength < minSelectableTextBytes &&
+        parsed.tree.nodes[previous.node].name == "div" &&
+        keywordScoreFor(parsed.tree.nodes[previous.node]) == 0);
+    SelectedContentWithSourceNodes mapped;
+    auto observed = extractMainContentWithSourceNodes(parsed.tree, false,
+        ExtractionMode.standard, false, mapped);
+    assert(observed == previous);
+    auto expected = selectedContentTreeWithSourceNodes(parsed.tree, previous.node);
+    assert(mapped.tree.nodes == expected.tree.nodes &&
+        mapped.tree.observedBytes == expected.tree.observedBytes &&
+        mapped.sourceNodes == expected.sourceNodes);
+    // A later call which does not select a DOM root must clear all prior map
+    // data; the mode-specific selector's original abstention is authoritative.
+    auto precise = extractMainContent(parsed.tree, false, ExtractionMode.precision);
+    observed = extractMainContentWithSourceNodes(parsed.tree, false,
+        ExtractionMode.precision, false, mapped);
+    assert(observed == precise && precise.status != MainContentStatus.selected);
+    assert(!mapped.tree.nodes.length && !mapped.sourceNodes.length);
 }

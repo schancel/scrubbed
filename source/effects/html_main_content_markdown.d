@@ -48,7 +48,7 @@
 /// never there.
 module effects.html_main_content_markdown;
 
-import effects.html_main_content : ExtractionMode, extractMainContent,
+import effects.html_main_content : ExtractionMode, extractMainContent, extractMainContentWithSourceNodes,
     HtmlMainContentOutputLimit, MainContentCandidate, MainContentStatus,
     sectioningBlockTag, selectedContentTree, selectedContentTreeWithSourceNodes,
     SelectedContentWithSourceNodes, independentNewsArticleFallbackText;
@@ -153,7 +153,9 @@ package(effects) MainContentMarkdownResult extractMainContentMarkdownWithSourceN
 private MainContentMarkdownResult extractMainContentMarkdownImpl(
         const ref HtmlTree tree, const MarkdownRenderOptions options,
         ExtractionMode mode, scope SelectedContentWithSourceNodes* mapped) pure {
-    auto selection = extractMainContent(tree, true, mode, options.preserveJoinControls);
+    auto selection = mapped is null ?
+        extractMainContent(tree, true, mode, options.preserveJoinControls) :
+        extractMainContentWithSourceNodes(tree, true, mode, options.preserveJoinControls, *mapped);
     MainContentMarkdownResult result;
     result.status = selection.status;
     result.node = selection.node;
@@ -165,11 +167,10 @@ private MainContentMarkdownResult extractMainContentMarkdownImpl(
         if (mapped is null)
             content = selectedContentTree(tree, selection.node, mode);
         else {
-            *mapped = selectedContentTreeWithSourceNodes(tree, selection.node, mode);
             content = mapped.tree;
             // Renderer takes the tree as const. Only node names are adapted,
             // so the attributes/strings can remain borrowed from this owned
-            // projection and there is no second pruning/index traversal.
+            // projection and there is no second pruning or index traversal.
             content.nodes = content.nodes.dup;
         }
         foreach (ref node; content.nodes)

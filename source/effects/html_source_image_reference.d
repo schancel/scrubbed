@@ -130,18 +130,36 @@ private uint corroboratedWidthCandidates(string set,string target) pure {
 
 private bool ambiguousPath(const ref HtmlNode node) pure {
     foreach(tag;["nav","aside","header","footer","form","dialog","button","template","iframe",
-                  "object","embed","canvas","summary","details"])
+                  "object","embed","canvas","summary","details","textarea","select","input",
+                  "video","audio","label"])
         if(node.name==tag)return true;
     foreach(marker;["related","related-content","related_content","sidebar","side-column","right-column",
                      "comments","comment","comment-list","reader-comments","advertisement","ad","sponsored",
-                     "hidden","visually-hidden","sr-only","d-none","tab-pane","tabpanel","modal","popover"])
+                     "commentlist","messageList","wp-block-comments","forum","forum-post",
+                     "hidden","is-hidden","visually-hidden","sr-only","display-none","d-none",
+                     "tab","tabs","tab-panel","tab_panel","tab-content","tab_content","tab-pane",
+                     "tab_pane","page-tabs","page_tabs","collapse","collapsed","tabpanel",
+                     "side-col","side_col","side_column","right-col","right_col","right_column",
+                     "related-links","related-articles","related_articles","recommended-content",
+                     "recommendations","modal","popover","dialog"])
         if(token(attribute(node,"class"),marker)||token(attribute(node,"id"),marker))return true;
+    // Match explicit reader/side/presentation aliases already denied by the
+    // native document-support authority. Do not infer from arbitrary substrings.
+    const label=attribute(node,"aria-label");
+    foreach(marker;["sidebar","related","recommended","recommendations","sponsored","advertisement",
+                    "comments","comment","forum"])
+        if(token(label,marker))return true;
+    if(token(label,"column")&&(token(label,"side")||token(label,"right")))return true;
+    const id=attribute(node,"id");
+    if(id.length>5&&sameAscii(id[0..5],"tabs-"))return true;
     auto role=attribute(node,"role");
     if(role.length && !((node.name=="img"&&role=="img")||(node.name=="figure"&&role=="figure")||
             (node.name=="a"&&role=="link")||role=="main"||role=="article"||role=="group"||role=="region"))return true;
     foreach(ref const attr;node.attributes){
         if(attr.name=="hidden"||attr.name=="popover"||attr.name=="aria-modal"||
-                attr.name=="contenteditable"||attr.name=="aria-haspopup")return true;
+                attr.name=="contenteditable"||attr.name=="aria-haspopup"||attr.name=="popovertarget"||
+                attr.name=="aria-controls"||attr.name=="tabindex"||
+                (attr.name=="aria-expanded"&&sameAscii(attr.value,"false")))return true;
         if(attr.name=="aria-hidden"&&!sameAscii(attr.value,"false"))return true;
         if(attr.name.length>2&&attr.name[0..2]=="on")return true;
     }

@@ -2563,6 +2563,13 @@ unittest {
     foreach (negative;[
         page.replace("lazyload","unknown-loader"), page.replace(" 900w"," 100w"),
         page.replace("<figure>","<figure hidden>"), page.replace("<figure>","<figure class='related-content'>"),
+        page.replace("<figure>","<figure class='messageList'>"),
+        page.replace("<figure>","<figure class='commentlist'>"),
+        page.replace("<figure>","<figure class='right_column'>"),
+        page.replace("<figure>","<figure aria-label='Related reports'>"),
+        page.replace("<figure>","<figure id='wp-block-comments'>"),
+        page.replace("<figure>","<figure aria-label='Right column'>"),
+        page.replace("<figure>","<figure aria-controls='some-panel'>"),
         page.replace("<figure>","<figure><article>").replace("</figure>","</article></figure>"),
         page.replace("<article>","<div>").replace("</article>","</div>"),
         page.replace("<figure>","<figure itemscope itemtype='https://schema.org/Product'>")

@@ -142,6 +142,11 @@ private auto planFor(string stage) {
     // source/structure options are a distinct mode, not conflated with them.
     if (original == "ownership-all-source" || original == "ownership-fused-source-render")
         extraOptions ~= `,"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true`;
+    import experiments.html_semantic.generalization_resource_modes : generalizationModeOptions;
+    if (auto generalized = generalizationModeOptions(original)) {
+        stage = "html-ownership-split";
+        extraOptions = generalized;
+    }
     auto spec = parseJobJson(`{"version":3,"stages":[` ~ prefix ~ `{"id":"bench","implementation":"` ~ stage ~
         `","options":{"charset":"UTF-8"` ~ extraOptions ~ `},"filters":[]}]}`);
     return compileJob(spec);

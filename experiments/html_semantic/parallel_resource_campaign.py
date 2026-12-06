@@ -23,7 +23,8 @@ from followup_resource_evaluation import (
 
 PROBE_DIR = Path(__file__).resolve().parent
 WORKTREE = PROBE_DIR.parent.parent
-PROBE_FILES = ("followup_resource_probe.d", "followup_gc_counter.d", "followup_lexbor_counter.d", "parallel_parse_counter.d")
+PROBE_FILES = ("followup_resource_probe.d", "followup_gc_counter.d", "followup_lexbor_counter.d",
+               "parallel_parse_counter.d", "generalization_resource_modes.d")
 ALLOWED_STAGES = {"html-main-content-markdown", "html-discussion-split",
                   "html-semantic-split", "html-metadata-annotate",
                   "metadata-article", "metadata-discussion", "html-markdown",
@@ -36,6 +37,11 @@ ALLOWED_STAGES = {"html-main-content-markdown", "html-discussion-split",
                   "ownership-default", "ownership-fused", "ownership-fused-source", "ownership-fused-source-render",
                   "ownership-editorial", "ownership-alternates", "ownership-region",
                   "ownership-discussion", "ownership-all", "ownership-all-source"}
+
+
+def is_allowed_stage(stage):
+    from generalization_resource_modes import generalized_stage_allowed
+    return stage in ALLOWED_STAGES or generalized_stage_allowed(stage)
 
 
 def checked(args, **kwargs):
@@ -59,7 +65,7 @@ def validate_modes(mode_specs, pairs, cycles, repetitions, cap):
         raise ValueError("need 2–10 distinct mode labels")
     if any(not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", name) for name in names):
         raise ValueError("invalid mode label")
-    if any(stage not in ALLOWED_STAGES for _, _, stage in mode_specs):
+    if any(not is_allowed_stage(stage) for _, _, stage in mode_specs):
         raise ValueError("unsupported benchmark stage")
     if not 1 <= cycles <= 100 or not 1 <= cap <= 40:
         raise ValueError("cycles/cap outside benchmark bounds")

@@ -1,0 +1,86 @@
+// Benchmark-only alias expansion. Every alias maps to a bounded, explicit
+// actual V3 ownership job; never reinterpret an unknown stage as a fallback.
+module experiments.html_semantic.generalization_resource_modes;
+
+private enum string owned = `,"owned-editorial":true`;
+private enum string region = `,"include-region-evidence":true`;
+private enum string alternates = `,"include-alternates":true`;
+private enum string graph = `,"include-discussion-graph":true`;
+private enum string annotate = `,"annotate-source-metadata":true`;
+private enum string sourceRender =
+    `,"source-url-from-record-key":true,"include-source-identity":true` ~
+    `,"gfm-headerless-tables":true,"gfm-table-spans":true,"preserve-join-controls":true`;
+
+private immutable string[] generalizedFlags = [
+    `,"recover-fragmented-editorial":true`,
+    `,"repair-source-table-headers":true`,
+    `,"generalize-alternates":true`,
+    `,"generalize-discussion":true`,
+    `,"reconcile-source-evidence":true`
+];
+
+/// Return empty only for aliases not understood here. A selected generalized
+/// full mode begins with all prior architecture options, then independently
+/// enables accepted experimental flags by finite bit mask. Mask 0 is exactly
+/// the previous ownership-all/source profiles.
+string generalizationModeOptions(string aliasName) pure {
+    import std.algorithm : startsWith;
+    switch (aliasName) {
+        case "ownership-owned-region": return owned ~ region;
+        case "ownership-generalized-editorial": return owned ~ generalizedFlags[0];
+        case "ownership-generalized-tables": return owned ~ region ~ generalizedFlags[1];
+        case "ownership-generalized-alternates": return alternates ~ generalizedFlags[2];
+        case "ownership-generalized-discussion": return graph ~ generalizedFlags[3];
+        case "ownership-generalized-metadata": return annotate ~ generalizedFlags[4];
+        case "ownership-generalized-metadata-source":
+            return annotate ~ sourceRender ~ generalizedFlags[4];
+        default: break;
+    }
+    enum fullPrefix = "ownership-gen-all-";
+    enum sourcePrefix = "ownership-gen-source-";
+    auto withSource = aliasName.startsWith(sourcePrefix);
+    string suffix;
+    if (withSource) suffix = aliasName[sourcePrefix.length .. $];
+    else if (aliasName.startsWith(fullPrefix)) suffix = aliasName[fullPrefix.length .. $];
+    else return null;
+    if (!suffix.length || suffix.length > 2 || (suffix.length > 1 && suffix[0] == '0')) return null;
+    uint mask;
+    foreach (ch; suffix) {
+        if (ch < '0' || ch > '9') return null;
+        mask = mask * 10 + cast(uint)(ch - '0');
+    }
+    if (mask >= (1u << generalizedFlags.length)) return null;
+    string options = annotate ~ owned ~ alternates ~ region ~ graph;
+    if (withSource) options ~= sourceRender;
+    return options ~ generalizedFlagOptions(mask);
+}
+
+/// Flags only, for independently built native compatibility fixtures that
+/// already enable and verify every prerequisite option.
+string generalizedFlagOptions(uint mask) pure {
+    import std.exception : enforce;
+    enforce(mask < (1u << generalizedFlags.length), "generalization mask out of range");
+    string options;
+    foreach (i, flag; generalizedFlags)
+        if (mask & (1u << i)) options ~= flag;
+    return options;
+}
+
+unittest {
+    import std.algorithm.searching : canFind;
+    auto old = generalizationModeOptions("ownership-gen-all-0");
+    assert(old == annotate ~ owned ~ alternates ~ region ~ graph);
+    assert(generalizationModeOptions("ownership-gen-source-0") == old ~ sourceRender);
+    auto one = generalizationModeOptions("ownership-gen-all-1");
+    assert(one == old ~ generalizedFlags[0]);
+    auto all = generalizationModeOptions("ownership-gen-all-31");
+    foreach (flag; generalizedFlags) assert(all.canFind(flag));
+    assert(generalizationModeOptions("ownership-generalized-tables") ==
+        owned ~ region ~ generalizedFlags[1]);
+    assert(generalizationModeOptions("ownership-generalized-metadata-source") ==
+        annotate ~ sourceRender ~ generalizedFlags[4]);
+    foreach (invalid; ["ownership-default", "ownership-gen-all-32",
+            "ownership-gen-all-01", "ownership-gen-all-", "ownership-gen-source-abc",
+            "ownership-gen-source-999"])
+        assert(!generalizationModeOptions(invalid).length);
+}

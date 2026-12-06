@@ -75,11 +75,12 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool recoverUnclassifiedEditorial;
     bool includeDocumentSupport;
     bool includePrimaryColumnSupport;
+    bool reconcileSourceEvidence;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
             bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeStructuredAlternates, bool generalizeDiscussion, bool repairSourceTableHeaders,
             bool recoverFragmentedEditorial, bool recoverUnclassifiedEditorial,
-            bool includeDocumentSupport, bool includePrimaryColumnSupport) immutable {
+            bool includeDocumentSupport, bool includePrimaryColumnSupport, bool reconcileSourceEvidence) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -98,6 +99,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.recoverUnclassifiedEditorial = recoverUnclassifiedEditorial;
         this.includeDocumentSupport = includeDocumentSupport;
         this.includePrimaryColumnSupport = includePrimaryColumnSupport;
+        this.reconcileSourceEvidence = reconcileSourceEvidence;
     }
 }
 
@@ -841,7 +843,7 @@ private StageDecision applyOwnershipSplit(StageDocument input,
     if (!document.semantic.valid) return StageDecision.quarantine("semanticInvalidTree");
     if (configured.annotateSourceMetadata)
         input = annotateHtmlMetadataFromTree(input, document.tree,
-            configured.sourceUrlFromRecordKey, configured.includeSourceIdentity);
+            configured.sourceUrlFromRecordKey, configured.includeSourceIdentity, configured.reconcileSourceEvidence);
     try return independentDiscussionSplitWithFacts(input, document.tree, document.semantic,
         configured.renderOptions, ownershipSplitStageKeyV1, configured);
     catch (HtmlMainContentOutputLimit) return StageDecision.quarantine("outputLimit");
@@ -857,6 +859,8 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto annotate = "annotate-source-metadata" in options;
     auto sourceContext = "source-url-from-record-key" in options;
     auto sourceIdentity = "include-source-identity" in options;
+    auto reconcileSource = "reconcile-source-evidence" in options;
+    bool enableReconcileSource = reconcileSource !is null && reconcileSource.asBoolean;
     auto evidence = "include-region-evidence" in options;
     auto graph = "include-discussion-graph" in options;
     auto alternates = "include-alternates" in options;
@@ -894,7 +898,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     bool annotateSource = annotate !is null && annotate.asBoolean;
     bool urlContext = sourceContext !is null && sourceContext.asBoolean;
     bool identity = sourceIdentity !is null && sourceIdentity.asBoolean;
-    enforce(annotateSource || (!urlContext && !identity),
+    enforce(annotateSource || (!urlContext && !identity && !enableReconcileSource),
         "source metadata options require annotate-source-metadata");
     auto renderOptions = MarkdownRenderOptions(
         gfmHeaderlessTables: headerless !is null && headerless.asBoolean,
@@ -906,7 +910,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
             editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeStructured, enableGeneralizeDiscussion, enableRepairHeaders,
-            enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport));
+            enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport, enableReconcileSource));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -967,6 +971,7 @@ static this() {
          OptionDeclaration("gfm-table-spans", OptionType.boolean),
          OptionDeclaration("preserve-join-controls", OptionType.boolean),
          OptionDeclaration("annotate-source-metadata", OptionType.boolean),
+         OptionDeclaration("reconcile-source-evidence", OptionType.boolean),
          OptionDeclaration("source-url-from-record-key", OptionType.boolean),
          OptionDeclaration("include-source-identity", OptionType.boolean),
          OptionDeclaration("include-region-evidence", OptionType.boolean),
@@ -2171,5 +2176,22 @@ unittest {
             assert(sectionPayload(negativeBase[0].payload,ownershipRegionSectionV1)==
                 sectionPayload(negative[0].payload,ownershipRegionSectionV1));
         }
+    }
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import job.json : parseJobJson;
+    import std.exception : assertThrown;
+    enum prefix = `{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":`;
+    enum suffix = `,"filters":[]}]}`;
+    foreach (flag; ["recover-fragmented-editorial", "recover-unclassified-editorial",
+            "repair-source-table-headers", "include-document-support", "include-primary-column-support",
+            "generalize-alternates", "generalize-structured-alternates",
+            "generalize-discussion", "reconcile-source-evidence"]) {
+        auto invalid = parseJobJson(prefix ~ "{\"" ~ flag ~ "\":true}" ~ suffix);
+        assertThrown(compileJob(invalid));
+        auto explicitOff = parseJobJson(prefix ~ "{\"" ~ flag ~ "\":false}" ~ suffix);
+        compileJob(explicitOff); // false must not activate or require its predecessor
     }
 }

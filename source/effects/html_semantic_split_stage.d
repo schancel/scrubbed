@@ -5,7 +5,8 @@ module effects.html_semantic_split_stage;
 import content.pieces : Content, ContentPiece;
 import domain.document : OutputName;
 import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructuredSectionsAggregatePayloadBytes;
-import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1;
+import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1,
+    extractGeneralizedDiscussionBlocksFromFacts;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
 import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, SelectedContentWithSourceNodes;
@@ -66,9 +67,10 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool includeAlternates;
     bool ownedEditorial;
     bool generalizeAlternates;
+    bool generalizeDiscussion;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
-            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates) immutable {
+            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeDiscussion) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -80,6 +82,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.includeAlternates = includeAlternates;
         this.ownedEditorial = ownedEditorial;
         this.generalizeAlternates = generalizeAlternates;
+        this.generalizeDiscussion = generalizeDiscussion;
     }
 }
 
@@ -264,7 +267,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         const(HtmlTree)* source = null, const(SemanticAnalysis)* facts = null,
         bool includeRegionEvidence = false, bool includeDiscussionGraph = false,
         string alternateEvidence = null, bool protectedAlternateReroute = false,
-        bool* protectedRetentionFailed = null) pure {
+        bool* protectedRetentionFailed = null, bool generalizeDiscussion = false) pure {
     if (protectedAlternateReroute && protectedRetentionFailed !is null) *protectedRetentionFailed = true;
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
@@ -396,7 +399,7 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                 auto budget = ownershipEvidenceBudget(child, aggregate);
                 string evidence;
                 if (source !is null && facts !is null) {
-                    auto graph = buildDiscussionGraphFromFacts(*source, *facts, region);
+                    auto graph = buildDiscussionGraphFromFacts(*source, *facts, region, generalizeDiscussion);
                     if (graph.valid) evidence = encodeDiscussionGraphV1(graph, budget);
                     else evidence = `{"version":"discussion-graph:v1","status":"invalid-source-map"}`;
                 }
@@ -487,7 +490,9 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         const ref HtmlTree source, const ref SemanticAnalysis analysis,
         const MarkdownRenderOptions options, string stageKey,
         immutable(OwnershipSplitConfiguration) ownership = null, bool allowProtectedReroute = true) pure {
-    auto result = ownership !is null && ownership.includeDiscussionGraph ?
+    auto result = ownership !is null && ownership.generalizeDiscussion ?
+        extractGeneralizedDiscussionBlocksFromFacts(source, analysis) :
+        ownership !is null && ownership.includeDiscussionGraph ?
         extractDiscussionBlocksArchitectureFromFacts(source, analysis) : extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (!analysis.valid) return StageDecision.quarantine("semanticInvalidTree");
@@ -656,7 +661,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     auto decision = splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
         ownership !is null && ownership.includeRegionEvidence,
         ownership !is null && ownership.includeDiscussionGraph, alternateEvidence, protectedAlternateReroute,
-        &protectedRetentionFailed);
+        &protectedRetentionFailed, ownership !is null && ownership.generalizeDiscussion);
     // No protected primary replacement is committed unless the complete
     // alternate section and every child fit atomically. Retry the original
     // source projection once, without excluding the control, if not.
@@ -757,6 +762,10 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto alternates = "include-alternates" in options;
     auto editorial = "owned-editorial" in options;
     auto generalizeAlternates = "generalize-alternates" in options;
+    auto generalizeDiscussion = "generalize-discussion" in options;
+    bool enableGeneralizeDiscussion = generalizeDiscussion !is null && generalizeDiscussion.asBoolean;
+    enforce(!enableGeneralizeDiscussion || (graph !is null && graph.asBoolean),
+        "generalize-discussion requires include-discussion-graph");
     bool enableGeneralizeAlternates = generalizeAlternates !is null && generalizeAlternates.asBoolean;
     enforce(!enableGeneralizeAlternates || (alternates !is null && alternates.asBoolean),
         "generalize-alternates requires include-alternates");
@@ -774,7 +783,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
-            editorial !is null && editorial.asBoolean, enableGeneralizeAlternates));
+            editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeDiscussion));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -839,6 +848,7 @@ static this() {
          OptionDeclaration("include-source-identity", OptionType.boolean),
          OptionDeclaration("include-region-evidence", OptionType.boolean),
          OptionDeclaration("include-discussion-graph", OptionType.boolean),
+         OptionDeclaration("generalize-discussion", OptionType.boolean),
          OptionDeclaration("include-alternates", OptionType.boolean),
          OptionDeclaration("generalize-alternates", OptionType.boolean),
          OptionDeclaration("owned-editorial", OptionType.boolean)],

@@ -103,7 +103,7 @@ private bool blocked(const ref HtmlTree source, const ref SemanticAnalysis facts
 /// about which DOM copy is visible, not permission to remove a copy. The
 /// experimental expansion abstains; it never chooses visibility from CSS
 /// classes alone. Detection is language/vendor independent.
-private bool responsiveVisibilityAmbiguity(const ref HtmlNode node) pure {
+package bool responsiveVisibilityAmbiguity(const ref HtmlNode node) pure {
     foreach (field; ["class","id"]) {
         const value = attribute(node,field);
         size_t at;
@@ -162,7 +162,7 @@ private bool rendererHiddenPath(const ref HtmlTree source, size_t i, size_t root
     return false;
 }
 
-private size_t unicodeUnits(string text) pure nothrow @nogc {
+package size_t unicodeUnits(string text) pure nothrow @nogc {
     import std.uni : isSpace, isControl, isFormat;
     import std.utf : decode, UseReplacementDchar;
     size_t units;
@@ -176,7 +176,7 @@ private size_t unicodeUnits(string text) pure nothrow @nogc {
 // Page-level article declaration plus an independent visible title witness
 // can justify a better *unclassified* compatibility selection; it cannot
 // prove who owns the selected generic DOM wrapper or its source metadata.
-private string normalizedTitle(string value) pure {
+package string normalizedTitle(string value) pure {
     import std.array : appender;
     import std.utf : decode, UseReplacementDchar;
     import std.uni : isSpace;
@@ -619,7 +619,7 @@ private bool titleClaimRoleSafe(const ref HtmlNode node, bool heading,
     return true;
 }
 
-private bool publicationMetaRoleSafe(const ref HtmlNode node,bool byProperty) pure {
+package bool publicationMetaRoleSafe(const ref HtmlNode node,bool byProperty) pure {
     // A single element with contradictory metadata roles is not two
     // independent corroborating witnesses. Do not interpret arbitrary dual
     // property/name declarations, even when one value matches the title.
@@ -680,7 +680,7 @@ private string duplicatePublicationTitle(const ref HtmlTree source,
         titleWithSuffix(title,description) ? description : null;
 }
 
-private string duplicateVisibleHeading(const ref HtmlTree source,
+package string duplicateVisibleHeading(const ref HtmlTree source,
         const ref SemanticAnalysis facts,size_t heading) pure {
     const end=facts.nodes[heading].subtreeEnd;
     if(end<=heading || end>source.nodes.length ||

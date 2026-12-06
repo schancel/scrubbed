@@ -167,9 +167,9 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
     <h3 class="comparison-heading">Individual stages vs. common tools</h3>
     <div class="stats stage-comparisons">
         <div class="stat-card">
-            <span class="big">5&ndash;8.6&times;</span>
-            <span class="label">HTML &rarr; Markdown speed vs. Trafilatura, rs-trafilatura &amp; readability</span>
-            <p>400 real web pages (51.9&nbsp;MiB): scrubbed&nbsp;1.4.0 ran in <strong>0.74s</strong> (1t, 44&nbsp;MiB) / <strong>0.43s</strong> (4t, 51&nbsp;MiB) vs. Trafilatura&nbsp;2.4.0 (3.69s, 72&nbsp;MiB), Rust rs-trafilatura&nbsp;0.2.2 (3.61s, 30&nbsp;MiB), and readability-lxml + markdownify (3.41s, 62&nbsp;MiB). C++ Resiliparse&nbsp;2.1.0 plain-text ran in 0.47s (41&nbsp;MiB).</p>
+            <span class="big">6&ndash;11.6&times;</span>
+            <span class="label">HTML &rarr; Markdown / text vs. Trafilatura, rs-trafilatura &amp; Resiliparse</span>
+            <p>400 real web pages (51.9&nbsp;MiB): scrubbed&nbsp;1.5.0 ran in <strong>0.58s</strong> (1t plain) / <strong>0.31s</strong> (4t plain) / <strong>0.32s</strong> (4t Markdown) vs. C++ Resiliparse&nbsp;2.1.0 plain-text (0.58s, 45&nbsp;MiB), Trafilatura&nbsp;2.4.0 (3.69s, 72&nbsp;MiB), Rust rs-trafilatura&nbsp;0.2.2 (3.61s, 30&nbsp;MiB), and readability-lxml + markdownify (3.41s, 62&nbsp;MiB).</p>
         </div>
         <div class="stat-card">
             <span class="big">83.6% F1</span>
@@ -202,9 +202,9 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
             <p>Writing 100,000 high-entropy ZSTD rows (57.7&nbsp;MB): scrubbed peaked at 11.9&nbsp;MiB RSS (2.13s; 9.0&nbsp;MiB in v1.4.0) vs. PyArrow&nbsp;25.0.1 at 82.9&nbsp;MiB (3.39s, including interpreter startup). Every cell verified reciprocally with PyArrow&nbsp;25.0.1 and DuckDB&nbsp;1.5.6. <a href="https://github.com/schancel/scrubbed/blob/main/docs/post-release-runtime-performance.md" target="_blank" rel="noopener">Methodology</a>.</p>
         </div>
         <div class="stat-card">
-            <span class="big">5.5&times; / 11.9 MiB</span>
-            <span class="label">WARC/1.1 extraction (D library) vs. warcio + Trafilatura &amp; fastwarc + Resiliparse</span>
-            <p>400 gzipped WARC/1.1 HTTP records (11.4&nbsp;MiB HTML): scrubbed's <code>warc-reader</code> library ran in <strong>0.248s</strong> / <strong>11.9&nbsp;MiB</strong> RSS vs. warcio&nbsp;1.8.2 + Trafilatura&nbsp;2.4.0 (1.363s / 45.2&nbsp;MiB) and fastwarc&nbsp;2.1.0 + Resiliparse&nbsp;2.1.0 (0.163s / 25.7&nbsp;MiB).</p>
+            <span class="big">1.33&times; / 9.7 MiB</span>
+            <span class="label">WARC/1.1 extraction (D library) vs. fastwarc + Resiliparse &amp; warcio + Trafilatura</span>
+            <p>400 gzipped WARC/1.1 HTTP records (11.4&nbsp;MiB HTML): scrubbed&nbsp;1.5.0's <code>warc-reader</code> + zero-copy Lexbor tree ran in <strong>0.115s</strong> / <strong>9.7&nbsp;MiB</strong> RSS vs. fastwarc&nbsp;2.1.0 + Resiliparse&nbsp;2.1.0 (0.153s / 28.2&nbsp;MiB) and warcio&nbsp;1.8.2 + Trafilatura&nbsp;2.4.0 (1.363s / 45.2&nbsp;MiB).</p>
         </div>
     </div>
 
@@ -212,6 +212,7 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
     <ul>
         <li>Main-content or full-page Markdown export, preserving headings, tables, lists, links, and emphasis.</li>
         <li>Opt-in ownership-aware HTML splitting (<code>html-ownership-split</code>) separating editorial articles, reader discussions, forums, and structured evidence sections (<code>semantic-document:v1</code>, <code>ownership-region:v1</code>, <code>alternate-representations:v1</code>, <code>discussion-graph:v1</code>).</li>
+        <li>Deterministic structured field extraction (<code>html-structured-extract</code>) across Schema.org JSON-LD, HTML Microdata, meta tags, EN/ES heuristics, and declarative CSS/regex <code>field-specs</code> (15,356&nbsp;docs/s standalone; 5,149&nbsp;docs/s in a full 5-stage JSONL pass with inline <code>_scrubbed.fields</code> and opt-in <code>pii-four-class</code> <code>mode=text:redact</code>).</li>
         <li>Bounded CLI JSONL split-fanout (<code>--jsonl-split-fanout</code>) with per-child <code>document-metadata:v2</code> sidecars and atomic per-root quarantine.</li>
         <li>Bounded native Parquet export and verification (<code>columnar-export</code> / <code>columnar-verify</code>) with streaming RSS bounds and PyArrow/DuckDB reciprocal interop.</li>
         <li>PII report, mask, and redact modes for email, phone, card, and IPv4 data.</li>
@@ -233,11 +234,11 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
 
     <h2 id="install">Install</h2>
     <noscript>
-        <p>JavaScript is only used to switch installation commands. See the <a href="https://github.com/schancel/scrubbed#installing-a-prebuilt-binary">installation guide</a> or download a package from the <a href="https://github.com/schancel/scrubbed/releases/tag/v1.4.0">v1.4.0 release</a>.</p>
+        <p>JavaScript is only used to switch installation commands. See the <a href="https://github.com/schancel/scrubbed#installing-a-prebuilt-binary">installation guide</a> or download a package from the <a href="https://github.com/schancel/scrubbed/releases/tag/v1.5.0">v1.5.0 release</a>.</p>
         <style>.install-picker { display: none; }</style>
     </noscript>
     <div class="install-picker">
-      <p id="install-summary">Choose your platform (latest release: <code>v1.4.0</code>).</p>
+      <p id="install-summary">Choose your platform (latest release: <code>v1.5.0</code>).</p>
       <p class="install-label">Platform</p>
       <div class="install-tabs" role="group" aria-label="Choose installation platform">
           <button type="button" data-platform="macos" aria-pressed="true">macOS</button>
@@ -245,7 +246,7 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
       </div>
       <pre id="install-command" aria-live="polite" aria-label="Installation command">brew install schancel/scrubbed/scrubbed</pre>
       <p id="install-note" class="note" aria-live="polite">Homebrew automatically adds the tap. Supports Apple Silicon with macOS 15 (Sequoia) or later.</p>
-      <p id="release-status" class="note">Need an archive, SHA256SUMS, SLSA attestations, or want to build from source? See <a href="https://github.com/schancel/scrubbed/releases/tag/v1.4.0">the v1.4.0 release downloads</a> and <a href="https://github.com/schancel/scrubbed#quick-start">quick start</a>.</p>
+      <p id="release-status" class="note">Need an archive, SHA256SUMS, SLSA attestations, or want to build from source? See <a href="https://github.com/schancel/scrubbed/releases/tag/v1.5.0">the v1.5.0 release downloads</a> and <a href="https://github.com/schancel/scrubbed#quick-start">quick start</a>.</p>
     </div>
 
     <h2 id="usage">Usage</h2>
@@ -319,7 +320,7 @@ scrubbed clean-web-document --input pages/ --output clean/ --threads 4</pre>
                 note: "Homebrew automatically adds the tap. Supports Apple Silicon with macOS 15 (Sequoia) or later."
             },
             linux: {
-                command: "curl -fLO \"https://github.com/schancel/scrubbed/releases/download/v1.4.0/scrubbed_1.4.0-1_$(dpkg --print-architecture).deb\"\nsudo apt install \"./scrubbed_1.4.0-1_$(dpkg --print-architecture).deb\"",
+                command: "curl -fLO \"https://github.com/schancel/scrubbed/releases/download/v1.5.0/scrubbed_1.5.0-1_$(dpkg --print-architecture).deb\"\nsudo apt install \"./scrubbed_1.5.0-1_$(dpkg --print-architecture).deb\"",
                 note: "Debian 12+ or Ubuntu 24.04+ on amd64/arm64. Omit sudo in a root shell."
             }
         };

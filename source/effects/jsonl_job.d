@@ -4,11 +4,14 @@ module effects.jsonl_job;
 import composition.compiler : CompiledJob;
 import composition.runtime_plan : RuntimeExecutionV1, RuntimePlanV1;
 import content.pieces : Content, ContentPiece;
-import domain.document : Document, OutputName, SourceLocator, DocumentViewOwner;
+import domain.document : Document, DocumentId, OutputName, SourceLocator,
+    DocumentViewOwner;
 import domain.document_metadata : DocumentMetadata;
 import effects.jsonl_stream : JsonlDecisionFailure, JsonlDecisionKind;
-import effects.runner : Parser, Sink, Source, SourceRecord, runEffects;
+import effects.runner : EffectFailure, Parser, Sink, Source, SourceRecord,
+    runEffects;
 import stages.contract : EventKind, StageEvent, TerminalSideOutput;
+import std.conv : to;
 
 /// One independently owned selected-field result. Side outputs remain ordered
 /// with the field and can be staged until the enclosing JSON record commits.
@@ -16,6 +19,24 @@ struct JsonlFieldOutcome {
     string text;
     TerminalSideOutput[] sideOutputs;
     DocumentMetadata metadata;
+}
+
+/// One independently owned child emitted by a split-aware JSONL job.
+struct JsonlChildOutcome {
+    DocumentId documentId;
+    DocumentId parentId;
+    size_t childOrdinal;
+    bool isChild;
+    string text;
+    TerminalSideOutput[] sideOutputs;
+    DocumentMetadata metadata;
+}
+
+/// Complete atomic outcome for one root record in split-fanout JSONL mode.
+struct JsonlFanoutOutcome {
+    bool quarantined;
+    string reason;
+    JsonlChildOutcome[] children;
 }
 
 private final class FieldSource : Source {
@@ -122,6 +143,96 @@ JsonlFieldOutcome runJsonlFieldOutcome(SourceLocator locator, string field,
     auto sink = new FieldSink;
     runEffects(source, new FieldParser(text.length), sink, plan, observe);
     return checkedOutcome(sink, plan.identity);
+}
+
+private final class FanoutFieldSink : Sink {
+    DocumentId rootId;
+    size_t maxChildren;
+    bool failed;
+    string failureReason;
+    JsonlChildOutcome[] children;
+
+    this(DocumentId rootId, size_t maxChildren) {
+        this.rootId = rootId;
+        this.maxChildren = maxChildren;
+    }
+
+    override void accept(StageEvent event) {
+        if (failed) return;
+        if (event.kind == EventKind.quarantined) {
+            failed = true;
+            failureReason = "quarantined:" ~ event.reason;
+            children = null;
+            return;
+        }
+        if (event.kind == EventKind.rejected) {
+            failed = true;
+            failureReason = "rejected:" ~ event.reason;
+            children = null;
+            return;
+        }
+        if (children.length >= maxChildren) {
+            failed = true;
+            failureReason = "childLimitExceeded:" ~ maxChildren.to!string;
+            children = null;
+            return;
+        }
+        auto mapped = cast(string) event.payload.content.copy;
+        auto parentId = event.isChild ? event.parentId : rootId;
+        auto ordinal = event.isChild ? event.childOrdinal : 0;
+        children ~= JsonlChildOutcome(
+            event.payload.document.id,
+            parentId,
+            ordinal,
+            event.isChild,
+            mapped,
+            event.sideOutputs.dup,
+            event.payload.metadata,
+        );
+    }
+}
+
+private JsonlFanoutOutcome checkedFanoutOutcome(FanoutFieldSink sink) {
+    if (sink.failed)
+        return JsonlFanoutOutcome(true, sink.failureReason, null);
+    if (sink.children.length == 0)
+        return JsonlFanoutOutcome(true, "emptyFanout", null);
+    return JsonlFanoutOutcome(false, null, sink.children);
+}
+
+/// Execute one selected field in bounded split-fanout mode. Any stage error,
+/// quarantine, reject, or child-limit overflow returns an atomic quarantine
+/// with zero children.
+JsonlFanoutOutcome runJsonlFieldFanout(SourceLocator locator, string field,
+        string text, const ref CompiledJob job, size_t maxChildren) {
+    if (!maxChildren)
+        return JsonlFanoutOutcome(true, "childLimitExceeded:0", null);
+    auto source = new FieldSource(locator, field, text);
+    auto sink = new FanoutFieldSink(DocumentId.from(locator), maxChildren);
+    try {
+        runEffects(source, new FieldParser(text.length), sink, job);
+    } catch (EffectFailure error) {
+        return JsonlFanoutOutcome(true, "stageFailure:" ~ error.msg, null);
+    } catch (Exception error) {
+        return JsonlFanoutOutcome(true, "stageFailure:" ~ error.msg, null);
+    }
+    return checkedFanoutOutcome(sink);
+}
+
+JsonlFanoutOutcome runJsonlFieldFanout(SourceLocator locator, string field,
+        string text, ref RuntimePlanV1 plan, size_t maxChildren) {
+    if (!maxChildren)
+        return JsonlFanoutOutcome(true, "childLimitExceeded:0", null);
+    auto source = new FieldSource(locator, field, text);
+    auto sink = new FanoutFieldSink(DocumentId.from(locator), maxChildren);
+    try {
+        runEffects(source, new FieldParser(text.length), sink, plan);
+    } catch (EffectFailure error) {
+        return JsonlFanoutOutcome(true, "stageFailure:" ~ error.msg, null);
+    } catch (Exception error) {
+        return JsonlFanoutOutcome(true, "stageFailure:" ~ error.msg, null);
+    }
+    return checkedFanoutOutcome(sink);
 }
 
 version (unittest) {
@@ -272,4 +383,46 @@ unittest {
     record.owner.close();
     assertThrown(borrowed.size);
     assert(first == "one!");
+}
+
+unittest {
+    // Issue #680: bounded split-fanout JSONL field execution.
+    import domain.document : DocumentId;
+    import std.algorithm.searching : canFind;
+
+    auto locator = SourceLocator("batch", "source", "9");
+    auto rootId = DocumentId.from(locator);
+    auto registry = fixtureRegistry();
+
+    auto splitPlan = plan("split", registry);
+    auto splitRes = runJsonlFieldFanout(locator, "html", "payload", splitPlan, 8);
+    assert(!splitRes.quarantined && splitRes.children.length == 2);
+    assert(splitRes.children[0].isChild && splitRes.children[1].isChild);
+    assert(splitRes.children[0].parentId == rootId && splitRes.children[1].parentId == rootId);
+    assert(splitRes.children[0].childOrdinal == 0 && splitRes.children[1].childOrdinal == 1);
+    assert(splitRes.children[0].documentId != rootId &&
+        splitRes.children[1].documentId != rootId &&
+        splitRes.children[0].documentId != splitRes.children[1].documentId);
+    assert(splitRes.children[0].text == "payload" && splitRes.children[1].text == "payload");
+
+    // Child cap overflow quarantines atomically with zero children.
+    auto capped = runJsonlFieldFanout(locator, "html", "payload", splitPlan, 1);
+    assert(capped.quarantined && capped.children.length == 0 &&
+        capped.reason.canFind("childLimit"));
+
+    // Quarantine, reject, and stage error all quarantine atomically.
+    foreach (impl; ["quarantine", "reject", "explode"]) {
+        auto p = plan(impl, registry);
+        auto res = runJsonlFieldFanout(locator, "html", "payload", p, 8);
+        assert(res.quarantined && res.children.length == 0);
+    }
+
+    // Non-splitting stage still works cleanly under fanout mode.
+    auto mapPlan = plan("map", registry);
+    auto mapRes = runJsonlFieldFanout(locator, "html", "one", mapPlan, 8);
+    assert(!mapRes.quarantined && mapRes.children.length == 1 &&
+        mapRes.children[0].documentId == rootId &&
+        mapRes.children[0].parentId == rootId &&
+        mapRes.children[0].childOrdinal == 0 &&
+        mapRes.children[0].text == "one!");
 }

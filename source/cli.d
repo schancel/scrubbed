@@ -13,10 +13,13 @@ import core.sync.condition : Condition;
 import effects.bounded_input : BoundedInput, CoordinationMetricsV2,
     CoordinationPhaseV2, InputLimits, beginCoordinationMetricV2;
 import effects.jsonl_stream : JsonlDecisionFailure, JsonlDecisionKind,
-    JsonlFailure, JsonlFailureKind, JsonlLimits;
-import effects.jsonl_job : runJsonlFieldOutcome;
+    JsonlFailure, JsonlFailureKind, JsonlLimits, JsonlSplitBatchResult,
+    JsonlSplitChildRecord, JsonlSplitStats;
+import effects.jsonl_job : JsonlChildOutcome, runJsonlFieldFanout,
+    runJsonlFieldOutcome;
 import effects.language_id_detect_stage : languageIdDetectExtensionKeyV1;
-import effects.stdio_stream : processStandardJsonlDocuments;
+import effects.stdio_stream : processStandardJsonlDocuments,
+    processStandardJsonlSplitDocuments;
 import effects.local_manifest : SinkKey, inputDigest;
 import effects.durable_job : DurableAction, DurableEventPlan, DurableEventState,
     DurableIdentity, DurableJobLedger, DurableKind, DurableRootKey, deriveDurableIdentity,
@@ -360,6 +363,73 @@ private string sidecarDestinationFor(string sidecarRoot, bool inputIsDir,
         checkedOutputName(event.payload.document.outputName.text ~ output.suffix));
 }
 
+/// Attaches `parentId` and `childOrdinal` to a single JSON object sidecar
+/// payload (such as `document-metadata:v2`) while preserving all existing
+/// fields, stripping leading/trailing whitespace, rejecting embedded line
+/// breaks, and rejecting colliding split identity keys.
+private immutable(ubyte)[] attachSplitSidecarIdentity(const(ubyte)[] payload,
+        DocumentId parentId, size_t childOrdinal) {
+    import std.string : strip;
+
+    auto trimmed = strip(cast(string) payload);
+    foreach (c; trimmed) {
+        if (c == '\n' || c == '\r')
+            throw new OutputPolicyViolation(
+                "JSONL split side output contains embedded line break");
+    }
+    if (trimmed.length < 2 || trimmed[0] != '{' || trimmed[$ - 1] != '}')
+        throw new OutputPolicyViolation("JSONL split side output is not one JSON object");
+    auto parsed = parseJSON(trimmed);
+    if (parsed.type != JSONType.object)
+        throw new OutputPolicyViolation("JSONL split side output is not one JSON object");
+    if ("parentId" in parsed.object || "childOrdinal" in parsed.object)
+        throw new OutputPolicyViolation(
+            "JSONL split side output already contains split identity field");
+    auto suffix = `"parentId":` ~ JSONValue(parentId.text).toString() ~
+        `,"childOrdinal":` ~ childOrdinal.to!string ~ `}`;
+    auto bodyPrefix = cast(const(ubyte)[]) trimmed[0 .. $ - 1];
+    bool emptyObject = true;
+    foreach (b; bodyPrefix[1 .. $]) {
+        if (b != ' ' && b != '\t') {
+            emptyObject = false;
+            break;
+        }
+    }
+    ubyte[] result;
+    result.reserve(bodyPrefix.length + suffix.length + 1);
+    result ~= bodyPrefix;
+    if (!emptyObject) result ~= cast(ubyte) ',';
+    result ~= cast(const(ubyte)[]) suffix;
+    return result.idup;
+}
+
+unittest {
+    // Issue #680 review: attachSplitSidecarIdentity must reject embedded line
+    // breaks, reject colliding `parentId`/`childOrdinal` keys, and strip
+    // leading/trailing whitespace cleanly.
+    import std.exception : assertThrown;
+
+    auto parentId = DocumentId.from(SourceLocator("ns", "src", "1"));
+    assertThrown!OutputPolicyViolation(attachSplitSidecarIdentity(
+        cast(const(ubyte)[]) "{\"a\":1,\n\"b\":2}\n", parentId, 0));
+    assertThrown!OutputPolicyViolation(attachSplitSidecarIdentity(
+        cast(const(ubyte)[]) "{\"a\":1,\r\"b\":2}", parentId, 0));
+    assertThrown!OutputPolicyViolation(attachSplitSidecarIdentity(
+        cast(const(ubyte)[]) `{"parentId":"existing"}`, parentId, 0));
+    assertThrown!OutputPolicyViolation(attachSplitSidecarIdentity(
+        cast(const(ubyte)[]) `{"childOrdinal":7}`, parentId, 0));
+
+    auto ok = attachSplitSidecarIdentity(
+        cast(const(ubyte)[]) "  {\"version\":\"document-metadata:v2\"} \r\n",
+        parentId, 2);
+    auto okStr = cast(string) ok;
+    assert(okStr[0] == '{' && okStr[$ - 1] == '}');
+    auto parsed = parseJSON(okStr);
+    assert(parsed["version"].str == "document-metadata:v2" &&
+        parsed["parentId"].str == parentId.text &&
+        parsed["childOrdinal"].integer == 2);
+}
+
 /// Stages complete side records in input/field order, then atomically replace
 /// the append-free JSONL destination only after the whole stream succeeds.
 private final class JsonlSidecarWriter : SideOutputSink {
@@ -406,6 +476,27 @@ private final class JsonlSidecarWriter : SideOutputSink {
             throw new OutputPolicyViolation(
                 "JSONL side output is not one JSON object");
         }
+        if (!dryRun) {
+            spool.rawWrite(payload);
+            spool.rawWrite(cast(const(ubyte)[]) "\n");
+        }
+        bytes += recordBytes;
+    }
+
+    size_t maxRecordBytes() const { return recordLimit; }
+
+    ulong remainingAggregateBytes() const {
+        return bytes <= aggregateLimit ? aggregateLimit - bytes : 0;
+    }
+
+    void appendValidated(const(ubyte)[] payload) {
+        auto recordBytes = cast(ulong) payload.length + 1;
+        if (recordBytes > recordLimit)
+            throw new ResourceExhaustion(
+                "JSONL side-output record exceeds byte cap", 0);
+        if (recordBytes > aggregateLimit || bytes > aggregateLimit - recordBytes)
+            throw new ResourceExhaustion(
+                "JSONL side-output aggregate exceeds byte cap", 0);
         if (!dryRun) {
             spool.rawWrite(payload);
             spool.rawWrite(cast(const(ubyte)[]) "\n");
@@ -1048,7 +1139,8 @@ private bool isDispatchTokenComposition(string[] compositionTokens) {
 
 private RuntimePlanV1 selectedRuntimePlan(string[] compositionTokens,
         bool filtersExplicit, string filterList, bool configExplicit,
-        string configContents, bool versionedConfig) {
+        string configContents, bool versionedConfig,
+        bool allowSplitSideOutput = false) {
     if (isDispatchTokenComposition(compositionTokens)) {
         auto spec = parseDispatchJobTokensV1(compositionTokens);
         auto canonical = canonicalDispatchJobJsonV1(spec);
@@ -1067,7 +1159,9 @@ private RuntimePlanV1 selectedRuntimePlan(string[] compositionTokens,
     }
     auto spec = selectedJob(compositionTokens, filtersExplicit, filterList,
         configExplicit, configContents, versionedConfig);
-    return RuntimePlanV1.linearV3(compileJob(spec), canonicalJobJson(spec));
+    return RuntimePlanV1.linearV3(
+        compileJob(spec, null, null, allowSplitSideOutput),
+        canonicalJobJson(spec));
 }
 
 /// Issue #564: the two-phase-composition-aware sibling of
@@ -1950,6 +2044,8 @@ int runApp(string[] args) {
     string sidecarPath;
     string jsonlFields, jsonlMetaField, jsonlOnQuarantine, datasetNamespace,
         sourceKey;
+    bool jsonlSplitFanout;
+    size_t maxJsonlChildrenPerRecord = 64;
     size_t maxJsonlLineBytes, maxJsonlOutputBytes;
     ulong maxJsonlSidecarBytes = 64UL * 1024 * 1024;
     const filtersExplicit = args.canFindOption("--filters");
@@ -1957,6 +2053,8 @@ int runApp(string[] args) {
     const fieldsExplicit = args.canFindOption("--jsonl-fields");
     const metaFieldExplicit = args.canFindOption("--jsonl-meta-field");
     const onQuarantineExplicit = args.canFindOption("--jsonl-on-quarantine");
+    const splitFanoutExplicit = args.canFindOption("--jsonl-split-fanout");
+    const maxChildrenExplicit = args.canFindOption("--max-jsonl-children-per-record");
     const namespaceExplicit = args.canFindOption("--dataset-namespace");
     const sourceExplicit = args.canFindOption("--source-key");
     const lineCapExplicit = args.canFindOption("--max-jsonl-line-bytes");
@@ -1999,6 +2097,8 @@ int runApp(string[] args) {
         "jsonl-fields", "Comma-separated selected JSONL text fields", &jsonlFields,
         "jsonl-meta-field", "Top-level JSON field name for inline per-record metadata", &jsonlMetaField,
         "jsonl-on-quarantine", "Quarantine policy in JSONL mode: abort (default) or passthrough", &jsonlOnQuarantine,
+        "jsonl-split-fanout", "Enable bounded per-child JSONL fanout and per-child sidecar emission", &jsonlSplitFanout,
+        "max-jsonl-children-per-record", "Maximum emitted children per JSONL root record (default: 64)", &maxJsonlChildrenPerRecord,
         "dataset-namespace", "Stable JSONL dataset namespace", &datasetNamespace,
         "source-key", "Stable JSONL source key", &sourceKey,
         "max-jsonl-line-bytes", "Maximum input JSONL record bytes", &maxJsonlLineBytes,
@@ -2009,7 +2109,8 @@ int runApp(string[] args) {
         return 0;
     }
     const jsonlOptions = fieldsExplicit || metaFieldExplicit ||
-        onQuarantineExplicit || namespaceExplicit || sourceExplicit ||
+        onQuarantineExplicit || splitFanoutExplicit || maxChildrenExplicit ||
+        namespaceExplicit || sourceExplicit ||
         lineCapExplicit || outputCapExplicit || sidecarCapExplicit;
     const jsonlRoute = jsonlOptions || inputPath == "-" || outputPath == "-";
     string configContents;
@@ -2066,6 +2167,27 @@ int runApp(string[] args) {
                 jsonlOnQuarantine != "passthrough")
             throw new Exception(
                 "--jsonl-on-quarantine must be 'abort' or 'passthrough'");
+        if (maxChildrenExplicit && !jsonlSplitFanout)
+            throw new Exception(
+                "--max-jsonl-children-per-record requires --jsonl-split-fanout");
+        if (jsonlSplitFanout) {
+            if (!maxJsonlChildrenPerRecord)
+                throw new Exception(
+                    "--max-jsonl-children-per-record must be positive");
+            if (fields.length != 1)
+                throw new Exception(
+                    "--jsonl-split-fanout requires exactly one selected --jsonl-fields entry");
+            if (fields[0] == "documentId" || fields[0] == "parentId" ||
+                    fields[0] == "childOrdinal")
+                throw new Exception(
+                    "--jsonl-fields must not collide with split identity fields (documentId, parentId, childOrdinal)");
+            if (metaFieldExplicit)
+                throw new Exception(
+                    "--jsonl-meta-field is unavailable with --jsonl-split-fanout");
+            if (onQuarantineExplicit)
+                throw new Exception(
+                    "--jsonl-on-quarantine is unavailable with --jsonl-split-fanout");
+        }
         const quarantinePassthrough = onQuarantineExplicit &&
             jsonlOnQuarantine == "passthrough";
         SourceLocator(datasetNamespace, sourceKey, "1");
@@ -2076,7 +2198,11 @@ int runApp(string[] args) {
         configContents = configPath.length ? readText(configPath) : "";
         versionedConfig = configContents.length && hasJobVersion(configContents);
         auto runtimePlan = selectedRuntimePlan(compositionTokens, filtersExplicit,
-            filterList, configPath.length != 0, configContents, versionedConfig);
+            filterList, configPath.length != 0, configContents, versionedConfig,
+            jsonlSplitFanout);
+        if (jsonlSplitFanout && runtimePlan.isDispatch)
+            throw new Exception(
+                "--jsonl-split-fanout is unavailable for dispatch v4 plans");
         const producesSideOutput = runtimePlan.producesTerminalSideOutput;
         if (producesSideOutput != sidecarExplicit)
             throw new Exception(producesSideOutput ?
@@ -2104,6 +2230,113 @@ int runApp(string[] args) {
         if (validateOnly) {
             stderr.writeln("valid JSONL invocation; no stdin read.");
             return 0;
+        }
+        if (jsonlSplitFanout) {
+            JsonlSidecarWriter splitSideWriter;
+            if (sidecarExplicit)
+                splitSideWriter = new JsonlSidecarWriter(sidecarPath,
+                    maxJsonlOutputBytes, maxJsonlSidecarBytes, dryRun);
+            scope(failure) if (splitSideWriter !is null) splitSideWriter.abort();
+            JsonlChildOutcome[] pendingFanoutChildren;
+            immutable(ubyte)[][] pendingSplitSidecars;
+            size_t committedRoots;
+            try {
+                auto stats = processStandardJsonlSplitDocuments(
+                    datasetNamespace, sourceKey, fields[0],
+                    (string field, string text, SourceLocator source) {
+                        pendingFanoutChildren = null;
+                        pendingSplitSidecars = null;
+                        auto outcome = runJsonlFieldFanout(source, field, text,
+                            runtimePlan, maxJsonlChildrenPerRecord);
+                        if (outcome.quarantined)
+                            return JsonlSplitBatchResult(true, outcome.reason, null);
+                        pendingFanoutChildren = outcome.children;
+                        JsonlSplitChildRecord[] records;
+                        records.reserve(outcome.children.length);
+                        foreach (ref c; outcome.children)
+                            records ~= JsonlSplitChildRecord(c.documentId,
+                                c.parentId, c.childOrdinal, c.text);
+                        return JsonlSplitBatchResult(false, null, records);
+                    },
+                    JsonlLimits(maxJsonlLineBytes, maxJsonlOutputBytes),
+                    dryRun,
+                    (SourceLocator _, const(JsonlSplitChildRecord)[] __) {
+                        pendingSplitSidecars = null;
+                        if (splitSideWriter is null) return null;
+                        auto remaining = splitSideWriter.remainingAggregateBytes;
+                        auto recLimit = splitSideWriter.maxRecordBytes;
+                        ulong batchBytes = 0;
+                        immutable(ubyte)[][] staged;
+                        staged.reserve(pendingFanoutChildren.length);
+                        foreach (ref c; pendingFanoutChildren) {
+                            if (c.sideOutputs.length != 1)
+                                return "missingChildSideOutput";
+                            auto rawBytes = c.sideOutputs[0].bytes;
+                            if (cast(ulong) rawBytes.length > recLimit)
+                                return "sidecarRecordLimitExceeded";
+                            if (cast(ulong) rawBytes.length > remaining ||
+                                    batchBytes > remaining - cast(ulong) rawBytes.length)
+                                return "sidecarAggregateLimitExceeded";
+                            immutable(ubyte)[] augmented;
+                            try {
+                                augmented = attachSplitSidecarIdentity(
+                                    rawBytes, c.parentId,
+                                    c.childOrdinal);
+                            } catch (Exception error) {
+                                return "invalidChildSideOutput:" ~ error.msg;
+                            }
+                            auto recBytes = cast(ulong) augmented.length + 1;
+                            if (recBytes > recLimit)
+                                return "sidecarRecordLimitExceeded";
+                            if (recBytes > remaining ||
+                                    batchBytes > remaining - recBytes)
+                                return "sidecarAggregateLimitExceeded";
+                            batchBytes += recBytes;
+                            staged ~= augmented;
+                        }
+                        pendingSplitSidecars = staged;
+                        return null;
+                    },
+                    (SourceLocator _) {
+                        ++committedRoots;
+                        if (splitSideWriter !is null)
+                            foreach (payload; pendingSplitSidecars)
+                                splitSideWriter.appendValidated(payload);
+                        pendingFanoutChildren = null;
+                        pendingSplitSidecars = null;
+                    },
+                    (size_t line, DocumentId rootId, string reason) {
+                        pendingFanoutChildren = null;
+                        pendingSplitSidecars = null;
+                        stderr.writefln(
+                            "JSONL split quarantine at physical line %s, DocumentId %s: %s",
+                            line, rootId.text, reason);
+                    });
+                if (splitSideWriter !is null) splitSideWriter.commit();
+                stderr.writefln(
+                    "JSONL split done. %s roots emitted (%s children), %s quarantined%s",
+                    stats.emittedRoots, stats.emittedChildren,
+                    stats.quarantinedRoots,
+                    dryRun ? "; dry-run, no stdout." : ".");
+                return 0;
+            } catch (JsonlFailure error) {
+                if (splitSideWriter !is null) splitSideWriter.abort();
+                stderr.writefln(
+                    "JSONL %s at physical line %s, DocumentId %s: %s; %s prior records %s; current record %s",
+                    error.kind, error.line, error.documentId.text, error.msg,
+                    error.completedRecords,
+                    dryRun ? "processed, no stdout" : "fully flushed",
+                    dryRun ? "produced no stdout" :
+                        (error.partialOutputPossible ? "may be partially written" :
+                        "was not written"));
+                return 1;
+            } catch (Exception error) {
+                if (splitSideWriter !is null) splitSideWriter.abort();
+                stderr.writefln(
+                    "JSONL side output failed after %s primary records fully flushed; side destination not committed",
+                    committedRoots);
+                return 1;
+            }
         }
         string[] pendingDispatchRecords;
         TerminalSideOutput[] pendingSideOutputs;
@@ -4991,4 +5224,210 @@ unittest {
         q2["_scrubbed"]["language"].str == "en" &&
         q2["_scrubbed"]["language_status"].str == "detected",
         "subsequent record must process normally after passthrough: " ~ passLines[1]);
+}
+
+unittest {
+    // 8) Issue #680: --jsonl-split-fanout + document-metadata-publish per-child
+    // sidecar transport with atomic per-root quarantine.
+    import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.string : splitLines;
+    import std.uuid : randomUUID;
+
+    auto rootDir = buildPath(tempDir(), "scrubbed-split-fanout-680-" ~ randomUUID().toString());
+    mkdirRecurse(rootDir);
+    scope (exit) if (exists(rootDir)) rmdirRecurse(rootDir);
+
+    auto mixedHtml =
+        "<html><head><title>City Council Hearing</title></head><body>" ~
+        "<article><h1>EDITORIAL HEADLINE</h1>" ~
+        "<textarea readonly hidden>&lt;p&gt;Editorial witnesses described the public meeting and the proposed change. The local council published the details independently.&lt;/p&gt;</textarea>" ~
+        "<div itemprop='articleBody'>" ~
+        "<p>Editorial witnesses described the public meeting and the proposed change. " ~
+        "The local council published the details independently.</p></div>" ~
+        "<section class='comments'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<span itemprop='author'>Root Author</span><time datetime='2026-01-01T12:00:00Z'>12:00</time>" ~
+        "<p>ROOT REPLY gives relevant details about a public meeting.</p>" ~
+        "<div class='replies'><div itemscope itemtype='https://schema.org/Comment'>" ~
+        "<span itemprop='author'>Nested Author</span><time datetime='2026-01-01T13:00:00Z'>13:00</time>" ~
+        "<p>NESTED REPLY responds to that first public meeting comment.</p>" ~
+        "</div></div></div></section></article><nav>UNRELATED</nav></body></html>";
+
+    auto simpleHtml =
+        "<html><head><title>Park Plan</title></head><body><article>" ~
+        "<h1>City Council Approves New Park Plan</h1>" ~
+        "<p>The city council voted unanimously on Tuesday to fund the expansion of three neighborhood parks along the riverfront. Residents welcomed the decision after months of public hearings and community workshops across the district.</p>" ~
+        "<p>Construction is scheduled to begin next spring with new walking trails, playgrounds, and native tree plantings planned for completion within eighteen months.</p>" ~
+        "</article></body></html>";
+
+    auto emptyHtml = "<html><body><p>Hi</p></body></html>";
+
+    string jsonLine(string url, string html) {
+        JSONValue[string] obj;
+        obj["url"] = JSONValue(url);
+        obj["html"] = JSONValue(html);
+        return JSONValue(obj).toString() ~ "\n";
+    }
+
+    auto ownershipStageArgs = [
+        "--stage", "own=html-ownership-split",
+        "--stage-option", "annotate-source-metadata=boolean:true",
+        "--stage-option", "owned-editorial=boolean:true",
+        "--stage-option", "include-alternates=boolean:true",
+        "--stage-option", "include-region-evidence=boolean:true",
+        "--stage-option", "include-discussion-graph=boolean:true",
+    ];
+    auto publishStageArgs = ["--stage", "publish=document-metadata-publish"];
+
+    // (a) Existing default non-fanout behavior is preserved:
+    //     [html-ownership-split, document-metadata-publish] without --jsonl-split-fanout throws at compile time (CLI exit 2).
+    auto defaultSidecar = buildPath(rootDir, "default-sidecar.jsonl");
+    bool sawNonSplitError;
+    try {
+        invokeJsonl(
+            ["scrubbed", "run", "--input", "-", "--output", "-",
+             "--sidecar-output", defaultSidecar,
+             "--jsonl-fields", "html",
+             "--dataset-namespace", "fg", "--source-key", "default-check",
+             "--max-jsonl-line-bytes", "65536", "--max-jsonl-output-bytes", "65536"] ~
+            ownershipStageArgs ~ publishStageArgs,
+            cast(const(ubyte)[]) jsonLine("https://ex/1", mixedHtml));
+    } catch (Exception err) {
+        sawNonSplitError = err.msg.canFind(
+            "stage before side-output producer must be non-splitting");
+    }
+    requireCli(sawNonSplitError,
+        "default [split, publish] without --jsonl-split-fanout must still reject splitting before side-output producer");
+
+    //     [html-ownership-split] alone without --jsonl-split-fanout exits 1 with unsupportedFanout.
+    auto defaultSplitOnly = invokeJsonl(
+        ["scrubbed", "run", "--input", "-", "--output", "-",
+         "--jsonl-fields", "html",
+         "--dataset-namespace", "fg", "--source-key", "default-only",
+         "--max-jsonl-line-bytes", "65536", "--max-jsonl-output-bytes", "65536"] ~
+        ownershipStageArgs,
+        cast(const(ubyte)[]) jsonLine("https://ex/1", mixedHtml));
+    requireCli(defaultSplitOnly.code == 1 &&
+        defaultSplitOnly.stderrText.canFind("unsupportedFanout"),
+        "default split stage without --jsonl-split-fanout must still fail unsupportedFanout: " ~
+        defaultSplitOnly.stderrText);
+
+    // (b) Split-fanout + per-child document-metadata:v2 sidecar with all four sections
+    //     and atomic per-root quarantine on Root 2 (emptyHtml).
+    auto sidecarPath = buildPath(rootDir, "split-sidecar.jsonl");
+    auto batchInput =
+        jsonLine("https://ex/1", mixedHtml) ~
+        jsonLine("https://ex/2", emptyHtml) ~
+        jsonLine("https://ex/3", simpleHtml);
+    auto splitRun = invokeJsonl(
+        ["scrubbed", "run", "--input", "-", "--output", "-",
+         "--sidecar-output", sidecarPath,
+         "--jsonl-fields", "html",
+         "--jsonl-split-fanout",
+         "--max-jsonl-children-per-record", "8",
+         "--dataset-namespace", "fg", "--source-key", "batch-1",
+         "--max-jsonl-line-bytes", "65536", "--max-jsonl-output-bytes", "131072",
+         "--max-jsonl-sidecar-bytes", "1048576"] ~
+        ownershipStageArgs ~ publishStageArgs,
+        cast(const(ubyte)[]) batchInput);
+    requireCli(splitRun.code == 0,
+        "--jsonl-split-fanout run should succeed: " ~ splitRun.stderrText);
+
+    auto outLines = (cast(string) splitRun.stdoutBytes).splitLines();
+    auto sideLines = readText(sidecarPath).splitLines();
+    requireCli(outLines.length == 3,
+        "expected 3 emitted child stdout lines (2 from root1, 0 from root2, 1 from root3), got " ~
+        outLines.length.to!string);
+    requireCli(sideLines.length == 3,
+        "expected 3 sidecar lines matching stdout 1-to-1, got " ~ sideLines.length.to!string);
+
+    bool sawSemantic, sawRegion, sawAlternates, sawDiscussion;
+    foreach (i; 0 .. 3) {
+        auto outObj = parseJSON(outLines[i]);
+        auto sideObj = parseJSON(sideLines[i]);
+        requireCli(sideObj["version"].str == "document-metadata:v2",
+            "sidecar record must be document-metadata:v2");
+        requireCli(outObj["documentId"].str == sideObj["documentId"].str,
+            "child documentId mismatch between stdout and sidecar");
+        requireCli(outObj["parentId"].str == sideObj["parentId"].str,
+            "child parentId mismatch between stdout and sidecar");
+        requireCli(outObj["childOrdinal"].integer == sideObj["childOrdinal"].integer,
+            "childOrdinal mismatch between stdout and sidecar");
+        foreach (sec; sideObj["structuredSections"].array) {
+            auto sid = sec["sectionId"].str;
+            if (sid == "semantic-document:v1") sawSemantic = true;
+            if (sid == "ownership-region:v1") sawRegion = true;
+            if (sid == "alternate-representations:v1") sawAlternates = true;
+            if (sid == "discussion-graph:v1") sawDiscussion = true;
+        }
+    }
+    auto c0 = parseJSON(outLines[0]);
+    auto c1 = parseJSON(outLines[1]);
+    auto c2 = parseJSON(outLines[2]);
+    requireCli(c0["url"].str == "https://ex/1" && c0["childOrdinal"].integer == 0,
+        "child 0 must preserve url and ordinal 0");
+    requireCli(c1["url"].str == "https://ex/1" && c1["childOrdinal"].integer == 1 &&
+        c1["parentId"].str == c0["parentId"].str &&
+        c1["documentId"].str != c0["documentId"].str,
+        "child 1 must share parentId with child 0 and have distinct documentId");
+    requireCli(c2["url"].str == "https://ex/3" && c2["childOrdinal"].integer == 0 &&
+        c2["parentId"].str != c0["parentId"].str,
+        "root 3 child must succeed after root 2 quarantine");
+    requireCli(sawSemantic && sawRegion && sawAlternates && sawDiscussion,
+        "expected all four structured sections across per-child sidecars");
+
+    // (c) Atomic per-root quarantine on --max-jsonl-children-per-record cap:
+    //     Root 1 (2 children) quarantined with zero lines, Root 2 (1 child) succeeds.
+    auto capSidecar = buildPath(rootDir, "cap-sidecar.jsonl");
+    auto capRun = invokeJsonl(
+        ["scrubbed", "run", "--input", "-", "--output", "-",
+         "--sidecar-output", capSidecar,
+         "--jsonl-fields", "html",
+         "--jsonl-split-fanout",
+         "--max-jsonl-children-per-record", "1",
+         "--dataset-namespace", "fg", "--source-key", "cap-1",
+         "--max-jsonl-line-bytes", "65536", "--max-jsonl-output-bytes", "131072",
+         "--max-jsonl-sidecar-bytes", "1048576"] ~
+        ownershipStageArgs ~ publishStageArgs,
+        cast(const(ubyte)[]) (jsonLine("https://ex/1", mixedHtml) ~
+            jsonLine("https://ex/2", simpleHtml)));
+    requireCli(capRun.code == 0, "child-cap run should exit 0: " ~ capRun.stderrText);
+    auto capOut = (cast(string) capRun.stdoutBytes).splitLines();
+    auto capSide = readText(capSidecar).splitLines();
+    requireCli(capOut.length == 1 && capSide.length == 1 &&
+        parseJSON(capOut[0])["url"].str == "https://ex/2",
+        "child-cap overflow must quarantine root 1 atomically and emit root 2");
+
+    // (d) Atomic per-root quarantine on --max-jsonl-sidecar-bytes overflow:
+    //     Measure simpleHtml sidecar size, set budget so root 1 (simpleHtml) + root 3 (simpleHtml)
+    //     fit, while root 2 (mixedHtml, 2 larger sidecars) overflows and is quarantined atomically!
+    auto simpleSideBytes = cast(ulong) sideLines[2].length + 1;
+    auto mixedSideBytes = cast(ulong) sideLines[0].length + 1 +
+        cast(ulong) sideLines[1].length + 1;
+    requireCli(mixedSideBytes > simpleSideBytes,
+        "mixedHtml sidecars should exceed single simpleHtml sidecar");
+    auto tightBudget = simpleSideBytes * 2 + 64;
+    if (tightBudget >= simpleSideBytes + mixedSideBytes)
+        tightBudget = simpleSideBytes + mixedSideBytes - 1;
+    auto tightSidecar = buildPath(rootDir, "tight-sidecar.jsonl");
+    auto tightRun = invokeJsonl(
+        ["scrubbed", "run", "--input", "-", "--output", "-",
+         "--sidecar-output", tightSidecar,
+         "--jsonl-fields", "html",
+         "--jsonl-split-fanout",
+         "--dataset-namespace", "fg", "--source-key", "tight-1",
+         "--max-jsonl-line-bytes", "65536", "--max-jsonl-output-bytes", "131072",
+         "--max-jsonl-sidecar-bytes", tightBudget.to!string] ~
+        ownershipStageArgs ~ publishStageArgs,
+        cast(const(ubyte)[]) (jsonLine("https://ex/1", simpleHtml) ~
+            jsonLine("https://ex/2", mixedHtml) ~
+            jsonLine("https://ex/3", simpleHtml)));
+    requireCli(tightRun.code == 0,
+        "sidecar-cap atomic quarantine run should exit 0: " ~ tightRun.stderrText);
+    auto tightOut = (cast(string) tightRun.stdoutBytes).splitLines();
+    auto tightSide = readText(tightSidecar).splitLines();
+    requireCli(tightOut.length == 2 && tightSide.length == 2 &&
+        parseJSON(tightOut[0])["url"].str == "https://ex/1" &&
+        parseJSON(tightOut[1])["url"].str == "https://ex/3",
+        "sidecar byte-cap overflow must quarantine root 2 atomically and emit roots 1 & 3");
 }

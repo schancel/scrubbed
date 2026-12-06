@@ -44,7 +44,11 @@ parsed JSON values are preserved; object key order, escape spelling,
 whitespace, and formatting are not byte-preserved. Malformed JSON and invalid
 selected text have distinct error categories. A compiled reject, quarantine,
 or split/multiple-final decision has a distinct `rejected`, `quarantined`, or
-`unsupportedFanout` category and writes none of the current record. Processing
+`unsupportedFanout` category and writes none of the current record. (For
+opt-in bounded per-child fanout and per-child `document-metadata:v2` sidecar
+publication with splitting stages such as `html-ownership-split`, pass
+`--jsonl-split-fanout` and optional `--max-jsonl-children-per-record`; see
+[html-ownership-split.md](html-ownership-split.md#cli-jsonl-split-fanout-and-per-child-sidecar-transport).) Processing
 stops on the first
 failed record (exit 1), reporting its line, DocumentId, and number of fully
 flushed prior records. A stdin read fault is also a record-aware processing

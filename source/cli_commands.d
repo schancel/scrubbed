@@ -96,6 +96,10 @@ mixin template ProcessingOptions() {
     string jsonlMetaField;
     @(NamedArgument("jsonl-on-quarantine").Description("Quarantine handling in JSONL mode: abort (default) or passthrough"))
     string jsonlOnQuarantine;
+    @(NamedArgument("jsonl-split-fanout").Description("Enable bounded per-child JSONL fanout and per-child sidecar emission"))
+    bool jsonlSplitFanout;
+    @(NamedArgument("max-jsonl-children-per-record").Description("Maximum emitted children per JSONL root record when --jsonl-split-fanout is enabled (default: 64)"))
+    string maxJsonlChildrenPerRecord;
     @(NamedArgument("dataset-namespace").Description("Stable JSONL dataset namespace"))
     string datasetNamespace;
     @(NamedArgument("source-key").Description("Stable JSONL source key"))
@@ -428,6 +432,11 @@ private int process(T)(ref T options, const string[] original) {
         forwarded ~= "--jsonl-meta-field=" ~ options.jsonlMetaField;
     if (present(original, "--jsonl-on-quarantine"))
         forwarded ~= "--jsonl-on-quarantine=" ~ options.jsonlOnQuarantine;
+    if (options.jsonlSplitFanout)
+        forwarded ~= "--jsonl-split-fanout";
+    if (present(original, "--max-jsonl-children-per-record"))
+        forwarded ~= ["--max-jsonl-children-per-record",
+            sanitizedNumericToken(options.maxJsonlChildrenPerRecord)];
     if (present(original, "--dataset-namespace"))
         forwarded ~= "--dataset-namespace=" ~ options.datasetNamespace;
     if (present(original, "--source-key"))

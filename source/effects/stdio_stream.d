@@ -2,8 +2,10 @@
 module effects.stdio_stream;
 
 import effects.jsonl_stream : DocumentCommit, DocumentMetaBuilder,
-    DocumentTransform, JsonlLimits, TextTransform, processJsonl,
-    processJsonlDocuments;
+    DocumentTransform, JsonlLimits, JsonlSplitStats, SplitBatchCommit,
+    SplitBatchPrepare, SplitBatchQuarantine, SplitDocumentTransform,
+    TextTransform, processJsonl, processJsonlDocuments,
+    processJsonlSplitDocuments;
 import std.conv : to;
 import std.stdio : File, stdin, stdout;
 
@@ -74,4 +76,25 @@ size_t processStandardJsonlDocuments(string datasetNamespace, string sourceKey,
         },
         datasetNamespace, sourceKey, fields, transform, limits, committed,
         metaField, buildMeta);
+}
+
+/// Split-fanout stdio variant used by `--jsonl-split-fanout`.
+JsonlSplitStats processStandardJsonlSplitDocuments(string datasetNamespace,
+    string sourceKey, string field, SplitDocumentTransform transform,
+    JsonlLimits limits, bool dryRun = false,
+    scope SplitBatchPrepare prepare = null,
+    scope SplitBatchCommit committed = null,
+    scope SplitBatchQuarantine onQuarantine = null) {
+    version (Posix) {
+        import core.stdc.signal : SIG_IGN, signal;
+        import core.sys.posix.signal : SIGPIPE;
+        signal(SIGPIPE, SIG_IGN);
+    }
+    return processJsonlSplitDocuments(
+        (ubyte[] buffer) => readStandard(buffer),
+        (const(ubyte)[] bytes) {
+            if (!dryRun) { stdout.rawWrite(bytes); stdout.flush(); }
+        },
+        datasetNamespace, sourceKey, field, transform, limits, prepare,
+        committed, onQuarantine);
 }

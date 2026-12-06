@@ -185,7 +185,7 @@ def evaluate(annotation, probe, enable):
            for c in cases):
         raise ValueError("Nondevelopment or invalid source evidence")
     try:
-        p = subprocess.run([str(probe), *(["--generalize-declared-controls"] if enable else []),
+        p = subprocess.run([str(probe), *(["--generalize-structured-bodies"] if enable else []),
                             *(c["path"] for c in cases)], capture_output=True, check=True, timeout=180)
         observed = [json.loads(line) for line in p.stdout.splitlines()]
     except (subprocess.SubprocessError, ValueError, OSError):

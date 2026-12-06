@@ -10,8 +10,15 @@ import std.stdio : writeln;
 import std.file : read;
 import std.json : JSONValue;
 int main(string[] args) {
-    const enable = args.length > 1 && args[1] == "--generalize-declared-controls";
-    foreach (path; args[enable ? 2 : 1 .. $]) {
+    bool controls, structured;
+    size_t first=1;
+    while (first < args.length) {
+        if (args[first] == "--generalize-declared-controls") controls = true;
+        else if (args[first] == "--generalize-structured-bodies") structured = true;
+        else break;
+        ++first;
+    }
+    foreach (path; args[first .. $]) {
         auto raw = cast(ubyte[]) read(path);
         auto parsed = parseHtml(raw, "UTF-8", "", defaultExtractHtmlBytes);
         if (!parsed.isParsed) { writeln("{\"status\":\"parse-failed\"}"); continue; }
@@ -31,7 +38,7 @@ int main(string[] args) {
         if (!roots.length)
             foreach (i, ref const n; parsed.tree.nodes)
                 if (analysis.valid && analysis.nodes[i].has(SemanticNodeFlag.main)) roots ~= i;
-        auto result = collectAlternateRepresentationsTrusted(parsed.tree,analysis,roots,enable);
+        auto result = collectAlternateRepresentationsTrusted(parsed.tree,analysis,roots,controls,structured);
         auto wire = encodeAlternateRepresentationEvidence(result);
         if (!result.valid || result.limitExceeded || !wire.length) writeln("{\"status\":\"abstained\"}");
         else writeln(wire);

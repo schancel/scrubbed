@@ -1072,7 +1072,7 @@ private bool compatibleFacts(const ref HtmlTree source, const ref SemanticAnalys
 
 package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref HtmlTree source,
         const ref SemanticAnalysis analysis, scope const size_t[] editorialRoots,
-        bool generalizeDeclaredControls = false) pure {
+        bool generalizeDeclaredControls = false, bool generalizeStructuredBodies = false) pure {
     AlternateEvidenceResult result;
     if (!compatibleFacts(source,analysis)) return result;
     if (editorialRoots.length > maxAlternateEditorialRoots) { result.limitExceeded = true; return result; }
@@ -1181,7 +1181,7 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
             if (duplicateKeys(raw.data)) continue;
             StructuredBody[] bodies;
             string canonical;
-            if (generalizeDeclaredControls && directDocumentHead(source,at)) {
+            if (generalizeStructuredBodies && directDocumentHead(source,at)) {
                 if (!canonicalScanned) { page = canonicalPage(source,analysis); canonicalScanned = true; }
                 canonical = page.url;
             }
@@ -1200,9 +1200,9 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
 /// Public library boundary obtains facts from the actual supplied tree.
 /// Internal effects stage may share its verified same-parse facts.
 AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree source,
-        scope const size_t[] editorialRoots, bool generalizeDeclaredControls = false) pure {
+        scope const size_t[] editorialRoots, bool generalizeDeclaredControls = false, bool generalizeStructuredBodies = false) pure {
     auto analysis = analyzeSemanticHtml(source);
-    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots,generalizeDeclaredControls);
+    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots,generalizeDeclaredControls,generalizeStructuredBodies);
 }
 
 private string quoted(string value) pure {
@@ -1510,7 +1510,7 @@ unittest {
     enum canonical = "https://publisher.example/story";
     enum link = "<link rel='canonical' href='" ~ canonical ~ "'>";
     enum base = `{"@context":"https://schema.org","@type":"Article","url":"` ~ canonical ~ `","articleBody":"One source paragraph.\nCorrection is preserved."}`;
-    auto run(string body, string identityLink = link, bool head = true, bool enabled = true) {
+    auto run(string body, string identityLink = link, bool head = true, bool enabled = true, bool widget = false) {
         auto script = "<script type='application/ld+json'>" ~ body ~ "</script>";
         auto p = parseHtml(cast(const(ubyte)[])("<html><head>" ~ identityLink ~
             (head ? script : "") ~ "</head><body>" ~ (head ? "" : script) ~
@@ -1518,7 +1518,7 @@ unittest {
         assert(p.isParsed);
         size_t roots;
         foreach (i, ref const n; p.tree.nodes) if (n.name == "article") roots = i;
-        return collectAlternateRepresentations(p.tree,[roots],enabled);
+        return collectAlternateRepresentations(p.tree,[roots],widget,enabled);
     }
     auto r = run(base);
     assert(r.records.length == 1 && r.records[0].sourceArticleRoot == size_t.max);
@@ -1527,6 +1527,7 @@ unittest {
     assert(wire["representations"].array[0]["sourceOwnerEvidence"].str == "declaredCanonicalPage");
     assert(r.records[0].payload == "One source paragraph.\nCorrection is preserved.");
     assert(run(base,link,true,false).records.length == 0);
+    assert(run(base,link,true,false,true).records.length == 0);
     assert(run(base,"").records.length == 0);
     assert(run(base,link ~ link).records.length == 0);
     assert(run(base,link,false).records.length == 0);

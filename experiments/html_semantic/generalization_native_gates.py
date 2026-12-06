@@ -112,6 +112,20 @@ def native_checks(source, native, lexbor, mask):
     return result
 
 
+def positive_checks(source, binary, lexbor, mask):
+    if not mask:
+        return {"mask": 0, "positive_stage_checks": {}}
+    probe = PROBE_DIR / "generalization_positive_probe.d"
+    command(["ldc2", "-O2", "-gline-tables-only", "-preview=dip1000",
+             "-Isource", f"-I{WORKTREE}", "-i", f"-of={binary}", str(probe), str(lexbor)], cwd=source)
+    report = command([str(binary), str(mask)])
+    result = json.loads(report.stdout.splitlines()[-1])
+    expected = {flag: True for flag in flags_for_mask(mask)}
+    if result != {"mask": mask, "positive_stage_checks": expected}:
+        raise ValueError("new option positive actual stage evidence missing")
+    return {**result, "binary_sha256": sha256file(binary)}
+
+
 def cli_checks(source, output, mask):
     binary = output / "normal-cli"
     hook = output / "manifest-hook-cli"
@@ -165,7 +179,8 @@ def main():
         counted = output / "resource-counted"
         build_binary(args.repo, revision, ordinary, lexbor, False)
         build_binary(args.repo, revision, counted, counted_archive(lexbor, output / "counted.a"), True)
-        harness = (*PROBE_FILES, "followup_ownership_probe.d", "check_followup_stage_cli.py",
+        harness = (*PROBE_FILES, "followup_ownership_probe.d", "generalization_positive_probe.d",
+                   "check_followup_stage_cli.py",
                    "generalization_resource_modes.py", "generalization_selector_profile.py",
                    "verify_generalization_refactor.py", "generalization_native_gates.py",
                    "run_generalization_resource_campaign.py", "verify_parallel_resource_campaign.py",
@@ -176,6 +191,7 @@ def main():
                   "harness_source_sha256": {name: sha256file(PROBE_DIR / name) for name in harness}}
         result["resource"] = resource_tests(ordinary, counted)
         result["native"] = native_checks(source, output / "native-ownership", lexbor, args.generalized_mask)
+        result["positive"] = positive_checks(source, output / "native-positive", lexbor, args.generalized_mask)
         result["cli"] = cli_checks(source, output, args.generalized_mask)
         if result["harness_source_sha256"] != {name: sha256file(PROBE_DIR / name) for name in harness}:
             raise ValueError("native gate harness sources changed during execution")

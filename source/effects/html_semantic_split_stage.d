@@ -736,7 +736,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             residualEditorial = independentNewsArticleMarkdown(projected.tree, options.preserveJoinControls).length != 0;
         if (!residualEditorial && !carryUnassignedContext)
             return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey,
-                ownership, allowProtectedReroute, false);
+                ownership, allowProtectedReroute, false, allowNestedArticleCards, allowLiveBlogUpdates);
     }
 
     bool protectedAlternateReroute;

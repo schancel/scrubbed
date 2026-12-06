@@ -1,6 +1,6 @@
-/// Experimental detached card evidence. This module has no production caller.
+/// Opt-in detached nested-article card evidence (`recover-nested-article-cards`).
 /// Do not turn auxiliary source links into independently ingested articles.
-/// The contract partitions only the exact retained legacy map; the complete
+/// The contract partitions only the exact accepted prior map; the complete
 /// observed parsed DOM for each separated card is preserved independently.
 module effects.html_nested_article_evidence;
 

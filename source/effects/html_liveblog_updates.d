@@ -227,7 +227,7 @@ package LiveBlogProjectionV1 selectLiveBlogUpdatesFromFacts(const ref HtmlTree s
         if (!hasExactToken(attribute(node, "itemprop"), "liveBlogUpdate")) continue;
         // Every liveBlogUpdate must be an unambiguous BlogPosting on a clean path.
         if (!singleSchemaType(node, "BlogPosting")) return result;
-        if (blockedAncestor(source, facts, node.parentIndex, ownerRoot)) return result;
+        if (blockedAncestor(source, facts, i, ownerRoot)) return result;
         if (updateRoots.length >= maxLiveBlogUpdates) return result;
         const uEnd = f.subtreeEnd;
         if (uEnd <= i || uEnd > ownerEnd) return result;
@@ -479,4 +479,18 @@ unittest {
     assert(parsedJson["updates"].array.length == 2);
     // Budget cap overflow returns null atomically.
     assert(encodeLiveBlogUpdatesV1(proj, 32).length == 0);
+    // Foreign itemscope directly wrapping a liveBlogUpdate must abstain.
+    enum wrappedHtml = `<html><body><main><article itemscope itemtype="https://schema.org/LiveBlogPosting">` ~
+        `<h1 itemprop="headline">Storm response updates</h1>` ~
+        `<div itemscope itemtype="https://schema.org/NewsArticle">` ~
+        `<div itemprop="liveBlogUpdate" itemscope itemtype="https://schema.org/BlogPosting">` ~
+        `<time itemprop="datePublished" datetime="2026-05-01T09:00:00Z">09:00</time>` ~
+        `<div itemprop="articleBody"><p>Utility crews arrived in the northern district to clear fallen lines.</p></div></div></div>` ~
+        `<div itemprop="liveBlogUpdate" itemscope itemtype="https://schema.org/BlogPosting">` ~
+        `<time itemprop="datePublished" datetime="2026-05-01T10:15:00Z">10:15</time>` ~
+        `<div itemprop="articleBody"><p>Electricity has been restored to 4,200 homes across three neighborhoods.</p></div></div>` ~
+        `</article></main></body></html>`;
+    auto wrappedParsed = parseHtml(cast(const(ubyte)[]) wrappedHtml);
+    auto wrappedFacts = analyzeSemanticHtml(wrappedParsed.tree);
+    assert(!selectLiveBlogUpdatesFromFacts(wrappedParsed.tree, wrappedFacts).selected);
 }

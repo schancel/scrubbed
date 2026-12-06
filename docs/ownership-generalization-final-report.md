@@ -92,3 +92,55 @@ including foreign/related/hidden/control table negatives. D residual
 route recovers exact conventional sources and actual editorial fingerprint
 invariance under reader mutations, preserving old primary on ambiguity.
 The full final candidate is now frozen; only docs/evidence can follow.
+
+## Untouched one-shot final evaluation (consumed)
+
+The exact frozen candidate and evaluator were admitted once after positive
+native preflight (651 aggregate smoke rows + 9/9 option-specific positives).
+The final has 38 distinct source documents, six independently sealed
+families (30 editorial, eight complete conventional forum captures).
+All nine individual options and the combined candidate produced **unchanged
+aggregate metrics relative to prior**. This is a scoped no-regression result,
+not independent evidence of new extraction gain across these final families.
+
+| Final metric | Prior experimental | All nine |
+|---|---:|---:|
+| Editorial macro precision (30) | 94.978% | 94.978% |
+| Editorial macro recall | 98.665% | 98.665% |
+| Editorial macro F1 | 96.459% | 96.459% |
+| Editorial micro F1 | 95.834% | 95.834% |
+| English F1 (21) | 96.099% | 96.099% |
+| Persian F1 (7) | 96.525% | 96.525% |
+| Chinese F1 (2) | 100% | 100% |
+| Article F1 (22) | 95.293% | 95.293% |
+| Statistical release F1 (8) | 99.665% | 99.665% |
+| Conventional forum replies identified (25) | 0 | 0 |
+| Alternate exact payload (20) | 7 | 7 |
+| Expected residual exact (129) | 7 | 7 |
+| Complete table grids (7) | 7 | 7 |
+| Exact cell anchors (716) | 716 | 716 |
+| Exact spans (722) | 722 | 722 |
+
+Legacy editorial macro P/R/F1 93.601/96.283/94.534%; legacy Persian
+88.277% F1 (different previous reference, not a new-option gain).
+Native structure exact counts: headings77/78, paragraphs623/716,
+captions55/63, images78/78, lists6/6, quotation1/1. Metadata exact:
+title16/24 (eight wrong present), author20/20, canonical29/30,
+declared language30/30, publisher0/7, site20/20, publication day20/20,
+modified day16/16; dates day-normalized, not literal timestamp equality.
+The alternate corroboration denominator is 347, but matched exact records
+assess zero known-corroborated chunks on this holdout; no residual precision
+claim is identifiable. Multi-family paired intervals are zero-width
+descriptive ([0,0]) because all observed pairs are unchanged, not population
+certainty. Single positive table/forum/publisher family has no identifiable
+family-level generalization interval. In particular, zero recovered
+conventional posts is a material outstanding failure, despite the two
+positive dev families; do not deploy the generalized forum route as if it
+worked for the broader web.
+
+Immutable plan `b8b3ada353b978d589f836c2df8667e49468f6c751decdc51ae80f57b2965929`;
+freeze/one exclusive marker SHA `4b1f87f57990439219a20df3f33c73b92505c1c65e092ac8d5f9b8edec8175dd`;
+SUCCESS `9ef80c91fb271dadb785cfb9b4078c981e1c21a08a4c02fb8e3c0db7b0551463`;
+aggregate 1,688 rows SHA `6207abefe512c7d398633586b6d1993185cbd3210e7f4cbb29974f5c7f97ecdd`.
+No re-admission, no source modifications or tuning after final. Aggregate
+evidence is published, raw and per-case source evidence stays private.

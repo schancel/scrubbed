@@ -101,6 +101,10 @@ struct WriterOptions {
     /// Optional file-size budget, enforced before each append in either mode.
     long maxOutputBytes = long.max;
     size_t maxRowGroups = short.max;
+    /// Fixed reusable write buffer size for streaming `File` output (1 B .. 1 MiB).
+    /// Coalesces small writes (magic, page headers, narrow columns, footer)
+    /// into larger `rawWrite` calls while keeping peak RSS strictly bounded.
+    size_t streamBufferBytes = 128 * 1024;
 }
 
 /// A single cell value. Construct with `ParquetValue.null_`, or the
@@ -147,6 +151,8 @@ final class ParquetWriter {
     private WriterOptions options_;
     private Appender!(ubyte[]) file_;
     private File stream_;
+    private ubyte[] streamBuffer_;
+    private size_t streamBufUsed_;
     private bool streaming_;
     private long outputBytes_;
     private RowGroup[] rowGroups_;
@@ -171,13 +177,48 @@ final class ParquetWriter {
     }
 
     private void appendOutput(scope const(ubyte)[] bytes) {
+        if (bytes.length == 0) return;
         enforce(bytes.length <= cast(ulong) (options_.maxOutputBytes - outputBytes_),
             "parquet output byte budget exceeded");
         if (streaming_)
-            stream_.rawWrite(bytes);
+            writeStreamBuffered(bytes);
         else
             file_.put(bytes);
         outputBytes_ += bytes.length;
+    }
+
+    private void writeStreamBuffered(scope const(ubyte)[] bytes) {
+        if (streamBufUsed_ + bytes.length <= streamBuffer_.length) {
+            streamBuffer_[streamBufUsed_ .. streamBufUsed_ + bytes.length] = bytes[];
+            streamBufUsed_ += bytes.length;
+            return;
+        }
+        if (streamBufUsed_ > 0) {
+            const space = streamBuffer_.length - streamBufUsed_;
+            if (bytes.length < streamBuffer_.length) {
+                streamBuffer_[streamBufUsed_ .. $] = bytes[0 .. space];
+                stream_.rawWrite(streamBuffer_);
+                const rem = bytes.length - space;
+                streamBuffer_[0 .. rem] = bytes[space .. $];
+                streamBufUsed_ = rem;
+                return;
+            }
+            stream_.rawWrite(streamBuffer_[0 .. streamBufUsed_]);
+            streamBufUsed_ = 0;
+        }
+        if (bytes.length >= streamBuffer_.length) {
+            stream_.rawWrite(bytes);
+        } else {
+            streamBuffer_[0 .. bytes.length] = bytes[];
+            streamBufUsed_ = bytes.length;
+        }
+    }
+
+    private void flushStreamBuffer() {
+        if (streamBufUsed_ > 0) {
+            stream_.rawWrite(streamBuffer_[0 .. streamBufUsed_]);
+            streamBufUsed_ = 0;
+        }
     }
 
     private void initialize(const ColumnSpec[] columns, WriterOptions options) {
@@ -196,9 +237,13 @@ final class ParquetWriter {
         enforce(options.maxOutputBytes >= 12, "maxOutputBytes too small for framing");
         enforce(options.maxRowGroups > 0 && options.maxRowGroups <= short.max,
             "invalid maxRowGroups");
+        enforce(options.streamBufferBytes > 0 && options.streamBufferBytes <= 1024 * 1024,
+            "invalid streamBufferBytes");
         columns_ = columns.dup;
         buffers_ = new ColumnBuffer[columns.length];
         options_ = options;
+        if (streaming_)
+            streamBuffer_ = new ubyte[options.streamBufferBytes];
         appendOutput(parquetMagic[]);
     }
 
@@ -248,6 +293,8 @@ final class ParquetWriter {
     void finishStream() {
         enforce(streaming_, "in-memory parquet writer requires finish");
         finalizeOutput();
+        flushStreamBuffer();
+        streamBuffer_ = null;
         stream_.flush();
         stream_ = File.init;
     }
@@ -311,7 +358,11 @@ final class ParquetWriter {
         foreach (i, ref col; columns_) {
             auto built = buildChunk(col, buffers_[i], groupRows_);
             const offset = outputBytes_;
-            appendOutput(built.bytes);
+            const compressedSize = cast(long)(built.headerBytes.length + built.bodyBytes.length);
+            enforce(compressedSize <= options_.maxOutputBytes - outputBytes_,
+                "parquet output byte budget exceeded");
+            appendOutput(built.headerBytes);
+            appendOutput(built.bodyBytes);
 
             ColumnMetaData meta;
             meta.type = physicalType(col.type);
@@ -321,11 +372,11 @@ final class ParquetWriter {
                 ? CompressionCodec.zstd : CompressionCodec.uncompressed;
             meta.numValues = groupRows_;
             meta.totalUncompressedSize = built.uncompressedSize;
-            meta.totalCompressedSize = built.bytes.length;
+            meta.totalCompressedSize = compressedSize;
             meta.dataPageOffset = offset;
             chunks[i] = ColumnChunk(0, meta);
             totalUncompressed += built.uncompressedSize;
-            totalCompressed += built.bytes.length;
+            totalCompressed += compressedSize;
         }
 
         RowGroup group;
@@ -337,7 +388,7 @@ final class ParquetWriter {
         group.ordinal = cast(short) rowGroups_.length;
         rowGroups_ ~= group;
 
-        buffers_ = new ColumnBuffer[columns_.length];
+        foreach (ref b; buffers_) b.reset();
         groupRows_ = 0;
     }
 
@@ -360,25 +411,31 @@ final class ParquetWriter {
     }
 
     private static struct BuiltChunk {
-        ubyte[] bytes;          // page header + (possibly compressed) page
+        const(ubyte)[] headerBytes;
+        const(ubyte)[] bodyBytes;
         long uncompressedSize;  // page header + uncompressed page
     }
 
     private BuiltChunk buildChunk(ref const ColumnSpec col, ref ColumnBuffer buf, long numRows) {
-        Appender!(ubyte[]) page;
-        if (col.nullable) {
-            const levels = encodeRleBitPackedHybrid(buf.defLevels, 1);
-            enforce(levels.length <= uint.max, "parquet definition levels too large");
-            putLE!uint(page, cast(uint) levels.length);
-            page.put(levels);
+        const(ubyte)[] raw;
+        if (!col.nullable && col.type != ColumnType.boolean) {
+            raw = buf.values.data;
+        } else {
+            Appender!(ubyte[]) page;
+            if (col.nullable) {
+                const levels = encodeRleBitPackedHybrid(buf.defLevels, 1);
+                enforce(levels.length <= uint.max, "parquet definition levels too large");
+                putLE!uint(page, cast(uint) levels.length);
+                page.put(levels);
+            }
+            if (col.type == ColumnType.boolean)
+                page.put(bitPack(buf.bools, 1));
+            else
+                page.put(buf.values.data);
+            raw = page.data;
         }
-        if (col.type == ColumnType.boolean)
-            page.put(bitPack(buf.bools, 1));
-        else
-            page.put(buf.values.data);
 
-        const raw = page.data;
-        const body = options_.compression == Compression.zstd
+        const(ubyte)[] body = options_.compression == Compression.zstd
             ? zstdCompress(raw, options_.zstdLevel) : raw;
         enforce(raw.length <= int.max && body.length <= int.max,
             "parquet data page exceeds the i32 page-size limit");
@@ -390,7 +447,7 @@ final class ParquetWriter {
         header.dataPageHeader = DataPageHeader(cast(int) numRows, Encoding.plain,
             Encoding.rle, Encoding.rle);
         auto headerBytes = encodePageHeader(header);
-        return BuiltChunk(headerBytes ~ body, headerBytes.length + raw.length);
+        return BuiltChunk(headerBytes, body, headerBytes.length + raw.length);
     }
 }
 
@@ -398,6 +455,14 @@ private struct ColumnBuffer {
     uint[] defLevels;
     Appender!(ubyte[]) values;  // PLAIN bytes, all types except boolean
     uint[] bools;               // boolean values (0/1), bit-packed at finish
+
+    void reset() {
+        defLevels.length = 0;
+        defLevels.assumeSafeAppend();
+        values.clear();
+        bools.length = 0;
+        bools.assumeSafeAppend();
+    }
 
     void append(ColumnType type, ref const ParquetValue v) {
         defLevels ~= v.isNull ? 0 : 1;

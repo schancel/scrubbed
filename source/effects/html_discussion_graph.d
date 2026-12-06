@@ -305,9 +305,10 @@ private bool visibleElement(const ref HtmlTree tree, const ref SemanticAnalysis 
 private bool foreignUi(const ref HtmlNode node) pure {
     auto role=attr(node,"role");
     return node.name=="dialog" || node.name=="iframe" || node.name=="form" ||
-        containsToken(role,"dialog") || containsToken(role,"alertdialog") ||
-        containsToken(role,"toolbar") || containsToken(role,"menu") ||
-        containsToken(role,"menubar") || containsToken(role,"navigation");
+        hasAttribute(node,"popover") || containsToken(role,"dialog") || containsToken(role,"alertdialog") ||
+        containsToken(role,"toolbar") || containsToken(role,"menu") || containsToken(role,"feed") ||
+        containsToken(role,"menubar") || containsToken(role,"navigation") || containsToken(role,"listbox") ||
+        containsToken(role,"tablist");
 }
 private bool foreignScope(const ref HtmlNode node, const ref SemanticAnalysis facts, size_t i) pure {
     return foreignUi(node) || hasAttribute(node,"itemscope") || facts.nodes[i].has(SemanticNodeFlag.article) ||
@@ -320,22 +321,33 @@ private bool foreignScope(const ref HtmlNode node, const ref SemanticAnalysis fa
 // authorizes removal of substantive text outside the chosen discussion.
 private bool outsidePrimaryEvidence(const ref HtmlTree source, const ref SemanticAnalysis facts,
         size_t root) pure {
+    auto unassignedByBlock=new uint[source.nodes.length];
     foreach(i,ref const node;source.nodes) {
-        if(i>=root && i<facts.nodes[root].subtreeEnd || !visibleElement(source,facts,i)) continue;
         const ref f=facts.nodes[i];
+        if((i>=root && i<facts.nodes[root].subtreeEnd) || f.has(SemanticNodeFlag.hidden) ||
+                !f.visibleTextBytes) continue;
         bool containsRoot=i<root && root<f.subtreeEnd;
         if(!containsRoot && f.has(SemanticNodeFlag.main)) return true;
-        if(node.name!="p" || containsRoot ||
-                f.visibleTextBytes-f.linkTextBytes<24) continue;
+        if(node.kind!=HtmlNodeKind.text || f.has(SemanticNodeFlag.inLink)) continue;
         bool explicitChrome;
-        for(size_t p=i;p!=discussionNoSource;p=source.nodes[p].parentIndex) {
+        size_t block=discussionNoSource;
+        for(size_t p=node.parentIndex;p!=discussionNoSource;p=source.nodes[p].parentIndex) {
             const ref asc=source.nodes[p];
             auto role=attr(asc,"role");
+            if(block==discussionNoSource && (blockForPlain(asc.name) || asc.name=="body")) block=p;
             if(asc.name=="nav" || asc.name=="header" || asc.name=="footer" ||
-                    containsToken(role,"banner") || containsToken(role,"navigation") ||
-                    containsToken(role,"contentinfo")) {explicitChrome=true;break;}
+                    asc.name=="button" || asc.name=="option" || asc.name=="select" ||
+                    asc.name=="label" || asc.name=="input" || containsToken(role,"banner") ||
+                    containsToken(role,"navigation") || containsToken(role,"contentinfo")) {
+                explicitChrome=true;break;
+            }
         }
-        if(!explicitChrome) return true;
+        if(explicitChrome) continue;
+        if(block==discussionNoSource) block=i;
+        // Accumulate at a real source block to catch meaningful prose split
+        // across inline tags, not merely paragraphs or one long text node.
+        if(f.visibleTextBytes>=24 || unassignedByBlock[block]>=24-f.visibleTextBytes) return true;
+        unassignedByBlock[block]+=f.visibleTextBytes;
     }
     return false;
 }
@@ -353,7 +365,8 @@ private bool controlBranch(const ref HtmlTree source, const ref SemanticAnalysis
                 f.has(SemanticNodeFlag.articleBody) || f.has(SemanticNodeFlag.reply) ||
                 f.has(SemanticNodeFlag.discussion) || node.name=="dialog" || node.name=="iframe" ||
                 containsToken(attr(node,"role"),"dialog") || containsToken(attr(node,"role"),"alertdialog") ||
-                containsToken(attr(node,"role"),"toolbar") || f.has(SemanticNodeFlag.heading) ||
+                containsToken(attr(node,"role"),"toolbar") || containsToken(attr(node,"role"),"feed") ||
+                hasAttribute(node,"popover") || f.has(SemanticNodeFlag.heading) ||
                 (f.has(SemanticNodeFlag.paragraph) &&
                  !(allowProsilverReturn && classRole(node,"jumpbox-return") &&
                     f.visibleTextBytes<=128 && f.linkTextBytes))) return false;
@@ -402,6 +415,25 @@ private bool bbpressControlSafe(const ref HtmlTree source, const ref SemanticAna
     return true;
 }
 
+private bool authoredBodyScope(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        size_t body, bool conventionalPostClass) pure {
+    for(size_t i=body+1;i<facts.nodes[body].subtreeEnd;++i) {
+        const ref node=source.nodes[i];
+        const ref f=facts.nodes[i];
+        if(f.has(SemanticNodeFlag.hidden)) {i=f.subtreeEnd-1;continue;}
+        // The exact empty embedded document node is retained without
+        // importing any external content. Visible foreign widgets are
+        // not authored body, even when nested inside a quotation.
+        if(foreignUi(node) && !(node.name=="iframe" && !f.visibleTextBytes)) return false;
+        if(!f.has(SemanticNodeFlag.discussion) && !f.has(SemanticNodeFlag.reply) &&
+                !hasAttribute(node,"itemscope") && !(conventionalPostClass && classRole(node,"post"))) continue;
+        bool quote=node.name=="blockquote" || node.name=="q";
+        for(size_t p=node.parentIndex;p!=body && p!=discussionNoSource;p=source.nodes[p].parentIndex)
+            if(source.nodes[p].name=="blockquote" || source.nodes[p].name=="q") {quote=true;break;}
+        if(!quote) return false;
+    }
+    return true;
+}
 private bool uniqueSourceId(const size_t[string] counts, string id) pure {
     auto count = id in counts;
     return safeId(id) && count !is null && *count == 1;
@@ -525,16 +557,7 @@ private ConventionalPost prosilverPost(const ref HtmlTree tree, const ref Semant
     }
     if(content==discussionNoSource || title==discussionNoSource || header==discussionNoSource ||
             title>=header || header>=content) return ConventionalPost.init;
-    for(size_t i=content+1;i<facts.nodes[content].subtreeEnd;++i) {
-        const ref n=tree.nodes[i];
-        const ref f=facts.nodes[i];
-        if(f.has(SemanticNodeFlag.hidden) || n.name=="blockquote" || n.name=="q") {
-            i=f.subtreeEnd-1;continue; // explicit quotation retains text, not a distinct posting
-        }
-        if(f.has(SemanticNodeFlag.discussion) || f.has(SemanticNodeFlag.reply) ||
-                (foreignUi(n) && !(n.name=="iframe" && !f.visibleTextBytes)) ||
-                hasAttribute(n,"itemscope") || classRole(n,"post")) return ConventionalPost.init;
-    }
+    if(!authoredBodyScope(tree,facts,content,true)) return ConventionalPost.init;
     size_t titleLinks, headerLinks, posted=discussionNoSource;
     for(size_t i=title+1;i<facts.nodes[title].subtreeEnd;++i)
         if(visibleElement(tree,facts,i) && tree.nodes[i].name=="a" &&
@@ -601,7 +624,7 @@ private bool appendConventionalRegion(const ref HtmlTree source, const ref Seman
             if(i==post.body) {i=facts.nodes[i].subtreeEnd-1;continue;}
             const ref node=source.nodes[i];
             if(facts.nodes[i].has(SemanticNodeFlag.hidden) || classRole(node,"postprofile") ||
-                    classRole(node,"back2top") || classRole(node,"post-buttons") ||
+                    classRole(node,"back2top") ||
                     node.name=="button" || node.name=="input" || node.name=="select" || node.name=="textarea" ||
                     node.name=="nav") {i=facts.nodes[i].subtreeEnd-1;continue;}
             keep[i]=true;
@@ -701,6 +724,10 @@ private SemanticExtraction conventionalForum(const ref HtmlTree source, const re
         if(!action && !neutral && !rules) return none;
         if(action) {
             if(!prosilverActionSafe(source,facts,i)) return none;
+            // The action shell identifies source context, not the
+            // semantic content of each label. Preserve even linked or
+            // short corrective text as unassigned context.
+            ancillary~=i;
             continue;
         }
         for(size_t j=i+1;j<f.subtreeEnd;++j) {
@@ -760,18 +787,7 @@ private ConventionalPost bbpressPost(const ref HtmlTree source, const ref Semant
         else if(!classRole(child,"bbp-admin-links")) return ConventionalPost.init;
     }
     if(body==discussionNoSource || authorBlock==discussionNoSource) return ConventionalPost.init;
-    // Nested independent postings are not attributed to this body. An
-    // explicit quote remains a part of its posting's submitted text.
-    for(size_t i=body+1;i<facts.nodes[body].subtreeEnd;++i) {
-        const ref child=source.nodes[i];
-        const ref f=facts.nodes[i];
-        if(f.has(SemanticNodeFlag.hidden) || child.name=="blockquote" || child.name=="q") {
-            i=f.subtreeEnd-1;continue;
-        }
-        if(f.has(SemanticNodeFlag.reply) || f.has(SemanticNodeFlag.discussion) ||
-                (foreignUi(child) && !(child.name=="iframe" && !f.visibleTextBytes)) ||
-                hasAttribute(child,"itemscope")) return ConventionalPost.init;
-    }
+    if(!authoredBodyScope(source,facts,body,false)) return ConventionalPost.init;
     auto dateRole=lead?"bbp-topic-post-date":"bbp-reply-post-date";
     auto permalinkRole=lead?"bbp-topic-permalink":"bbp-reply-permalink";
     size_t author=discussionNoSource, date=discussionNoSource;
@@ -865,6 +881,7 @@ private SemanticExtraction bbpressForum(const ref HtmlTree source, const ref Sem
             // arbitrary prose styled like pagination.
             if(classRole(node,"bbp-pagination")) {
                 if(!bbpressControlSafe(source,facts,i,true)) return none;
+                ancillary~=i; // never silently discard a short or linked correction
                 continue;
             }
             for(size_t j=i+1;j<facts.nodes[i].subtreeEnd;++j) {
@@ -1615,6 +1632,10 @@ unittest {
         markup.replace("class='content'","class='content' hidden"),
         markup.replace("The reader reports", "<dialog open>Unrelated visible modal report.</dialog>The reader reports"),
         markup.replace("The reader reports", "<div role='toolbar'>Unrelated toolbar investigation.</div>The reader reports"),
+        markup.replace("The reader reports", "<div role='feed'>Independent feed investigation.</div>The reader reports"),
+        markup.replace("<blockquote>A quoted", "<blockquote><dialog open>Foreign widget</dialog>A quoted"),
+        markup.replace("</body>","<div>Independent editorial investigation and substantial evidence unrelated to this thread.</div></body>"),
+        markup.replace("</body>","<div><span>Independent editorial</span><span> investigation and evidence</span></div></body>"),
         opening~"<div class='action-bar bar-top'><span>Independent reporting not a toolbar label.</span></div>"~two~closing,
         "<main><p>Independent primary investigation should not vanish.</p></main>"~markup,
         opening~"<p>Unassigned editorial material must not become a forum.</p>"~two~closing,
@@ -1684,7 +1705,20 @@ unittest {
     import effects.html_markdown : renderMarkdown;
     auto rendered=renderMarkdown(extraction.regions[0].tree);
     assert(rendered.canFind("Topic heading") && rendered.canFind("Forum reply policy.") &&
-        !rendered.canFind("Pagination"));
+        rendered.canFind("Pagination")); // unassigned template context is not attributed to posts
+    foreach(correction; ["Correction: witness withdrew claim.",
+            "<a href='/investigation'>Substantive linked correction to original witness report.</a>"]) {
+        auto correctionMarkup=markup.replace(">Pagination</div>",">"~correction~"</div>");
+        auto corrected=parseHtml(cast(const(ubyte)[])correctionMarkup);
+        auto extracted=extractGeneralizedDiscussionBlocks(corrected.tree);
+        assert(extracted.regions.length==1);
+        auto graphCorrection=buildDiscussionGraph(corrected.tree,extracted.regions[0].sourceRoot,true,true);
+        assert(graphCorrection.valid && graphCorrection.vertices.length==2 &&
+            graphCorrection.vertices[0].body==graph.vertices[0].body &&
+            graphCorrection.vertices[1].body==graph.vertices[1].body);
+        auto renderedCorrection=renderMarkdown(extracted.regions[0].tree);
+        assert(renderedCorrection.canFind(correction[0]=='<' ? "Substantive linked correction" : correction));
+    }
     foreach(bad;[
         markup.replace("postid-100","postid-200"),
         markup.replace("topic-100-replies","topic-200-replies"),
@@ -1698,6 +1732,9 @@ unittest {
         markup.replace("</body>","<main><p>Independent primary investigation should not vanish.</p></main></body>"),
         markup.replace("<p>Reader body 102", "<dialog open>Nested foreign modal.</dialog><p>Reader body 102"),
         markup.replace("<p>Reader body 102", "<div role='toolbar'>Nested toolbar.</div><p>Reader body 102"),
+        markup.replace("<p>Reader body 102", "<div role='feed'>Nested independent feed.</div><p>Reader body 102"),
+        markup.replace("<p>Reader body 102", "<div popover>Foreign popup.</div><p>Reader body 102"),
+        markup.replace("</body>","<div>Independent editorial investigation and substantial evidence unrelated to this thread.</div></body>"),
         markup.replace("<div class='bbp-pagination-count'>Pagination</div>",
             "<div class='bbp-pagination-count'><p>Independent investigation under pagination.</p></div>"),
         markup.replace("<ul class='bbp-replies' id='topic-100-replies'><li class='bbp-body'>",

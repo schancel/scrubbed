@@ -108,5 +108,37 @@ that mode. Map entry count increases slightly for full because the mapped
 primary may be discarded when a separate independently owned region wins;
 this is the bounded tradeoff. The fused control is completely unchanged.
 Evidence: `gen-resource-mapped-historical-profile.json` and companion
-normal/counted/refactor parity files. Fresh same-profile replication,
-including explicit source/render options, is pending.
+normal/counted/refactor parity files.
+
+Independent fresh development replication on all 34 admitted captures (20
+medium, 14 small), eight modes/eight complete balanced repetitions. 10,880
+ordinary + 10,880 counted timed attempts. Complete event identities match
+all four same-stage comparisons, both worker counts, both binary types.
+
+| Fresh same-profile candidate/reference | Matched p95 ratio 1/4 | Matched throughput ratio 1/4 | Matched GC bytes/doc ratio 1/4 | GC alloc requests ratio 1 worker |
+|---|---:|---:|---:|---:|
+| Full architecture | 1.050/.656 | .950/1.160 | .979/.985 | .994 |
+| Region-only | 1.038/1.458 | 1.015/.890 | .980/.964 | .992 |
+| Fused no-map control | 1.124/1.223 | .925/.943 | 1.000/.991 | 1.000 |
+| Full explicit source/render | .946/1.113 | .982/.980 | .975/.968 | .994 |
+
+Compiler entry counts on both fresh passes across 34 selected documents:
+
+| Tracked function | Full + full-source prior→candidate | Region-only prior→candidate | Fused prior→candidate |
+|---|---:|---:|---:|
+| selectedContentTreeWithSiblings | 268→208 | 184→124 | 124→124 |
+| linkSiblings | 260→200 | 180→120 | 120→120 |
+| consentOverlayIndex | 264→204 | 182→122 | 122→122 |
+| selectedContentTree | 60→0 | 60→0 | 60→60 |
+| selectedContentTreeWithSourceNodes | 80→80 | 60→60 | 0→0 |
+
+Replicated source-level reduction (22–33% fewer actual projection/index
+calls), ~1.5–3.6% lower matched ordinary stage GC allocation bytes/document
+and exact event parity support accepting the small mapped helper after
+independent review. Tail wall latency remains contended/noisy; region-only
+4-worker p95 was worse, but the unchanged fused control also showed 22%
+tail increase. No universal wall speed improvement is claimed. There is no
+basis for a larger scoring/cache/allocator rewrite from these results.
+Evidence: `gen-resource-mapped-fresh-{normal,counted}.jsonl`,
+`gen-resource-mapped-fresh-profile.json`, and
+`gen-resource-mapped-fresh-parity.json`.

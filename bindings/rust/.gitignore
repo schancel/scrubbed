@@ -1,0 +1,4 @@
+/target
+/Cargo.lock
+# Root .gitignore ignores the `scrubbed` CLI binary without a leading slash.
+!/scrubbed/

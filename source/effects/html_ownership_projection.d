@@ -4,6 +4,7 @@
 /// never chooses ownership, appends editorial text, or changes legacy output.
 module effects.html_ownership_projection;
 
+import effects.html_source_image_reference : SourceLazyImageReference, sourceOwnedLazyImageFromFacts;
 import effects.html_tree : HtmlTree, HtmlNodeKind, maxNodes;
 import effects.html_tree_walk : attribute;
 import effects.html_semantic_features : SemanticAnalysis, SemanticNodeFlag, analyzeSemanticHtml, semanticNoNode;
@@ -542,7 +543,7 @@ private void localField(ref JsonBuffer outbuf, const ref SemanticRegion region,
 // Trusted effects-only seam: facts must have been computed from this exact
 // immutable source. External consumers use the recomputing public overload.
 package ProjectionEvidence projectRegionEvidenceFromFacts(const ref HtmlTree source, const ref SemanticAnalysis facts,
-        const ref SemanticRegion region) pure {
+        const ref SemanticRegion region, scope const(SourceLazyImageReference)[] lazyImages = null) pure {
     size_t[] retained;
     if (!validMap(source, facts, region, retained)) return ProjectionEvidence.init;
     JsonBuffer outbuf;
@@ -600,7 +601,30 @@ package ProjectionEvidence projectRegionEvidenceFromFacts(const ref HtmlTree sou
             outbuf.number(region.sourceNodes[node]); outbuf.put("}");
         }
     } else outbuf.put(`null,"publishedDate":null,"modifiedDate":null`);
-    outbuf.put("}}");
+    outbuf.put("}");
+    if (lazyImages.length) {
+        if (lazyImages.length > 64) return ProjectionEvidence(ProjectionStatus.limitExceeded);
+        outbuf.put(`,"lazyImageReferences":[`);
+        size_t previous;
+        foreach (i, ref const image; lazyImages) {
+            if (image.node >= retained.length || image.figure >= retained.length ||
+                retained[image.node] == none || retained[image.figure] == none ||
+                (i && image.node <= previous) ||
+                sourceOwnedLazyImageFromFacts(source,facts,region.sourceRoot,image.node) != image)
+                return ProjectionEvidence.init;
+            previous = image.node;
+            if (i) outbuf.put(",");
+            outbuf.put(`{"node":`); outbuf.number(image.node);
+            outbuf.put(`,"figureNode":`); outbuf.number(image.figure);
+            outbuf.put(`,"articleOwnerNode":`); outbuf.number(image.articleOwner);
+            outbuf.put(`,"placeholder":`); outbuf.quoted(image.placeholder);
+            outbuf.put(`,"selectedAttribute":"data-src","target":`); outbuf.quoted(image.target);
+            outbuf.put(`,"matchedWidth":`); outbuf.number(image.matchedWidth);
+            outbuf.put("}");
+        }
+        outbuf.put("]");
+    }
+    outbuf.put("}");
     return outbuf.over ? ProjectionEvidence(ProjectionStatus.limitExceeded) :
         ProjectionEvidence(ProjectionStatus.projected, outbuf.value);
 }

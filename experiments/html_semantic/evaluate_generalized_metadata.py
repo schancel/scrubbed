@@ -10,18 +10,18 @@ import subprocess
 from evaluate_parallel_metadata import field_counts, literal
 
 
-def native(binary, options, cases, root):
+def native(binary, options, cases, root, allowed_root):
     rows = []
     for start in range(0, len(cases), 16):
         batch = cases[start:start + 16]
         args = [str(binary), 'metadata', '{}', json.dumps(options)]
         for c in batch:
             p = root / c['path']
-            if p.is_symlink() or not p.resolve().is_relative_to(root):
+            if p.is_symlink() or not p.resolve().is_relative_to(allowed_root):
                 raise ValueError('unsafe input path')
             if hashlib.sha256(p.read_bytes()).hexdigest() != c['sha256']:
                 raise ValueError('private input hash mismatch')
-            args.extend([str(p), c.get('final_url') or c['url']])
+            args.extend([str(p), c.get('final_url') or c.get('url') or 'opaque-record-key'])
         proc = subprocess.run(args, capture_output=True, check=True, timeout=300)
         for row in proc.stdout.splitlines():
             result = json.loads(row)
@@ -38,21 +38,24 @@ def native(binary, options, cases, root):
     return rows
 
 
-def evaluate(manifests, baseline, candidate, partition, source_identity=True):
+def evaluate(manifests, baseline, candidate, partition, source_identity=True, historical_root=None):
     options = {'source-url-from-record-key': True, 'include-source-identity': source_identity}
     groups = defaultdict(Counter)
     families = {}
     for manifest in manifests:
         cases = json.loads(manifest.read_bytes())
-        if not cases or any(c.get('partition') != partition for c in cases):
+        if not cases or any((c.get('partition') or (c.get('split') if historical_root else None)) != partition for c in cases):
             raise ValueError('partition mismatch')
         # Final requires the coordinator-owned frozen one-shot evaluator.
         if partition == 'final':
             raise ValueError('final forbidden')
         root = manifest.parent.resolve()
-        old = native(baseline, options, cases, root)
-        off = native(candidate, options, cases, root)
-        new = native(candidate, {**options, 'reconcile-source-evidence': True}, cases, root)
+        allowed_root = historical_root.resolve() if historical_root else root
+        if not root.is_relative_to(allowed_root):
+            raise ValueError('manifest not in declared historical root')
+        old = native(baseline, options, cases, root, allowed_root)
+        off = native(candidate, options, cases, root, allowed_root)
+        new = native(candidate, {**options, 'reconcile-source-evidence': True}, cases, root, allowed_root)
         if old != off:
             raise ValueError('disabled option changed metadata output')
         for c, prev, revised in zip(cases, old, new):
@@ -82,10 +85,11 @@ def main():
     p.add_argument('--candidate', required=True, type=Path)
     p.add_argument('--partition', required=True, choices=['dev', 'validation'])
     p.add_argument('--no-source-identity', action='store_true')
+    p.add_argument('--historical-root', type=Path, help='explicit pre-existing benchmark root for split-labeled non-final inputs')
     args = p.parse_args()
     try:
         rows = evaluate(args.manifests, args.baseline, args.candidate, args.partition,
-                        not args.no_source_identity)
+                        not args.no_source_identity, args.historical_root)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError):
         raise SystemExit('private metadata evaluation failed; no case diagnostics') from None
     for row in rows:

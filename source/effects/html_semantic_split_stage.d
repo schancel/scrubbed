@@ -8,7 +8,7 @@ import domain.document_metadata : maxStructuredSectionPayloadBytes, maxStructure
 import effects.html_discussion_graph : buildDiscussionGraphFromFacts, encodeDiscussionGraphV1, discussionGraphSectionV1,
     extractGeneralizedDiscussionBlocksFromFacts;
 import effects.html_alternate_representations : collectAlternateRepresentationsTrusted, encodeAlternateRepresentationEvidence, alternateRepresentationSectionV1, AlternateRepresentationKind, AlternateEvidenceResult;
-import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts, expandSelectedDocumentSupportFromFacts;
+import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, ownedArticleOwnerFromFacts, repairSelectedTableHeadersFromFacts, expandSelectedDocumentSupportFromFacts;
 import effects.html_editorial_clusters : selectFragmentedEditorialClusterFromFacts, selectUnclassifiedEditorialClusterFromFacts,
     selectEquivalentEditorialTieFromFacts, completeSelectedNativeListFromFacts;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, SelectedContentWithSourceNodes;
@@ -654,7 +654,8 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     const ref primaryTree = exclusions.length ? projected.tree : source;
     SelectedContentWithSourceNodes primaryMap;
     immutable wantSourceMap = ownership !is null && (ownership.includeRegionEvidence ||
-        ownership.recoverFragmentedEditorial || ownership.recoverUnclassifiedEditorial || ownership.recoverCompleteNativeList);
+        ownership.ownedEditorial || ownership.recoverFragmentedEditorial ||
+        ownership.recoverUnclassifiedEditorial || ownership.recoverCompleteNativeList);
     auto primary = wantSourceMap ? extractMainContentMarkdownWithSourceNodes(primaryTree, options, primaryMap) :
         extractMainContentMarkdown(primaryTree, options);
     size_t origin = primary.node;
@@ -870,6 +871,10 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
                     if (sectioningBlockTag(node.name)) node.name = "div";
                 markdown = renderMarkdownFrom(tree, 0, options);
             }
+            if (ownership !is null && ownership.ownedEditorial && !hasForum &&
+                    primary.status == MainContentStatus.selected &&
+                    ownedArticleOwnerFromFacts(source, analysis, region.sourceNodes) != size_t.max)
+                region.kind = SemanticRegionKind.article;
             result.regions ~= region;
         }
     }
@@ -2591,4 +2596,103 @@ unittest {
             }
         }
     }
+}
+
+// #685: Plain news articles with an explicit native <article> owner must
+// classify as `article` under `owned-editorial` (even without external
+// supporting figures/tables), while non-article pages (nav-only, forum
+// threads, multi-article index listings, thin stubs) must not.
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import stages.contract : EventKind;
+    import std.algorithm.searching : endsWith;
+    import std.json : parseJSON;
+
+    enum p1 = "The regional ferry operator published a revised winter timetable after consulting coastal commuters and harbor pilots over the past month. Service on the outer crossing will depart fifteen minutes earlier.";
+    enum p2 = "Municipal transport planners said the adjustment aligns morning vessel arrivals with connecting rail departures at the central terminal, reducing average transfer times during peak weekday travel.";
+    enum p3 = "Crew scheduling and maintenance windows were reviewed alongside tidal charts to keep turnaround margins consistent in rough weather. Additional signage will be installed at both piers before Monday.";
+    enum p4 = "Passengers holding monthly passes do not need to reissue their cards, and printed copies of the updated schedule remain available at the ticket office and community library through the spring.";
+    enum aHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Ferry timetable revised</title></head>` ~
+        `<body><nav><a href="/">Home</a></nav><main><article><h1>Ferry timetable revised</h1>` ~
+        `<p>` ~ p1 ~ `</p><p>` ~ p2 ~ `</p><p>` ~ p3 ~ `</p><p>` ~ p4 ~ `</p></article></main></body></html>`;
+    enum bHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Ferry timetable revised</title></head>` ~
+        `<body><nav><a href="/">Home</a></nav><main><article><h1>Ferry timetable revised</h1>` ~
+        `<figure><img src="https://example.invalid/ferry.jpg" alt="Ferry docked at the harbor"><figcaption>Morning vessel at the harbor pier.</figcaption></figure>` ~
+        `<p>` ~ p1 ~ `</p><p>` ~ p2 ~ `</p><p>` ~ p3 ~ `</p><p>` ~ p4 ~ `</p></article></main></body></html>`;
+
+    auto fullSpec = parseJobJson(`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":{` ~
+        `"annotate-source-metadata":true,"include-source-identity":true,"reconcile-source-evidence":true,` ~
+        `"reconcile-owned-metadata":true,"include-region-evidence":true,"include-alternates":true,` ~
+        `"include-discussion-graph":true,"owned-editorial":true,"generalize-alternates":true,` ~
+        `"generalize-structured-alternates":true,"generalize-discussion":true,"generalize-ui-controls":true,` ~
+        `"recover-fragmented-editorial":true,"recover-unclassified-editorial":true,"include-document-support":true,` ~
+        `"repair-source-table-headers":true},"filters":[]}]}`);
+    auto fullJob = compileJob(fullSpec);
+    auto doc = Document(SourceLocator("synthetic", "fixture", "issue-685"), OutputName("story.html"));
+    StageDocument makeInput(string html) {
+        return StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[]) html)]));
+    }
+    string sectionPayload(const ref StageDocument d, string id) {
+        foreach (ref s; d.metadata.structuredSections)
+            if (s.sectionId == id) return cast(string) s.payload;
+        return null;
+    }
+
+    // Positive cases: a.html and b.html must classify as `article` with full region evidence.
+    foreach (html; [aHtml, bHtml]) {
+        auto events = runCompiledJob(makeInput(html), fullJob);
+        assert(events.length == 1 && events[0].kind == EventKind.emitted);
+        assert(events[0].payload.document.outputName.text.endsWith(".ownership-v1-0-article.md"),
+            events[0].payload.document.outputName.text);
+        auto splitMeta = parseJSON(sectionPayload(events[0].payload, semanticSplitSectionV1));
+        assert(splitMeta["kind"].str == "article");
+        auto regionMeta = parseJSON(sectionPayload(events[0].payload, ownershipRegionSectionV1));
+        assert(regionMeta["role"].str == "article");
+        assert("status" !in regionMeta.object || regionMeta["status"].str != "no-source-map");
+    }
+
+    // Hard negatives: must NOT classify as `article`.
+    // 1. Nav-only page
+    auto navEvents = runCompiledJob(makeInput(`<!DOCTYPE html><html lang="en"><body><nav><a href="/">Home</a><a href="/news">News</a><a href="/about">About</a></nav></body></html>`), fullJob);
+    foreach (ev; navEvents)
+        if (ev.kind == EventKind.emitted)
+            assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
+
+    // 2. Thin stub inside <article>
+    auto stubEvents = runCompiledJob(makeInput(`<!DOCTYPE html><html lang="en"><body><main><article><h1>Notice</h1><p>Coming soon.</p></article></main></body></html>`), fullJob);
+    foreach (ev; stubEvents)
+        if (ev.kind == EventKind.emitted)
+            assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
+
+    // 3. Multi-article index listing
+    enum indexHtml = `<!DOCTYPE html><html lang="en"><body><main>` ~
+        `<article><h2><a href="/1">First story</a></h2><p>` ~ p1 ~ `</p><p>` ~ p2 ~ `</p></article>` ~
+        `<article><h2><a href="/2">Second story</a></h2><p>` ~ p3 ~ `</p><p>` ~ p4 ~ `</p></article>` ~
+        `</main></body></html>`;
+    auto indexEvents = runCompiledJob(makeInput(indexHtml), fullJob);
+    foreach (ev; indexEvents)
+        if (ev.kind == EventKind.emitted)
+            assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
+
+    // 4. Forum thread (must not classify as article)
+    enum forumHtml = `<!DOCTYPE html><html lang="en"><body><main><div class="messageList">` ~
+        `<article class="message"><div class="message-user">Alice</div><div class="message-body"><p>` ~ p1 ~ `</p></div></article>` ~
+        `<article class="message"><div class="message-user">Bob</div><div class="message-body"><p>` ~ p2 ~ `</p></div></article>` ~
+        `</div></main></body></html>`;
+    auto forumEvents = runCompiledJob(makeInput(forumHtml), fullJob);
+    foreach (ev; forumEvents)
+        if (ev.kind == EventKind.emitted)
+            assert(parseJSON(sectionPayload(ev.payload, semanticSplitSectionV1))["kind"].str != "article");
+
+    // 5. JSON-LD structured-data fallback (no DOM winner) explicitly receives status-only no-source-map.
+    enum ldOnlyHtml = `<!DOCTYPE html><html lang="en"><head><script type="application/ld+json">` ~
+        `{"@context":"https://schema.org","@type":"NewsArticle","headline":"Structured only","articleBody":"` ~ p1 ~ ` ` ~ p2 ~ `"}` ~
+        `</script></head><body><div id="app"></div></body></html>`;
+    auto ldEvents = runCompiledJob(makeInput(ldOnlyHtml), fullJob);
+    assert(ldEvents.length == 1 && ldEvents[0].kind == EventKind.emitted);
+    auto ldRegion = parseJSON(sectionPayload(ldEvents[0].payload, ownershipRegionSectionV1));
+    assert(ldRegion["status"].str == "no-source-map");
 }

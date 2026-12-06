@@ -68,6 +68,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool includeAlternates;
     bool ownedEditorial;
     bool generalizeAlternates;
+    bool generalizeStructuredAlternates;
     bool generalizeDiscussion;
     bool repairSourceTableHeaders;
     bool recoverFragmentedEditorial;
@@ -76,7 +77,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool includePrimaryColumnSupport;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
-            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeDiscussion, bool repairSourceTableHeaders,
+            bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeStructuredAlternates, bool generalizeDiscussion, bool repairSourceTableHeaders,
             bool recoverFragmentedEditorial, bool recoverUnclassifiedEditorial,
             bool includeDocumentSupport, bool includePrimaryColumnSupport) immutable {
         this.charset = charset;
@@ -90,6 +91,7 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.includeAlternates = includeAlternates;
         this.ownedEditorial = ownedEditorial;
         this.generalizeAlternates = generalizeAlternates;
+        this.generalizeStructuredAlternates = generalizeStructuredAlternates;
         this.generalizeDiscussion = generalizeDiscussion;
         this.repairSourceTableHeaders = repairSourceTableHeaders;
         this.recoverFragmentedEditorial = recoverFragmentedEditorial;
@@ -526,7 +528,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             if (witnessRoots.length > 16) break;
         }
         alternates = collectAlternateRepresentationsTrusted(source, analysis, witnessRoots,
-            ownership.generalizeAlternates);
+            ownership.generalizeAlternates, ownership.generalizeStructuredAlternates);
         alternateEvidence = encodeAlternateRepresentationEvidence(alternates);
         alternateComplete = alternateEvidence.length != 0;
         if (!alternateComplete)
@@ -838,6 +840,10 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto alternates = "include-alternates" in options;
     auto editorial = "owned-editorial" in options;
     auto generalizeAlternates = "generalize-alternates" in options;
+    auto generalizeStructuredAlternates = "generalize-structured-alternates" in options;
+    bool enableGeneralizeStructured = generalizeStructuredAlternates !is null && generalizeStructuredAlternates.asBoolean;
+    enforce(!enableGeneralizeStructured || (alternates !is null && alternates.asBoolean),
+        "generalize-structured-alternates requires include-alternates");
     auto generalizeDiscussion = "generalize-discussion" in options;
     auto repairSourceHeaders = "repair-source-table-headers" in options;
     auto recoverFragmented = "recover-fragmented-editorial" in options;
@@ -877,7 +883,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             limit is null ? defaultExtractHtmlBytes : checkedHtmlByteLimit(limit.asInteger()),
             renderOptions, annotateSource, urlContext, identity, evidence !is null && evidence.asBoolean,
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
-            editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeDiscussion, enableRepairHeaders,
+            editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeStructured, enableGeneralizeDiscussion, enableRepairHeaders,
             enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport));
 }
 
@@ -947,6 +953,7 @@ static this() {
          OptionDeclaration("generalize-discussion", OptionType.boolean),
          OptionDeclaration("include-alternates", OptionType.boolean),
          OptionDeclaration("generalize-alternates", OptionType.boolean),
+         OptionDeclaration("generalize-structured-alternates", OptionType.boolean),
          OptionDeclaration("owned-editorial", OptionType.boolean),
          OptionDeclaration("recover-fragmented-editorial", OptionType.boolean),
          OptionDeclaration("recover-unclassified-editorial", OptionType.boolean),

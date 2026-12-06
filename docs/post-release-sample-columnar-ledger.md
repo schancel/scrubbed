@@ -100,3 +100,25 @@ documented separately. Native Arrow IPC is still not claimed.
   for the next independent prospective evaluation and downstream resource
   gates. Additional package-notice and CI evidence-only fixes must be
   verified independently without changing this frozen extraction behavior.
+
+- Additional nested native article-card research explicitly retained the
+  complete parsed source subtrees and proved a disjoint exact retained-node
+  union. The final reviewed standalone prototype (8e3994f) has four fresh
+  activations in one 18-page cohort (F1 94.693→96.021, precision
+  90.845→93.147, recall 99.496 unchanged); 55 other fresh and 952 historical
+  pages unchanged. Earlier less conservative variants were rejected because
+  authority was overbroad, including unrelated author/license links and
+  generic substantive spans. Standalone review passed 12 authored fixtures
+  and 17 native modules. It is *not* integrated: native stage selection can
+  differ from the legacy selector, and a versioned atomic auxiliary evidence
+  carrier, exact prior-map proof and downstream privacy contract are needed.
+  Branch `experiment/post-nested-card` at e18e508 retains this experiment.
+- Offline FairGazette exact frozen runtime compatibility independently passed
+  all 22 tests, including 30/30 exact v1.2.0 prior-profile envelopes, 16/16
+  earlier-reference envelopes, native fingerprint/ownership/metadata and
+  private reader separation. Existing k-anonymous Parquet rollup roundtrip
+  and suppression gates both pass unchanged. The isolated test-only consumer
+  branch is `experiment/reader-reactions-post-release` at
+  6b9cc26b5d9378abdc67777287d647fc217cebcb (no production changes/deployment).
+  Exact 9c60052 bridge SHA256:
+  8a2f042aacc893571b9474ed5bf088a02f3399f8dd17ca5d4e2835e83f96a8ec.

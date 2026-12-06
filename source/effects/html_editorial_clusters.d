@@ -330,7 +330,9 @@ private SemanticRegion recoverClusterFromFacts(
         if (source.nodes[p].name != "div" && source.nodes[p].name != "section") continue;
         const end = facts.nodes[p].subtreeEnd;
         if (end <= legacyRoot || end > ownerEnd ||
-                facts.nodes[p].visibleTextBytes < 2UL * facts.nodes[legacyRoot].visibleTextBytes)
+                (unclassified ?
+                 facts.nodes[p].visibleTextBytes * 2UL < 3UL * facts.nodes[legacyRoot].visibleTextBytes :
+                 facts.nodes[p].visibleTextBytes < 2UL * facts.nodes[legacyRoot].visibleTextBytes))
             continue;
         size_t directAnchor = none;
         if (unclassified) {
@@ -469,7 +471,8 @@ private SemanticRegion recoverClusterFromFacts(
         if (source.nodes[i].kind == HtmlNodeKind.text)
             baselineUnits += unicodeUnits(source.nodes[i].text);
     }
-    if (!baselineUnits || paragraphUnits < 2 * baselineUnits) return SemanticRegion.init;
+    if (!baselineUnits || (unclassified ? paragraphUnits * 2 < 3 * baselineUnits :
+            paragraphUnits < 2 * baselineUnits)) return SemanticRegion.init;
 
     SemanticRegion outp;
     auto remap = new size_t[ownerEnd - owner];
@@ -700,6 +703,19 @@ unittest {
     auto output=renderMarkdownFrom(normalized,0);
     assert(output.canFind("FIRST") && output.canFind("SECOND") && output.canFind("THIRD") &&
         output.canFind("FOURTH") && !output.canFind("OTHER ARTICLE") && !output.canFind("MODAL NOT INCLUDED"));
+    // The prior winner already preserves more than half the legitimate
+    // body. The cheap *raw* prefilter must permit a real moderate recovery;
+    // the matching retained witnesses and exact title/source fences remain.
+    enum moderateGain = "<div><div><p>" ~ p1 ~ p1 ~ p1 ~ p1 ~ "</p></div>" ~
+        "<div><p>" ~ p2 ~ "</p></div><div><p>" ~ p3 ~ "</p></div><div><p>" ~ p4 ~ "</p></div>" ~
+        "<article><p>OTHER ARTICLE NOT INCLUDED</p></article></div>";
+    auto partial = parseHtml(cast(const(ubyte)[])doc(meta,heading,moderateGain));
+    auto partialFacts=analyzeSemanticHtml(partial.tree);
+    auto partialLegacy=extractMainContentMarkdown(partial.tree);
+    assert(partialLegacy.markdown.canFind("FIRST") && !partialLegacy.markdown.canFind("FOURTH"));
+    auto expanded=selectUnclassifiedEditorialClusterFromFacts(partial.tree,partialFacts,partialLegacy.node);
+    assert(expanded.tree.nodes.length && renderMarkdownFrom(expanded.tree,0).canFind("FOURTH"));
+
     enum pages = "<div><section class='active'><p>" ~ p1 ~ p1 ~ "</p></section>" ~
         "<section><p>" ~ p2 ~ "</p></section><section><p>" ~ p3 ~ "</p></section>" ~
         "<section><p>" ~ p4 ~ "</p></section><article><p>OTHER ARTICLE</p></article></div>";

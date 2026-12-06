@@ -44,8 +44,8 @@ from comparison; declared HTML and plain text remain separate records.
 from physical containment, and `payloadFormat: plainText` prevents interpreting
 literal markup in source plain text. The opt-in collector argument defaults
 false. New records are never primary routing authority:
-`protectedRoutingEligible` is false exclusively for new protocols and remains
-true for the old independently reviewed hidden source widget path. The
+`protectedRoutingEligible` defaults false and is true only for the old
+independently reviewed hidden source widget path. The
 coordinator must gate protected routing on this member.
 
 R1 implementation `262050ac75adef4325b2864506fcad7c6fdbd5a1`. The authored
@@ -77,10 +77,147 @@ one explicitly consumed published final-manifest digest for regression.
 Fresh final admission and independent candidate assessment remain corpus-owner
 responsibility. No independent fresh generalization claim yet.
 
-## Next rounds
+## R2: ambiguity-aware monotone comparison (rejected)
 
-Measure fresh independent family coverage. Investigate ordered exact
-paragraph alignments and structured source-body identities under the same
-source authority boundary; reject any improvement that loses raw source
-payload or borrows an editorial identity. Keep rejected evidence and native
-resource costs separate from unrelated lanes.
+An early duplicate occurrence in a serialized alternate can steal a later
+source witness in the greedy matcher. Tested bounded forward/backward
+longest-common-subsequence alignment: credit a paragraph only if every
+optimal exact alignment assigns it to the same visible source ordinal.
+Authored out-of-order/duplicate fixtures failed before and passed after
+(9 native modules). No source authority or raw payload changes. Exact
+experimental commit `54dd9a17c8bb393f407cb14da47d0abd5801172f`, preserved
+on `experiment/gen-alternate-monotone-rejected`. All historical and
+fresh initial dev aggregate counts remained unchanged; additional DP
+work is not justified by the independent outcomes. Reject the runtime.
+
+## R3: document-envelope authority and independent widget families
+
+Fresh development introduced four source-labeled HTML-format controls
+from a distinct publisher family. The exact same-post protocol was
+present, but a sole explicitly typed schema.org Blog document shell
+enclosed the article. [Schema.org Blog](https://schema.org/Blog) is a
+publication/collection type, distinct from an individual Article or
+BlogPosting. Under the exact same-post identity proof only, the new
+adapter allows one sole typed outer html/body Blog envelope lacking a
+dependent property. It still rejects nested, mixed/foreign and duplicate
+outer typed scopes, and never widens default source paths.
+
+Authored document-envelope positive failed before and passed after
+`55509dfed022750ee4625d067adbb4c942684985`; four new development
+controls 0→4 exact raw, 17/17 residual labels, zero unmatched.
+Nineteen additional fresh dev editorials had seven known negative labels
+(all zero emitted) and 12 unknown; three raw parser abstentions, unchanged.
+
+Independent authority review and repairs:
+- `9c85876`: reject open/closed native dialogs, alertdialog roles, foreign
+  articleBody ancestry and foreign/hidden/duplicated label identity.
+- `14abca7`: label heading must contain visible text, not script or
+  whitespace; closed details scopes cannot lend source-owner authority.
+- `4549436`: require at least one Unicode letter/non-mark or number in
+  label; isolated format/control/combining marks rejected, Arabic valid.
+- `98b37a7` and `00af20f`: reject multiple typed document envelopes,
+  form/fieldset/control groups and opaque fallback scopes for owner,
+  widget and label. Native nine modules pass on each final repair.
+All changes confined to generalized source proof, not default paths.
+
+## R4: explicitly canonical-bound structured Article/BlogPosting body
+
+A source-only audit of 2,145 unique admitted development HTML files
+from three historical benchmark manifests found 15 supported generic typed
+articleBody declarations: 7 unambiguous head+canonical source labels,
+5 outside head, and 3 missing/conflicting identity claims; 7 foreign
+typed bodies also observed. No fresh validation or final source opened.
+[Schema.org Article](https://schema.org/Article) and
+[BlogPosting](https://schema.org/BlogPosting) explicitly define
+articleBody as text. Generic type alone is insufficient source identity.
+
+The additional structured body route requires one explicit absolute
+HTTP(S) canonical link in the actual document head and a direct-head
+JSON-LD script with exact supported schema context, explicit Article
+or BlogPosting type, and unambiguous exact url, mainEntityOfPage or
+absolute canonical-bound @id claim. Conflicting/mixed/foreign object
+types, nested context remappings and unmapped identity properties,
+duplicate canonical claims, malformed percent bytes/UTF-8, opaque URI
+syntax, or invisible/nonmeaningful fragment declarations abstain.
+Parent graph page identities, when present, must not disagree either.
+This is self-declared source page identity—not verified origin or a
+physical editorial owner. Exact raw payload remains inert. Optional
+`sourceOwnerEvidence: declaredCanonicalPage`,
+`sourcePageCanonicalNode` and `sourceObjectType` record provenance;
+`sourceArticleRoot` remains null, no routing authority, no kind change.
+
+Initial prototype `65a4baef391a1172c3f518770f450e5157f6bad4`.
+Seven independently source-annotated historical dev raw payload labels
+0→7 exact, zero unmatched emitted, zero erroneous physical owner claims
+(22 diagnostic cases, 3 parser abstentions unchanged). Fresh widget4/4
+unchanged. Native fixture fail-before/pass-after includes generic Article,
+BlogPosting, expanded/context conflicts, foreign typed object, missing/
+duplicate canonical, malformed/foreign/conflicting identities, exact
+query and localized fragment positives. Independent review corrections:
+`6b61d93` nested unmapped compact property conflicts and URI syntax;
+`3581a50` strict UTF-8 check and correct UnicodeException handling for
+percent-decoded invalid byte, overlong, surrogate and truncated fragments.
+Nine native modules pass exact corrected runtime. Source-only labeling
+tool `gen_structured_article_history.py` emits raw annotations only to
+the private caller path, published aggregates only.
+
+Separate opt-ins `571e468`: trailing `generalizeDeclaredControls` and
+`generalizeStructuredBodies` default false, both independently ablated.
+Default-off entire emitted artifact byte-identical to prior native probe
+across 78 development/historical rows at R4. Neither option makes the
+other active. Source metadata annotations and publisher tags are not
+modified by either path.
+
+## Independent validation and R5 flattened comparison (rejected)
+
+Corpus custodian executed blinded 35 fresh independent editorial pages,
+14 known typed positives (6 structured and 8 widget). Baseline,
+widget-only, structured-only at `571e468` and corrected `6b61d93`:
+6/14 exact raw/text/format (all six structured already base), 0/8 widget
+all routes, residual12/110, 31 false-known residual chunks, zero unmatched
+or invalid. No independent generalization benefit established despite
+historical and new dev positives. Retain explicit opt-in experimental
+prototypes and disclose boundary, not a default/adoption recommendation.
+
+R5 separate prototype: historical source-only investigation showed six
+of seven canonical bodies contained >=2 exact long ordered visible
+paragraph strings, potentially worth measuring without ownership
+inference. Added bounded whitespace map with UTF-8 raw offsets,
+linear exact unique boundary occurrence search, independently visible
+ordered witnesses, duplicate/root-tie abstention, no raw or ownership
+changes. Only operates if existing paragraph comparison unresolved;
+marks comparison method and incomplete projection, never exact structural
+equivalence. Separate prototype
+`1d66eea` / `62a5e214` / `1e3f6507ab628bd764e36a79f0a9fad9c240ca4c`
+on `experiment/gen-alternate-flat-prototype`. All nine native modules passed.
+On seven historical generic bodies, 109,350 raw bytes and all identity
+claims unchanged; witnessed spans39→110, witnessed bytes8,222→23,978,
+two additional flat records, no invalid complement. Independent blind
+aggregate unchanged on all labeled measures; no independent gain.
+Reject runtime; do not cherry-pick the branch merely for historical
+span improvement. Preserve source and results.
+
+## Exact guarded resource ablation
+
+Guarded runtime `3581a50b505b163f6006ee9072887c0b25174050`.
+56 distinct dev inputs, ten balanced interleaved rotations across five
+actual native parse+facts+collector+serializer modes, 560 attempts/mode,
+530 raw-admitted/mode, 2,800 attempts. Stage durations include parsing
+and actual serialization, not external process startup; independently
+instrumented integrated campaign is separate. Host contention may
+affect absolute latency.
+
+| Mode | p50 ms | p95 ms | emitted records (all iterations) |
+|---|---:|---:|---:|
+| None | 1.550 | 3.612 | 0 |
+| Old alternate evidence | 1.643 | 5.423 | 60 |
+| Declared widget only | 1.783 | 5.610 | 100 |
+| Canonical structured only | 1.718 | 5.496 | 130 |
+| Both | 1.825 | 5.607 | 170 |
+
+Exact guarded aggregate development/historical proof:
+`evidence/gen-alternate-guarded-3581a50.json`; resource
+`evidence/gen-alternate-resource-3581a50.json`. No private HTML,
+text, URLs or source identifiers published. The fresh final remains
+sealed and independent custody belongs to the corpus lane.
+

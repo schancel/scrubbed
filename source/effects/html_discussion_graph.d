@@ -957,6 +957,58 @@ private SemanticExtraction bbpressForum(const ref HtmlTree source, const ref Sem
 // this document. Two independently named posting links must agree with
 // the row's local identity and with the collection's route namespace;
 // links are never followed and their origins are not publisher claims.
+private bool tableRouteSegment(string value) pure {
+    if(!value.length || value=="." || value=="..") return false;
+    foreach(c;value)
+        if(!((c>='a' && c<='z') || (c>='A' && c<='Z') ||
+            (c>='0' && c<='9') || c=='-' || c=='_' || c=='.' || c=='~')) return false;
+    return true;
+}
+private bool tableRoutePrefix(string route) pure {
+    if(!route.length) return true;
+    size_t scheme=route.length>=8 && route[0..8]=="https://"?8:
+        route.length>=7 && route[0..7]=="http://"?7:0;
+    size_t path;
+    if(scheme) {
+        path=scheme;
+        while(path<route.length && route[path]!='/') ++path;
+        if(path==scheme) return false;
+        auto host=route[scheme..path];
+        size_t label;
+        for(size_t i=0;i<=host.length;++i) {
+            if(i==host.length || host[i]=='.') {
+                if(i==label || i-label>63 || host[label]=='-' || host[i-1]=='-') return false;
+                label=i+1;
+            } else {
+                auto c=host[i];
+                if(!((c>='0' && c<='9') || (c>='a' && c<='z') ||
+                        (c>='A' && c<='Z') || c=='-')) return false;
+            }
+        }
+    } else if(route[0]!='/') return false;
+    while(path<route.length) {
+        if(route[path++]!='/') return false;
+        size_t begin=path;
+        while(path<route.length && route[path]!='/') ++path;
+        if(!tableRouteSegment(route[begin..path])) return false;
+    }
+    return true;
+}
+// This additional protocol uses the existing projection machinery, whose
+// control/profile exclusions belong to older protocols. Never admit a
+// visibly meaningful branch that the common projection would omit.
+private bool tableProjectionSafe(const ref HtmlTree source,const ref SemanticAnalysis facts,size_t root) pure {
+    for(size_t i=root;i<facts.nodes[root].subtreeEnd;++i) {
+        const ref f=facts.nodes[i];
+        const ref node=source.nodes[i];
+        if(f.has(SemanticNodeFlag.hidden)) {i=f.subtreeEnd-1;continue;}
+        if(!f.visibleTextBytes) continue;
+        if(classRole(node,"postprofile") || classRole(node,"back2top") ||
+            node.name=="button" || node.name=="input" || node.name=="select" ||
+            node.name=="textarea" || node.name=="nav" || foreignUi(node)) return false;
+    }
+    return true;
+}
 private bool tablePostAddress(string href,string id,bool quote,out string route) pure {
     if(!href.length || href.length>maxSemanticReplyFieldBytes*4) return false;
     foreach(c;href) if(c<=' ' || c==0x7f || c=='?' || c=='#' || c==0x5c || c=='%') return false;
@@ -964,21 +1016,7 @@ private bool tablePostAddress(string href,string id,bool quote,out string route)
     auto suffix="/post/"~id~(quote?"/quote":"");
     if(href.length<suffix.length || href[$-suffix.length..$]!=suffix) return false;
     route=href[0..$-suffix.length];
-    if(!route.length) return true; // root-relative local route
-    size_t scheme=route.length>=8 && route[0..8]=="https://"?8:
-        route.length>=7 && route[0..7]=="http://"?7:0;
-    if(scheme) {
-        size_t host=scheme;
-        while(host<route.length && route[host]!='/') {
-            if(route[host]=='@') return false; // no source identity from credentials
-            ++host;
-        }
-        if(host==scheme) return false;
-    } else {
-        if(route.length>=2 && route[0..2]=="//") return false;
-        foreach(c;route) if(c==':') return false;
-    }
-    return true;
+    return tableRoutePrefix(route);
 }
 private ConventionalPost tablePost(const ref HtmlTree source,const ref SemanticAnalysis facts,
         const size_t[string] ids,size_t row,ref string collectionRoute,ref bool hasCollectionRoute) pure {
@@ -1013,6 +1051,10 @@ private ConventionalPost tablePost(const ref HtmlTree source,const ref SemanticA
         }
     }
     if(authorRoot==discussionNoSource) return ConventionalPost.init;
+    for(size_t i=authorCell+1;i<facts.nodes[authorCell].subtreeEnd;++i) {
+        if(facts.nodes[i].has(SemanticNodeFlag.hidden)) {i=facts.nodes[i].subtreeEnd-1;continue;}
+        if(foreignScope(source.nodes[i],facts,i)) return ConventionalPost.init;
+    }
     for(size_t i=authorRoot+1;i<facts.nodes[authorRoot].subtreeEnd;++i) {
         if(facts.nodes[i].has(SemanticNodeFlag.hidden)) {i=facts.nodes[i].subtreeEnd-1;continue;}
         if(foreignScope(source.nodes[i],facts,i)) return ConventionalPost.init;
@@ -1105,7 +1147,7 @@ private bool tableTopicReplyAddress(string href,out string prefix) pure {
     auto topic=href[0..$-replySuffix.length];
     size_t slash=topic.length;
     while(slash && topic[slash-1]!='/') --slash;
-    if(!slash || slash==topic.length || topic[slash..$]=="." || topic[slash..$]=="..") return false;
+    if(!slash || !tableRouteSegment(topic[slash..$])) return false;
     auto parent=topic[0..slash-1];
     enum topicSuffix="/topic";
     if(parent.length<topicSuffix.length || parent[$-topicSuffix.length..$]!=topicSuffix) return false;
@@ -1169,7 +1211,7 @@ private SemanticExtraction tableDiscussionForum(const ref HtmlTree source,const 
         }
     }
     if(main==discussionNoSource || !uniqueSourceId(ids,"main") ||
-            foreignScope(source.nodes[main],facts,main)) return none;
+            foreignScope(source.nodes[main],facts,main) || !tableProjectionSafe(source,facts,main)) return none;
     size_t table=discussionNoSource;
     size_t[] ancillary;
     // The topic heading/context, one native posting table and trailing
@@ -2113,6 +2155,12 @@ unittest {
         markup.replace("id='post-31'","id='post-32'"),
         markup.replace("<td class='author'>","<td class='author' rowspan='2'>"),
         markup.replace("class='username'","class='profile'"),
+        markup.replace("Unassigned author profile context.","<span role='feed'>Independent feed.</span>"),
+        markup.replace("<p>Unassigned author profile context.</p>","<p class='postprofile'>Substantive independent correction.</p>"),
+        markup.replace("</div><div class='text'>","<p class='back2top'>Substantive independent correction.</p></div><div class='text'>"),
+        markup.replace("</div><div class='text'>","<button>Substantive independent correction.</button></div><div class='text'>"),
+        markup.replace("https://example.test/","https://&lt;opaque&gt;/"),
+        markup.replace("local-discussion/reply/","&lt;opaque&gt;/reply/"),
         markup.replace("<p>Independently authored","<div role='feed'>Independent feed text.</div><p>Independently authored"),
         markup.replace("<p>Independently authored","<div popover>Independent popup text.</div><p>Independently authored"),
         markup.replace("<ul class='forum-post-attachment'>","<ul role='feed' class='forum-post-attachment'>"),

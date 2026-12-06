@@ -808,7 +808,8 @@ private bool titleWitnessNode(const ref HtmlNode node) pure {
         if (bang >= 0 && normalized(value[bang + 1 .. $]) == "important")
             value = normalized(value[0 .. bang]);
         if ((property == "display" && value == "none") ||
-                (property == "visibility" && (value == "hidden" || value == "collapse")))
+                (property == "visibility" && (value == "hidden" || value == "collapse")) ||
+                (property == "content-visibility" && value == "hidden"))
             return false;
     }
     return true;
@@ -833,10 +834,54 @@ private bool eligibleWitnessSubtree(const ref HtmlTree tree, size_t index) pure 
     return true;
 }
 
+private bool primaryHeadlineLandmark(const ref HtmlTree tree, size_t index) pure {
+    for (auto p = index; p != size_t.max; p = tree.nodes[p].parentIndex) {
+        const ref node = tree.nodes[p];
+        if (node.name == "main" || node.name == "article" ||
+                foldedToken(attribute(node, "role"), "main")) return true;
+    }
+    return false;
+}
+
+// Some publisher integrations use name=og:title rather than property=
+// og:title; Twitter Cards uses name=twitter:title. Retain explicit title
+// declarations only when they jointly corroborate one visible primary H1.
+// A conflicting alias is never silently resolved by source order.
+private string explicitSocialTitleAlias(const ref HtmlTree tree, size_t head) pure {
+    if (head == size_t.max) return null;
+    string title;
+    foreach (ref const node; tree.nodes[head + 1 .. endOf(tree, head)]) {
+        if (node.kind != HtmlNodeKind.element || node.name != "meta" || node.parentIndex != head)
+            continue;
+        auto name = asciiMetadataKey(normalized(attribute(node, "name")));
+        if (name != "og:title" && name != "twitter:title") continue;
+        auto property = asciiMetadataKey(normalized(attribute(node, "property")));
+        if (property.length && property != name) return null;
+        auto content = normalized(attribute(node, "content"));
+        if (!content.length || (title.length && title != content)) return null;
+        title = content;
+    }
+    return title;
+}
+
+private bool explicitDescriptionWitness(const ref HtmlTree tree, const ref MetadataField field) pure {
+    if (field.status != "selected" || field.conflict || field.node >= tree.nodes.length) return false;
+    const ref node = tree.nodes[field.node];
+    foreach (attr; ["name", "property", "itemprop"]) {
+        auto raw = attribute(node, attr);
+        if (!raw.length) continue;
+        auto key = asciiMetadataKey(normalized(raw));
+        if (key != "description" && key != "og:description" && key != "twitter:description")
+            return false;
+    }
+    return true;
+}
+
 private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree tree,
-        string trustedSource, string origin, bool baseTrusted) pure {
-    if (result.title.status != "selected" ||
-            (result.title.rule != "og:title" && result.title.rule != "title") ||
+        size_t head, string trustedSource, string origin, bool baseTrusted) pure {
+    const selected = result.title.status == "selected";
+    if ((selected && result.title.rule != "og:title" && result.title.rule != "title") ||
+            (!selected && result.title.status != "absent" && result.title.status != "ambiguous") ||
             result.title.candidates.length == maxMetadataCandidates)
         return;
     size_t headingNode = size_t.max;
@@ -852,14 +897,42 @@ private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree 
     if (!eligibleWitnessSubtree(tree, headingNode)) return;
     auto heading = normalized(ownedAuthorText(tree, headingNode));
     if (!heading.length || heading == result.title.value) return;
+    const primary = primaryHeadlineLandmark(tree, headingNode);
+    auto socialAlias = primary ? explicitSocialTitleAlias(tree, head) : null;
+    if (!selected) {
+        if (result.title.status == "absent" && primary && socialAlias == heading) {
+            offer(result.title, heading, "h1:explicit-social-title-confirmed", headingNode, -1);
+            decide(result.title);
+        } else if (result.title.status == "ambiguous" && primary) {
+            int best = int.max;
+            foreach (ref const candidate; result.title.candidates)
+                if (candidate.priority < best) best = candidate.priority;
+            bool matching;
+            foreach (ref const candidate; result.title.candidates) {
+                if (candidate.priority != best) continue;
+                if (candidate.rule != "title" && candidate.rule != "og:title") return;
+                matching |= candidate.value == heading;
+            }
+            if (matching) {
+                offer(result.title, heading, "h1:ambiguous-title-confirmed", headingNode, -1);
+                decide(result.title);
+            }
+        }
+        return;
+    }
     string headTitle;
+    bool headTitlesAgree = true;
     foreach (ref const candidate; result.title.candidates) {
         if (candidate.rule != "title") continue;
-        if (headTitle.length && candidate.value != headTitle) return;
+        if (headTitle.length && candidate.value != headTitle) headTitlesAgree = false;
         headTitle = candidate.value;
     }
-    bool corroborated = result.title.rule == "og:title" && headTitle == heading;
+    bool corroborated = result.title.rule == "og:title" && headTitlesAgree && headTitle == heading;
     string rule = "h1:document-title-confirmed";
+    if (!corroborated && primary && socialAlias == heading) {
+        corroborated = true;
+        rule = "h1:explicit-social-title-confirmed";
+    }
     if (!corroborated && origin.length && baseTrusted) {
         // A literal same-document link explicitly names the captured
         // document, even when the browser title has breadcrumbs/branding.
@@ -881,22 +954,13 @@ private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree 
             }
         }
     }
-    if (!corroborated && result.description.status == "selected" &&
-            !result.description.conflict && result.description.value == heading) {
+    if (!corroborated && explicitDescriptionWitness(tree, result.description) &&
+            result.description.value == heading) {
         // An explicit primary-content landmark and duplicated literal head
         // description establish a second source witness for the H1. Limit
         // this rule to a heading-prefix browser/social title with a
         // conventional branding delimiter; other title text may be editorial.
-        bool primaryLandmark;
-        for (auto p = headingNode; p != size_t.max; p = tree.nodes[p].parentIndex) {
-            const ref node = tree.nodes[p];
-            if (node.name == "main" || node.name == "article" ||
-                    foldedToken(attribute(node, "role"), "main")) {
-                primaryLandmark = true;
-                break;
-            }
-        }
-        if (primaryLandmark && result.title.value.length > heading.length) {
+        if (primary && result.title.value.length > heading.length) {
             foreach (separator; [" | ", " - ", " – ", " — ", " » ", " :: ", " • "]) {
                 auto prefix = heading ~ separator;
                 if (result.title.value.length > prefix.length &&
@@ -1508,7 +1572,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     decide(result.modifiedDate);
     decide(result.publisherName); decide(result.declaredLanguage);
     reconcileSiteTitle(result, tree);
-    if (reconcileSourceEvidence) reconcileDocumentTitle(result, tree, trustedSourceUrl, origin, baseTrusted);
+    if (reconcileSourceEvidence) reconcileDocumentTitle(result, tree, head, trustedSourceUrl, origin, baseTrusted);
     return result;
 }
 
@@ -2448,6 +2512,7 @@ unittest {
         `<div style="margin:0; display: none"><h1>Water services schedule</h1></div>`,
         `<div style="display:none ! important"><h1>Water services schedule</h1></div>`,
         `<div style="visibility: hidden!important"><h1>Water services schedule</h1></div>`,
+        `<div style="margin:0; content-visibility: hidden !important"><h1>Water services schedule</h1></div>`,
         `<dialog><h1>Water services schedule</h1></dialog>`,
         `<details><h1>Water services schedule</h1></details>`,
         `<header><h1>Water services schedule</h1></header>`,
@@ -2589,5 +2654,29 @@ unittest {
     foreach (type; [`"Event"`, `["Report","Comment"]`, `["Article","Report","Event"]`]) {
         auto negative = extractFromHtml(`<script type="application/ld+json">{"@type":` ~ type ~ `,"headline":"Foreign","author":"Other","datePublished":"2025-04-03"}</script>`, true);
         assert(!negative.author.value.length && !negative.date.value.length && !negative.title.value.length);
+    }
+}
+
+unittest {
+    enum heading = `<main><h1>تقرير المدينة</h1></main>`;
+    enum head = `<head><title>تقرير المدينة | بوابة الأخبار</title><meta name="og:title" content="تقرير المدينة"></head>`;
+    auto old = extractFromHtml(head ~ heading);
+    auto newTitle = extractFromHtml(head ~ heading, true);
+    assert(old.title.value == "تقرير المدينة | بوابة الأخبار");
+    assert(newTitle.title.value == "تقرير المدينة" && newTitle.title.rule == "h1:explicit-social-title-confirmed");
+    auto absent = extractFromHtml(`<meta name="twitter:title" content="تقرير المدينة">` ~ heading, true);
+    assert(absent.title.value == "تقرير المدينة");
+    auto ambiguous = extractFromHtml(`<meta property="og:title" content="تقرير المدينة"><meta property="og:title" content="Competing title">` ~ heading);
+    assert(ambiguous.title.status == "ambiguous");
+    auto resolved = extractFromHtml(`<meta property="og:title" content="تقرير المدينة"><meta property="og:title" content="Competing title">` ~ heading, true);
+    assert(resolved.title.value == "تقرير المدينة" && resolved.title.conflict);
+    foreach (negative; [
+        head ~ `<div><h1>تقرير المدينة</h1></div>`,
+        `<title>Unrelated title</title><meta name="og:title" content="تقرير المدينة">` ~ heading,
+        `<title>تقرير المدينة | portal</title><meta name="og:title" content="تقرير المدينة"><meta name="twitter:title" content="Different title">` ~ heading,
+        `<title>تقرير المدينة | portal</title><meta name="og:title" property="og:description" content="تقرير المدينة">` ~ heading,
+        `<meta property="og:title" content="تقرير المدينة"><meta property="og:title" content="Competing title"><main><h1>تقرير المدينة</h1><h1>Second heading</h1></main>`
+    ]) {
+        assert(extractFromHtml(negative).title.value == extractFromHtml(negative, true).title.value);
     }
 }

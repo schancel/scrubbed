@@ -59,7 +59,7 @@ private string nearestLanguage(const ref HtmlTree tree, size_t i) pure {
 private bool ambiguousLanguage(const ref HtmlTree source, size_t i, string primary) pure {
     const ref node = source.nodes[i];
     if (node.name != "div" && node.name != "section" &&
-            node.name != "p" && node.name != "article") return false;
+            node.name != "article") return false;
     auto lang = attribute(node, "lang");
     auto xml = attribute(node, "xml:lang");
     if (lang.length && xml.length && !asciiEqual(languagePrimary(lang),languagePrimary(xml))) return true;
@@ -406,12 +406,13 @@ unittest {
     // Explicit inline foreign text and quotations are not a competing
     // detached article. They remain evidence and must not disappear.
     auto quotation = parseHtml(cast(const(ubyte)[])("<article lang='fa'>" ~ blocks ~
-        "<blockquote><p lang='ru'>Foreign quotation belongs to the report.</p></blockquote></div></article>"));
+        "<blockquote><p lang='ru'>Foreign quotation belongs to the report.</p></blockquote><div><p lang='en'>Foreign short source-owned paragraph.</p></div></div></article>"));
     auto qfacts = analyzeSemanticHtml(quotation.tree);
     auto qbaseline = extractMainContentMarkdown(quotation.tree);
     auto qselected = selectFragmentedEditorialClusterFromFacts(quotation.tree,qfacts,qbaseline.node);
     auto qt = qselected.tree;
     qt.nodes=qt.nodes.dup;
     foreach(ref node; qt.nodes) if(sectioningBlockTag(node.name)) node.name="div";
-    assert(qselected.tree.nodes.length && renderMarkdown(qt).canFind("Foreign quotation belongs"));
+    assert(qselected.tree.nodes.length && renderMarkdown(qt).canFind("Foreign quotation belongs") &&
+        renderMarkdown(qt).canFind("Foreign short source"));
 }

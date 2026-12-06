@@ -1,0 +1,54 @@
+{
+  "inputs": 59,
+  "modes": [
+    {
+      "admitted": 560,
+      "attempts": 590,
+      "emitted": 0,
+      "mode": 0,
+      "p50_ns": 2047800,
+      "p95_ns": 56938600,
+      "wire_bytes": 0
+    },
+    {
+      "admitted": 560,
+      "attempts": 590,
+      "emitted": 60,
+      "mode": 1,
+      "p50_ns": 2131700,
+      "p95_ns": 53310100,
+      "wire_bytes": 1659890
+    },
+    {
+      "admitted": 560,
+      "attempts": 590,
+      "emitted": 130,
+      "mode": 2,
+      "p50_ns": 2353700,
+      "p95_ns": 51966900,
+      "wire_bytes": 2752830
+    },
+    {
+      "admitted": 560,
+      "attempts": 590,
+      "emitted": 130,
+      "mode": 3,
+      "p50_ns": 2251700,
+      "p95_ns": 48027400,
+      "wire_bytes": 3034620
+    },
+    {
+      "admitted": 560,
+      "attempts": 590,
+      "emitted": 200,
+      "mode": 4,
+      "p50_ns": 2745900,
+      "p95_ns": 68631100,
+      "wire_bytes": 4127560
+    }
+  ],
+  "probe_sha256": "462bf793b52cc3e402e522b3121b99af17e77ba365581d34883bbce2eb6537ba",
+  "runtime": "ff5aacedb1403bed1621e6c458eed3601173dd3e",
+  "skipped": 150,
+  "source_digest": "dfef0c5708583d723f6125c0dd40016e44cd4351d0078b1ff7bbbd7d765ae205"
+}

@@ -298,3 +298,21 @@ separate branches. Do not interpret the 7/7 newly obtained development
 controls or the 17/17 previously consumed historical controls as fresh
 validation. Do not claim general alternate discovery or enable either
 option by default without separately validated evidence.
+
+Exact post-guard local resource replay `ff5aace`, same ordered 59 dev
+sources, 2,950 attempts and output/byte counts identical to R6 above.
+During simultaneous agent/native benchmarking host contention was much
+higher (p95 tens of milliseconds even without evidence); do not compare
+absolute timings across the two runs. Within the guarded run p50 for
+none/old/widget/structured/both was 2.048/2.132/2.354/2.252/2.746 ms;
+p95 was 56.939/53.310/51.967/48.027/68.631 ms. This variation reinforces
+the independent integrated matched-campaign requirement; no claim of a
+guarded performance improvement from these raw times.
+Artifact `evidence/gen-alternate-resource-ff5aace.json`.
+
+Exact default-off native collector output remained byte-identical to
+frozen b574 on 81 development/historical rows, digest
+`4ec20f687fc8b8154ac379dc2e58ac45dc5e54ba889f481ed87b2254d50b7c4a`.
+Four authored Python diagnostic tests pass (source-only annotation,
+canonical conflicts, duplicate keys, and refusal to admit an unknown
+final manifest). No actual fresh final source opened by this lane.

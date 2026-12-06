@@ -332,6 +332,9 @@ private bool trackerForeign(const ref HtmlNode n, bool ownModal = false, bool he
     if (foreignNode(n,ownModal,header,publicationEnvelope(n))) return true;
     if (n.name == "dialog" || (n.name == "details" && !hasAttribute(n,"open")))
         return true; // only reviewed div widget may be a modal exception
+    if (hiddenTag(n.name)) return true;
+    foreach (nonSource; ["form","fieldset","legend","summary","noscript","iframe","object"])
+        if (n.name == nonSource) return true;
     const role = attribute(n,"role");
     foreach (r; ["alertdialog","navigation","complementary","contentinfo","banner"])
         if (token(role,r)) return true;
@@ -1290,6 +1293,9 @@ unittest {
     assert(run("<main><div itemscope itemtype='https://schema.org/Blog'>" ~ article ~ controls ~ "</div></main>").records.length == 0);
     assert(run("<html itemscope itemtype='https://schema.org/Blog'><body itemscope itemtype='https://schema.org/Blog'><main>" ~ article ~ controls ~ "</main></body></html>").records.length == 0);
     assert(run("<main><form>" ~ article ~ "</form>" ~ controls ~ "</main>").records.length == 0);
+    assert(run("<main><fieldset>" ~ article ~ "</fieldset>" ~ controls ~ "</main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<fieldset>" ~ controls ~ "</fieldset></main>").records.length == 0);
+    assert(run("<main>" ~ article ~ "<noscript>" ~ controls ~ "</noscript></main>").records.length == 0);
     auto onlyLiteral = run("<main>" ~ article ~ controls.replace("Editorial correction.</textarea>","Literal &lt;p&gt;not HTML&lt;/p&gt;.</textarea>") ~ "</main>");
     assert(onlyLiteral.records.length == 2 && onlyLiteral.records[1].payload[$-"Literal <p>not HTML</p>.".length .. $] == "Literal <p>not HTML</p>.");
     assert(onlyLiteral.records[1].paragraphSpans.length == 3 && onlyLiteral.records[1].paragraphSpans[$-1].witnessNode == size_t.max);

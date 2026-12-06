@@ -38,6 +38,9 @@ struct MetadataField {
     bool conflict;
     bool invalidEvidence;
     bool overflow;
+    // Internal bound witness: lowest (strongest) priority omitted because
+    // the fixed candidate array was full. Not an extra serialized field.
+    int strongestDroppedPriority = int.max;
     MetadataCandidate[] candidates;
 }
 
@@ -774,7 +777,10 @@ private void offer(ref MetadataField field, string raw, string rule,
     if (isDate) value = value[0 .. 10];
     if (field.candidates.length < maxMetadataCandidates)
         field.candidates ~= MetadataCandidate(value, rule, node, priority);
-    else field.overflow = true;
+    else {
+        field.overflow = true;
+        if (priority < field.strongestDroppedPriority) field.strongestDroppedPriority = priority;
+    }
 }
 
 private void offerAuthor(ref MetadataField field, string raw, string rule,
@@ -797,21 +803,26 @@ private void offerDeclaredLanguage(ref MetadataField field, string raw, string r
     offer(field, value, rule, node, 0);
 }
 
-private void decide(ref MetadataField field) pure {
+private void decide(ref MetadataField field, bool preserveHigherEvidence = false) pure {
     if (!field.candidates.length) {
         field.status = field.invalidEvidence ? "invalid" : "absent";
         return;
     }
-    if (field.overflow) { field.status = "overflow"; return; }
     int best = int.max;
     foreach (candidate; field.candidates) if (candidate.priority < best) best = candidate.priority;
+    if (field.overflow && (!preserveHigherEvidence || field.strongestDroppedPriority <= best)) {
+        field.status = "overflow";
+        return;
+    }
     string winner;
     bool tie;
     foreach (candidate; field.candidates) if (candidate.priority == best) {
         if (winner.length == 0) winner = candidate.value;
         else if (winner != candidate.value) tie = true;
     }
-    field.conflict = tie;
+    // Selected from a complete stronger tier, but the omitted weaker
+    // evidence can still disagree; never claim complete agreement.
+    field.conflict = tie || field.overflow;
     foreach (candidate; field.candidates) if (candidate.value != winner) field.conflict = true;
     if (tie) { field.status = "ambiguous"; return; }
     field.status = "selected";
@@ -821,6 +832,37 @@ private void decide(ref MetadataField field) pure {
         field.node = candidate.node;
         break;
     }
+}
+
+// Excess low-priority byline markup must not suppress a completely
+// observed explicit direct-head author declaration. Restrict this recovery
+// to the highest existing author tier; preserve overflow and conflict.
+// Do not restore a weaker tier, a malformed/mixed-role author tag, or an
+// author whose equally strong evidence was omitted.
+private bool completeHeadAuthorTier(const ref MetadataField field, const ref HtmlTree tree,
+        size_t head) pure {
+    if (!field.overflow || field.strongestDroppedPriority <= 0 || head == size_t.max)
+        return false;
+    string winner;
+    foreach (ref const candidate; field.candidates) {
+        if (candidate.priority != 0) continue;
+        if (candidate.rule != "author" || candidate.node >= tree.nodes.length ||
+                tree.nodes[candidate.node].parentIndex != head) return false;
+        if (winner.length && candidate.value != winner) return false;
+        winner = candidate.value;
+    }
+    if (!winner.length) return false;
+    foreach (ref const node; tree.nodes[head + 1 .. endOf(tree, head)]) {
+        if (node.kind != HtmlNodeKind.element || node.name != "meta" ||
+                asciiMetadataKey(normalized(attribute(node, "name"))) != "author") continue;
+        if (node.parentIndex != head || attribute(node, "http-equiv").length) return false;
+        auto property = asciiMetadataKey(normalized(attribute(node, "property")));
+        auto itemprop = asciiMetadataKey(normalized(attribute(node, "itemprop")));
+        if ((attribute(node, "property").length && property != "author" && property != "article:author") ||
+                (attribute(node, "itemprop").length && itemprop != "author")) return false;
+        if (personDisplayName(attribute(node, "content")) != winner) return false;
+    }
+    return true;
 }
 
 // Reconcile an already selected, unambiguous title against the sole
@@ -1761,7 +1803,9 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
     offerMicrodataAuthor(result.author, tree);
     offerMicrodataPublicationDate(result.date, tree, head);
     offerHeadDateAliases(result, tree, head);
-    decide(result.title); decide(result.author); decide(result.date); decide(result.url);
+    decide(result.title);
+    decide(result.author, reconcileOwnedMetadata && completeHeadAuthorTier(result.author, tree, head));
+    decide(result.date); decide(result.url);
     decide(result.rights); decide(result.siteName); decide(result.description);
     decide(result.modifiedDate);
     decide(result.publisherName); decide(result.declaredLanguage);
@@ -2938,4 +2982,38 @@ unittest {
     enum localActor = `<head><script type="application/ld+json">{"@graph":[{"@type":"Article","publisher":{"@id":"#org"}},{"@type":"Organization","@id":"#org","name":"Local article publisher"}]}</script><script type="application/ld+json">{"@type":"Organization","@id":"#org","name":"Other display"}</script></head>`;
     auto localTree = parseHtml(cast(const(ubyte)[])localActor).tree;
     assert(extractHtmlMetadata(localTree, null, true, true).publisherName.value == "Local article publisher");
+}
+
+// The fixed evidence budget still bounds work and storage, but a fully
+// observed explicit author tier survives unrelated weaker body overflow.
+unittest {
+    import effects.html_tree : parseHtml;
+    string noise;
+    foreach (i; 0 .. maxMetadataCandidates + 10)
+        noise ~= `<span class="author">Other writer ` ~ i.to!string ~ "</span>";
+    enum head = `<head><meta name="author" content="Local writer"></head>`;
+    auto tree = parseHtml(cast(const(ubyte)[]) (head ~ "<body>" ~ noise ~ "</body>")).tree;
+    auto prior = extractHtmlMetadata(tree, null, true);
+    auto m = extractHtmlMetadata(tree, null, true, true);
+    assert(prior.author.status == "overflow" && !prior.author.value.length);
+    assert(m.author.status == "selected" && m.author.value == "Local writer");
+    assert(m.author.rule == "author" && m.author.overflow && m.author.conflict);
+    assert(m.author.candidates.length == maxMetadataCandidates);
+    foreach (badHead; [
+        `<head><meta name="author" itemprop="datePublished" content="Local writer"></head>`,
+        `<head><meta name="author" http-equiv="refresh" content="Local writer"></head>`,
+        `<head><meta name="author" content="Local writer"><meta name="Author" content="Other head writer"></head>`,
+        `<head><meta name="author" content="Local writer"><meta name="author" content="/invalid-id"></head>`,
+        `<head><meta name="author" content="Local writer"><meta name="author" content="Another writer"></head>`,
+        "<head></head>"
+    ]) {
+        auto bad = parseHtml(cast(const(ubyte)[]) (badHead ~ "<body>" ~ noise ~ "</body>")).tree;
+        assert(!extractHtmlMetadata(bad, null, true, true).author.value.length);
+    }
+    string saturatedHead;
+    foreach (i; 0 .. maxMetadataCandidates + 1)
+        saturatedHead ~= `<meta name="author" content="Head writer ` ~ i.to!string ~ `">`;
+    auto saturated = parseHtml(cast(const(ubyte)[]) ("<head>" ~ saturatedHead ~ "</head>")).tree;
+    auto overflow = extractHtmlMetadata(saturated, null, true, true);
+    assert(overflow.author.status == "overflow" && !overflow.author.value.length);
 }

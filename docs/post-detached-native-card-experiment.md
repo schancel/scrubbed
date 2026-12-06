@@ -1,10 +1,11 @@
 # Detached native article card evidence (prototype, not a production route)
 
-Exact source prototype: `7b7a0f2d89c72c3604e55dfdf43840b936354f6a` on
+Reviewed standalone source prototype: `8e3994f6868a3837b2cfbd554e60bbf6fadff5c5` on
 isolated experiment/post-nested-card, parent `01b0fef2fb8a41248d55eeedf7eb408184a6d12a`.
 No stage registration, public output contract, default/profile change, deployment,
-or release on this branch. A separate independent review is required before
-even treating this source seam as an integration-ready prototype.
+or release on this branch. Independent native review of this exact source passed as a standalone evidence seam.
+It is not review-approved as a production route; integration requires a separate
+carrier and stage review.
 
 ## Source observation and contract
 
@@ -46,7 +47,10 @@ no case/fuzzy similarity/translated title matching.
 Cards must be distinct native article scopes, compact link-rich, not
 paragraph/report/table/list content, have one independently visible heading
 fully linked to a strict absolute same-origin literal distinct canonical
-path, no URL alias resolution or ambiguous query/fragment/dot/percent forms,
+path, ordinary heading hyperlink or single bookmark; no author/license/mixed/download
+relation. All nonheading visible text must be bounded; unlinked text only tiny
+source byline marker or valid native literal time/date. No URL alias resolution
+or ambiguous query/fragment/dot/percent forms,
 no role/scope/interactive/presentation ambiguity. A declared inaccessible
 duplicate thumbnail link can be kept only when same-target, aria-hidden=true,
 tabindex=-1, exactly one img and no substantive descendant text; it cannot
@@ -62,25 +66,31 @@ hashes checked; no fresh validation/final data accessed. All outputs here are
 aggregate anonymous slices and paired results, without raw text/urls.
 Fresh development labels and source rights are controlled by independent
 corpus coordinator. Page count does not imply statistical independence;
-positive gains on two distinct development families are not final validation.
+the final positive is a single development family, not final validation.
 
 | Cohort | Pages | baseline P/R/F1 (%) | candidate P/R/F1 (%) | activations |
 | --- | ---: | --- | --- | ---: |
 | Historical nonfinal | 952 | 85.689 / 87.069 / 85.001 | unchanged | 0 |
-| Fresh A (local) | 19 | 82.942 / 96.237 / 88.182 | 84.390 / 96.237 / 88.952 | 4 |
+| Fresh A (local) | 19 | 82.942 / 96.237 / 88.182 | unchanged | 0 |
 | Fresh B (ar/zh) | 16 | 99.974 / 96.235 / 97.296 | unchanged | 0 |
 | Fresh C (stats/local) | 18 | 90.845 / 99.496 / 94.693 | 93.147 / 99.496 / 96.021 | 4 |
 | Fresh D (local) | 6 | 82.760 / 100 / 90.479 | unchanged | 0 |
 
-Fresh A F1 +0.770 pp (cluster-bootstrap CI [0,1.626]), fresh C +1.328 pp
-(CI [0,2.656]). No measured macro recall change. Eight total activations in
-1,011 examined pages. This is useful evidence for a future auxiliary carrier,
+Fresh C F1 +1.328 pp (cluster-bootstrap CI [0,2.656]). No measured macro
+recall change. Four total activations in 1,011 examined pages. The stricter
+reviewed candidate no longer activates on Fresh A's opaque generic text. This is useful evidence for a future auxiliary carrier,
 not sufficient to enable a new production extraction path.
 
-Native process benchmark 59 documents × 3 repeats, shuffled paired mode order,
-process startup and HTML parsing included. Median 17.811→17.930 ms; p95
-81.746→58.707 ms (noisy concurrent environment); combined peak child RSS
-14.8 MiB, not per-mode. No performance-release certification is claimed.
+Native process benchmark of exact R10: 59 documents × 3 repeats per mode,
+deterministic shuffled cases and separate per-mode process resource accounting,
+process startup and HTML parsing included. Median 68.278→73.729 ms (+8.0%);
+p95 199.673→222.161 ms (+11.3%); peak child RSS 13.640→14.797 MiB (+8.5%).
+The host was running sibling builds and other benchmarks, so speed figures are
+noisy, not production gates. Earlier paired R7 median 17.811→17.930 ms under
+different load; do not compare absolute timings across runs. Current p95
+does not establish the 10% release gate. Future carrier can use a cheap
+actual-map preflight for pages with no nested articles before title scans.
+No performance-release certification is claimed.
 
 ## Experiment ledger
 
@@ -113,7 +123,24 @@ process startup and HTML parsing included. Median 17.811→17.930 ms; p95
   role=main is not complementary), safe exact title path, no mixed foreign
   roles. Native 17 modules passed; source union + complete parsed DOM,
   two positive constructors and rejection matrix. Fresh positive two
-  families, 952 historical no activations. Exact source commit above.
+  families, 952 historical no activations. Source 7b7a0f2. Superseded after
+  independent review found semantic heading link relations and unlinked span
+  reports still could classify as cards.
+- **R8/R9:** deny author/license/download/other conflicting heading link roles;
+  ordinary native hyperlink or single bookmark only. Require all nonheading
+  visible text compact and any unlinked text a tiny byline marker or explicit
+  native time declaration; substantial generic spans never detached. R8
+  considered requiring bookmark alone; R9 preserves source ordinary hyperlinks
+  and refuses all explicitly conflicting relations. Source e989008, four
+  fresh C positives retained and four fresh A activations intentionally lost
+  (opaque unlinked spans with no strong source role, some 55 characters).
+  No publisher-specific class list or weaker threshold added to retain them.
+- **R10:** validate the complete literal native datetime clock/calendar/offset
+  rather than date prefix alone. Reject malformed suffix, invalid date, hour,
+  minute, second and offset. Reviewed exact 8e3994f, 17 native modules pass;
+  independent archived native 12 fixture replay verified only the two genuine
+  positives recover, all 10 negatives refuse. Repeat 952+59 confirmed same
+  four fresh C activations, all other cases unchanged. Standalone only.
 
 ## Integration is a separate engineering task
 

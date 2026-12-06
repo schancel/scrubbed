@@ -79,7 +79,7 @@ def verify_external(path, fixture, count, profile, binary_sha):
             assert row["content_sha256"] == hashlib.sha256(row["content"]).digest()
             assert f"Authored synthetic report record {i} paragraph 0".encode() in row["content"]
             assert row["signature_state"] == "present" and row["signature"]
-            assert row["role"] == ("article" if profile == fixture.OWNED else "reviewed-editorial-root")
+            assert row["role"] == ("article" if profile != fixture.ROOT else "reviewed-editorial-root")
             content_bytes += len(row["content"])
             i += 1
     assert i == count
@@ -103,6 +103,8 @@ def main():
     binary = a.binary.resolve()
     binary_sha = hash_file(binary)
     profiles = [fixture.ROOT, fixture.OWNED]
+    if hasattr(fixture, "GENERALIZED"):
+        profiles.append(fixture.GENERALIZED)
     assert 1 <= a.repetitions <= 5
     with tempfile.TemporaryDirectory(prefix="scrubd-post-root-scale-") as temp:
         root = Path(temp)
@@ -114,7 +116,7 @@ def main():
                 for profile in profiles if r % 2 == 0 else reversed(profiles):
                     dest = root / "result.parquet"
                     context = ["--profile", profile, "--producer-commit", a.commit, "--approval-id", "fixture-approval"]
-                    if profile == fixture.OWNED:
+                    if profile != fixture.ROOT:
                         context += ["--source-region"]
                     measured = command([binary, "columnar-export", "--input", source, "--output", dest, *context])
                     assert measured["result"]["roots"] == count and measured["result"]["retained"] == count

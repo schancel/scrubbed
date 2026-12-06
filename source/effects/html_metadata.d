@@ -1642,8 +1642,7 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
                 entries = structuredEntries(root, reconcileSourceEvidence);
             }
             if (entries.length == 0) continue;
-            auto idMap = inHead && useOwnedHeadActorMap ?
-                ownedHeadActorMap : ldJsonIdMap(entries);
+            auto idMap = ldJsonIdMap(entries);
             // A sole mismatching locator may be an unproven canonical
             // alias, not proof of unrelated editorial ownership. Restrict
             // exclusion to a competing typed entity in the same graph
@@ -1695,6 +1694,11 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
                     auto publisher = "publisher" in entry.object;
                     if (publisher !is null) {
                         auto value = ldJsonAuthorValue(*publisher, idMap, reconcileSourceEvidence);
+                        // Complete head evidence can resolve an otherwise
+                        // unavailable identity, never replace an existing
+                        // local article-role display value.
+                        if (!value.length && useOwnedHeadActorMap)
+                            value = ldJsonAuthorValue(*publisher, ownedHeadActorMap, true);
                         if (value.length) offerAuthor(structuredPublisher, value, "ldjson:publisher", i, 0);
                         else structuredPublisher.invalidEvidence = true;
                     }
@@ -1705,6 +1709,8 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
                 auto authorField = "author" in entry.object;
                 if (authorField !is null) {
                     auto name = ldJsonAuthorValue(*authorField, idMap, reconcileSourceEvidence);
+                    if (!name.length && inHead && useOwnedHeadActorMap)
+                        name = ldJsonAuthorValue(*authorField, ownedHeadActorMap, true);
                     if (!name.length) result.author.invalidEvidence = true;
                     else offer(result.author, name, "ldjson:author", i, 2);
                 }
@@ -2929,4 +2935,7 @@ unittest {
     }
     auto gated = extractHtmlMetadata(tree, null, false, true);
     assert(!gated.author.value.length && !gated.publisherName.value.length);
+    enum localActor = `<head><script type="application/ld+json">{"@graph":[{"@type":"Article","publisher":{"@id":"#org"}},{"@type":"Organization","@id":"#org","name":"Local article publisher"}]}</script><script type="application/ld+json">{"@type":"Organization","@id":"#org","name":"Other display"}</script></head>`;
+    auto localTree = parseHtml(cast(const(ubyte)[])localActor).tree;
+    assert(extractHtmlMetadata(localTree, null, true, true).publisherName.value == "Local article publisher");
 }

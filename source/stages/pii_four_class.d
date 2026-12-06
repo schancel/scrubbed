@@ -341,14 +341,25 @@ private ConfiguredStageTransform factory(const ref StageOptions options) {
     auto locale = textOption(options, "locale", "US");
     enforce(locale == "US" || locale == "GB",
         "pii-four-class: unsupported locale");
-    auto policyName = textOption(options, "policy", "report");
+    auto mode = textOption(options, "mode", "audit");
+    enforce(mode == "audit" || mode == "redact",
+        "pii-four-class: unsupported mode");
+    const policyExplicit = ("policy" in options) !is null;
+    const allowRedactExplicit = ("allow-redact" in options) !is null;
+    auto policyName = textOption(options, "policy", mode == "redact" ? "redact" : "report");
     auto policy = policyFor(policyName);
     auto categoryNames = textOption(options, "categories", "email,phone,card,ip");
     auto confidenceNames = textOption(options, "confidences", "high,ambiguous");
     auto maxInput = integerOption(options, "max-input-bytes", maxPiiInputBytes);
     auto maxFindingCount = integerOption(options, "max-findings", maxPiiFindings);
     auto auditSink = textOption(options, "audit-sink", piiAuditSinkV1);
-    auto allowRedact = booleanOption(options, "allow-redact", false);
+    auto allowRedact = booleanOption(options, "allow-redact", mode == "redact");
+    if (mode == "redact") {
+        enforce(!policyExplicit || policy == PiiPolicy.redact,
+            "pii-four-class: mode=redact conflicts with policy");
+        enforce(!allowRedactExplicit || allowRedact,
+            "pii-four-class: mode=redact conflicts with allow-redact=false");
+    }
     enforce(maxInput > 0 && maxInput <= maxPiiInputBytes,
         "pii-four-class: max-input-bytes is out of range");
     enforce(maxFindingCount > 0 && maxFindingCount <= maxPiiFindings,
@@ -407,6 +418,7 @@ static this() {
     registerStage(StageRegistration(StageDeclaration("pii-four-class",
         PassMode.singlePass, ResourceDeclaration(1, 16 * 1024 * 1024)), [
             OptionDeclaration("locale", OptionType.text),
+            OptionDeclaration("mode", OptionType.text),
             OptionDeclaration("policy", OptionType.text),
             OptionDeclaration("categories", OptionType.text),
             OptionDeclaration("confidences", OptionType.text),
@@ -416,4 +428,44 @@ static this() {
             OptionDeclaration("allow-redact", OptionType.boolean),
         ], null, null, &factory, FilterPlacement.none,
         StageCardinality.oneToOne, SideOutputCapability.none));
+}
+
+unittest {
+    import domain.document : Document, OutputName, SourceLocator;
+    import stages.contract : DecisionKind;
+    import stages.registry : StageOption;
+    import std.exception : assertThrown;
+
+    auto doc = Document(SourceLocator("local-text:v1", "/tmp", "desc.txt"), OutputName("desc.txt"));
+    immutable text = "Contact recruiter@example.com or +1-555-867-5309 for details.";
+
+    // Default (mode=audit) maps cleanly without redaction.
+    StageOptions auditOpts;
+    auto auditStage = factory(auditOpts);
+    auto auditDec = auditStage(
+        StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[]) text)])));
+    assert(auditDec.kind == DecisionKind.map);
+
+    // Opt-in mode=redact configures redact policy + allowRedact=true.
+    StageOptions redactOpts;
+    redactOpts["mode"] = StageOption.text("redact");
+    auto redactStage = factory(redactOpts);
+    auto redactDec = redactStage(
+        StageDocument(doc, new Content([ContentPiece.own(cast(const(ubyte)[]) text)])));
+    assert(redactDec.kind == DecisionKind.map);
+
+    // Invalid or conflicting mode options are rejected.
+    StageOptions badMode;
+    badMode["mode"] = StageOption.text("unknown");
+    assertThrown(factory(badMode));
+
+    StageOptions conflictOpts;
+    conflictOpts["mode"] = StageOption.text("redact");
+    conflictOpts["policy"] = StageOption.text("report");
+    assertThrown(factory(conflictOpts));
+
+    StageOptions conflictAllow;
+    conflictAllow["mode"] = StageOption.text("redact");
+    conflictAllow["allow-redact"] = StageOption.boolean(false);
+    assertThrown(factory(conflictAllow));
 }

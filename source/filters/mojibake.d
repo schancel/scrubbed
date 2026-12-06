@@ -581,6 +581,7 @@ private string repairMojibake(string text, MojibakeOptions options) pure {
         // candidate for the overwhelmingly common already-clean case.
         if (bestScore == 0) break;
 
+        bool anyWholeDecoded;
         foreach (encoding; [LegacyEncoding.latin1, LegacyEncoding.cp1252,
                 LegacyEncoding.windows1251]) {
             if ((encoding == LegacyEncoding.latin1 && !options.useLatin1) ||
@@ -588,20 +589,22 @@ private string repairMojibake(string text, MojibakeOptions options) pure {
                 (encoding == LegacyEncoding.windows1251 && !options.useWindows1251))
                 continue;
             long candidateScore;
-            if (scoreCandidate(text, encoding, candidateScore) && candidateScore > bestScore) {
-                winner = encoding;
-                haveWinner = true;
-                bestScore = candidateScore;
+            if (scoreCandidate(text, encoding, candidateScore)) {
+                anyWholeDecoded = true;
+                if (candidateScore > bestScore) {
+                    winner = encoding;
+                    haveWinner = true;
+                    bestScore = candidateScore;
+                }
             }
         }
         if (!haveWinner) {
-            // Preserve the old whole-string decision for its original
-            // repertoire. Local repair is for an unmappable surrounding
-            // codepoint that prevented that decision from being made.
-            if ((options.useLatin1 && canEncodeLegacy(text, LegacyEncoding.latin1)) ||
-                (options.useCp1252 && canEncodeLegacy(text, LegacyEncoding.cp1252)) ||
-                (options.useWindows1251 &&
-                    canEncodeLegacy(text, LegacyEncoding.windows1251))) break;
+            // Preserve the old whole-string decision whenever at least one
+            // enabled encoding actually decoded the whole string as valid
+            // UTF-8. When every whole-string candidate failed (either an
+            // unmappable scalar OR a stray/valid non-ASCII CP1252 char such
+            // as `é` or `Â$` alongside `â€”`/`â€™`), fall back to local repair.
+            if (anyWholeDecoded) break;
             const local = repairLocal(text, options, options.maxPasses - pass);
             if (local == text) break;
             text = local;
@@ -984,6 +987,7 @@ version (MojibakeWorkProbe) {
                 ++pass.scoreZeroExits;
                 break;
             }
+            bool anyWholeDecoded;
             foreach (encoding; [LegacyEncoding.latin1,
                     LegacyEncoding.cp1252, LegacyEncoding.windows1251]) {
                 if ((encoding == LegacyEncoding.latin1 && !options.useLatin1) ||
@@ -993,24 +997,17 @@ version (MojibakeWorkProbe) {
                 auto work = &probeEncoding(*pass, encoding);
                 long candidateScore;
                 if (probeScoreCandidate(text, encoding, candidateScore,
-                        *work) && candidateScore > bestScore) {
-                    winner = encoding;
-                    haveWinner = true;
-                    bestScore = candidateScore;
+                        *work)) {
+                    anyWholeDecoded = true;
+                    if (candidateScore > bestScore) {
+                        winner = encoding;
+                        haveWinner = true;
+                        bestScore = candidateScore;
+                    }
                 }
             }
             if (!haveWinner) {
-                bool encodable;
-                if (options.useLatin1)
-                    encodable = probeCanEncode(text, LegacyEncoding.latin1,
-                        pass.latin1);
-                if (!encodable && options.useCp1252)
-                    encodable = probeCanEncode(text, LegacyEncoding.cp1252,
-                        pass.cp1252);
-                if (!encodable && options.useWindows1251)
-                    encodable = probeCanEncode(text, LegacyEncoding.windows1251,
-                        pass.windows1251);
-                if (encodable) {
+                if (anyWholeDecoded) {
                     ++pass.unchangedExits;
                     break;
                 }
@@ -1223,4 +1220,14 @@ unittest {
     // same local pass is unaffected.
     assert(fixMojibake("🐈schÃ¶n🐈 " ~ windows1251Privet ~ " donâ€™t") ==
         "🐈schön🐈 " ~ windows1251Privet ~ " don’t");
+
+    // Regression: single-pass CP1252-in-UTF8 mojibake mixed with a real
+    // Latin-1/CP1252 accented character or a stray `Â$` breaks whole-string
+    // UTF-8 decoding even though `canEncodeLegacy` is true; local island
+    // repair must still fix the valid mojibake islands without corrupting
+    // the surrounding valid characters.
+    assert(fixMojibake("Senior Engineer â€” Remote, itâ€™s $150k Â$160k") ==
+        "Senior Engineer — Remote, it’s $150k Â$160k");
+    assert(fixMojibake("Send your résumé â€” weâ€™re hiring at café!") ==
+        "Send your résumé — we’re hiring at café!");
 }

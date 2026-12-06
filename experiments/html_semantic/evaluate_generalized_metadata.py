@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 
 from evaluate_parallel_metadata import field_counts, literal
+from evaluate_parallel_historical_metadata import paired_intervals
 
 
 def native(binary, options, cases, root, allowed_root):
@@ -63,19 +64,56 @@ def evaluate(manifests, baseline, candidate, partition, source_identity=True, hi
             typ = c.get('page_type') or 'unknown'
             name = c.get('publisher_family') or c.get('registrable_domain') or 'unknown'
             family = families.setdefault(name, 'family-' + str(len(families) + 1))
+            prev_counts = field_counts(c, prev)
+            revised_counts = field_counts(c, revised)
             for group in ('all', 'language:' + lang, 'type:' + typ, family):
-                for mode, row in [('reference', prev), ('candidate', revised)]:
+                for mode, row, metric_counts in [('reference', prev, prev_counts), ('candidate', revised, revised_counts)]:
                     groups[(group, mode)]['pages'] += 1
                     groups[(group, mode)]['emitted'] += row['_status'] == 'emitted'
                     groups[(group, mode)]['not_emitted'] += row['_status'] != 'emitted'
-                    groups[(group, mode)].update(field_counts(c, row))
+                    groups[(group, mode)].update(metric_counts)
                 for key in (prev.keys() | revised.keys()) - {'_status'}:
                     if literal(prev.get(key)) != literal(revised.get(key)):
                         groups[(group, 'paired')][key + ':changed'] += 1
                     if literal(prev.get(key)) and not literal(revised.get(key)):
                         groups[(group, 'paired')][key + ':became_missing'] += 1
+                for metric in prev_counts.keys() | revised_counts.keys():
+                    if not metric.endswith((':literal_exact', ':normalized_exact', ':day_exact')):
+                        continue
+                    if prev_counts[metric] and not revised_counts[metric]:
+                        groups[(group, 'paired')][metric + ':loss'] += 1
+                    elif revised_counts[metric] and not prev_counts[metric]:
+                        groups[(group, 'paired')][metric + ':gain'] += 1
                 groups[(group, 'paired')]['default_identical'] += 1
-    return [dict(group=group, mode=mode, **v) for (group, mode), v in sorted(groups.items())]
+    rows = [dict(group=group, mode=mode, **v) for (group, mode), v in sorted(groups.items())]
+    rows.append(dict(group="all", mode="family-uncertainty", metrics=uncertainty(rows)))
+    return rows
+
+
+def uncertainty(rows):
+    """Paired 2,000-draw family bootstrap using equivalent-known denominators."""
+    families = defaultdict(dict)
+    for row in rows:
+        if row["group"].startswith("family-") and row["mode"] in ("reference", "candidate"):
+            families[row["group"]][row["mode"]] = row
+    clusters = {}
+    for name, modes in families.items():
+        before, after = modes["reference"], modes["candidate"]
+        cluster = {}
+        for key in before.keys() | after.keys():
+            if key.endswith(":literal_exact") or key.endswith(":normalized_exact"):
+                denom = key.split(":")[0] + ":known"
+            elif key.endswith(":day_exact"):
+                denom = key.split(":")[0] + ":day_comparable"
+            else:
+                continue
+            n = before.get(denom, 0)
+            if n != after.get(denom, 0):
+                raise ValueError("candidate changed known-gold denominator")
+            if n:
+                cluster[key] = (after.get(key, 0) - before.get(key, 0), n)
+        clusters[name] = cluster
+    return paired_intervals(clusters)
 
 
 def main():

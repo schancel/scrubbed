@@ -592,19 +592,26 @@ private string resolveStructuredLocator(string raw, string origin, bool baseTrus
     return rooted.length ? rooted : (urlOrigin(raw) == origin ? raw : null);
 }
 
-private bool compatibleArticleLocator(const ref JSONValue entry, string source, string origin,
+// mainEntityOfPage denotes the document on which this article is
+// represented; Article.url names the work itself and can point to a
+// different exposed representation. Prefer the former role when present.
+// A fragment-bearing document identity is corroboration only: never
+// publish that inferred fragment-free URL as a canonical candidate.
+private bool corroboratedArticleLocator(const ref JSONValue entry, string source, string origin,
         bool baseTrusted, string canonicalAlias, out string identified) pure {
-    if (!origin.length) return true; // no trusted context; no new authority
-    foreach (key; ["mainEntityOfPage", "url"]) {
-        auto field = key in entry.object;
-        if (field is null) continue;
-        auto raw = key == "mainEntityOfPage" ? mainEntityPageUrl(*field) :
-            (field.type == JSONType.string ? field.str : null);
-        auto url = resolveStructuredLocator(raw, origin, baseTrusted);
-        if (!sourceDocumentUrl(url, source, origin) && !(url.length && url == canonicalAlias))
-            return false;
-        identified = url;
-    }
+    if (!origin.length) return false;
+    auto field = "mainEntityOfPage" in entry.object;
+    const bool pageRole = field !is null;
+    if (field is null) field = "url" in entry.object;
+    if (field is null) return false;
+    auto raw = pageRole ? mainEntityPageUrl(*field) :
+        (field.type == JSONType.string ? field.str : null);
+    auto fragment = raw.indexOf("#");
+    auto documentPart = fragment >= 0 && pageRole ? raw[0 .. fragment] : raw;
+    auto url = resolveStructuredLocator(documentPart, origin, baseTrusted);
+    if (!sourceDocumentUrl(url, source, origin) && !(url.length && url == canonicalAlias))
+        return false;
+    if (fragment < 0) identified = url;
     return true;
 }
 
@@ -1342,12 +1349,28 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
             }
             if (entries.length == 0) continue;
             auto idMap = ldJsonIdMap(entries);
+            // A sole mismatching locator may be an unproven canonical
+            // alias, not proof of unrelated editorial ownership. Restrict
+            // exclusion to a competing typed entity in the same graph
+            // when exactly one independently corroborated owner exists.
+            size_t corroboratedOwners;
+            if (reconcileSourceEvidence && origin.length) {
+                foreach (ref const candidate; entries) {
+                    if (!isArticleAuthorType(candidate)) continue;
+                    string ignored;
+                    if (corroboratedArticleLocator(candidate, trustedSourceUrl, origin,
+                            baseTrusted, canonicalAlias, ignored)) ++corroboratedOwners;
+                }
+            }
             foreach (entry; entries) {
                 if (!isArticleAuthorType(entry)) continue;
                 string structuredLocator;
-                if (reconcileSourceEvidence &&
-                        !compatibleArticleLocator(entry, trustedSourceUrl, origin, baseTrusted,
-                            canonicalAlias, structuredLocator)) {
+                const bool corroborated = reconcileSourceEvidence && corroboratedOwners &&
+                    corroboratedArticleLocator(entry, trustedSourceUrl, origin, baseTrusted,
+                        canonicalAlias, structuredLocator);
+                if (reconcileSourceEvidence && corroboratedOwners == 1 && !corroborated &&
+                        (("mainEntityOfPage" in entry.object) !is null ||
+                         ("url" in entry.object) !is null)) {
                     // Record rejected field evidence without borrowing its
                     // names/dates/text into the source candidates.
                     result.title.invalidEvidence |= ("headline" in entry.object) !is null;
@@ -2435,10 +2458,11 @@ unittest {
     assert(m.publisherName.value == "Local publisher" && m.declaredLanguage.value == "ar");
     assert(m.url.value == "https://example.invalid/capture");
     auto onlyForeign = parseHtml(cast(const(ubyte)[])(head ~ foreign ~ tail));
-    auto absent = extractHtmlMetadata(onlyForeign.tree, "https://example.invalid/capture", true);
-    assert(absent.author.status == "invalid" && !absent.author.value.length);
-    assert(!absent.date.value.length && !absent.modifiedDate.value.length);
-    assert(!absent.publisherName.value.length && !absent.declaredLanguage.value.length);
+    // A lone mismatching locator is not definitive foreign ownership; the
+    // capture and canonical identities may be alternate aliases. Preserve
+    // prior explicit typed metadata rather than dropping known-correct fields.
+    auto unresolved = extractHtmlMetadata(onlyForeign.tree, "https://example.invalid/capture", true);
+    assert(unresolved.author.value == "Other writer");
     auto noContext = extractHtmlMetadata(onlyForeign.tree, null, true);
     assert(noContext.author.value == "Other writer"); // context omitted, no capture assertion
 
@@ -2450,8 +2474,8 @@ unittest {
         `"url":"https://remote.invalid/capture"`,
         `"mainEntityOfPage":{"@type":"Comment","@id":"https://example.invalid/capture"}`,
         `"url":"https://example.invalid/capture","mainEntityOfPage":"https://example.invalid/other"`]) {
-        auto bad = parseHtml(cast(const(ubyte)[])(head ~ `{"@type":"Article","author":"Foreign writer",` ~ locators ~ "}" ~ tail));
-        assert(!extractHtmlMetadata(bad.tree, "https://example.invalid/capture", true).author.value.length);
+        auto bad = parseHtml(cast(const(ubyte)[])(head ~ "[" ~ own ~ "," ~ `{"@type":"Article","author":"Foreign writer",` ~ locators ~ "}]" ~ tail));
+        assert(extractHtmlMetadata(bad.tree, "https://example.invalid/capture", true).author.value == "Local writer");
     }
 }
 
@@ -2476,4 +2500,19 @@ unittest {
         auto revised = extractFromHtml(negative, true);
         assert(prev.title.value == revised.title.value);
     }
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    enum head = `<head><link rel="canonical" href="/canon"><script type="application/ld+json">`;
+    enum tail = `</script></head>`;
+    enum main = `{"@type":"NewsArticle","mainEntityOfPage":{"@type":"WebPage","@id":"https://example.invalid/canon#webpage"},"url":"https://example.invalid/alternate-path","author":"Current writer"}`;
+    enum other = `{"@type":"NewsArticle","mainEntityOfPage":"https://example.invalid/another","author":"Foreign writer"}`;
+    auto parsed = parseHtml(cast(const(ubyte)[])(head ~ "[" ~ main ~ "," ~ other ~ "]" ~ tail));
+    auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/capture", true);
+    assert(m.author.value == "Current writer");
+    assert(m.url.value == "https://example.invalid/canon");
+    auto onlyFragment = parseHtml(cast(const(ubyte)[])`<script type="application/ld+json">{"@type":"NewsArticle","mainEntityOfPage":{"@id":"https://example.invalid/capture#webpage"},"author":"Current writer"}</script>`);
+    auto fragment = extractHtmlMetadata(onlyFragment.tree, "https://example.invalid/capture", true);
+    assert(fragment.author.value == "Current writer" && !fragment.url.value.length);
 }

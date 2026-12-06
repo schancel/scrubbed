@@ -164,3 +164,18 @@ fallback is invariant on 69/69 old profiles and 61/69 full profile; no strict
 article-role claim is made from this cohort. Independent authored article
 mutation/comment-removal compatibility tests cover strict article cases.
 Aggregate: `experiments/html_semantic/evidence/post-release-final-fingerprint-9c60052.json`.
+
+Exact compiled runtime/root CLI functional gates pass for `9c60052`:
+38 resource/evaluator tests (zero skipped), seven actual native compatibility
+configurations including mask131071 strict source-owned editorial article
+comment mutation and comment-free byte/MinHash parity, replay, identity,
+borrowed source lifetimes, cancellation and malformed next-input atomicity.
+All nine original option positive fixtures pass, in addition to the reviewed
+new option native unit fixtures. Eight actual root CLI split configurations
+(including full mask131071) verify manifest crash after first child publication
+and explicit retry, ordinary collision refusal, terminal/JSONL guards, and
+V4 inventory behavior. Shared-parser actual CLI still passes eight positive
+and four expected quarantine runs. Ordinary CLI binary SHA-256
+`2058bf01bfae5575f86b788005bc2504e00fe2b5df832bbfa8e828418f5fca08`,
+distinct ManifestCliHarness digest in the exact aggregate receipt:
+`experiments/html_semantic/evidence/post-release-final-native-gates-9c60052.json`.

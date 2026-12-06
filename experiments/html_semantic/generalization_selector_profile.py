@@ -18,7 +18,7 @@ import tempfile
 
 from followup_resource_evaluation import cohort, cohort_summary, sha256file
 from parallel_resource_campaign import (
-    ALLOWED_STAGES, PROBE_DIR, PROBE_FILES, WORKTREE, checked, resolve_revision,
+    PROBE_DIR, PROBE_FILES, WORKTREE, checked, resolve_revision, is_allowed_stage,
 )
 
 # Restrict output to known exact module/function identities. A type signature
@@ -123,7 +123,7 @@ def main():
     labels = [label for label, _, _ in args.mode]
     if not 2 <= len(labels) <= 10 or len(set(labels)) != len(labels) or not 1 <= args.cap <= 40:
         p.error("invalid bounded mode/cap selection")
-    if any(not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", label) or stage not in ALLOWED_STAGES
+    if any(not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", label) or not is_allowed_stage(stage)
            for label, _, stage in args.mode):
         p.error("unsupported profile mode")
     revisions = {label: resolve_revision(args.repo, rev) for label, rev, _ in args.mode}
@@ -148,7 +148,7 @@ def main():
                           "profile_runtime_sha256": sha256file(args.profile_runtime),
                           "llvm_profdata_version": checked([str(args.llvm_profdata), "--version"], text=True).splitlines()[0],
                           "lexbor_sha256": sha256file(args.lexbor),
-                          "probe_source_sha256": sha256file(PROBE_DIR / PROBE_FILES[0]),
+                          "probe_sources_sha256": {name: sha256file(PROBE_DIR / name) for name in PROBE_FILES},
                           "ordinary_sha256": sha256file(args.ordinary),
                           "ordinary_event_parity": True, "workers": 1, "passes_per_doc": 2,
                           "modes": summary}))

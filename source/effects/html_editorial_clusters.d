@@ -71,7 +71,7 @@ private bool ambiguousLanguage(const ref HtmlTree source, size_t i, string prima
 }
 
 private bool blocked(const ref HtmlTree source, const ref SemanticAnalysis facts,
-        size_t i, size_t owner) pure {
+        size_t i, size_t owner, bool titlePath = false) pure {
     const ref n = source.nodes[i];
     const ref f = facts.nodes[i];
     if (f.has(SemanticNodeFlag.hidden) || f.has(SemanticNodeFlag.nav) ||
@@ -83,7 +83,7 @@ private bool blocked(const ref HtmlTree source, const ref SemanticAnalysis facts
     }
     foreach (tag; ["aside", "header", "footer", "nav", "form", "textarea", "button",
             "select", "input", "iframe", "dialog", "menu"])
-        if (n.name == tag) return true;
+        if (n.name == tag && !(titlePath && tag == "header")) return true;
     foreach (role; ["dialog", "alertdialog", "feed", "toolbar", "menu", "menubar",
             "tablist", "listbox", "application", "navigation", "complementary",
             "search", "banner", "contentinfo"])
@@ -160,7 +160,7 @@ private size_t articleTitleWitness(const ref HtmlTree source, const ref Semantic
                 p = next;
             }
             if (hidden) continue;
-            if (headline != none) return none;
+            if (headline != none || facts.nodes[i].linkTextBytes * 2UL >= facts.nodes[i].visibleTextBytes) return none;
             headline = i;
         }
     }
@@ -171,6 +171,10 @@ private size_t articleTitleWitness(const ref HtmlTree source, const ref Semantic
     foreach (i; headline+1 .. end) {
         if (source.nodes[i].kind != HtmlNodeKind.text ||
                 facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        bool hidden;
+        for (size_t p=source.nodes[i].parentIndex; p>headline && p<i; p=source.nodes[p].parentIndex)
+            hidden |= explicitEditorialRecoveryVisibilityBoundary(source.nodes[p]);
+        if (hidden) continue;
         if (observed.length + source.nodes[i].text.length > 4096) return none;
         observed ~= source.nodes[i].text;
     }
@@ -184,8 +188,11 @@ private bool closeTitleContext(const ref HtmlTree source, const ref SemanticAnal
         auto tag = source.nodes[p].name;
         if (tag == "body" || tag == "html" || tag == "head") break;
         if (p <= headline && headline < facts.nodes[p].subtreeEnd) {
+            if (blocked(source,facts,p,none,true) || facts.nodes[p].has(SemanticNodeFlag.articleBody)) return false;
             size_t h;
             for (size_t q = headline; q != p;) {
+                if (blocked(source,facts,q,none,true) ||
+                        facts.nodes[q].has(SemanticNodeFlag.articleBody)) return false;
                 auto next = source.nodes[q].parentIndex;
                 if (next == none || next >= q || ++h > 3) return false;
                 q = next;
@@ -604,6 +611,11 @@ unittest {
             doc(meta ~ "<meta property='og:type' content='website'>",heading,fragments),
             doc(meta ~ "<meta property='og:title' content='Other'>",heading,fragments),
             doc(meta,heading ~ heading,fragments),
+            doc(meta,"<dialog open>" ~ heading ~ "</dialog>",fragments),
+            doc(meta,"<div role='feed'>" ~ heading ~ "</div>",fragments),
+            doc(meta,"<div itemscope itemtype='https://schema.org/Product'>" ~ heading ~ "</div>",fragments),
+            doc(meta,"<article>" ~ heading ~ "</article>",fragments),
+            doc(meta,"<div itemprop='articleBody'>" ~ heading ~ "</div>",fragments),
             doc(meta,"<div hidden>" ~ heading ~ "</div>",fragments),
             doc(meta,heading,"<div itemscope itemtype='https://schema.org/Product'>" ~ fragments ~ "</div>"),
             doc(meta,heading,"<div itemprop='articleBody'>" ~ fragments ~ "</div>"),

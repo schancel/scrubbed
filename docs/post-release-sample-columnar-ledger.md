@@ -71,3 +71,32 @@ runtime 12afa2f, evidence head 33b7885. The integration branch records its
 identical source tree as a parent solely for stacking; no merge to main.
 The native package streaming and independent logical roundtrip proofs are
 documented separately. Native Arrow IPC is still not claimed.
+
+## Additional bounded rounds and architecture boundaries
+
+- A second distinct conventional forum development family (six complete pages,
+  16 posts) was tested on the native registered stage. The structural
+  prototype recognized the ownership pattern but recovered 0/16: independent
+  guest-help content cannot be silently discarded or assigned to a reply.
+  Rejected source and reproducible aggregate evidence are preserved at
+  `experiment/post-discussion-smf-rejected` (35fae7d); the earlier historical
+  ProSilver prototype remains at `experiment/post-discussion-prosilver-rejected`.
+  A versioned unassigned-context carrier with atomic fallback is required.
+- The existing alternate lexical opt-in reduced known-corroborated residual
+  errors from 80 to 18 on a second six-page development family without losing
+  any of the 33 genuine residual labels. A separate typed heading/caption
+  corroboration prototype produced 68 observations on 67 pages, but one
+  conflicts with a source-known residual and 60 have no typed gold. Despite
+  corrective review and exact prior-output parity, it is **rejected** for
+  integration. Reproduction branch `experiment/post-alternate-typed-prototype`
+  (d609fa9, exact reviewed runtime c567f48).
+- The final registry independently pins 151 pages, 22 families, with zero
+  cross-partition raw/reference/source URL/domain/family overlap. Final
+  consists of 44 pages across seven families, including 12 Arabic/Persian
+  editorials. No final admission as of this prospective record. Evaluator
+  745b2dd independently passed one-shot subset/superset/concurrent-overlap,
+  exact source read and semantic-kind scoring review.
+- The integrated runtime 9c60052021b691cdd98ba458edc0d0b75ebfb2be is pinned
+  for the next independent prospective evaluation and downstream resource
+  gates. Additional package-notice and CI evidence-only fixes must be
+  verified independently without changing this frozen extraction behavior.

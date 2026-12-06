@@ -1,0 +1,204 @@
+{
+  "fresh_declared": {
+    "candidate_probe_sha256": "081ffa84c56a2eaf369b7f1fe572ae368c246244cdce4d9cc8d3c59753eec4a7",
+    "manifest_sha256": "85c7fdebe429d8b3243957374dc4d321c4c9ca4639b5218bfba5015b80526a81",
+    "modes": {
+      "base": {
+        "alternate_corresponding": 9,
+        "alternate_emitted": 9,
+        "alternate_expected": 9,
+        "alternate_false_known_residuals": 0,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 9,
+        "alternate_residual_exact": 85,
+        "alternate_residual_expected": 85,
+        "alternate_text_exact": 9,
+        "alternate_unmatched_emitted": 0,
+        "decoded_records": 0,
+        "emitted": 9,
+        "labelled_pages": 18,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 0,
+        "witness_spans": 280
+      },
+      "both": {
+        "alternate_corresponding": 9,
+        "alternate_emitted": 9,
+        "alternate_expected": 9,
+        "alternate_false_known_residuals": 0,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 9,
+        "alternate_residual_exact": 85,
+        "alternate_residual_expected": 85,
+        "alternate_text_exact": 9,
+        "alternate_unmatched_emitted": 0,
+        "decoded_records": 9,
+        "emitted": 9,
+        "labelled_pages": 18,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 0,
+        "witness_spans": 362
+      },
+      "lexical": {
+        "alternate_corresponding": 9,
+        "alternate_emitted": 9,
+        "alternate_expected": 9,
+        "alternate_false_known_residuals": 0,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 9,
+        "alternate_residual_exact": 85,
+        "alternate_residual_expected": 85,
+        "alternate_text_exact": 9,
+        "alternate_unmatched_emitted": 0,
+        "decoded_records": 9,
+        "emitted": 9,
+        "labelled_pages": 18,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 0,
+        "witness_spans": 362
+      },
+      "ui": {
+        "alternate_corresponding": 9,
+        "alternate_emitted": 9,
+        "alternate_expected": 9,
+        "alternate_false_known_residuals": 0,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 9,
+        "alternate_residual_exact": 85,
+        "alternate_residual_expected": 85,
+        "alternate_text_exact": 9,
+        "alternate_unmatched_emitted": 0,
+        "decoded_records": 0,
+        "emitted": 9,
+        "labelled_pages": 18,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 0,
+        "witness_spans": 280
+      }
+    },
+    "pages": 18,
+    "parity": {
+      "--generalize-declared-controls": true,
+      "--generalize-declared-controls --generalize-structured-bodies": true,
+      "--generalize-structured-bodies": true,
+      "none": true
+    },
+    "prior_probe_sha256": "156eac937d56dc613b583dd8ca10c8da82f4c8cc2d1ba86497e3adad28c9cc4a"
+  },
+  "fresh_negative": {
+    "candidate_probe_sha256": "081ffa84c56a2eaf369b7f1fe572ae368c246244cdce4d9cc8d3c59753eec4a7",
+    "manifest_sha256": "f20e976b039f06c6874639cf7c8fbd6cc8c40151a7f3c13c5272b1a491de819b",
+    "modes": {
+      "base": {
+        "alternate_emitted": 0,
+        "alternate_expected": 0,
+        "alternate_residual_expected": 0,
+        "alternate_unmatched_emitted": 0,
+        "decoded_records": 0,
+        "emitted": 0,
+        "labelled_pages": 19,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 0,
+        "witness_spans": 0
+      },
+      "both": {
+        "alternate_emitted": 0,
+        "alternate_expected": 0,
+        "alternate_residual_expected": 0,
+        "alternate_unmatched_emitted": 0,
+        "decoded_records": 0,
+        "emitted": 0,
+        "labelled_pages": 19,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 0,
+        "witness_spans": 0
+      },
+      "lexical": {
+        "alternate_emitted": 0,
+        "alternate_expected": 0,
+        "alternate_residual_expected": 0,
+        "alternate_unmatched_emitted": 0,
+        "decoded_records": 0,
+        "emitted": 0,
+        "labelled_pages": 19,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 0,
+        "witness_spans": 0
+      },
+      "ui": {
+        "alternate_emitted": 0,
+        "alternate_expected": 0,
+        "alternate_residual_expected": 0,
+        "alternate_unmatched_emitted": 0,
+        "decoded_records": 0,
+        "emitted": 0,
+        "labelled_pages": 19,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 0,
+        "witness_spans": 0
+      }
+    },
+    "pages": 19,
+    "parity": {
+      "--generalize-declared-controls": true,
+      "--generalize-declared-controls --generalize-structured-bodies": true,
+      "--generalize-structured-bodies": true,
+      "none": true
+    },
+    "prior_probe_sha256": "156eac937d56dc613b583dd8ca10c8da82f4c8cc2d1ba86497e3adad28c9cc4a"
+  },
+  "historical_arabic": {
+    "candidate_probe_sha256": "081ffa84c56a2eaf369b7f1fe572ae368c246244cdce4d9cc8d3c59753eec4a7",
+    "manifest_sha256": "9119c5e2c7466cc7fd42e22680c685632343e58fdb10820c0a01bd61c9baedfa",
+    "modes": {
+      "base": {
+        "decoded_records": 0,
+        "emitted": 6,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 0,
+        "witness_spans": 0
+      },
+      "both": {
+        "decoded_records": 0,
+        "emitted": 6,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 6,
+        "witness_spans": 0
+      },
+      "lexical": {
+        "decoded_records": 0,
+        "emitted": 6,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 0,
+        "witness_spans": 0
+      },
+      "ui": {
+        "decoded_records": 0,
+        "emitted": 6,
+        "ui_physical_owner": 0,
+        "ui_protected_route": 0,
+        "ui_records": 6,
+        "witness_spans": 0
+      }
+    },
+    "pages": 6,
+    "parity": {
+      "--generalize-declared-controls": true,
+      "--generalize-declared-controls --generalize-structured-bodies": true,
+      "--generalize-structured-bodies": true,
+      "none": true
+    },
+    "prior_probe_sha256": "156eac937d56dc613b583dd8ca10c8da82f4c8cc2d1ba86497e3adad28c9cc4a"
+  }
+}

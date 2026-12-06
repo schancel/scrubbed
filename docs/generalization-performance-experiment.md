@@ -239,3 +239,32 @@ sibling/consent index slices from selected paths and materializes the map
 after the selector returns, retaining no scoring or speculative trees.
 Targeted 47 modules pass; matched fresh remeasurement in progress.
 Preserve R2a evidence `gen-resource-r2a-{normal,counted,parity,profile}.*`.
+
+R2b `68fa1be` matched fresh 43-page remeasurement finished: another
+13,760 ordinary + 13,760 counted attempts, full event digests and totals
+exact for all eight candidate/reference worker-modes. Compiler counts
+replicate the same 78 fewer sibling/consent index builds (full and region),
+same retained pruning counts, exact ordinary event parity.
+
+| R2b candidate/reference | Matched p95 ratio 1/4 | Throughput ratio 1/4 | GC bytes/doc ratio 1/4 | Ordinary RSS ratio 1/4 |
+|---|---:|---:|---:|---:|
+| Full | .986/.976 | 1.059/1.077 | .986/.987 | 1.482/1.097 |
+| Region-only | .999/.992 | 1.007/1.000 | .973/.979 | 1.020/1.005 |
+| Fused control | .978/1.035 | .999/.987 | 1.000/1.000 | .992/1.009 |
+| Full-source | .954/1.063 | 1.002/.997 | .982/.985 | 1.004/.980 |
+
+Despite removing overlap with temporary scoring arrays, the full ordinary
+RSS shift replicates: baseline median 35.7 MiB vs candidate 52.5 MiB
+(single worker). Full ordinary GC cycles 7→4, lower total stage GC
+allocation, but higher peak RSS. Counted instrumentation also shifts the
+baseline full GC behavior (~52.4 MiB both); full-source ordinary profiles
+are near-parity. The exact causal GC threshold is not proven; ordinary
+adverse resource behavior is sufficiently replicated to reject a
+pure-perf change. No quality benefit from R2, and no allocator rewrite
+or runtime GC policy change justified. Coordinator decision: retain
+only R1 + failure reset, do not integrate R2a or R2b. Rejected source
+branches `experiment/gen-perf-r2a-rejected` and
+`experiment/gen-perf-r2b-rejected`; evidence
+`gen-resource-r2b-{normal,counted,parity,profile}.*` retained separately.
+This is a concrete resource/architecture boundary rather than arbitrarily
+counting administrative rounds as convergence.

@@ -152,9 +152,10 @@ private bool foreignScope(const ref HtmlNode n) pure {
     return !seen;
 }
 
-private bool foreignNode(const ref HtmlNode n, bool permittedDialog = false, bool permittedHeader = false) pure {
+private bool foreignNode(const ref HtmlNode n, bool permittedDialog = false, bool permittedHeader = false,
+        bool permittedDocumentEnvelope = false) pure {
     if (n.kind != HtmlNodeKind.element) return false;
-    if (foreignScope(n)) return true;
+    if (foreignScope(n) && !permittedDocumentEnvelope) return true;
     foreach (name; ["nav","aside","footer","header","button","pre","code","select","template","style"])
         if (n.name == name && !(permittedHeader && name == "header")) return true;
     foreach (role; ["navigation","complementary","contentinfo","banner","dialog"])
@@ -204,12 +205,12 @@ private bool explicitHidden(const ref HtmlNode n) pure {
 /// JSON script/head are normally invisible; explicit hidden attributes and
 /// foreign scopes still veto an independently claimed structured body.
 private bool ownedPath(const ref HtmlTree tree, const ref SemanticAnalysis a, size_t at,
-        bool jsonSource = false) pure {
+        bool jsonSource = false, bool trackerEnvelope = false) pure {
     size_t depth;
     for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
         if (p >= tree.nodes.length || ++depth > maxDepth+1) return false;
         const ref n = tree.nodes[p];
-        if (explicitHidden(n) || foreignNode(n)) return false;
+        if (explicitHidden(n) || (trackerEnvelope ? trackerForeign(n) : foreignNode(n))) return false;
         if (a.nodes[p].has(SemanticNodeFlag.discussion) ||
                 a.nodes[p].has(SemanticNodeFlag.reply) ||
                 a.nodes[p].has(SemanticNodeFlag.nav)) return false;
@@ -316,7 +317,16 @@ private size_t nearestMain(const ref HtmlTree tree, const ref SemanticAnalysis a
 }
 
 private bool trackerForeign(const ref HtmlNode n, bool ownModal = false, bool header = false) pure {
-    if (foreignNode(n,ownModal,header)) return true;
+    // Blog is an independently typed publication container, not a post.
+    // Only an explicit outer document envelope (not a nested typed work,
+    // mixed type or dependent property) is compatible with the exact
+    // same-post identity proof. The previous path and foreign-scope policy
+    // remain unchanged outside this tracker-specific authority.
+    const type = attribute(n,"itemtype");
+    bool publicationEnvelope = (n.name == "body" || n.name == "html") &&
+        (type == "https://schema.org/Blog" || type == "http://schema.org/Blog") &&
+        !hasAttribute(n,"itemprop");
+    if (foreignNode(n,ownModal,header,publicationEnvelope)) return true;
     if (n.name == "dialog" || (n.name == "details" && !hasAttribute(n,"open")))
         return true; // only reviewed div widget may be a modal exception
     const role = attribute(n,"role");
@@ -385,7 +395,7 @@ private TrackerScope trackerScope(const ref HtmlTree tree, const ref SemanticAna
         r.owner = i;
     }
     if (r.owner == size_t.max || !independentArticle(tree,a,r.owner) ||
-            !ownedPath(tree,a,r.owner) || inside(a,r.owner,r.modal)) return r;
+            !ownedPath(tree,a,r.owner,false,true) || inside(a,r.owner,r.modal)) return r;
     for (size_t p = r.owner; p != size_t.max; p = tree.nodes[p].parentIndex) {
         if (trackerForeign(tree.nodes[p]) || (p != r.owner &&
                 (independentArticle(tree,a,p) || a.nodes[p].has(SemanticNodeFlag.articleBody)))) return r;
@@ -624,8 +634,8 @@ private struct Witness {
 }
 
 private bool witnessPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
-        size_t at, size_t root) pure {
-    if (!ownedPath(tree,a,at)) return false;
+        size_t at, size_t root, bool trackerEnvelope = false) pure {
+    if (!ownedPath(tree,a,at,false,trackerEnvelope)) return false;
     for (size_t p = at; p != size_t.max; p = tree.nodes[p].parentIndex) {
         if (republishRole(tree.nodes[p]) || tree.nodes[p].name == "textarea" || tree.nodes[p].name == "form")
             return false;
@@ -640,15 +650,15 @@ private bool witnessPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
 }
 
 private Witness[] witnesses(const ref HtmlTree tree, const ref SemanticAnalysis a, size_t root,
-        out bool incomplete) pure {
+        out bool incomplete, bool trackerEnvelope = false) pure {
     Witness[] outp;
     if (root >= tree.nodes.length || tree.nodes[root].kind != HtmlNodeKind.element ||
-            !ownedPath(tree,a,root)) { incomplete = true; return outp; }
+            !ownedPath(tree,a,root,false,trackerEnvelope)) { incomplete = true; return outp; }
     const end = a.nodes[root].subtreeEnd;
     if (end <= root || end > tree.nodes.length) { incomplete = true; return outp; }
     for (size_t i = root; i < end; ++i) {
         const ref n = tree.nodes[i];
-        if (n.name != "p" || n.kind != HtmlNodeKind.element || !witnessPath(tree,a,i,root)) continue;
+        if (n.name != "p" || n.kind != HtmlNodeKind.element || !witnessPath(tree,a,i,root,trackerEnvelope)) continue;
         const paragraphRoot = i;
         auto pEnd = a.nodes[i].subtreeEnd;
         if (pEnd <= i || pEnd > end) { incomplete = true; return outp; }
@@ -656,7 +666,7 @@ private Witness[] witnesses(const ref HtmlTree tree, const ref SemanticAnalysis 
         auto b = appender!string;
         for (size_t j = i+1; j < pEnd; ++j) {
             const ref child = tree.nodes[j];
-            if (!witnessPath(tree,a,j,root)) { unsafe = true; break; }
+            if (!witnessPath(tree,a,j,root,trackerEnvelope)) { unsafe = true; break; }
             if (child.kind == HtmlNodeKind.text) b.put(child.text);
             else if (child.name == "br") b.put(' ');
         }
@@ -891,7 +901,7 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
             // Exact owner is already known by a source declaration. Do not
             // lend a different selected editorial root even as comparison.
             bool incomplete;
-            auto visible = witnesses(source,analysis,declaredOwner,incomplete);
+            auto visible = witnesses(source,analysis,declaredOwner,incomplete,true);
             comparePayload(rec,[WitnessGroup(declaredOwner,visible,incomplete)]);
         } else {
             if (!compared) {
@@ -1259,6 +1269,11 @@ unittest {
     assert(run("<main>" ~ article ~ controls.replace("Republish this article","&nbsp;") ~ "</main>").records.length == 0);
     assert(run("<main><details>" ~ article ~ "</details>" ~ controls ~ "</main>").records.length == 0);
     assert(run("<main>" ~ article ~ "<details>" ~ controls ~ "</details></main>").records.length == 0);
+    auto documentEnvelope = run("<body itemscope itemtype='https://schema.org/Blog'><main>" ~ article ~ controls ~ "</main></body>");
+    assert(documentEnvelope.records.length == 2 && documentEnvelope.records[0].relation == AlternateRelation.partialParagraphText);
+    assert(run("<body itemscope itemtype='https://schema.org/Blog https://schema.org/Product'><main>" ~ article ~ controls ~ "</main></body>").records.length == 0);
+    assert(run("<body itemscope itemtype='https://schema.org/Blog' itemprop='related'><main>" ~ article ~ controls ~ "</main></body>").records.length == 0);
+    assert(run("<main><div itemscope itemtype='https://schema.org/Blog'>" ~ article ~ controls ~ "</div></main>").records.length == 0);
     auto onlyLiteral = run("<main>" ~ article ~ controls.replace("Editorial correction.</textarea>","Literal &lt;p&gt;not HTML&lt;/p&gt;.</textarea>") ~ "</main>");
     assert(onlyLiteral.records.length == 2 && onlyLiteral.records[1].payload[$-"Literal <p>not HTML</p>.".length .. $] == "Literal <p>not HTML</p>.");
     assert(onlyLiteral.records[1].paragraphSpans.length == 3 && onlyLiteral.records[1].paragraphSpans[$-1].witnessNode == size_t.max);

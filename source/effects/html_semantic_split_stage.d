@@ -11,6 +11,10 @@ import effects.html_alternate_representations : collectAlternateRepresentationsT
 import effects.html_owned_regions : selectOwnedEditorialFromFacts, isOwnedEditorialSelectionFromFacts, repairSelectedTableHeadersFromFacts, expandSelectedDocumentSupportFromFacts;
 import effects.html_editorial_clusters : selectFragmentedEditorialClusterFromFacts, selectUnclassifiedEditorialClusterFromFacts,
     selectEquivalentEditorialTieFromFacts, completeSelectedNativeListFromFacts;
+import effects.html_nested_article_evidence : DetachedNativeArticleEvidence, detachNativeArticleCardsFromFacts,
+    encodeNestedArticleCardsV1, nestedArticleCardsSectionV1;
+import effects.html_liveblog_updates : LiveBlogProjectionV1, selectLiveBlogUpdatesFromFacts,
+    encodeLiveBlogUpdatesV1, liveBlogUpdatesSectionV1;
 import effects.html_main_content : sectioningBlockTag, HtmlMainContentOutputLimit, MainContentStatus, SelectedContentWithSourceNodes;
 import effects.html_source_image_reference : SourceLazyImageReference, sourceOwnedLazyImageFromFacts;
 import effects.html_ownership_projection : projectRegionEvidenceFromFacts, ProjectionStatus, ownershipRegionSectionV1;
@@ -83,16 +87,21 @@ private class OwnershipSplitConfiguration : StageConfiguration {
     bool corroborateMarkupEntities;
     bool generalizeUiControls;
     bool additionalDiscussionProtocols;
+    bool carryUnassignedDiscussionContext;
     bool reconcileOwnedMetadata;
     bool recoverEquivalentEditorialTies;
     bool recoverCompleteNativeList;
+    bool recoverNestedArticleCards;
+    bool recoverLiveBlogUpdates;
     this(string charset, size_t byteLimit, MarkdownRenderOptions renderOptions,
             bool annotateSourceMetadata, bool sourceUrlFromRecordKey,
             bool includeSourceIdentity, bool includeRegionEvidence, bool includeDiscussionGraph, bool includeAlternates, bool ownedEditorial, bool generalizeAlternates, bool generalizeStructuredAlternates, bool generalizeDiscussion, bool repairSourceTableHeaders,
             bool recoverFragmentedEditorial, bool recoverUnclassifiedEditorial,
             bool includeDocumentSupport, bool includePrimaryColumnSupport, bool reconcileSourceEvidence,
             bool corroborateMarkupEntities, bool generalizeUiControls, bool additionalDiscussionProtocols, bool reconcileOwnedMetadata, bool includeScopedHeaderRowSupport,
-            bool recoverEquivalentEditorialTies, bool recoverCompleteNativeList, bool recoverSourceLazyImages) immutable {
+            bool recoverEquivalentEditorialTies, bool recoverCompleteNativeList, bool recoverSourceLazyImages,
+            bool carryUnassignedDiscussionContext = false, bool recoverNestedArticleCards = false,
+            bool recoverLiveBlogUpdates = false) immutable {
         this.charset = charset;
         this.byteLimit = byteLimit;
         this.renderOptions = renderOptions;
@@ -117,9 +126,12 @@ private class OwnershipSplitConfiguration : StageConfiguration {
         this.corroborateMarkupEntities = corroborateMarkupEntities;
         this.generalizeUiControls = generalizeUiControls;
         this.additionalDiscussionProtocols = additionalDiscussionProtocols;
+        this.carryUnassignedDiscussionContext = carryUnassignedDiscussionContext;
         this.reconcileOwnedMetadata = reconcileOwnedMetadata;
         this.recoverEquivalentEditorialTies = recoverEquivalentEditorialTies;
         this.recoverCompleteNativeList = recoverCompleteNativeList;
+        this.recoverNestedArticleCards = recoverNestedArticleCards;
+        this.recoverLiveBlogUpdates = recoverLiveBlogUpdates;
     }
 }
 
@@ -305,8 +317,17 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
         bool includeRegionEvidence = false, bool includeDiscussionGraph = false,
         string alternateEvidence = null, bool protectedAlternateReroute = false,
         bool* protectedRetentionFailed = null, bool generalizeDiscussion = false,
-        bool additionalDiscussionProtocols = false, bool recoverSourceLazyImages = false) pure {
+        bool additionalDiscussionProtocols = false, bool recoverSourceLazyImages = false,
+        bool carryUnassignedDiscussionContext = false, bool* unassignedContextRetentionFailed = null,
+        const(DetachedNativeArticleEvidence)* nestedCards = null, bool* nestedCardsRetentionFailed = null,
+        const(LiveBlogProjectionV1)* liveBlog = null, bool* liveBlogRetentionFailed = null) pure {
     if (protectedAlternateReroute && protectedRetentionFailed !is null) *protectedRetentionFailed = true;
+    if (carryUnassignedDiscussionContext && unassignedContextRetentionFailed !is null)
+        *unassignedContextRetentionFailed = false;
+    if (nestedCards !is null && nestedCardsRetentionFailed !is null)
+        *nestedCardsRetentionFailed = true;
+    if (liveBlog !is null && liveBlogRetentionFailed !is null)
+        *liveBlogRetentionFailed = true;
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
     if (result.abstained || !result.regions.length)
         return StageDecision.quarantine("semanticAbstained");
@@ -318,6 +339,8 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
     size_t previousRoot;
     size_t articleCount;
     bool alternateAttached;
+    bool nestedCardsAttached;
+    bool liveBlogAttached;
     foreach (ref const region; result.regions)
         if (region.kind == SemanticRegionKind.article) ++articleCount;
     foreach (i, ref region; result.regions) {
@@ -486,10 +509,17 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
             if (includeDiscussionGraph && discussion) {
                 auto budget = ownershipEvidenceBudget(child, aggregate);
                 string evidence;
+                bool graphValid;
                 if (source !is null && facts !is null) {
-                    auto graph = buildDiscussionGraphFromFacts(*source, *facts, region, generalizeDiscussion, additionalDiscussionProtocols);
+                    auto graph = buildDiscussionGraphFromFacts(*source, *facts, region, generalizeDiscussion,
+                        additionalDiscussionProtocols, carryUnassignedDiscussionContext);
+                    graphValid = graph.valid;
                     if (graph.valid) evidence = encodeDiscussionGraphV1(graph, budget);
                     else evidence = `{"version":"discussion-graph:v1","status":"invalid-source-map"}`;
+                }
+                if (carryUnassignedDiscussionContext && (!graphValid || !evidence.length || evidence.length > budget)) {
+                    if (unassignedContextRetentionFailed !is null) *unassignedContextRetentionFailed = true;
+                    return StageDecision.quarantine("ownershipUnassignedContextRetentionLimit");
                 }
                 if (!evidence.length) evidence = `{"version":"discussion-graph:v1","status":"unavailable-or-limit"}`;
                 if (evidence.length > budget) return StageDecision.quarantine("ownershipAggregateLimit");
@@ -512,6 +542,26 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
                     cast(immutable(ubyte)[]) evidence, stageKey);
                 alternateAttached = true;
             }
+            if (!discussion && !nestedCardsAttached && nestedCards !is null && nestedCards.cards.length) {
+                auto budget = ownershipEvidenceBudget(child, aggregate);
+                auto cardEvidence = encodeNestedArticleCardsV1(*nestedCards, options, budget);
+                if (!cardEvidence.length || cardEvidence.length > budget)
+                    return StageDecision.quarantine("ownershipNestedCardsRetentionLimit");
+                aggregate += cardEvidence.length;
+                child.metadata = child.metadata.withStructuredSection(nestedArticleCardsSectionV1,
+                    cast(immutable(ubyte)[]) cardEvidence, stageKey);
+                nestedCardsAttached = true;
+            }
+            if (!discussion && !liveBlogAttached && liveBlog !is null && liveBlog.selected) {
+                auto budget = ownershipEvidenceBudget(child, aggregate);
+                auto liveEvidence = encodeLiveBlogUpdatesV1(*liveBlog, budget);
+                if (!liveEvidence.length || liveEvidence.length > budget)
+                    return StageDecision.quarantine("ownershipLiveBlogRetentionLimit");
+                aggregate += liveEvidence.length;
+                child.metadata = child.metadata.withStructuredSection(liveBlogUpdatesSectionV1,
+                    cast(immutable(ubyte)[]) liveEvidence, stageKey);
+                liveBlogAttached = true;
+            }
         } catch (Exception) {
             return StageDecision.quarantine("semanticMetadataConflict");
         }
@@ -525,6 +575,14 @@ private StageDecision splitRegions(StageDocument input, SemanticExtraction resul
     if (!children.length) return StageDecision.quarantine("semanticNoRetainedRegions");
     if (protectedAlternateReroute && !alternateAttached) return StageDecision.quarantine("ownershipAlternateRetentionLimit");
     if (protectedAlternateReroute && protectedRetentionFailed !is null) *protectedRetentionFailed = false;
+    if (nestedCards !is null && nestedCards.cards.length) {
+        if (!nestedCardsAttached) return StageDecision.quarantine("ownershipNestedCardsRetentionLimit");
+        if (nestedCardsRetentionFailed !is null) *nestedCardsRetentionFailed = false;
+    }
+    if (liveBlog !is null && liveBlog.selected) {
+        if (!liveBlogAttached) return StageDecision.quarantine("ownershipLiveBlogRetentionLimit");
+        if (liveBlogRetentionFailed !is null) *liveBlogRetentionFailed = false;
+    }
     return StageDecision.split(children);
 }
 
@@ -578,12 +636,14 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         const ref HtmlTree source, const ref SemanticAnalysis analysis,
         const MarkdownRenderOptions options, string stageKey,
         immutable(OwnershipSplitConfiguration) ownership = null, bool allowProtectedReroute = true,
-        bool allowGeneralizedDiscussion = true) pure {
+        bool allowGeneralizedDiscussion = true, bool allowNestedArticleCards = true,
+        bool allowLiveBlogUpdates = true) pure {
     const bool generalizedDiscussion = ownership !is null && ownership.generalizeDiscussion && allowGeneralizedDiscussion;
     const bool additionalDiscussionProtocols = generalizedDiscussion && ownership.additionalDiscussionProtocols;
+    const bool carryUnassignedContext = additionalDiscussionProtocols && ownership.carryUnassignedDiscussionContext;
     bool newlyAdmittedDiscussion;
     auto result = generalizedDiscussion ?
-        extractGeneralizedDiscussionBlocksFromFacts(source, analysis, &newlyAdmittedDiscussion, additionalDiscussionProtocols) :
+        extractGeneralizedDiscussionBlocksFromFacts(source, analysis, &newlyAdmittedDiscussion, additionalDiscussionProtocols, carryUnassignedContext) :
         ownership !is null && ownership.includeDiscussionGraph ?
         extractDiscussionBlocksArchitectureFromFacts(source, analysis) : extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
@@ -674,7 +734,7 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
                         analysis.nodes[p].has(SemanticNodeFlag.article)) { residualEditorial = true; break; }
         if (primary.status == MainContentStatus.selectedStructuredData)
             residualEditorial = independentNewsArticleMarkdown(projected.tree, options.preserveJoinControls).length != 0;
-        if (!residualEditorial)
+        if (!residualEditorial && !carryUnassignedContext)
             return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey,
                 ownership, allowProtectedReroute, false);
     }
@@ -762,7 +822,17 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
 
     string markdown;
     bool ownedSelected;
+    LiveBlogProjectionV1 liveBlogProjection;
     if (ownership !is null && ownership.ownedEditorial) {
+        if (allowLiveBlogUpdates && ownership.recoverLiveBlogUpdates && !hasForum && !protectedAlternateReroute) {
+            liveBlogProjection = selectLiveBlogUpdatesFromFacts(source, analysis, exclusions);
+        }
+        if (liveBlogProjection.selected) {
+            if (ownership.repairSourceTableHeaders)
+                repairSelectedTableHeadersFromFacts(source, analysis, liveBlogProjection.region, exclusions);
+            result.regions ~= liveBlogProjection.region;
+            ownedSelected = true;
+        } else {
         auto expanded = selectOwnedEditorialFromFacts(source, analysis, exclusions, options.preserveJoinControls);
         if (expanded.selected && (!protectedAlternateReroute || expanded.region.sourceRoot == protectedOwner)) {
             if (ownership.repairSourceTableHeaders)
@@ -831,7 +901,9 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
             result.regions ~= expanded.region;
             ownedSelected = true;
         }
+        }
     }
+    DetachedNativeArticleEvidence detachedCards;
     if (!ownedSelected && (primary.status == MainContentStatus.selected || primary.status == MainContentStatus.selectedStructuredData)) {
         // A forum-only page is not an editorial publication. A second
         // genuine editorial scope or independent structured article is
@@ -863,7 +935,20 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
                 supportChanged = expandSelectedDocumentSupportFromFacts(source, analysis, region, exclusions, ownership.includePrimaryColumnSupport, ownership.includeScopedHeaderRowSupport);
             if (ownership !is null && ownership.repairSourceTableHeaders)
                 headersChanged = repairSelectedTableHeadersFromFacts(source, analysis, region, exclusions);
-            if (supportChanged || headersChanged) {
+            bool cardsDetached;
+            if (allowNestedArticleCards && ownership !is null && ownership.recoverNestedArticleCards &&
+                    !hasForum && !protectedAlternateReroute && !exclusions.length &&
+                    primary.status == MainContentStatus.selected && region.sourceNodes.length) {
+                auto priorSelection = SelectedContentWithSourceNodes(region.tree, region.sourceNodes);
+                auto candidateCards = detachNativeArticleCardsFromFacts(source, analysis, primary.status,
+                    region.sourceRoot, exclusions, &priorSelection);
+                if (candidateCards.cards.length) {
+                    detachedCards = candidateCards;
+                    region = detachedCards.primary;
+                    cardsDetached = true;
+                }
+            }
+            if (supportChanged || headersChanged || cardsDetached) {
                 auto tree = region.tree;
                 tree.nodes = tree.nodes.dup;
                 foreach (ref node; tree.nodes)
@@ -877,15 +962,31 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     sort!((a,b) => a.sourceRoot < b.sourceRoot)(result.regions);
     result.abstained = !result.regions.length;
     bool protectedRetentionFailed;
+    bool unassignedContextRetentionFailed;
+    bool nestedCardsRetentionFailed;
+    bool liveBlogRetentionFailed;
     auto decision = splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
         ownership !is null && ownership.includeRegionEvidence,
         ownership !is null && ownership.includeDiscussionGraph, alternateEvidence, protectedAlternateReroute,
-        &protectedRetentionFailed, generalizedDiscussion, additionalDiscussionProtocols, ownership !is null && ownership.recoverSourceLazyImages);
-    // No protected primary replacement is committed unless the complete
-    // alternate section and every child fit atomically. Retry the original
-    // source projection once, without excluding the control, if not.
+        &protectedRetentionFailed, generalizedDiscussion, additionalDiscussionProtocols,
+        ownership !is null && ownership.recoverSourceLazyImages,
+        carryUnassignedContext && newlyAdmittedDiscussion && hasForum, &unassignedContextRetentionFailed,
+        detachedCards.cards.length ? &detachedCards : null, &nestedCardsRetentionFailed,
+        liveBlogProjection.selected ? &liveBlogProjection : null, &liveBlogRetentionFailed);
+    // No protected primary replacement or versioned carrier is committed unless
+    // the complete carrier fits atomically.
     if (protectedRetentionFailed)
-        return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey, ownership, false, allowGeneralizedDiscussion);
+        return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey, ownership,
+            false, allowGeneralizedDiscussion, allowNestedArticleCards, allowLiveBlogUpdates);
+    if (unassignedContextRetentionFailed)
+        return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey, ownership,
+            allowProtectedReroute, false, allowNestedArticleCards, allowLiveBlogUpdates);
+    if (nestedCardsRetentionFailed)
+        return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey, ownership,
+            allowProtectedReroute, allowGeneralizedDiscussion, false, allowLiveBlogUpdates);
+    if (liveBlogRetentionFailed)
+        return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey, ownership,
+            allowProtectedReroute, allowGeneralizedDiscussion, allowNestedArticleCards, false);
     return decision;
 }
 
@@ -999,6 +1100,14 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     bool enableLazyImages = lazyImages !is null && lazyImages.asBoolean;
     enforce(!enableLazyImages || ((editorial !is null && editorial.asBoolean) && (evidence !is null && evidence.asBoolean)),
         "recover-source-lazy-images requires owned-editorial and include-region-evidence");
+    auto nestedCardsOpt = "recover-nested-article-cards" in options;
+    bool enableNestedCards = nestedCardsOpt !is null && nestedCardsOpt.asBoolean;
+    enforce(!enableNestedCards || ((editorial !is null && editorial.asBoolean) && (evidence !is null && evidence.asBoolean)),
+        "recover-nested-article-cards requires owned-editorial and include-region-evidence");
+    auto liveBlogOpt = "recover-liveblog-updates" in options;
+    bool enableLiveBlog = liveBlogOpt !is null && liveBlogOpt.asBoolean;
+    enforce(!enableLiveBlog || ((editorial !is null && editorial.asBoolean) && (evidence !is null && evidence.asBoolean)),
+        "recover-liveblog-updates requires owned-editorial and include-region-evidence");
     bool enableSupport = support !is null && support.asBoolean;
     bool enableColumnSupport = columnSupport !is null && columnSupport.asBoolean;
     bool enableScopedSupport = scopedSupport !is null && scopedSupport.asBoolean;
@@ -1035,6 +1144,10 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
     auto additionalDiscussionProtocolsOption = "generalize-conventional-discussion" in options;
     bool additionalDiscussionProtocols = additionalDiscussionProtocolsOption !is null && additionalDiscussionProtocolsOption.asBoolean;
     enforce(!additionalDiscussionProtocols || (enableGeneralizeDiscussion), "generalize-conventional-discussion requires generalize-discussion");
+    auto carryUnassignedContextOption = "carry-unassigned-discussion-context" in options;
+    bool carryUnassignedContext = carryUnassignedContextOption !is null && carryUnassignedContextOption.asBoolean;
+    enforce(!carryUnassignedContext || additionalDiscussionProtocols,
+        "carry-unassigned-discussion-context requires generalize-conventional-discussion");
     auto reconcileOwnedMetadataOption = "reconcile-owned-metadata" in options;
     bool reconcileOwnedMetadata = reconcileOwnedMetadataOption !is null && reconcileOwnedMetadataOption.asBoolean;
     enforce(!reconcileOwnedMetadata || (enableReconcileSource), "reconcile-owned-metadata requires reconcile-source-evidence");
@@ -1055,7 +1168,7 @@ private ConfiguredStageTransform ownershipFactory(const ref StageOptions options
             graph !is null && graph.asBoolean, alternates !is null && alternates.asBoolean,
             editorial !is null && editorial.asBoolean, enableGeneralizeAlternates, enableGeneralizeStructured, enableGeneralizeDiscussion, enableRepairHeaders,
             enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport, enableReconcileSource,
-            corroborateMarkupEntities, generalizeUiControls, additionalDiscussionProtocols, reconcileOwnedMetadata, enableScopedSupport, recoverEquivalentEditorialTies, recoverCompleteNativeList, enableLazyImages));
+            corroborateMarkupEntities, generalizeUiControls, additionalDiscussionProtocols, reconcileOwnedMetadata, enableScopedSupport, recoverEquivalentEditorialTies, recoverCompleteNativeList, enableLazyImages, carryUnassignedContext, enableNestedCards, enableLiveBlog));
 }
 
 private ConfiguredStageTransform factory(const ref StageOptions options) {
@@ -1134,11 +1247,14 @@ static this() {
          OptionDeclaration("corroborate-alternate-markup", OptionType.boolean),
          OptionDeclaration("generalize-ui-controls", OptionType.boolean),
          OptionDeclaration("generalize-conventional-discussion", OptionType.boolean),
+         OptionDeclaration("carry-unassigned-discussion-context", OptionType.boolean),
          OptionDeclaration("reconcile-owned-metadata", OptionType.boolean),
          OptionDeclaration("include-scoped-header-row-support", OptionType.boolean),
          OptionDeclaration("recover-equivalent-editorial-ties", OptionType.boolean),
          OptionDeclaration("recover-complete-native-list", OptionType.boolean),
-         OptionDeclaration("recover-source-lazy-images", OptionType.boolean)],
+         OptionDeclaration("recover-source-lazy-images", OptionType.boolean),
+         OptionDeclaration("recover-nested-article-cards", OptionType.boolean),
+         OptionDeclaration("recover-liveblog-updates", OptionType.boolean)],
         null, null, &ownershipFactory, FilterPlacement.none, StageCardinality.maySplit,
         SideOutputCapability.none);
     registration.requiresRawHtmlInput = true;
@@ -2588,6 +2704,244 @@ unittest {
             if(event.kind==EventKind.emitted) {
                 assert(event.payload.content.copy==y[i].payload.content.copy);
                 assert(evidence(event.payload)==evidence(y[i].payload));
+            }
+        }
+    }
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import std.algorithm.searching : canFind;
+    import std.array : replicate, replace;
+    import std.exception : assertThrown;
+    import std.json : parseJSON, JSONType;
+    import stages.contract : EventKind;
+    enum prefix=`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":`;
+    enum suffix=`,"filters":[]}]}`;
+    // Requires generalize-conventional-discussion.
+    auto invalidSpec=parseJobJson(prefix~`{"include-discussion-graph":true,"generalize-discussion":true,"carry-unassigned-discussion-context":true}`~suffix);
+    assertThrown(compileJob(invalidSpec));
+    auto baselineSpec=parseJobJson(prefix~`{"include-discussion-graph":true,"generalize-discussion":true,"generalize-conventional-discussion":true}`~suffix);
+    auto candidateSpec=parseJobJson(prefix~`{"include-discussion-graph":true,"generalize-discussion":true,"generalize-conventional-discussion":true,"carry-unassigned-discussion-context":true}`~suffix);
+    auto baseline=compileJob(baselineSpec);
+    auto candidate=compileJob(candidateSpec);
+    string post(string i) {
+        enum base="https://example.test/index.php";
+        return "<div class='windowbg'><div class='post_wrapper'><div class='poster'>"~
+            "<h4><a href='"~base~"?action=profile;u="~i~"'>Reader "~i~"</a></h4>"~
+            "<ul id='msg_"~i~"_extra_info'><li>Profile context.</li></ul></div><div class='postarea'>"~
+            "<div class='flow_hidden'><div class='keyinfo'><h5 id='subject_"~i~"'>"~
+            "<a href='"~base~"?topic=90.msg"~i~"#msg"~i~"'>Topic</a></h5><p>Displayed yesterday.</p></div></div>"~
+            "<div class='post'><div class='inner' id='msg_"~i~"'>An independently authored body "~i~
+            ".<hr><blockquote>Quoted source discussion.</blockquote></div></div></div>"~
+            "<div class='moderatorbar'><p>Outside body notice.</p></div></div></div>";
+    }
+    enum guestHelp="<form id='guest_form' action='/login'><div class='info'>Independent visible login help and board notice for visiting readers.</div></form>";
+    enum head="<body>"~guestHelp~"<a id='msg31'></a><div id='forumposts'><div class='cat_bar'><h3>Topic title</h3></div>"~
+        "<form id='quickModForm' method='post' action='https://example.test/index.php?action=quickmod2;topic=90.0'>";
+    auto smfPage=head~post("31")~"<hr class='post_separator'><a id='msg32'></a>"~post("32")~
+        "<hr class='post_separator'></form></div></body>";
+    auto doc=Document(SourceLocator("synthetic","fixture","smf-unassigned"),OutputName("smf.html"));
+    StageDocument input(string markup) { return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])markup)])); }
+    string graphJson(const ref StageDocument d) {
+        foreach(ref s;d.metadata.structuredSections) if(s.sectionId==discussionGraphSectionV1) return cast(string)s.payload;
+        return null;
+    }
+    auto old=runCompiledJob(input(smfPage),baseline);
+    auto next=runCompiledJob(input(smfPage),candidate);
+    // Baseline must not emit a discussion graph for SMF with external unassigned context.
+    foreach(ref ev;old) if(ev.kind==EventKind.emitted) assert(graphJson(ev.payload).length==0);
+    // Candidate emits exactly one forum child with explicit unassignedContext carrier.
+    assert(next.length==1 && next[0].kind==EventKind.emitted);
+    auto g=parseJSON(graphJson(next[0].payload));
+    assert(g["version"].str==discussionGraphSectionV1);
+    assert(g["vertices"].array.length==2);
+    assert(g["vertices"][0]["author"]["value"].str=="Reader 31");
+    assert(g["vertices"][1]["author"]["value"].str=="Reader 32");
+    foreach(v;g["vertices"].array) {
+        assert(v["outsideBodyText"].str.canFind("Outside body notice"));
+        assert(!v["explicitBody"].str.canFind("Independent visible login help"));
+        assert(!v["outsideBodyText"].str.canFind("Independent visible login help"));
+    }
+    assert("unassignedContext" in g);
+    auto ctx=g["unassignedContext"].array;
+    assert(ctx.length==1);
+    assert(ctx[0]["metadataAuthority"].str=="unknown");
+    assert(ctx[0]["text"].str.canFind("Independent visible login help"));
+    assert(ctx[0]["sourceRoot"].integer < g["sourceRoot"].integer);
+    assert(ctx[0]["sourceNodes"].array.length > 0);
+    // Hard negatives: mismatched topic authority, non-forum table, competing article, cap overflow -> atomic abstain.
+    auto hugeContext="Unassigned board disclosure text that exceeds the bounded carrier cap. ".replicate(80);
+    foreach(bad;[
+        smfPage.replace("topic=90.0","topic=91.0"),
+        smfPage.replace("topic=90.msg32","topic=91.msg32"),
+        smfPage.replace("</body>","<article><p>Competing independent editorial article body with enough prose to be substantive.</p></article></body>"),
+        smfPage.replace("Independent visible login help and board notice for visiting readers.", hugeContext),
+        "<body><table><tbody><tr><td>Cell one</td><td>Cell two with prose</td></tr></tbody></table></body>"
+    ]) {
+        auto x=runCompiledJob(input(bad),baseline); auto y=runCompiledJob(input(bad),candidate);
+        assert(x.length==y.length);
+        foreach(i,ref ev;x) {
+            assert(ev.kind==y[i].kind);
+            if(ev.kind==EventKind.emitted) {
+                assert(ev.payload.content.copy==y[i].payload.content.copy);
+                assert(graphJson(ev.payload)==graphJson(y[i].payload));
+            }
+        }
+    }
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import std.algorithm.searching : canFind;
+    import std.array : replace;
+    import std.exception : assertThrown;
+    import std.json : parseJSON;
+    import stages.contract : EventKind;
+    enum prefix=`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":`;
+    enum suffix=`,"filters":[]}]}`;
+    auto invalidSpec=parseJobJson(prefix~`{"recover-nested-article-cards":true}`~suffix);
+    assertThrown(compileJob(invalidSpec));
+    auto baselineSpec=parseJobJson(prefix~`{"owned-editorial":true,"include-region-evidence":true}`~suffix);
+    auto candidateSpec=parseJobJson(prefix~`{"owned-editorial":true,"include-region-evidence":true,"recover-nested-article-cards":true}`~suffix);
+    auto baseline=compileJob(baselineSpec);
+    auto candidate=compileJob(candidateSpec);
+    enum title="Local bridge repair schedule";
+    enum canonical="https://news.example.test/bridge-repairs/";
+    enum aurl="https://news.example.test/school-project/";
+    enum burl="https://news.example.test/power-updates/";
+    enum head="<head><link rel='canonical' href='"~canonical~"'>"~
+        "<meta property='og:type' content='article'><meta property='og:title' content='"~title~"'></head>";
+    enum p1="Editorial first. The local engineering committee audited the bridge and published the work plan. "~
+        "The municipal archive contains the full timetable and details of restrictions during the construction. ";
+    enum p2="Editorial second. The maintenance team will update inspection records each month and publish the revised "~
+        "traffic plan. Residents can submit questions at the scheduled public meeting. ";
+    enum cardA="<article><a aria-hidden='true' tabindex='-1' href='"~aurl~"'><img src='/thumb-a.jpg' alt=''></a>"~
+        "<h3><a rel='bookmark' href='"~aurl~"'>School project budget update</a></h3>"~
+        "<time datetime='2026-03-01T08:00:00Z'>March 1</time></article>";
+    enum cardB="<article><h3><a href='"~burl~"'>Regional power grid maintenance</a></h3></article>";
+    enum page="<html>"~head~"<body><main><article><div class='story-wrap'><h1>"~title~"</h1>"~
+        "<p>"~p1~p1~"</p>"~cardA~cardB~"<p>"~p2~p2~"</p></div></article></main></body></html>";
+    auto doc=Document(SourceLocator("synthetic","fixture","nested-cards"),OutputName("cards.html"));
+    StageDocument input(string markup) { return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])markup)])); }
+    string cardSection(const ref StageDocument d) {
+        foreach(ref s;d.metadata.structuredSections) if(s.sectionId=="nested-article-cards:v1") return cast(string)s.payload;
+        return null;
+    }
+    auto old=runCompiledJob(input(page),baseline);
+    auto next=runCompiledJob(input(page),candidate);
+    assert(old.length==1 && next.length==1 && old[0].kind==EventKind.emitted && next[0].kind==EventKind.emitted);
+    auto oldMd=cast(string)old[0].payload.content.copy;
+    auto nextMd=cast(string)next[0].payload.content.copy;
+    assert(oldMd.canFind("School project budget update") && cardSection(old[0].payload).length==0);
+    assert(!nextMd.canFind("School project budget update") && !nextMd.canFind("Regional power grid maintenance"));
+    assert(nextMd.canFind("Editorial first.") && nextMd.canFind("Editorial second."));
+    auto sec=parseJSON(cardSection(next[0].payload));
+    assert(sec["version"].str=="nested-article-cards:v1");
+    assert(sec["role"].str=="inert-auxiliary-card-evidence");
+    assert(sec["ingestionAuthority"].str=="none");
+    assert(sec["cards"].array.length==2);
+    assert(sec["cards"][0]["declaredHeadingHref"].str==aurl);
+    assert(sec["cards"][1]["declaredHeadingHref"].str==burl);
+    assert(sec["cards"][0]["retainedMarkdown"].str.canFind("School project budget update"));
+    assert(sec["cards"][0]["retainedSourceNodes"].array.length > 0);
+    assert(sec["cards"][0]["observedSourceNodes"].array.length >= sec["cards"][0]["retainedSourceNodes"].array.length);
+    // Hard negatives: report-like card with <p>, self-canonical link, rel=author, cross-origin, missing og:type.
+    foreach(bad;[
+        page.replace("Regional power grid maintenance</a></h3>","Regional power grid maintenance</a></h3><p>Full report prose inside card.</p>"),
+        page.replace(burl, canonical),
+        page.replace("rel='bookmark'", "rel='author'"),
+        page.replace(burl, "https://other.example.test/power-updates/"),
+        page.replace("content='article'", "content='website'")
+    ]) {
+        auto x=runCompiledJob(input(bad),baseline); auto y=runCompiledJob(input(bad),candidate);
+        assert(x.length==y.length);
+        foreach(i,ref ev;x) {
+            assert(ev.kind==y[i].kind);
+            if(ev.kind==EventKind.emitted) {
+                assert(ev.payload.content.copy==y[i].payload.content.copy);
+                assert(cardSection(y[i].payload).length==0);
+            }
+        }
+    }
+}
+
+unittest {
+    import composition.compiler : compileJob;
+    import composition.job_executor : runCompiledJob;
+    import domain.document : Document, SourceLocator;
+    import job.json : parseJobJson;
+    import std.algorithm.searching : canFind;
+    import std.array : replace;
+    import std.exception : assertThrown;
+    import std.json : parseJSON;
+    import stages.contract : EventKind;
+    enum prefix=`{"version":3,"stages":[{"id":"owned","implementation":"html-ownership-split","options":`;
+    enum suffix=`,"filters":[]}]}`;
+    auto invalidSpec=parseJobJson(prefix~`{"recover-liveblog-updates":true}`~suffix);
+    assertThrown(compileJob(invalidSpec));
+    auto baselineSpec=parseJobJson(prefix~`{"owned-editorial":true,"include-region-evidence":true}`~suffix);
+    auto candidateSpec=parseJobJson(prefix~`{"owned-editorial":true,"include-region-evidence":true,"recover-liveblog-updates":true}`~suffix);
+    auto baseline=compileJob(baselineSpec);
+    auto candidate=compileJob(candidateSpec);
+    enum livePage=`<html><body><main><article itemscope itemtype="https://schema.org/LiveBlogPosting">`~
+        `<h1 itemprop="headline">City council budget vote — live updates</h1>`~
+        `<div itemprop="liveBlogUpdate" itemscope itemtype="https://schema.org/BlogPosting">`~
+        `<h2 itemprop="headline">14:30 — Committee approves transit amendment</h2>`~
+        `<span itemprop="author">Elena Rostova</span>`~
+        `<time itemprop="datePublished" datetime="2026-04-10T14:30:00Z">14:30 UTC</time>`~
+        `<div itemprop="articleBody"><p>The committee voted 7–2 to adopt the transit funding amendment after two hours of public debate.</p></div>`~
+        `</div>`~
+        `<div itemprop="liveBlogUpdate" itemscope itemtype="https://schema.org/BlogPosting">`~
+        `<h2 itemprop="headline">15:10 — Final floor vote begins (Résumé / 投票開始)</h2>`~
+        `<time itemprop="datePublished" datetime="2026-04-10T15:10:00+02:00">15:10 CEST</time>`~
+        `<div itemprop="articleBody"><p>Council members returned to the chamber for the final roll-call vote on the annual municipal budget.</p></div>`~
+        `</div></article></main></body></html>`;
+    auto doc=Document(SourceLocator("synthetic","fixture","liveblog"),OutputName("liveblog.html"));
+    StageDocument input(string markup) { return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])markup)])); }
+    string liveSection(const ref StageDocument d) {
+        foreach(ref s;d.metadata.structuredSections) if(s.sectionId=="liveblog-updates:v1") return cast(string)s.payload;
+        return null;
+    }
+    auto old=runCompiledJob(input(livePage),baseline);
+    auto next=runCompiledJob(input(livePage),candidate);
+    foreach(ref ev;old) if(ev.kind==EventKind.emitted) assert(liveSection(ev.payload).length==0);
+    assert(next.length==1 && next[0].kind==EventKind.emitted);
+    auto nextMd=cast(string)next[0].payload.content.copy;
+    assert(nextMd.canFind("City council budget vote"));
+    assert(nextMd.canFind("Committee approves transit amendment"));
+    assert(nextMd.canFind("Final floor vote begins"));
+    auto sec=parseJSON(liveSection(next[0].payload));
+    assert(sec["version"].str=="liveblog-updates:v1");
+    assert(sec["updates"].array.length==2);
+    assert(sec["updates"][0]["publishedDate"].str=="2026-04-10T14:30:00Z");
+    assert(sec["updates"][0]["author"].str=="Elena Rostova");
+    assert(sec["updates"][0]["headline"].str=="14:30 — Committee approves transit amendment");
+    assert(sec["updates"][1]["publishedDate"].str=="2026-04-10T15:10:00+02:00");
+    assert(sec["updates"][1]["headline"].str.canFind("投票開始"));
+    // Hard negatives: non-LiveBlogPosting outer type, invalid date, foreign update type, <2 updates.
+    foreach(bad;[
+        livePage.replace("LiveBlogPosting", "NewsArticle"),
+        livePage.replace("2026-04-10T14:30:00Z", "2026-02-30T14:30:00Z"),
+        livePage.replace("https://schema.org/BlogPosting", "https://schema.org/Comment"),
+        `<html><body><main><article itemscope itemtype="https://schema.org/LiveBlogPosting"><h1>Only one</h1>`~
+        `<div itemprop="liveBlogUpdate" itemscope itemtype="https://schema.org/BlogPosting">`~
+        `<time itemprop="datePublished" datetime="2026-04-10T14:30:00Z">14:30</time>`~
+        `<div itemprop="articleBody"><p>Single update entry with enough text to be substantive.</p></div></div></article></main></body></html>`
+    ]) {
+        auto x=runCompiledJob(input(bad),baseline); auto y=runCompiledJob(input(bad),candidate);
+        assert(x.length==y.length);
+        foreach(i,ref ev;x) {
+            assert(ev.kind==y[i].kind);
+            if(ev.kind==EventKind.emitted) {
+                assert(ev.payload.content.copy==y[i].payload.content.copy);
+                assert(liveSection(y[i].payload).length==0);
             }
         }
     }

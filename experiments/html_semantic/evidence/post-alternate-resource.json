@@ -1,0 +1,55 @@
+{
+  "cycles": 10,
+  "modes": [
+    {
+      "admitted": 430,
+      "attempts": 430,
+      "emitted": 0,
+      "mode": 0,
+      "p50_ns": 1503300,
+      "p95_ns": 16044900,
+      "wire_bytes": 0
+    },
+    {
+      "admitted": 430,
+      "attempts": 430,
+      "emitted": 150,
+      "mode": 1,
+      "p50_ns": 1574800,
+      "p95_ns": 32986500,
+      "wire_bytes": 2633380
+    },
+    {
+      "admitted": 430,
+      "attempts": 430,
+      "emitted": 150,
+      "mode": 2,
+      "p50_ns": 1693700,
+      "p95_ns": 40078500,
+      "wire_bytes": 2668040
+    },
+    {
+      "admitted": 430,
+      "attempts": 430,
+      "emitted": 150,
+      "mode": 3,
+      "p50_ns": 1587100,
+      "p95_ns": 25907500,
+      "wire_bytes": 2641780
+    },
+    {
+      "admitted": 430,
+      "attempts": 430,
+      "emitted": 150,
+      "mode": 4,
+      "p50_ns": 1645300,
+      "p95_ns": 40473700,
+      "wire_bytes": 2676440
+    }
+  ],
+  "probe_sha256": "6b6c9399d08cc89d05fdb31704007685cb9615a37ac7b14cfd7ca3ec3294c377",
+  "runtime_commit": "af83fda354b188b4b155fb36cd59c13949832a6f",
+  "scope": "native parse, shared facts, evidence encode; concurrent host noise; no full CLI RSS",
+  "skipped": 0,
+  "unique_development_pages": 43
+}

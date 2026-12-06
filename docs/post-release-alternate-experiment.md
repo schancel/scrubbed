@@ -81,3 +81,23 @@ The evaluator verifies each source hash and refuses non-development
 manifests. It writes aggregate counts only. Independent validation
 is the corpus custodian's responsibility, never an input to tuning.
 No fresh held-out results are claimed here.
+
+## Resource observation
+
+Native parse, semantic facts and optional alternate evidence encoding,
+10 interleaved cyclic rotations of 43 unique development pages per
+mode (430 per mode; all admitted). These are not full CLI timing or RSS
+measurements. Concurrent host activity makes tail estimates noisy.
+
+| Mode | p50 ms | p95 ms | Encoded bytes over 430 observations |
+|---|---:|---:|---:|
+| No alternate collector | 1.503 | 16.045 | 0 |
+| Released alternate options | 1.575 | 32.987 | 2,633,380 |
+| Plus lexical only | 1.694 | 40.079 | 2,668,040 |
+| Plus UI only | 1.587 | 25.908 | 2,641,780 |
+| Plus both | 1.645 | 40.474 | 2,676,440 |
+
+Relative to enabled prior options, lexical median increases 7.55%
+and p95 21.50%; both median increases 4.47% and p95 22.70%. Do not
+claim a resource-gate pass based on this isolated noisy sub-pipeline
+run. Retain default-off and require full integrated resource evidence.

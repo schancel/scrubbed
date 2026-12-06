@@ -957,13 +957,21 @@ private SemanticExtraction bbpressForum(const ref HtmlTree source, const ref Sem
 /// experimental graph path may recover a fully witnessed conventional
 /// topic when the existing architecture retained no discussion region.
 package SemanticExtraction extractGeneralizedDiscussionBlocksFromFacts(const ref HtmlTree source,
-        const ref SemanticAnalysis facts) pure {
+        const ref SemanticAnalysis facts, bool* newlyAdmitted = null) pure {
+    // Only an independently witnessed new conventional region may set
+    // this marker. The stage uses it to preserve prior editorial fallback
+    // when the projected residual still contains a primary selection.
+    if(newlyAdmitted !is null) *newlyAdmitted=false;
     auto prior=extractDiscussionBlocksArchitectureFromFacts(source,facts);
     if(prior.limitExceeded || prior.regions.length) return prior;
     auto candidate=conventionalForum(source,facts);
     if(!candidate.regions.length && facts.valid && facts.nodes.length==source.nodes.length)
         candidate=bbpressForum(source,facts);
-    return candidate.regions.length ? candidate : prior;
+    if(candidate.regions.length) {
+        if(newlyAdmitted !is null) *newlyAdmitted=true;
+        return candidate;
+    }
+    return prior;
 }
 
 /// Source-only public facade for native proof; no external trusted facts.
@@ -1602,7 +1610,9 @@ unittest {
     auto facts=analyzeSemanticHtml(parsed.tree);
     auto old=extractDiscussionBlocksArchitectureFromFacts(parsed.tree,facts);
     assert(!old.regions.length); // former implementation cannot establish this conventional owner
-    auto candidate=extractGeneralizedDiscussionBlocks(parsed.tree);
+    bool admitted;
+    auto candidate=extractGeneralizedDiscussionBlocksFromFacts(parsed.tree,facts,&admitted);
+    assert(admitted);
     assert(candidate.regions.length==1 && candidate.regions[0].kind==SemanticRegionKind.forum &&
         candidate.regions[0].replies.length==2);
     auto graph=buildDiscussionGraph(parsed.tree,candidate.regions[0].sourceRoot,true,true);
@@ -1648,8 +1658,9 @@ unittest {
         auto parsedBad=parseHtml(cast(const(ubyte)[])bad);
         auto badFacts=analyzeSemanticHtml(parsedBad.tree);
         auto badPrior=extractDiscussionBlocksArchitectureFromFacts(parsedBad.tree,badFacts);
-        auto result=extractGeneralizedDiscussionBlocks(parsedBad.tree);
-        assert(badPrior.regions.length==result.regions.length);
+        admitted=true;
+        auto result=extractGeneralizedDiscussionBlocksFromFacts(parsedBad.tree,badFacts,&admitted);
+        assert(!admitted && badPrior.regions.length==result.regions.length);
         foreach(i,ref r;badPrior.regions)
             assert(r.sourceRoot==result.regions[i].sourceRoot && r.tree.nodes==result.regions[i].tree.nodes);
     }

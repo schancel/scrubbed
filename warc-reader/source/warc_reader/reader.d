@@ -246,7 +246,8 @@ final class WarcReader {
         foreach (c; value) {
             if (c < '0' || c > '9') fail("invalid content length");
             auto digit = cast(size_t)(c - '0');
-            if (result > (blockLimit - digit) / 10) fail("block cap or overflow");
+            if (digit > blockLimit || result > (blockLimit - digit) / 10)
+                fail("block cap or overflow");
             result = result * 10 + digit;
         }
         return result;
@@ -665,13 +666,14 @@ unittest {
 }
 
 // Configurable block/record limits: default still rejects >64 KiB, while
-// elevated limits parse >100 KiB HTML records cleanly and reject invalid caps.
+// elevated limits parse >128 KiB HTML records cleanly and reject invalid caps.
 unittest {
     auto htmlPrefix = cast(const(ubyte)[]) "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body>";
     auto htmlSuffix = cast(const(ubyte)[]) "</body></html>";
-    auto padding = new ubyte[120 * 1024];
+    auto padding = new ubyte[150 * 1024];
     padding[] = 'a';
     auto largeHtml = htmlPrefix ~ padding ~ htmlSuffix;
+    need(largeHtml.length > warcRecordLimit, "large HTML fixture must exceed default record limit");
     auto largeRec = record("large-html", "response", largeHtml,
         "Content-Type: application/http; msgtype=response\r\n");
 
@@ -682,7 +684,7 @@ unittest {
         p.finish();
     }, "default limit >64 KiB block");
 
-    // Elevated limit parses >100 KiB HTML record cleanly.
+    // Elevated limit parses >128 KiB HTML record cleanly (proves both block and record caps elevated).
     WarcRecord[] captured;
     auto elevated = new WarcReader("key", (WarcRecord r) {
         captured ~= r;
@@ -692,6 +694,12 @@ unittest {
     elevated.finish();
     need(captured.length == 1 && captured[0].block == largeHtml,
         "elevated limit large HTML record");
+
+    // Small maxBlockBytes (1..8) must not underflow `blockLimit - digit`.
+    rejects({
+        auto p = new WarcReader("k", (WarcRecord r) => true, false, 5, warcRecordLimit);
+        p.feed(record("small-cap", "response", [], "", "https://example.org", "99"));
+    }, "small maxBlockBytes unsigned underflow");
 
     // Invalid configured limits are rejected.
     rejects({ new WarcReader("k", (WarcRecord r) => true, false, 0, warcRecordLimit); },

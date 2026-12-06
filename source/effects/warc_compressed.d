@@ -403,12 +403,12 @@ unittest {
     import std.conv : to;
     import std.zlib : Compress, HeaderFormat;
 
-    // Build a realistic >100 KiB HTML response payload whose entropy stays
-    // well below the 64x compression ratio cap.
+    // Build a realistic >128 KiB HTML response payload whose entropy stays
+    // well below the 64x compression ratio cap (proves both block and record caps elevated).
     auto bodyBuf = appender!string;
     bodyBuf.put("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body>");
     uint state = 0x1234_5678;
-    while (bodyBuf.data.length < 120 * 1024) {
+    while (bodyBuf.data.length < 150 * 1024) {
         state = state * 1664525u + 1013904223u;
         bodyBuf.put("<p>");
         foreach (_; 0 .. 16) {
@@ -419,7 +419,7 @@ unittest {
     }
     bodyBuf.put("</body></html>");
     auto htmlBlock = cast(const(ubyte)[]) bodyBuf.data;
-    assert(htmlBlock.length > 100 * 1024);
+    assert(htmlBlock.length > warcRecordLimit);
 
     auto warcHeader = "WARC/1.1\r\nWARC-Type: response\r\n" ~
         "WARC-Record-ID: <urn:uuid:large-gz>\r\n" ~

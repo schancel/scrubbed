@@ -752,6 +752,7 @@ unittest {
 
 // Sanitized OutputName derivation and WARC metadata exposure for CLI readiness.
 unittest {
+    import std.array : replicate;
     import std.conv : to;
     import std.string : indexOf;
     import warc_reader : WarcReader;
@@ -766,6 +767,10 @@ unittest {
         "record-000004.html");
     assert(sanitizedWarcOutputName(1_234_567, "HTTP://Example.ORG/Path") ==
         "record-1234567-example-org-path.html");
+    // Slug length cap (>80 chars truncated cleanly without trailing '-').
+    auto longSlugName = sanitizedWarcOutputName(5, "https://example.org/" ~ "a".replicate(120));
+    assert(longSlugName == "record-000005-example-org-" ~ "a".replicate(68) ~ ".html");
+    assert(longSlugName.length == "record-000005-".length + 80 + ".html".length);
 
     // Verify all outputs are single safe relative filenames (no '/', '\\', '..', or control chars).
     foreach (uri; [

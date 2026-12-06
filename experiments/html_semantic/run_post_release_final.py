@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import fcntl
 import json
 import os
 import subprocess
@@ -79,9 +80,10 @@ def load_partition(config, partition):
         name = item['name']
         kind, digest = expected[name]
         path = Path(item['manifest']).resolve(strict=True)
-        if (name in result or item['kind'] != kind or item['manifest_sha256'] != digest or sha(path) != digest):
+        raw = path.read_bytes()
+        if (name in result or item['kind'] != kind or item['manifest_sha256'] != digest or hashlib.sha256(raw).hexdigest() != digest):
             raise ValueError('validation seal mismatch')
-        cases = json.loads(path.read_bytes())
+        cases = json.loads(raw)
         if not cases:
             raise ValueError('empty validation cohort')
         for c in cases:
@@ -98,13 +100,29 @@ def load_partition(config, partition):
 
 
 def admit_once(frozen, cohorts, root):
-    # Immutable source capture identity, independent of a relabelled manifest or
-    # relocated data paths. No case hashes are disclosed in the public report.
+    # Private exact source hashes allow detection of overlap even when a cohort
+    # is reordered, relabelled, removed, or expanded. Serialize check+admit
+    # under a permanent lock (the markers themselves are still exclusive).
     ids = sorted(c['sha256'] for cohort in cohorts.values() for c in cohort['cases'])
+    if not ids or len(ids) != len(set(ids)):
+        raise ValueError('invalid final capture identity set')
     identity = hashlib.sha256(('\n'.join(ids)).encode()).hexdigest()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (root / (identity + '.json')).open('x') as marker:
-        json.dump({**frozen, 'source_capture_identity': identity}, marker, indent=2)
+    with (root / 'admission.lock').open('a+b') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for previous in root.glob('*.json'):
+            marker = json.loads(previous.read_bytes())
+            old = marker.get('source_capture_hashes')
+            # Old marker formats remain immutable; lack of exact private
+            # identity inventory must fail closed instead of permitting retry.
+            if not isinstance(old, list) or not old:
+                raise ValueError('existing final marker lacks overlap inventory')
+            if set(ids) & set(old):
+                raise FileExistsError('overlapping final capture already admitted')
+        with (root / (identity + '.json')).open('x') as marker:
+            json.dump({**frozen, 'source_capture_identity': identity, 'source_capture_hashes': ids}, marker, indent=2)
+            marker.flush()
+            os.fsync(marker.fileno())
 
 
 def main():

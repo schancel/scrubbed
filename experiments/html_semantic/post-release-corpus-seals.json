@@ -107,6 +107,20 @@
       "sha256": "6725e4eee93c1d52cab0765fb5f9d3e72175c7cbdba369ac170df2aef993e484",
       "tables": 0
     },
+    "editorial-final-multilingual": {
+      "alternates": 0,
+      "families": 2,
+      "kind": "editorial",
+      "languages": {
+        "ar": 6,
+        "fa": 6
+      },
+      "meaningful_lazy_images": 0,
+      "pages": 12,
+      "posts": 0,
+      "sha256": "abf435e906e739317fd24a59089026a05c9a29292e42da5fcb23ed5c9ba7e27d",
+      "tables": 0
+    },
     "editorial-final-supplement": {
       "alternates": 0,
       "families": 1,

@@ -1,0 +1,89 @@
+--- a/source/effects/html_semantic_split_stage.d
++++ b/source/effects/html_semantic_split_stage.d
+@@ -77,0 +78 @@
++    bool includeScopedHeaderRowSupport;
+@@ -83 +84 @@
+-            bool includeDocumentSupport, bool includePrimaryColumnSupport, bool reconcileSourceEvidence) immutable {
++            bool includeDocumentSupport, bool includePrimaryColumnSupport, bool reconcileSourceEvidence, bool includeScopedHeaderRowSupport = false) immutable {
+@@ -101,0 +103 @@
++        this.includeScopedHeaderRowSupport = includeScopedHeaderRowSupport;
+@@ -733 +735 @@
+-                    ownership.includePrimaryColumnSupport);
++                    ownership.includePrimaryColumnSupport, ownership.includeScopedHeaderRowSupport);
+@@ -768 +770 @@
+-                supportChanged = expandSelectedDocumentSupportFromFacts(source, analysis, region, exclusions, ownership.includePrimaryColumnSupport);
++                supportChanged = expandSelectedDocumentSupportFromFacts(source, analysis, region, exclusions, ownership.includePrimaryColumnSupport, ownership.includeScopedHeaderRowSupport);
+@@ -900,0 +903 @@
++    auto scopedSupport = "include-scoped-header-row-support" in options;
+@@ -902,0 +906 @@
++    bool enableScopedSupport = scopedSupport !is null && scopedSupport.asBoolean;
+@@ -906,0 +911,2 @@
++    enforce(!enableScopedSupport || enableSupport,
++        "include-scoped-header-row-support requires include-document-support");
+@@ -935 +941 @@
+-            enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport, enableReconcileSource));
++            enableRecoverFragmented, enableRecoverUnclassified, enableSupport, enableColumnSupport, enableReconcileSource, enableScopedSupport));
+@@ -1010 +1016,2 @@
+-         OptionDeclaration("include-primary-column-support", OptionType.boolean)],
++         OptionDeclaration("include-primary-column-support", OptionType.boolean),
++         OptionDeclaration("include-scoped-header-row-support", OptionType.boolean)],
+@@ -2262,0 +2270,59 @@
++}
++
++unittest {
++    import composition.compiler : compileJob;
++    import composition.job_executor : runCompiledJob;
++    import domain.document : Document, SourceLocator;
++    import job.json : parseJobJson;
++    import stages.contract : EventKind;
++    import std.array : replace, replicate;
++    import std.algorithm.searching : canFind;
++    import std.json : parseJSON;
++    import std.exception : assertThrown;
++    enum text="The engineers examined recorded water levels for several weeks after the regional safety consultation. ";
++    enum second="These separate explanatory notes belong to the document but are not part of the selected compatibility body. A different observer recorded additional context.";
++    enum table="<table><tbody><tr><th scope='col'>&nbsp;</th><th scope='col'>Depth</th><th scope='col'>Count</th></tr>"~
++        "<tr><th scope='row'>North</th><td>14</td><td>18</td><td></td></tr>"~
++        "<tr><th scope='row'>South</th><td>17</td><td>21</td></tr></tbody></table>";
++    auto body="<h1>Annual report</h1><ul><li>"~text.replicate(8)~"</li></ul><p>"~second~"</p>"~table;
++    auto page="<main>"~body~"</main>";
++    enum prefix="{\"version\":3,\"stages\":[{\"id\":\"owned\",\"implementation\":\"html-ownership-split\",\"options\":";
++    enum suffix=",\"filters\":[]}]}";
++    enum oldopts="{\"owned-editorial\":true,\"include-region-evidence\":true,\"include-document-support\":true,\"include-primary-column-support\":true}";
++    enum newopts="{\"owned-editorial\":true,\"include-region-evidence\":true,\"include-document-support\":true,\"include-primary-column-support\":true,\"include-scoped-header-row-support\":true}";
++    auto invalid=parseJobJson(prefix~"{\"include-scoped-header-row-support\":true}"~suffix);
++    assertThrown(compileJob(invalid));
++    auto oldSpec=parseJobJson(prefix~oldopts~suffix); auto newSpec=parseJobJson(prefix~newopts~suffix);
++    auto old=compileJob(oldSpec);auto candidate=compileJob(newSpec);
++    auto doc=Document(SourceLocator("synthetic","fixture","scoped-header-support"),OutputName("scoped.html"));
++    StageDocument input(string source) {
++        return StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])source)]));
++    }
++    string sectionPayload(const ref StageDocument d,string id) {
++        foreach(ref s;d.metadata.structuredSections) if(s.sectionId==id) return cast(string)s.payload;
++        return null;
++    }
++    auto a=runCompiledJob(input(page),old);auto b=runCompiledJob(input(page),candidate);
++    assert(a.length==1 && b.length==1 && a[0].kind==EventKind.emitted && b[0].kind==EventKind.emitted);
++    assert(!(cast(string)a[0].payload.content.copy).canFind("Depth") &&
++        (cast(string)b[0].payload.content.copy).canFind("Depth"));
++    auto role=parseJSON(sectionPayload(b[0].payload,semanticSplitSectionV1));
++    assert(role["kind"].str=="other" && role["selection"].str=="compatibility-fallback");
++    auto grid=parseJSON(sectionPayload(b[0].payload,ownershipRegionSectionV1))["tables"][0];
++    assert(grid["status"].str=="complete" && grid["rows"].integer==3 &&
++        grid["columns"].integer==4 && grid["anchors"].array.length==10);
++    foreach(bad; [
++        page.replace("<main>","<div class='main_col'>").replace("</main>","</div>"),
++        page.replace(table,"<section role='tabpanel'>"~table~"</section>"),
++        page.replace(table,"<dialog open>"~table~"</dialog>"),
++        page.replace(table,"<div class='related-content'>"~table~"</div>"),
++        page.replace("<td></td>","<td>Unlabelled substantive data</td>"),
++        page.replace("<th scope='col'>Depth</th>","<th>Depth</th>")
++    ]) {
++        auto before=runCompiledJob(input(bad),old);auto after=runCompiledJob(input(bad),candidate);
++        assert(before.length==1 && after.length==1 &&
++            before[0].kind==EventKind.emitted && after[0].kind==EventKind.emitted);
++        assert(before[0].payload.content.copy==after[0].payload.content.copy &&
++            sectionPayload(before[0].payload,ownershipRegionSectionV1)==
++            sectionPayload(after[0].payload,ownershipRegionSectionV1));
++    }

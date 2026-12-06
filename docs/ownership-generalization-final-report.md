@@ -169,3 +169,39 @@ The branch's `docs/ownership-reader-adoption.md` contains the staged pinned
 transport/admission, private namespace, sampling, pilot and materialized-read
 migration/rollback contract. This is compatibility proof, not authorization
 to ingest the experimental data in production.
+
+## Adoption recommendation and convergence
+
+1. **Adopted:** the separately reviewed, explicit shared-parser main-native
+   option in #676. It has a measured native parse/allocator benefit and
+   equivalent successful outputs. Keep the atomic failure distinction in
+   the caller contract; enable downstream only via a future pinned release/
+   dependency change and normal staging checks.
+2. **Highest-priority future experimental validation:** Persian fragmented
+   editorial recovery and narrowly corroborated source metadata. They show
+   large two-family non-final Persian improvements and independent
+   historical title gains, but fresh blind/final had no new qualifying
+   improvement cases. No recommendation to switch defaults yet.
+3. Keep exact selected-table repair and explicitly unclassified document
+   support separate; preserve source grid, not guessed GFM geometry.
+   Additional independent omitted-table/active-tab positives are needed.
+4. Keep alternate raw evidence inert and scoped. No deletion based on
+   similarity; the new independent final and blind families did not
+   generalize the widget/control protocols. Conservative complement ranges
+   are uncorroborated, not unique claims.
+5. Conventional discussion is not launch-ready: both independent dev
+   protocols recovered all 51 posts, but the holdout had 0/25 on a new
+   family. Require new development/validation family owner labels,
+   independent reader/primary attribution, and test-only consumer gates.
+   SMF and unsupported source data are separate research, not default.
+6. Do not adopt further selector-index optimization solely for fewer
+   traversals; the replicated peak-RSS regressions warranted rejection.
+   The measured map reuse and single-parse seam retained exact parity.
+
+The campaign converged at independently documented ownership/data boundaries;
+several bounded hypotheses did not generalize, and further adaptations
+require new independently labelled families rather than another tuning pass
+on consumed cases. The final candidate remains a draft, not a release
+candidate or automatic FairGazette ingestion policy. Exact lane commits,
+review counterexamples, rejected variants, and all aggregate results are
+preserved; the final corpus is permanently consumed.

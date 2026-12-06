@@ -37,7 +37,7 @@ def post(i):
             f'<div class="text"><p>Independently authored reader body {i}.</p><blockquote>Quoted source prose.</blockquote></div></td></tr>')
 
 
-FORUM='<body><main id="main"><div class="topic_box"><h2>Discussion topic title</h2><div class="topic_box_content">Unassigned topic context.</div></div><table class="topic"><tbody>'+post(31)+post(32)+'</tbody></table><div class="topic_box"><div class="topic_box_content">Source forum context.</div></div><div class="pathbar"><div class="pagination">Source navigation.</div></div></main></body>'
+FORUM='<body><main id="main"><div class="topic_box"><h2>Discussion topic title</h2><div class="topic_box_content">Unassigned topic context.<a class="action action_reply" href="https://authored.invalid/topic/local-discussion/reply/">Reply</a></div></div><table class="topic"><tbody>'+post(31)+post(32)+'</tbody></table><div class="topic_box"><div class="topic_box_content">Source forum context.<a class="action action_reply" href="https://authored.invalid/topic/local-discussion/reply/">Reply again</a></div></div><div class="pathbar"><div class="pagination">Source navigation.</div></div></main></body>'
 TITLE='Municipal infrastructure review'
 TIE_BODY=f'<div class="document-copy">{BODY}</div>'
 TIE=(f'<html lang="en"><head><title>{TITLE} _ Public Record</title><meta name="description" content="{TITLE}">'

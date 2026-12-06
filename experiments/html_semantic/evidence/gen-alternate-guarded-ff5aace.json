@@ -1,0 +1,634 @@
+{
+  "fresh_dev": [
+    {
+      "counts": {
+        "abstention": 3,
+        "alternate_emitted": 0,
+        "alternate_expected": 0,
+        "alternate_residual_expected": 0,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 19,
+        "labelled_documents": 7,
+        "plain_records": 0,
+        "unknown_documents": 12
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 2,
+          "labelled_documents": 2,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "documents": 4,
+          "labelled_documents": 0,
+          "unknown_documents": 4
+        },
+        {
+          "abstention": 0,
+          "documents": 5,
+          "labelled_documents": 0,
+          "unknown_documents": 5
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 5,
+          "labelled_documents": 5,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 3,
+          "documents": 3,
+          "labelled_documents": 0,
+          "unknown_documents": 3
+        }
+      ],
+      "generalize": false,
+      "manifest_sha256": "8f6ecf4dac105eb2ce6d1dba7eb9fd449a213695145518263175af01d0c7fa2d",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    },
+    {
+      "counts": {
+        "abstention": 3,
+        "alternate_emitted": 0,
+        "alternate_expected": 0,
+        "alternate_residual_expected": 0,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 19,
+        "labelled_documents": 7,
+        "plain_records": 0,
+        "unknown_documents": 12
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 2,
+          "labelled_documents": 2,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "documents": 4,
+          "labelled_documents": 0,
+          "unknown_documents": 4
+        },
+        {
+          "abstention": 0,
+          "documents": 5,
+          "labelled_documents": 0,
+          "unknown_documents": 5
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 5,
+          "labelled_documents": 5,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 3,
+          "documents": 3,
+          "labelled_documents": 0,
+          "unknown_documents": 3
+        }
+      ],
+      "generalize": true,
+      "manifest_sha256": "8f6ecf4dac105eb2ce6d1dba7eb9fd449a213695145518263175af01d0c7fa2d",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    }
+  ],
+  "fresh_dev_sidebar": [
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_emitted": 0,
+        "alternate_expected": 3,
+        "alternate_residual_expected": 29,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 3,
+        "labelled_documents": 3,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 3,
+          "alternate_residual_expected": 29,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 3,
+          "labelled_documents": 3,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": false,
+      "manifest_sha256": "4fa7e3eabbfa340a127d88de4c4a2ff8b10002607898b51b2dd73666cd932f3c",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    },
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_corresponding": 3,
+        "alternate_emitted": 3,
+        "alternate_expected": 3,
+        "alternate_false_known_residuals": 0,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 3,
+        "alternate_residual_exact": 29,
+        "alternate_residual_expected": 29,
+        "alternate_text_exact": 3,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 3,
+        "documents": 3,
+        "labelled_documents": 3,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_corresponding": 3,
+          "alternate_emitted": 3,
+          "alternate_expected": 3,
+          "alternate_false_known_residuals": 0,
+          "alternate_invalid_ranges": 0,
+          "alternate_payload_exact": 3,
+          "alternate_residual_exact": 29,
+          "alternate_residual_expected": 29,
+          "alternate_text_exact": 3,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 3,
+          "documents": 3,
+          "labelled_documents": 3,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": true,
+      "manifest_sha256": "4fa7e3eabbfa340a127d88de4c4a2ff8b10002607898b51b2dd73666cd932f3c",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    }
+  ],
+  "fresh_dev_widget": [
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_emitted": 0,
+        "alternate_expected": 4,
+        "alternate_residual_expected": 17,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 4,
+        "labelled_documents": 4,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 4,
+          "alternate_residual_expected": 17,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 4,
+          "labelled_documents": 4,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": false,
+      "manifest_sha256": "4df8ea084f10045443c5f066e027be8102f733c50f771177f068cad85d9b0750",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    },
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_corresponding": 4,
+        "alternate_emitted": 4,
+        "alternate_expected": 4,
+        "alternate_false_known_residuals": 60,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 4,
+        "alternate_residual_exact": 17,
+        "alternate_residual_expected": 17,
+        "alternate_text_exact": 4,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 4,
+        "documents": 4,
+        "labelled_documents": 4,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_corresponding": 4,
+          "alternate_emitted": 4,
+          "alternate_expected": 4,
+          "alternate_false_known_residuals": 60,
+          "alternate_invalid_ranges": 0,
+          "alternate_payload_exact": 4,
+          "alternate_residual_exact": 17,
+          "alternate_residual_expected": 17,
+          "alternate_text_exact": 4,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 4,
+          "documents": 4,
+          "labelled_documents": 4,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": true,
+      "manifest_sha256": "4df8ea084f10045443c5f066e027be8102f733c50f771177f068cad85d9b0750",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    }
+  ],
+  "historical_consumed_final": [
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_emitted": 0,
+        "alternate_expected": 12,
+        "alternate_residual_expected": 99,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 16,
+        "labelled_documents": 16,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 4,
+          "labelled_documents": 4,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 12,
+          "alternate_residual_expected": 99,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": false,
+      "manifest_sha256": "e25a6b15b3d5df16f54caaf01ab294171f9cd5b5017a72387bd13ea601a80acb",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    },
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_corresponding": 12,
+        "alternate_emitted": 12,
+        "alternate_expected": 12,
+        "alternate_false_known_residuals": 21,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 12,
+        "alternate_residual_exact": 93,
+        "alternate_residual_expected": 99,
+        "alternate_text_exact": 12,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 12,
+        "documents": 16,
+        "labelled_documents": 16,
+        "plain_records": 6,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 4,
+          "labelled_documents": 4,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_corresponding": 12,
+          "alternate_emitted": 12,
+          "alternate_expected": 12,
+          "alternate_false_known_residuals": 21,
+          "alternate_invalid_ranges": 0,
+          "alternate_payload_exact": 12,
+          "alternate_residual_exact": 93,
+          "alternate_residual_expected": 99,
+          "alternate_text_exact": 12,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 12,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 6,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": true,
+      "manifest_sha256": "e25a6b15b3d5df16f54caaf01ab294171f9cd5b5017a72387bd13ea601a80acb",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    }
+  ],
+  "historical_dev": [
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_corresponding": 6,
+        "alternate_emitted": 6,
+        "alternate_expected": 6,
+        "alternate_false_known_residuals": 26,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 0,
+        "alternate_residual_exact": 6,
+        "alternate_residual_expected": 6,
+        "alternate_text_exact": 6,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 11,
+        "labelled_documents": 11,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_corresponding": 6,
+          "alternate_emitted": 6,
+          "alternate_expected": 6,
+          "alternate_false_known_residuals": 26,
+          "alternate_invalid_ranges": 0,
+          "alternate_payload_exact": 0,
+          "alternate_residual_exact": 6,
+          "alternate_residual_expected": 6,
+          "alternate_text_exact": 6,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 5,
+          "labelled_documents": 5,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": false,
+      "manifest_sha256": "7967529c810fc5f7f028d007eb31d4313a7b0ca681643c57515982167f6c8c8f",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    },
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_corresponding": 6,
+        "alternate_emitted": 6,
+        "alternate_expected": 6,
+        "alternate_false_known_residuals": 26,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 0,
+        "alternate_residual_exact": 6,
+        "alternate_residual_expected": 6,
+        "alternate_text_exact": 6,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 11,
+        "labelled_documents": 11,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_corresponding": 6,
+          "alternate_emitted": 6,
+          "alternate_expected": 6,
+          "alternate_false_known_residuals": 26,
+          "alternate_invalid_ranges": 0,
+          "alternate_payload_exact": 0,
+          "alternate_residual_exact": 6,
+          "alternate_residual_expected": 6,
+          "alternate_text_exact": 6,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        },
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 0,
+          "alternate_residual_expected": 0,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 5,
+          "labelled_documents": 5,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": true,
+      "manifest_sha256": "7967529c810fc5f7f028d007eb31d4313a7b0ca681643c57515982167f6c8c8f",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    }
+  ],
+  "historical_prior_validation": [
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_emitted": 0,
+        "alternate_expected": 5,
+        "alternate_residual_expected": 46,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 0,
+        "documents": 6,
+        "labelled_documents": 6,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_emitted": 0,
+          "alternate_expected": 5,
+          "alternate_residual_expected": 46,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 0,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": false,
+      "manifest_sha256": "f93cfdc719e9f74779d011004e11cfafa2f88ff491ae8fac07cba3476ce354d3",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    },
+    {
+      "counts": {
+        "abstention": 0,
+        "alternate_corresponding": 5,
+        "alternate_emitted": 5,
+        "alternate_expected": 5,
+        "alternate_false_known_residuals": 77,
+        "alternate_invalid_ranges": 0,
+        "alternate_payload_exact": 5,
+        "alternate_residual_exact": 46,
+        "alternate_residual_expected": 46,
+        "alternate_text_exact": 5,
+        "alternate_unmatched_emitted": 0,
+        "declared_owner_records": 5,
+        "documents": 6,
+        "labelled_documents": 6,
+        "plain_records": 0,
+        "unknown_documents": 0
+      },
+      "family_strata": [
+        {
+          "abstention": 0,
+          "alternate_corresponding": 5,
+          "alternate_emitted": 5,
+          "alternate_expected": 5,
+          "alternate_false_known_residuals": 77,
+          "alternate_invalid_ranges": 0,
+          "alternate_payload_exact": 5,
+          "alternate_residual_exact": 46,
+          "alternate_residual_expected": 46,
+          "alternate_text_exact": 5,
+          "alternate_unmatched_emitted": 0,
+          "declared_owner_records": 5,
+          "documents": 6,
+          "labelled_documents": 6,
+          "plain_records": 0,
+          "unknown_documents": 0
+        }
+      ],
+      "generalize": true,
+      "manifest_sha256": "f93cfdc719e9f74779d011004e11cfafa2f88ff491ae8fac07cba3476ce354d3",
+      "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+    }
+  ],
+  "runtime": "ff5aacedb1403bed1621e6c458eed3601173dd3e",
+  "structured_source_annotation": {
+    "off_on": [
+      {
+        "annotation_sha256": "73d6b88ec9da804c457a441aa905b378c776de707cb9e9d408dd4a7eef677e1f",
+        "counts": {
+          "abstentions": 3,
+          "cases": 22,
+          "emitted": 0,
+          "exact": 0,
+          "expected": 7,
+          "missing": 7,
+          "unmatchedEmitted": 0,
+          "wrongPhysicalOwner": 0
+        },
+        "generalize": false,
+        "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+      },
+      {
+        "annotation_sha256": "73d6b88ec9da804c457a441aa905b378c776de707cb9e9d408dd4a7eef677e1f",
+        "counts": {
+          "abstentions": 3,
+          "cases": 22,
+          "emitted": 7,
+          "exact": 7,
+          "expected": 7,
+          "missing": 0,
+          "unmatchedEmitted": 0,
+          "wrongPhysicalOwner": 0
+        },
+        "generalize": true,
+        "probe_sha256": "1fcba3240e95753fb81d966a70f7154a0498d93128a4d9d3885a6294e552c222"
+      }
+    ],
+    "source_counts": {
+      "duplicates": 1,
+      "examined": 2145,
+      "foreignTypedBody": 7,
+      "genericIdentityUnknownOrConflict": 3,
+      "genericObserved": 15,
+      "genericOutsideHead": 5,
+      "genericSourcePositive": 7
+    }
+  }
+}

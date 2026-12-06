@@ -934,6 +934,7 @@ private int hexDigit(char c) pure nothrow @nogc {
 }
 
 private bool uriSyntax(string value) pure {
+    import core.exception : UnicodeException;
     import std.uni : isControl, isFormat;
     try {
         foreach (dchar c; value) {
@@ -941,7 +942,7 @@ private bool uriSyntax(string value) pure {
                     c == '<' || c == '>' || c == '"' || c == '{' || c == '}' ||
                     c == '|' || c == '^' || c == 96) return false;
         }
-    } catch (UTFException) return false;
+    } catch (UnicodeException) return false;
     for (size_t i=0; i<value.length; ++i) {
         if (value[i] != '%') continue;
         if (i+2 >= value.length || hexDigit(value[i+1]) < 0 || hexDigit(value[i+2]) < 0) return false;
@@ -958,14 +959,16 @@ private bool meaningfulUriFragment(string source) pure {
         decoded.put(cast(char)(16*hexDigit(source[i+1])+hexDigit(source[i+2])));
         i += 2;
     }
+    import core.exception : UnicodeException;
     import std.uni : isAlpha, isMark, isNumber, isControl, isFormat;
     bool meaningful;
     try {
+        validate(decoded.data);
         foreach (dchar c; decoded.data) {
             if (isControl(c) || isFormat(c)) return false;
             meaningful |= (isAlpha(c) && !isMark(c)) || isNumber(c);
         }
-    } catch (UTFException) return false;
+    } catch (UnicodeException) return false;
     return meaningful;
 }
 
@@ -1701,6 +1704,9 @@ unittest {
     assert(run(base.replace(canonical,query),"<link rel='canonical' href='" ~ query ~ "'>").records.length == 1);
     assert(run(`{"@type":"https://schema.org/Article","https://schema.org/mainEntityOfPage":{"@type":"https://schema.org/WebPage","@id":"` ~ canonical ~ `","url":"https://other.example/story"},"https://schema.org/articleBody":"Foreign unmapped page."}`).records.length == 0);
     assert(run(`{"@context":"https://schema.org","@type":"Article","@id":"` ~ canonical ~ `#%E2%80%8B","articleBody":"Invisible fragment."}`).records.length == 0);
+    foreach (bad; ["%FFfirst","%C0%AFfirst","%ED%A0%80", "%E2%80"]) {
+        assert(run(`{"@context":"https://schema.org","@type":"Article","@id":"` ~ canonical ~ "#" ~ bad ~ `","articleBody":"Invalid UTF-8 fragment."}`).records.length == 0);
+    }
     assert(run(`{"@context":"https://schema.org","@type":"Article","@id":"` ~ canonical ~ `#​","articleBody":"Invisible fragment."}`).records.length == 0);
     assert(run(`{"@context":"https://schema.org","@type":"Article","@id":"` ~ canonical ~ `#%D9%82%D8%B3%D9%85","articleBody":"Visible localized fragment."}`).records.length == 1);
 

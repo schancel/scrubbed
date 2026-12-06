@@ -504,9 +504,12 @@ private StageDecision independentDiscussionSplit(StageDocument input, const ref 
 private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         const ref HtmlTree source, const ref SemanticAnalysis analysis,
         const MarkdownRenderOptions options, string stageKey,
-        immutable(OwnershipSplitConfiguration) ownership = null, bool allowProtectedReroute = true) pure {
-    auto result = ownership !is null && ownership.generalizeDiscussion ?
-        extractGeneralizedDiscussionBlocksFromFacts(source, analysis) :
+        immutable(OwnershipSplitConfiguration) ownership = null, bool allowProtectedReroute = true,
+        bool allowGeneralizedDiscussion = true) pure {
+    const bool generalizedDiscussion = ownership !is null && ownership.generalizeDiscussion && allowGeneralizedDiscussion;
+    bool newlyAdmittedDiscussion;
+    auto result = generalizedDiscussion ?
+        extractGeneralizedDiscussionBlocksFromFacts(source, analysis, &newlyAdmittedDiscussion) :
         ownership !is null && ownership.includeDiscussionGraph ?
         extractDiscussionBlocksArchitectureFromFacts(source, analysis) : extractDiscussionBlocks(source, analysis);
     if (result.limitExceeded) return StageDecision.quarantine("semanticSelectorLimit");
@@ -581,6 +584,25 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
         extractMainContentMarkdown(primaryTree, options);
     size_t origin = primary.node;
     if (exclusions.length && origin != size_t.max) origin = projected.origins[origin];
+
+    // Only newly admitted conventional forums can change the old standalone
+    // compatibility fallback. If its independently projected residue is
+    // itself selected, preserve the old route unless the residue has explicit
+    // editorial authority and can be emitted separately. No reparse; the
+    // recursive retry disables only the new discussion path.
+    if (newlyAdmittedDiscussion && hasForum &&
+            (primary.status == MainContentStatus.selected || primary.status == MainContentStatus.selectedStructuredData)) {
+        bool residualEditorial;
+        if (primary.status == MainContentStatus.selected && origin != size_t.max)
+            for (size_t p = origin; p != size_t.max; p = source.nodes[p].parentIndex)
+                if (analysis.nodes[p].has(SemanticNodeFlag.articleBody) ||
+                        analysis.nodes[p].has(SemanticNodeFlag.article)) { residualEditorial = true; break; }
+        if (primary.status == MainContentStatus.selectedStructuredData)
+            residualEditorial = independentNewsArticleMarkdown(projected.tree, options.preserveJoinControls).length != 0;
+        if (!residualEditorial)
+            return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey,
+                ownership, allowProtectedReroute, false);
+    }
 
     bool protectedAlternateReroute;
     size_t protectedOwner = size_t.max;
@@ -739,12 +761,12 @@ private StageDecision independentDiscussionSplitWithFacts(StageDocument input,
     auto decision = splitRegions(input, result, true, markdown, stageKey, options, &source, &analysis,
         ownership !is null && ownership.includeRegionEvidence,
         ownership !is null && ownership.includeDiscussionGraph, alternateEvidence, protectedAlternateReroute,
-        &protectedRetentionFailed, ownership !is null && ownership.generalizeDiscussion);
+        &protectedRetentionFailed, generalizedDiscussion);
     // No protected primary replacement is committed unless the complete
     // alternate section and every child fit atomically. Retry the original
     // source projection once, without excluding the control, if not.
     if (protectedRetentionFailed)
-        return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey, ownership, false);
+        return independentDiscussionSplitWithFacts(input, source, analysis, options, stageKey, ownership, false, allowGeneralizedDiscussion);
     return decision;
 }
 

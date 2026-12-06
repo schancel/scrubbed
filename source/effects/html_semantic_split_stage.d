@@ -1904,4 +1904,21 @@ unittest {
     assert(deniedBefore[0].payload.content.copy==deniedAfter[0].payload.content.copy);
     assert(sectionPayload(deniedBefore[0].payload,ownershipRegionSectionV1)==
         sectionPayload(deniedAfter[0].payload,ownershipRegionSectionV1));
+    // The explicit scope route is legal only when retained data supplies
+    // the actual physical column. A retained other-column cell alone is
+    // not permission to restore an omitted heading.
+    auto scopedPage=deniedPage.replace("id='header-ref'","id='header-ref' scope='col'");
+    auto scopedInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])scopedPage)]));
+    auto scoped=runCompiledJob(scopedInput,newPlan);
+    assert(scoped.length==1 && scoped[0].kind==EventKind.emitted);
+    assert((cast(string)scoped[0].payload.content.copy).canFind("Measured year"));
+    auto wrongColumn= scopedPage.replace("<td headers='missing-ref'>2042</td>","<td id='header-pruned'>2042</td>");
+    auto wrongColumnInput=StageDocument(doc,new Content([ContentPiece.own(cast(const(ubyte)[])wrongColumn)]));
+    auto wrongBefore=runCompiledJob(wrongColumnInput,oldPlan);
+    auto wrongAfter=runCompiledJob(wrongColumnInput,newPlan);
+    assert(wrongBefore.length==1 && wrongAfter.length==1 &&
+        wrongBefore[0].kind==EventKind.emitted && wrongAfter[0].kind==EventKind.emitted);
+    assert(wrongBefore[0].payload.content.copy==wrongAfter[0].payload.content.copy);
+    assert(!(cast(string)wrongAfter[0].payload.content.copy).canFind("Measured year"));
+    assert(parseJSON(sectionPayload(wrongAfter[0].payload,ownershipRegionSectionV1))["tables"][0]["status"].str=="incomplete");
 }

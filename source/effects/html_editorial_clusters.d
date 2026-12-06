@@ -454,7 +454,8 @@ private SemanticRegion recoverClusterFromFacts(
         if (source.nodes[i].kind == HtmlNodeKind.text)
             baselineUnits += unicodeUnits(source.nodes[i].text);
     }
-    if (!baselineUnits || paragraphUnits < 2 * baselineUnits) return SemanticRegion.init;
+    if (!baselineUnits || (unclassified ? paragraphUnits * 2 < 3 * baselineUnits :
+            paragraphUnits < 2 * baselineUnits)) return SemanticRegion.init;
 
     SemanticRegion outp;
     auto remap = new size_t[ownerEnd - owner];
@@ -680,6 +681,19 @@ unittest {
     auto output=renderMarkdownFrom(normalized,0);
     assert(output.canFind("FIRST") && output.canFind("SECOND") && output.canFind("THIRD") &&
         output.canFind("FOURTH") && !output.canFind("OTHER ARTICLE") && !output.canFind("MODAL NOT INCLUDED"));
+    // A material recovery can be less than 2x when the old subtree already
+    // contains the longest paragraph. Explicit title/shape/source fences
+    // still apply; the prior body remains a complete subset.
+    enum moderateGain = "<div><div><p>" ~ p1 ~ p1 ~ p1 ~ p1 ~ "</p></div>" ~
+        "<div><p>" ~ p2 ~ "</p></div><div><p>" ~ p3 ~ "</p></div><div><p>" ~ p4 ~ "</p></div>" ~
+        "<aside><p>" ~ p4 ~ p4 ~ "</p></aside><article><p>OTHER ARTICLE</p></article></div>";
+    auto partial = parseHtml(cast(const(ubyte)[])doc(meta,heading,moderateGain));
+    auto partialFacts=analyzeSemanticHtml(partial.tree);
+    auto partialLegacy=extractMainContentMarkdown(partial.tree);
+    assert(partialLegacy.markdown.canFind("FIRST") && !partialLegacy.markdown.canFind("FOURTH"));
+    auto expanded=selectUnclassifiedEditorialClusterFromFacts(partial.tree,partialFacts,partialLegacy.node);
+    assert(expanded.tree.nodes.length && renderMarkdownFrom(expanded.tree,0).canFind("FOURTH"));
+
     enum pages = "<div><section class='active'><p>" ~ p1 ~ p1 ~ "</p></section>" ~
         "<section><p>" ~ p2 ~ "</p></section><section><p>" ~ p3 ~ "</p></section>" ~
         "<section><p>" ~ p4 ~ "</p></section><article><p>OTHER ARTICLE</p></article></div>";

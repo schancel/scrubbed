@@ -302,11 +302,106 @@ private bool visibleElement(const ref HtmlTree tree, const ref SemanticAnalysis 
     return tree.nodes[i].kind == HtmlNodeKind.element &&
         !facts.nodes[i].has(SemanticNodeFlag.hidden) && facts.nodes[i].visibleTextBytes != 0;
 }
+private bool foreignUi(const ref HtmlNode node) pure {
+    auto role=attr(node,"role");
+    return node.name=="dialog" || node.name=="iframe" || node.name=="form" ||
+        containsToken(role,"dialog") || containsToken(role,"alertdialog") ||
+        containsToken(role,"toolbar") || containsToken(role,"menu") ||
+        containsToken(role,"menubar") || containsToken(role,"navigation");
+}
 private bool foreignScope(const ref HtmlNode node, const ref SemanticAnalysis facts, size_t i) pure {
-    return hasAttribute(node,"itemscope") || facts.nodes[i].has(SemanticNodeFlag.article) ||
+    return foreignUi(node) || hasAttribute(node,"itemscope") || facts.nodes[i].has(SemanticNodeFlag.article) ||
         facts.nodes[i].has(SemanticNodeFlag.articleBody) || node.name == "blockquote" ||
         facts.nodes[i].has(SemanticNodeFlag.discussion) || facts.nodes[i].has(SemanticNodeFlag.reply);
 }
+// A standalone template must not silence another visible primary
+// landmark or meaningful unassigned prose. Explicit banner/navigation/
+// content-info landmarks may carry site context; a CSS class alone never
+// authorizes removal of substantive text outside the chosen discussion.
+private bool outsidePrimaryEvidence(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        size_t root) pure {
+    foreach(i,ref const node;source.nodes) {
+        if(i>=root && i<facts.nodes[root].subtreeEnd || !visibleElement(source,facts,i)) continue;
+        const ref f=facts.nodes[i];
+        bool containsRoot=i<root && root<f.subtreeEnd;
+        if(!containsRoot && f.has(SemanticNodeFlag.main)) return true;
+        if(node.name!="p" || containsRoot ||
+                f.visibleTextBytes-f.linkTextBytes<24) continue;
+        bool explicitChrome;
+        for(size_t p=i;p!=discussionNoSource;p=source.nodes[p].parentIndex) {
+            const ref asc=source.nodes[p];
+            auto role=attr(asc,"role");
+            if(asc.name=="nav" || asc.name=="header" || asc.name=="footer" ||
+                    containsToken(role,"banner") || containsToken(role,"navigation") ||
+                    containsToken(role,"contentinfo")) {explicitChrome=true;break;}
+        }
+        if(!explicitChrome) return true;
+    }
+    return false;
+}
+
+private bool controlBranch(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        size_t root, bool allowProsilverReturn=false) pure {
+    // Require actual control ancestry for any sizable discarded text.
+    // Per-node unknown text cannot be hidden by a CSS chrome class.
+    size_t plainBytes;
+    for(size_t i=root+1;i<facts.nodes[root].subtreeEnd;++i) {
+        const ref node=source.nodes[i];
+        const ref f=facts.nodes[i];
+        if(f.has(SemanticNodeFlag.hidden)) {i=f.subtreeEnd-1;continue;}
+        if(hasAttribute(node,"itemscope") || f.has(SemanticNodeFlag.article) ||
+                f.has(SemanticNodeFlag.articleBody) || f.has(SemanticNodeFlag.reply) ||
+                f.has(SemanticNodeFlag.discussion) || node.name=="dialog" || node.name=="iframe" ||
+                containsToken(attr(node,"role"),"dialog") || containsToken(attr(node,"role"),"alertdialog") ||
+                containsToken(attr(node,"role"),"toolbar") || f.has(SemanticNodeFlag.heading) ||
+                (f.has(SemanticNodeFlag.paragraph) &&
+                 !(allowProsilverReturn && classRole(node,"jumpbox-return") &&
+                    f.visibleTextBytes<=128 && f.linkTextBytes))) return false;
+        if(node.kind!=HtmlNodeKind.text || !f.visibleTextBytes) continue;
+        bool actualControl;
+        for(size_t p=node.parentIndex;p!=discussionNoSource && p>=root;p=source.nodes[p].parentIndex) {
+            auto name=source.nodes[p].name;
+            if(name=="a" || name=="label" || name=="button" || name=="select" ||
+                    name=="option" || name=="input") {actualControl=true;break;}
+        }
+        if(!actualControl) {
+            // Native pagination/toolbar labels are short. Substantive
+            // unlinked spans, even under a named chrome branch, abstain.
+            if(f.visibleTextBytes>48 || f.visibleTextBytes>128-plainBytes) return false;
+            plainBytes+=f.visibleTextBytes;
+        }
+    }
+    return true;
+}
+
+private bool prosilverActionSafe(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        size_t root) pure {
+    for(size_t i=root+1;i<facts.nodes[root].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        const ref node=source.nodes[i];
+        bool expected=node.name=="a" || node.name=="form" || classRole(node,"topic-tools") ||
+            classRole(node,"search-box") || classRole(node,"pagination") ||
+            classRole(node,"jumpbox") || classRole(node,"jumpbox-return");
+        if(!expected || !controlBranch(source,facts,i,true)) return false;
+        // Independent root text in a plain direct child is never dropped.
+        if(node.kind!=HtmlNodeKind.element) return false;
+    }
+    return true;
+}
+
+private bool bbpressControlSafe(const ref HtmlTree source, const ref SemanticAnalysis facts,
+        size_t root, bool pagination) pure {
+    for(size_t i=root+1;i<facts.nodes[root].subtreeEnd;i=facts.nodes[i].subtreeEnd) {
+        if(!facts.nodes[i].visibleTextBytes || facts.nodes[i].has(SemanticNodeFlag.hidden)) continue;
+        const ref node=source.nodes[i];
+        bool expected=pagination ? classRole(node,"bbp-pagination-count") || classRole(node,"bbp-pagination-links") :
+            classRole(node,"bbp-reply-author") || classRole(node,"bbp-reply-content");
+        if(!expected || !controlBranch(source,facts,i)) return false;
+        if(!pagination && facts.nodes[i].visibleTextBytes>64) return false;
+    }
+    return true;
+}
+
 private bool uniqueSourceId(const size_t[string] counts, string id) pure {
     auto count = id in counts;
     return safeId(id) && count !is null && *count == 1;
@@ -437,6 +532,7 @@ private ConventionalPost prosilverPost(const ref HtmlTree tree, const ref Semant
             i=f.subtreeEnd-1;continue; // explicit quotation retains text, not a distinct posting
         }
         if(f.has(SemanticNodeFlag.discussion) || f.has(SemanticNodeFlag.reply) ||
+                (foreignUi(n) && !(n.name=="iframe" && !f.visibleTextBytes)) ||
                 hasAttribute(n,"itemscope") || classRole(n,"post")) return ConventionalPost.init;
     }
     size_t titleLinks, headerLinks, posted=discussionNoSource;
@@ -603,20 +699,19 @@ private SemanticExtraction conventionalForum(const ref HtmlTree source, const re
         // visible branch rather than treating its prose as chrome.
         bool rules=classRole(node,"rules") && i>heading && !posts.length;
         if(!action && !neutral && !rules) return none;
+        if(action) {
+            if(!prosilverActionSafe(source,facts,i)) return none;
+            continue;
+        }
         for(size_t j=i+1;j<f.subtreeEnd;++j) {
             if(facts.nodes[j].has(SemanticNodeFlag.hidden)) continue;
             if(foreignScope(source.nodes[j],facts,j) || classRole(source.nodes[j],"post")) return none;
             if(neutral && (facts.nodes[j].has(SemanticNodeFlag.paragraph) || facts.nodes[j].has(SemanticNodeFlag.heading)))
                 return none;
-            if(action && (facts.nodes[j].has(SemanticNodeFlag.heading) ||
-                    (facts.nodes[j].has(SemanticNodeFlag.paragraph) &&
-                    !(classRole(source.nodes[j],"jumpbox-return") &&
-                      facts.nodes[j].visibleTextBytes<=128 && facts.nodes[j].linkTextBytes))))
-                return none;
         }
-        if(neutral || rules) ancillary~=i;
+        ancillary~=i;
     }
-    if(posts.length<2 || posts[0].root<=heading) return none;
+    if(posts.length<2 || posts[0].root<=heading || outsidePrimaryEvidence(source,facts,collection)) return none;
     SemanticRegion region;
     if(!appendConventionalRegion(source,facts,collection,heading,posts,ancillary,region)) return none;
     SemanticExtraction found;
@@ -673,8 +768,9 @@ private ConventionalPost bbpressPost(const ref HtmlTree source, const ref Semant
         if(f.has(SemanticNodeFlag.hidden) || child.name=="blockquote" || child.name=="q") {
             i=f.subtreeEnd-1;continue;
         }
-        if(f.has(SemanticNodeFlag.reply) || f.has(SemanticNodeFlag.discussion) || hasAttribute(child,"itemscope"))
-            return ConventionalPost.init;
+        if(f.has(SemanticNodeFlag.reply) || f.has(SemanticNodeFlag.discussion) ||
+                (foreignUi(child) && !(child.name=="iframe" && !f.visibleTextBytes)) ||
+                hasAttribute(child,"itemscope")) return ConventionalPost.init;
     }
     auto dateRole=lead?"bbp-topic-post-date":"bbp-reply-post-date";
     auto permalinkRole=lead?"bbp-topic-permalink":"bbp-reply-permalink";
@@ -765,8 +861,12 @@ private SemanticExtraction bbpressForum(const ref HtmlTree source, const ref Sem
         if(node.name=="ul" && classRole(node,"bbp-lead-topic") && lead==discussionNoSource) lead=i;
         else if(node.name=="ul" && classRole(node,"bbp-replies") && replies==discussionNoSource) replies=i;
         else if(classRole(node,"bbp-pagination") || classRole(node,"bbp-no-reply")) {
-            // Exact template controls/notice may coexist. Retain text as
-            // unassigned reader context if not a pagination-only control.
+            // Exact template controls/notice may coexist. Do not suppress
+            // arbitrary prose styled like pagination.
+            if(classRole(node,"bbp-pagination")) {
+                if(!bbpressControlSafe(source,facts,i,true)) return none;
+                continue;
+            }
             for(size_t j=i+1;j<facts.nodes[i].subtreeEnd;++j) {
                 if(facts.nodes[j].has(SemanticNodeFlag.hidden)) continue;
                 if(foreignScope(source.nodes[j],facts,j) ||
@@ -813,7 +913,10 @@ private SemanticExtraction bbpressForum(const ref HtmlTree source, const ref Sem
             const ref node=source.nodes[i];
             if(node.name!="li" || foreignScope(node,facts,i)) return none;
             if(classRole(node,"bbp-body") && owner==discussionNoSource) owner=i;
-            else if(!classRole(node,"bbp-header") && !classRole(node,"bbp-footer")) return none;
+            else if(classRole(node,"bbp-header") || classRole(node,"bbp-footer")) {
+                if(!bbpressControlSafe(source,facts,i,false)) return none;
+                ancillary~=i; // source labels retained as unassigned
+            } else return none;
         }
         if(owner==discussionNoSource) return none;
         size_t count;
@@ -825,7 +928,7 @@ private SemanticExtraction bbpressForum(const ref HtmlTree source, const ref Sem
         }
         if((loop==lead && count!=1) || !count) return none;
     }
-    if(posts.length<2) return none;
+    if(posts.length<2 || outsidePrimaryEvidence(source,facts,forumRoot)) return none;
     SemanticRegion region;
     if(!appendConventionalRegion(source,facts,forumRoot,heading,posts,ancillary,region)) return none;
     SemanticExtraction found;
@@ -1510,6 +1613,10 @@ unittest {
         markup.replace("datetime='2026-03-01T10:00:00Z'","datetime='2026-02-30T10:00:00Z'"),
         markup.replace("<time datetime=", "<time itemscope itemtype='https://schema.org/Event' datetime="),
         markup.replace("class='content'","class='content' hidden"),
+        markup.replace("The reader reports", "<dialog open>Unrelated visible modal report.</dialog>The reader reports"),
+        markup.replace("The reader reports", "<div role='toolbar'>Unrelated toolbar investigation.</div>The reader reports"),
+        opening~"<div class='action-bar bar-top'><span>Independent reporting not a toolbar label.</span></div>"~two~closing,
+        "<main><p>Independent primary investigation should not vanish.</p></main>"~markup,
         opening~"<p>Unassigned editorial material must not become a forum.</p>"~two~closing,
         opening~"<aside class='action-bar'><article>Unassigned editorial source.</article></aside>"~two~closing,
         "<article>Independent editorial article.</article>"~markup,
@@ -1546,7 +1653,7 @@ unittest {
     enum pre="<body class='bbpress single-topic postid-100'><div class='content'>"~
         "<h2 id='post-100'>Topic heading</h2><div id='bbpress-forums'>"~
         "<ul class='bbp-lead-topic' id='bbp-topic-100-lead'><li class='bbp-body'>";
-    enum separator="</li></ul><div class='bbp-pagination'>Pagination</div>"~
+    enum separator="</li></ul><div class='bbp-pagination'><div class='bbp-pagination-count'>Pagination</div></div>"~
         "<ul class='bbp-replies' id='topic-100-replies'><li class='bbp-body'>";
     enum end="</li></ul><div class='bbp-no-reply'>Forum reply policy.</div></div></div></body>";
     auto markup=pre~post(true,"100")~separator~post(false,"102",
@@ -1567,6 +1674,13 @@ unittest {
     foreach(ref v;graph.vertices)
         assert(v.explicitBody==v.body && v.body.canFind("Quoted material") &&
             v.explicitBodySource==v.bodySource && v.bodySource!=discussionNoSource);
+    auto embed=markup.replace("<p>Reader body 102",
+        "<iframe src='https://example.test/embedded'></iframe><p>Reader body 102");
+    auto embedParsed=parseHtml(cast(const(ubyte)[])embed);
+    auto embedExtraction=extractGeneralizedDiscussionBlocks(embedParsed.tree);
+    assert(embedExtraction.regions.length==1);
+    auto embedGraph=buildDiscussionGraph(embedParsed.tree,embedExtraction.regions[0].sourceRoot,true,true);
+    assert(embedGraph.valid && embedGraph.vertices[1].body==graph.vertices[1].body);
     import effects.html_markdown : renderMarkdown;
     auto rendered=renderMarkdown(extraction.regions[0].tree);
     assert(rendered.canFind("Topic heading") && rendered.canFind("Forum reply policy.") &&
@@ -1581,6 +1695,13 @@ unittest {
         markup.replace("<h2 id='post-100'>Topic heading","<h2 id='post-100'>Topic heading</h2><h2 id='post-100'>Other heading"),
         markup.replace("</body>","<div id='post-102'>Unrelated duplicate</div></body>"),
         markup.replace("</body>","<article>Independent editorial text.</article></body>"),
+        markup.replace("</body>","<main><p>Independent primary investigation should not vanish.</p></main></body>"),
+        markup.replace("<p>Reader body 102", "<dialog open>Nested foreign modal.</dialog><p>Reader body 102"),
+        markup.replace("<p>Reader body 102", "<div role='toolbar'>Nested toolbar.</div><p>Reader body 102"),
+        markup.replace("<div class='bbp-pagination-count'>Pagination</div>",
+            "<div class='bbp-pagination-count'><p>Independent investigation under pagination.</p></div>"),
+        markup.replace("<ul class='bbp-replies' id='topic-100-replies'><li class='bbp-body'>",
+            "<ul class='bbp-replies' id='topic-100-replies'><li class='bbp-header'><p>Independent investigation under header.</p></li><li class='bbp-body'>"),
         markup.replace("<p>Reader body 102", "<div class='reply'>Unowned nested reply</div><p>Reader body 102")
     ]) {
         auto badParsed=parseHtml(cast(const(ubyte)[])bad);

@@ -43,6 +43,11 @@ enum maxSourceBytes = 1024L * 1024;
 enum maxRootProjectionBytes = 8L * 1024 * 1024;
 enum rootProfile = "licensed-main-content-markdown:v1";
 enum ownershipProfile = "licensed-ownership-all9:v1";
+enum generalizedOwnershipProfile = "licensed-ownership-generalized:v1";
+
+bool isOwnershipProfile(string profile) {
+    return profile == ownershipProfile || profile == generalizedOwnershipProfile;
+}
 enum policyVersion = "licensed-editorial-fields:v1";
 enum ownershipStageId = "owned";
 enum schemaVersion = 1;
@@ -127,11 +132,11 @@ struct ExportContext {
     bool sourceRegion;
 
     void check() const {
-        enforce(profile == rootProfile || profile == ownershipProfile, "columnar: unknown profile");
+        enforce(profile == rootProfile || isOwnershipProfile(profile), "columnar: unknown profile");
         enforce(hex(producerCommit, 40) && hex(executableSha256, 64),
             "columnar: explicit immutable producer pins required");
         identityField(approvalId);
-        enforce(profile == ownershipProfile || !sourceRegion,
+        enforce(isOwnershipProfile(profile) || !sourceRegion,
             "columnar: source regions require owned-region profile");
     }
 }
@@ -154,6 +159,13 @@ CompiledJob compileProfile(const ref ExportContext context) {
             `"include-primary-column-support":true,"generalize-alternates":true,` ~
             `"generalize-structured-alternates":true,"generalize-discussion":true,` ~
             `"reconcile-source-evidence":true`;
+        // Independently versioned profile: never mutate the released all9
+        // option set or expand the data/permission allowlist implicitly.
+        if (context.profile == generalizedOwnershipProfile)
+            options ~= `,"corroborate-alternate-markup":true,"generalize-ui-controls":true,` ~
+                `"generalize-conventional-discussion":true,"reconcile-owned-metadata":true,` ~
+                `"include-scoped-header-row-support":true,"recover-equivalent-editorial-ties":true,` ~
+                `"recover-complete-native-list":true,"recover-source-lazy-images":true`;
     }
     auto spec = parseJobJson(`{"version":3,"stages":[{"id":"` ~ ownershipStageId ~
         `","implementation":"` ~ stage ~ `","options":{` ~ options ~
@@ -293,7 +305,7 @@ private RootInput inputRow(const(PV)[] row, long ordinal) {
 private string eventRole(ref const StageEvent event, ref const ExportContext context) {
     if (event.kind != EventKind.emitted) return "unavailable";
     if (context.profile == rootProfile && !event.isChild) return "reviewed-editorial-root";
-    if (context.profile != ownershipProfile || !event.isChild) return "unknown";
+    if (!isOwnershipProfile(context.profile) || !event.isChild) return "unknown";
     foreach (field; event.payload.metadata.extensionFields) {
         if (field.key != "semantic-document-kind") continue;
         if (field.sourceStage != "html-ownership-split") return "unknown";
@@ -306,7 +318,7 @@ private string eventRole(ref const StageEvent event, ref const ExportContext con
 
 private bool allowedPrimary(string role, ref const ExportContext context) {
     return (context.profile == rootProfile && role == "reviewed-editorial-root") ||
-        (context.profile == ownershipProfile && role == "article");
+        (isOwnershipProfile(context.profile) && role == "article");
 }
 
 private void fillStandard(PV[] row, size_t at, const ref DocumentMetadata metadata,
@@ -402,11 +414,17 @@ private PV[] projectEvent(ref const RootInput root, ref const ExportContext cont
     // The opaque region may carry an independently source-local author.
     // Never rewrite it; withhold the complete region if author export is
     // not approved. Main editorial Markdown is separately source-reviewed.
-    if (row[C.regionState].text == "present" &&
-            !context.sourceAuthors && regionContainsAuthor(row[C.region].bytes)) {
-        row[C.regionState] = PV("withheld");
-        row[C.region] = PV.null_;
-        row[C.regionStage] = PV.null_;
+    if (row[C.regionState].text == "present") {
+        // The explicit generalized profile and source-region permission
+        // admit only the native inert-placeholder witness with an exact
+        // destination in the retained primary. Old profiles reject it.
+        auto admission = inspectRegion(row[C.region].bytes, row[C.content].bytes,
+            context.profile == generalizedOwnershipProfile);
+        if (!context.sourceAuthors && admission.hasAuthor) {
+            row[C.regionState] = PV("withheld");
+            row[C.region] = PV.null_;
+            row[C.regionStage] = PV.null_;
+        }
     }
     return row;
 }
@@ -438,7 +456,7 @@ DocumentMetadata admittedMetadata(const(PV)[] row, const ref ExportContext conte
     const child = !row[C.parentId].isNull;
     enforce(child == !row[C.childOrdinal].isNull, "columnar: incomplete child identity");
     if (child) {
-        enforce(context.profile == ownershipProfile && row[C.parentId].text == root.id.text &&
+        enforce(isOwnershipProfile(context.profile) && row[C.parentId].text == root.id.text &&
             row[C.childOrdinal].integer >= 0 && row[C.childOrdinal].integer < maxEvents &&
             row[C.childOrdinal].integer == row[C.eventOrdinal].integer,
             "columnar: unsupported child lineage");
@@ -454,7 +472,7 @@ DocumentMetadata admittedMetadata(const(PV)[] row, const ref ExportContext conte
     enforce(["emitted","rejected","quarantined","null-input"].canFind(status), "columnar: invalid status");
     if (status == "emitted")
         enforce((context.profile == rootProfile && !child && role == "reviewed-editorial-root") ||
-            (context.profile == ownershipProfile && child && ["article","other","discussion","forum","unknown"].canFind(role)),
+            (isOwnershipProfile(context.profile) && child && ["article","other","discussion","forum","unknown"].canFind(role)),
             "columnar: invalid emitted role");
     else
         enforce(role == "unavailable" && (status != "null-input" || !child),
@@ -504,8 +522,9 @@ DocumentMetadata admittedMetadata(const(PV)[] row, const ref ExportContext conte
     if (row[C.regionState].text == "present") {
         auto bytes = row[C.region].bytes;
         enforce(bytes.length <= maxStructuredSectionPayloadBytes, "columnar: region budget");
-        const hasAuthor = regionContainsAuthor(bytes);
-        enforce(context.sourceAuthors || !hasAuthor, "columnar: region author withheld");
+        const admission = inspectRegion(bytes, row[C.content].bytes,
+            context.profile == generalizedOwnershipProfile);
+        enforce(context.sourceAuthors || !admission.hasAuthor, "columnar: region author withheld");
         metadata = metadata.withStructuredSection("ownership-region:v1", bytes.idup, row[C.regionStage].text);
     }
     return metadata;
@@ -514,7 +533,10 @@ DocumentMetadata admittedMetadata(const(PV)[] row, const ref ExportContext conte
 /// Admission validates the reviewed opaque region shape, but does not claim
 /// independent source-tree/semantic proof from ordinals. All values remain
 /// original native payload bytes, never reserialized into a nested mapping.
-private bool regionContainsAuthor(const(ubyte)[] bytes) {
+private struct RegionAdmission {
+    bool hasAuthor;
+}
+private RegionAdmission inspectRegion(const(ubyte)[] bytes, const(ubyte)[] primary, bool recognizeLazy = false) {
     enforce(bytes.length <= maxStructuredSectionPayloadBytes, "columnar: region budget");
     validate(cast(const(char)[]) bytes);
     auto json = parseJSON(cast(string)bytes, 16, JSONOptions.strictParsing);
@@ -531,13 +553,43 @@ private bool regionContainsAuthor(const(ubyte)[] bytes) {
     void number(const ref JSONValue value) {
         if (value.type != JSONType.null_) enforce(value.integer >= 0, "columnar: region count shape");
     }
-    exactKeys(json, ["version","role","ownerRoot","selection","structuralNodes","tables","regionMetadata"]);
+    const keys = ["version","role","ownerRoot","selection","structuralNodes","tables","regionMetadata"];
+    const hasLazy = json.type == JSONType.object && "lazyImageReferences" in json.object;
+    enforce(!hasLazy || recognizeLazy, "columnar: unapproved lazy image evidence");
+    exactKeys(json, hasLazy ? keys ~ ["lazyImageReferences"] : keys);
     enforce(json["version"].str == "ownership-region:v1" && json["role"].str == "article" &&
         json["selection"].str == "owned-region", "columnar: invalid source region authority");
     node(json["ownerRoot"]);
+    const ownerRoot = json["ownerRoot"].integer;
+    bool[long] figures, imageNodes;
     foreach (ref const structural; json["structuralNodes"].array) {
         exactKeys(structural, ["node","role","sourceTag"]);
         node(structural["node"]); text(structural["role"]); text(structural["sourceTag"]);
+        if (structural["role"].str == "figure" && structural["sourceTag"].str == "figure")
+            figures[structural["node"].integer] = true;
+        if (structural["role"].str == "image" && structural["sourceTag"].str == "img")
+            imageNodes[structural["node"].integer] = true;
+    }
+    if (hasLazy) {
+        import effects.html_source_image_reference : validSerializedLazyImageWitness;
+        const ref images = json["lazyImageReferences"].array;
+        enforce(images.length && images.length <= 64, "columnar: invalid lazy image count");
+        long previous = -1;
+        foreach (ref const image; images) {
+            exactKeys(image, ["node","figureNode","articleOwnerNode","placeholder",
+                "selectedAttribute","target","matchedWidth"]);
+            foreach (key; ["node","figureNode","articleOwnerNode"]) node(image[key]);
+            foreach (key; ["placeholder","selectedAttribute","target"]) text(image[key]);
+            const imageNode = image["node"].integer, figureNode = image["figureNode"].integer;
+            const articleOwner = image["articleOwnerNode"].integer, width = image["matchedWidth"].integer;
+            enforce(imageNode > previous && articleOwner <= ownerRoot && ownerRoot <= figureNode &&
+                figureNode < imageNode && (figureNode in figures) && (imageNode in imageNodes) &&
+                image["selectedAttribute"].str == "data-src" && width > 0 && width <= 100000 &&
+                validSerializedLazyImageWitness(image["placeholder"].str, image["target"].str, cast(uint) width) &&
+                hasSerializedImageDestination(primary, image["target"].str),
+                "columnar: invalid native lazy image witness");
+            previous = imageNode;
+        }
     }
     foreach (ref const table; json["tables"].array) {
         exactKeys(table, ["tableNode","status","rows","columns","captionNodes","anchors"]);
@@ -563,7 +615,68 @@ private bool regionContainsAuthor(const(ubyte)[] bytes) {
         exactKeys(field, ["value","rule","sourceNode"]);
         text(field["value"]); text(field["rule"]); node(field["sourceNode"]);
     }
-    return meta["author"].type != JSONType.null_;
+    return RegionAdmission(meta["author"].type != JSONType.null_);
+}
+
+/// Match the native image syntax, including the angle-bracket destination
+/// and exact renderer escaping, not a bare URL substring or ordinary link.
+private bool hasSerializedImageDestination(const(ubyte)[] primary, string target) {
+    import effects.html_markdown : serializedImageDestination;
+    const text = cast(const(char)[]) primary;
+    const plain = "](<" ~ serializedImageDestination(target) ~ ">)";
+    const cell = "](<" ~ serializedImageDestination(target, true) ~ ">)";
+    size_t codeRun;
+    bool image;
+    // Native Markdown rendering emits balanced backtick delimiters for both
+    // code spans and fenced code. Ignore everything inside them. A damaged
+    // unbalanced stream fails closed rather than authorizing later literals.
+    for (size_t at; at < text.length;) {
+        const ch = text[at];
+        if (!codeRun && ch == '\\' && at + 1 < text.length) {
+            at += 2;
+            continue;
+        }
+        if (ch == '`') {
+            size_t next = at + 1;
+            while (next < text.length && text[next] == '`') ++next;
+            const run = next - at;
+            if (!codeRun) codeRun = run;
+            else if (codeRun == run) codeRun = 0;
+            image = false;
+            at = next;
+            continue;
+        }
+        if (codeRun) { ++at; continue; }
+        if (ch == '!' && at + 1 < text.length && text[at+1] == '[') {
+            image = true;
+            at += 2;
+            continue;
+        }
+        if (ch == '\n' || ch == '\r') image = false;
+        if (ch == ']') {
+            if (image && ((plain.length <= text.length - at && text[at..at+plain.length] == plain) ||
+                (cell.length <= text.length - at && text[at..at+cell.length] == cell))) return true;
+            image = false;
+        }
+        ++at;
+    }
+    return false;
+}
+
+unittest {
+    enum target = "https://example.invalid/image?a=1&b=2";
+    enum rendered = "https://example.invalid/image?a=1&amp;b=2";
+    bool matches(string text) {
+        return hasSerializedImageDestination(cast(const(ubyte)[])text, target);
+    }
+    assert(matches("![Caption](<" ~ rendered ~ ">)"));
+    assert(matches("![Escaped \\] alt](<" ~ rendered ~ ">)"));
+    assert(!matches("[ordinary link](<" ~ rendered ~ ">)"));
+    assert(!matches("\\![literal](<" ~ rendered ~ ">)"));
+    assert(!matches("`![inline code](<" ~ rendered ~ ">)`"));
+    assert(!matches("```\n![fenced code](<" ~ rendered ~ ">)\n```"));
+    assert(!matches("![wrong](<" ~ rendered ~ "/other>)"));
+    assert(matches("`code` ![real](<" ~ rendered ~ ">)"));
 }
 
 private void checkSlot(const(PV)[] row, size_t at, bool permitted, string producer) {

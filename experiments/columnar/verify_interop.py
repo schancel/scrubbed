@@ -2,6 +2,7 @@
 """Authored-only native/Parquet/Arrow reciprocal tests (pinned PyArrow, DuckDB)."""
 from __future__ import annotations
 import argparse
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -16,6 +17,7 @@ import pyarrow.parquet as pq
 
 ROOT = "licensed-main-content-markdown:v1"
 OWNED = "licensed-ownership-all9:v1"
+GENERALIZED = "licensed-ownership-generalized:v1"
 INPUT = pa.schema([
     pa.field("schema_version", pa.int32(), False),
     pa.field("capture_id", pa.string(), False),
@@ -77,6 +79,67 @@ ALTERNATE = (
     'RESTRICTED ALTERNATE plain text correction</textarea></div></div></header>'
 )
 MIXED = f"{HEAD}<main>{ALTERNATE}{ARTICLE}</main>{READER}"
+RECONCILED = ('<head><title>Reference source report</title>'
+              '<script type="application/ld+json">{"@type":"Article","publisher":{"@id":"#publisher"},'
+              '"author":{"@id":"#writer"}}</script><script type="application/ld+json">'
+              '{"@graph":[{"@type":"Organization","@id":"#publisher","name":"Private unadmitted publisher"},'
+              '{"@type":"Person","@id":"#writer","name":"Reference editorial writer"}]}</script></head>'
+              + ARTICLE)
+LOCAL_REGION = ('<head><title>Collection title</title></head><article itemscope '
+                'itemtype="https://schema.org/NewsArticle"><h1>Local report</h1>'
+                '<div itemprop="author" itemscope itemtype="https://schema.org/Person">'
+                '<span itemprop="name">Local region writer</span></div>'
+                '<time itemprop="datePublished" datetime="2024-04-03">Published 3 April 2024</time>'
+                '<time itemprop="dateModified" datetime="2024-04-05">Updated 5 April 2024</time>'
+                + BODY + FIGURE + TABLE + '</article>')
+
+
+def conventional_post(i):
+    link = f"./viewtopic.php?p={i}#p{i}"
+    user = f'<a class="username" href="./member.php?u={i}">PRIVATE READER {i}</a>'
+    return (f'<div id="p{i}" class="post has-profile"><div class="inner">'
+            f'<dl class="postprofile" id="profile{i}"><dt>{user}</dt></dl>'
+            f'<div class="postbody"><div id="post_content{i}"><h3><a href="{link}">Topic {i}</a></h3>'
+            f'<p class="author"><a href="{link}">Post</a><strong>{user}</strong>'
+            '<time datetime="2026-03-01T10:00:00Z">March 1</time></p>'
+            f'<div class="content">PRIVATE READER {i} reports a schedule change.<br>'
+            'Useful continuation.<blockquote>A quoted witness statement.</blockquote></div>'
+            '<div class="notice">A post-specific ancillary notice.</div></div></div>'
+            '<div class="back2top"><a href="#top">Top</a></div></div></div>')
+
+
+CONVENTIONAL_FORUM = ('<body class="section-viewtopic"><div class="page-body" role="main">'
+                      '<h2 class="topic-title"><a href="./viewtopic.php?t=1">Topic heading</a></h2>'
+                      + conventional_post(1) + conventional_post(2) + '</div></body>')
+
+PLACEHOLDER = "data:image/svg+xml;base64," + base64.b64encode(
+    b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'></svg>").decode()
+LAZY_TARGET = "https://example.invalid/large.png"
+LAZY_ARTICLE = ('<main><article><h1>Water safety</h1>' + BODY
+                + f'<figure><img class="lazyload" src="{PLACEHOLDER}" data-src="{LAZY_TARGET}"'
+                + f' data-srcset="https://example.invalid/small.png 100w, {LAZY_TARGET} 900w"'
+                + ' alt="Editorial photograph"><figcaption>Editorial photograph</figcaption>'
+                + '</figure>' + TABLE + '</article></main>')
+TIE_TITLE = "Municipal infrastructure review"
+TIE_FIRST = ("First, the independent engineering team presented the preliminary cost estimates to residents. "
+             "The minutes contain the detailed schedule and the date for a follow-up public hearing. "
+             "The report is available for review at the local archive.")
+TIE_SECOND = ("Second, residents asked how the proposed repairs would affect the surrounding neighborhood. "
+              "The committee will discuss traffic access, school schedules and the timetable for public updates. "
+              "Additional observations will be recorded in the next engineering inspection.")
+TIE_BODY = f'<div class="document-copy"><p>{TIE_FIRST}</p><p>{TIE_SECOND}</p></div>'
+TIE_PAGE = (f'<html lang="en"><head><title>{TIE_TITLE} _ Public Record</title>'
+            f'<meta name="description" content="{TIE_TITLE}"><meta name="publishdate" content="2026-12-05"></head>'
+            f'<body><div><form method="post" action="/print"><h1>{TIE_TITLE}</h1>{TIE_BODY}'
+            f'<textarea name="request"></textarea></form></div><section><h2>{TIE_TITLE}</h2>{TIE_BODY}</section></body></html>')
+ZH_TITLE = "社区道路工程进度公告"
+ZH_ONE = "市民代表在公开会议上讨论道路工程进度，工程团队公布阶段性检查记录和后续工作安排。"
+ZH_TWO = "有关部门将继续记录现场测量结果，并在完成临时设施设置后更新交通组织方案。"
+ZH_THREE = "公共会议记录明确列出了各项工程的职责、审查程序与预计完成时间，后续报告会向社区公开。"
+LIST_PAGE = (f'<html lang="zh"><head><meta property="og:type" content="article">'
+             f'<meta property="og:title" content="{ZH_TITLE}"></head><body><form><div><h3>{ZH_TITLE}</h3>'
+             f'<div><p><span><ol><li>{ZH_ONE*3}</li><li>{ZH_TWO*3}</li><li>{ZH_THREE*2}</li>'
+             '</ol></span></p></div></div></form></body></html>')
 
 
 def invoke(cmd: list[str], *, ok=True) -> dict:
@@ -112,7 +175,10 @@ def main():
     parser.add_argument("native_reference", type=Path)
     parser.add_argument("commit")
     parser.add_argument("--root-cli", action="store_true", help="use shipped command-shell form")
+    parser.add_argument("--generalized", action="store_true", help="include post-release experimental profile")
+    parser.add_argument("--prior-tool", type=Path, help="compare old profiles against this exact prior root CLI")
     args = parser.parse_args()
+    assert not args.prior_tool or args.root_cli
     assert (pa.__version__, duckdb.__version__) == ("25.0.1", "1.5.6")
     binary = str(args.tool.resolve())
     reference = str(args.native_reference.resolve())
@@ -134,8 +200,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="scrubbed-columnar-interop-") as temp:
         root = Path(temp)
         owned_input = root / "owned.parquet"
-        owned_rows = create_input(owned_input, [(HEAD + ARTICLE).encode(), MIXED.encode(), None, b"", b"\xff",
-                                                 ARTICLE.encode()])
+        owned_payloads = [(HEAD + ARTICLE).encode(), MIXED.encode(), None, b"", b"\xff", ARTICLE.encode()]
+        if args.generalized:
+            owned_payloads += [RECONCILED.encode(), LOCAL_REGION.encode(), CONVENTIONAL_FORUM.encode(), LAZY_ARTICLE.encode(), TIE_PAGE.encode(), LIST_PAGE.encode()]
+        owned_rows = create_input(owned_input, owned_payloads)
         root_input = root / "root.parquet"
         create_input(root_input, [(HEAD + ARTICLE).encode(), None, b"", b"\xff", ARTICLE.encode()])
         cases = [
@@ -144,7 +212,11 @@ def main():
             (OWNED, owned_input, [], False, False),
             (ROOT, root_input, [], False, False),
         ]
+        if args.generalized:
+            cases += [(GENERALIZED, owned_input, flags, authors, region)
+                      for profile, _, flags, authors, region in cases if profile == OWNED]
         summaries = []
+        prior_parity = 0
         reciprocal = arrow_streams = native_ref = duckdb_checks = 0
         negative = 0
         for i, (profile, source, flags, authors, region) in enumerate(cases):
@@ -152,9 +224,21 @@ def main():
             result = invoke(run_cmd(source, output, profile, flags))
             assert result == invoke(verify_cmd(output, profile, flags))
             assert result["retained"] > 0 and result["null_input"] == 1
-            if profile == OWNED:
+            if profile in [OWNED, GENERALIZED]:
                 assert result["withheld"] > 0
             tab = pq.read_table(output)
+            if args.prior_tool and profile != GENERALIZED:
+                prior = root / f"prior-{i}.parquet"
+                old_command = run_cmd(source, prior, profile, flags)
+                old_command[0] = str(args.prior_tool.resolve())
+                invoke(old_command)
+                old = pq.read_table(prior).drop(["producer_executable_sha256"])
+                assert tab.drop(["producer_executable_sha256"]).equals(old)
+                prior_parity += 1
+            if profile == GENERALIZED:
+                # Old profile cannot verify even identical common-schema rows.
+                invoke(verify_cmd(output, OWNED, flags), ok=False)
+                negative += 1
             assert actual_schema(tab) == EVENTS
             rows = tab.to_pylist()
             retained = [r for r in rows if r["content_state"] == "present"]
@@ -181,12 +265,50 @@ def main():
             assert all(r["producer_executable_sha256"] == sha for r in rows)
             assert any(r["status"] == "null-input" and r["content_state"] == "absent" for r in rows)
             assert sum(r["status"] == "quarantined" for r in rows) >= 2 # empty and malformed are not null
-            if profile == OWNED and region:
+            if profile in [OWNED, GENERALIZED] and region:
                 assert any(r["source_region_evidence_state"] == "present" for r in retained)
                 for r in retained:
                     if r["source_region_evidence_state"] == "present":
                         parsed = json.loads(r["source_region_evidence"])
                         assert parsed["role"] == "article"
+            if profile == GENERALIZED:
+                ref_rows = [r for r in retained if r["input_ordinal"] == 6]
+                local_rows = [r for r in retained if r["input_ordinal"] == 7]
+                assert len(ref_rows) == len(local_rows) == 1
+                ref_row = ref_rows[0]
+                if authors:
+                    assert ref_row["author"] == "Reference editorial writer"
+                    assert ref_row["author_stage"] == "html-metadata-annotate"
+                else:
+                    assert ref_row["author_state"] == "withheld"
+                local_row = local_rows[0]
+                if authors:
+                    assert local_row["author"] == "Local region writer"
+                    assert local_row["author_stage"] == "html-metadata-annotate"
+                else:
+                    assert local_row["author_state"] == "withheld"
+                if region:
+                    local_meta = json.loads(local_row["source_region_evidence"])["regionMetadata"]
+                    # The selector can choose a strict retained editorial subregion;
+                    # do not invent region-local fields from parent-level metadata.
+                    assert local_meta == {"author": None, "publishedDate": None, "modifiedDate": None}
+                forum_rows = [r for r in rows if r["input_ordinal"] == 8]
+                assert len(forum_rows) == 1 and forum_rows[0]["role"] == "forum"
+                assert forum_rows[0]["content_state"] == "withheld"
+                lazy = [r for r in retained if r["input_ordinal"] == 9]
+                assert len(lazy) == 1 and LAZY_TARGET.encode() in lazy[0]["content"]
+                if region:
+                    assert lazy[0]["source_region_evidence_state"] == "present"
+                    lazy_meta = json.loads(lazy[0]["source_region_evidence"])
+                    witnesses = lazy_meta["lazyImageReferences"]
+                    assert len(witnesses) == 1
+                    assert witnesses[0]["placeholder"] == PLACEHOLDER and witnesses[0]["target"] == LAZY_TARGET
+                    assert lazy_meta["tables"][0]["status"] == "complete"
+                for ordinal in [10,11]:
+                    fallback = [r for r in rows if r["input_ordinal"] == ordinal]
+                    assert len(fallback) == 1 and fallback[0]["content_state"] == "withheld" and fallback[0]["role"] == "other"
+                assert b"Private unadmitted publisher" not in ref_row["content"]
+                assert b"Private unadmitted publisher" not in (ref_row["source_region_evidence"] or b"")
             # Independently rerun native V3 and compare original retained content/metadata bytes.
             check = subprocess.run([reference, str(source), str(output), profile, args.commit, sha,
                                     str(authors).lower(), str(region).lower()], capture_output=True, timeout=120)
@@ -297,10 +419,37 @@ def main():
             pq.write_table(tab,path,compression="zstd")
             invoke(verify_cmd(path,OWNED,["--source-region"]),ok=False)
             negative += 1
+        if args.generalized:
+            # Exact typed lazy evidence requires a safe placeholder, source
+            # ordinals present in the region, and a matching rendered image.
+            new_rows = pq.read_table(root/"out-5.parquet").to_pylist()
+            at = next(i for i,r in enumerate(new_rows) if r["input_ordinal"] == 9)
+            denied = pq.read_table(root/"out-4.parquet").to_pylist()
+            denied_at = next(i for i,r in enumerate(denied) if r["input_ordinal"] == 9)
+            payload = json.loads(denied[denied_at]["source_region_evidence"])
+            payload["regionMetadata"]["author"] = {"value": "Unapproved local author", "rule": "microdata:author-name", "sourceNode": 0}
+            denied[denied_at]["source_region_evidence"] = json.dumps(payload).encode()
+            invalid = root/"bad-unapproved-region-author.parquet"
+            pq.write_table(pa.Table.from_pylist(denied,schema=EVENTS),invalid)
+            invoke(verify_cmd(invalid,GENERALIZED,["--source-region"]),ok=False)
+            negative += 1
+            for field, value in [
+                ("target","https://example.invalid/not-present.png"),
+                ("placeholder","data:image/svg+xml;base64,PHN2Zy8+"),
+                ("figureNode",0), ("articleOwnerNode",65535), ("matchedWidth",100001),
+            ]:
+                damaged = [dict(r) for r in new_rows]
+                payload = json.loads(damaged[at]["source_region_evidence"])
+                payload["lazyImageReferences"][0][field] = value
+                damaged[at]["source_region_evidence"] = json.dumps(payload).encode()
+                invalid = root/f"bad-lazy-{field}.parquet"
+                pq.write_table(pa.Table.from_pylist(damaged,schema=EVENTS),invalid)
+                invoke(verify_cmd(invalid,GENERALIZED,["--source-region","--source-authors"]),ok=False)
+                negative += 1
         print(json.dumps({"pyarrow":pa.__version__,"duckdb":duckdb.__version__,"cases":summaries,
                           "reciprocal_pq_files":reciprocal,"arrow_ipc_streams":arrow_streams,
                           "native_exact_reference_cases":native_ref,"duckdb_checks":duckdb_checks,
-                          "negative_rejections":negative},sort_keys=True))
+                          "negative_rejections":negative,"prior_profile_exact_parity":prior_parity},sort_keys=True))
 
 
 if __name__ == "__main__":

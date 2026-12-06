@@ -242,3 +242,40 @@ modules and hit the unchanged macOS PDF timeout test's "grandchild never
 started" assertion at pdf_execve.d:449 under concurrent build load. The
 same compiled test executable was rerun without source or test changes:
 112/112 modules passed. No change to that unrelated test was made.
+
+### Native Arrow IPC follow-up contract
+
+Parquet serves immutable compressed lake/object-store snapshots efficiently.
+Arrow IPC's principal distinct benefit is low-overhead exchange of typed
+record batches to a downstream analytics process with bounded buffering,
+rather than creating and decoding a second Parquet file merely for transient
+exchange. Arrow C Data/C Stream is a same-process ABI, not itself serialization.
+The [Arrow IPC format](https://arrow.apache.org/docs/format/Columnar.html#serialization-and-interprocess-communication-ipc)
+uses schema and record-batch FlatBuffers messages plus validity, offset and
+value buffers; accepting arbitrary Arrow schema is not interchangeable with
+the fixed policy-defined event schema.
+
+One viable implementation to evaluate is the Apache
+[nanoarrow IPC extension](https://arrow.apache.org/nanoarrow/0.8.0/reference/ipc.html)
+rather than a hand-built FlatBuffers parser or full Arrow C++ runtime.
+Evaluate an isolated pinned C IPC library, license/build/platform footprint,
+allocator semantics and explicit bounded input callbacks before any dependency
+is adopted. Refactor only the typed batch source/sink seam after demonstrating
+the existing native Parquet path is byte-identical. Initially accept only
+the same ordered flat capture and event fields, little-endian primitive
+int32/int64/bool/UTF8/binary and exact UTC microsecond timestamps; no dictionary,
+compression, nesting, arbitrary extension/custom metadata or implicit cast.
+Cap message metadata, body size, record count, individual values, cumulative
+stream bytes and every decoded buffer before allocating; validate offset
+monotonicity, lengths, validity bits and EOS. Reuse the same per-root admission,
+canonical typed digest, producer/approval pins and permission fields.
+Local file exports retain the same atomic verified no-replace publication;
+stdout/remote streaming cannot share that guarantee and is out of scope
+until an explicit consumer commit protocol and abort semantics are designed.
+Prove reciprocal native↔PyArrow IPC streams, same admitted payload and digest
+as native↔Parquet, independent invalid-schema/null/offset/truncation and
+over-budget cases, deterministic replay, and no leakage of reader or alternate
+payload. Compare wall throughput, first batch latency, RSS, bytes on disk
+and real cross-runtime/dependency overhead against the existing Parquet path.
+Only add the separate native IPC route if the evidence supports a useful
+measured capability. This is a design recommendation, not implemented support.

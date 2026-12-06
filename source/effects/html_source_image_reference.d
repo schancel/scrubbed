@@ -94,6 +94,12 @@ private bool emptyPixelSvg(string src) pure {
     return false;
 }
 
+/// Validate the scalar portion of a pinned native lazy-image witness at a
+/// serialized data boundary. This is not a source-tree authority proof.
+package bool validSerializedLazyImageWitness(string placeholder, string target, uint width) pure {
+    return width > 0 && width <= 100000 && emptyPixelSvg(placeholder) && absoluteImageTarget(target);
+}
+
 /// A bounded, width-descriptor-only source srcset corroboration. No URL
 /// resolution, responsive layout computation or arbitrary data-attribute
 /// precedence. The exact data-src must occur once among valid unique slots.

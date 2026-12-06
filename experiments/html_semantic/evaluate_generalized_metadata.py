@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 from evaluate_parallel_metadata import field_counts, literal
-from evaluate_parallel_historical_metadata import paired_intervals
+from evaluate_parallel_historical_metadata import LEGACY_VALIDATION, paired_intervals
 
 
 def native(binary, options, cases, root, allowed_root):
@@ -44,9 +44,13 @@ def evaluate(manifests, baseline, candidate, partition, source_identity=True, hi
     groups = defaultdict(Counter)
     families = {}
     for manifest in manifests:
-        cases = json.loads(manifest.read_bytes())
-        if not cases or any((c.get('partition') or (c.get('split') if historical_root else None)) != partition for c in cases):
-            raise ValueError('partition mismatch')
+        raw = manifest.read_bytes()
+        cases = json.loads(raw)
+        labels = {c.get('partition') or (c.get('split') if historical_root else None) for c in cases}
+        historical_validation = (historical_root and partition == "validation" and labels == {"heldout"}
+                                 and hashlib.sha256(raw).hexdigest() in LEGACY_VALIDATION)
+        if not cases or (labels != {partition} and not historical_validation):
+            raise ValueError("partition mismatch")
         # Final requires the coordinator-owned frozen one-shot evaluator.
         if partition == 'final':
             raise ValueError('final forbidden')

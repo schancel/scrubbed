@@ -243,8 +243,15 @@ private bool validTypedObject(JSONValue entry, bool function(string) pure predic
     return true;
 }
 
-private bool isArticleAuthorType(JSONValue entry) pure {
-    if (validTypedObject(entry, &isEditorialArticleType)) return true;
+// Report is a normative Schema.org Article subtype for organizational
+// publications, including civic/statistical reports. Keep the broader
+// subtype authority experimental until independently validated.
+private bool isGeneralizedEditorialType(string name) pure {
+    return isEditorialArticleType(name) || name == "Report";
+}
+
+private bool isArticleAuthorType(JSONValue entry, bool reconcileSourceEvidence = false) pure {
+    if (validTypedObject(entry, reconcileSourceEvidence ? &isGeneralizedEditorialType : &isEditorialArticleType)) return true;
     if (entry.type != JSONType.object) return false;
     auto types = "@type" in entry.object;
     if (types is null || types.type != JSONType.array) return false;
@@ -252,7 +259,7 @@ private bool isArticleAuthorType(JSONValue entry) pure {
     foreach (item; types.array) {
         if (item.type != JSONType.string) return false;
         auto name = jsonSchemaType(item.str);
-        if (isEditorialArticleType(name)) editorial = true;
+        if (isEditorialArticleType(name) || (reconcileSourceEvidence && name == "Report")) editorial = true;
         else if (name != "Thing" && name != "CreativeWork") return false;
     }
     return editorial;
@@ -766,24 +773,63 @@ private void reconcileSiteTitle(ref HtmlMetadata result, const ref HtmlTree tree
 // decorated OpenGraph headline may not replace them just because its
 // transport priority is higher. Preserve the competing candidate and its
 // conflict flag; do not create a heading-derived title without corroboration.
-private bool headingContext(const ref HtmlTree tree, size_t index) pure {
+// A heading or self-link may appear in inert template/control content,
+// native hidden regions, inaccessible reader/foreign scopes, or CSS hidden
+// markup. Use literal visibility declarations only; no CSS cascade engine.
+private bool titleWitnessNode(const ref HtmlNode node) pure {
+    if (node.kind != HtmlNodeKind.element) return true;
+    if (foreignMetadataNode(node, false) || hiddenTag(node.name)) return false;
+    switch (node.name) {
+        case "nav": case "footer": case "aside": case "form": case "menu":
+        case "dialog": case "summary": case "select": case "option":
+        case "button": case "input": case "textarea": case "label":
+        case "iframe": case "object": case "canvas": case "svg": case "noscript":
+        case "audio": case "video": return false;
+        default: break;
+    }
+    bool open;
+    foreach (ref const a; node.attributes) {
+        if (a.name == "open") open = true;
+        if (a.name == "hidden" || a.name == "inert" ||
+                (a.name == "aria-hidden" && asciiMetadataKey(normalized(a.value)) == "true"))
+            return false;
+    }
+    if (node.name == "details" && !open) return false;
+    foreach (role; ["dialog", "alertdialog", "menu", "navigation", "button",
+            "tab", "tooltip", "complementary", "listbox", "option"])
+        if (foldedToken(attribute(node, "role"), role)) return false;
     import std.string : split;
+    foreach (declaration; attribute(node, "style").split(";")) {
+        auto colon = declaration.indexOf(":");
+        if (colon <= 0) continue;
+        auto property = asciiMetadataKey(normalized(declaration[0 .. colon]));
+        auto value = asciiMetadataKey(normalized(declaration[colon + 1 .. $]));
+        auto bang = value.indexOf("!");
+        if (bang >= 0 && normalized(value[bang + 1 .. $]) == "important")
+            value = normalized(value[0 .. bang]);
+        if ((property == "display" && value == "none") ||
+                (property == "visibility" && (value == "hidden" || value == "collapse")))
+            return false;
+    }
+    return true;
+}
+
+private bool headingContext(const ref HtmlTree tree, size_t index) pure {
+    bool header, primary;
     for (auto p = index; p != size_t.max; p = tree.nodes[p].parentIndex) {
         const ref node = tree.nodes[p];
-        if (foreignMetadataNode(node, false) || hiddenTag(node.name) ||
-                node.name == "nav" || node.name == "footer" || node.name == "aside" ||
-                node.name == "form") return false;
-        foreach (ref const a; node.attributes)
-            if (a.name == "hidden" || (a.name == "aria-hidden" && asciiMetadataKey(normalized(a.value)) == "true"))
-                return false;
-        foreach (declaration; attribute(node, "style").split(";")) {
-            auto colon = declaration.indexOf(":");
-            if (colon > 0 &&
-                asciiMetadataKey(normalized(declaration[0 .. colon])) == "display" &&
-                asciiMetadataKey(normalized(declaration[colon + 1 .. $])) == "none")
-                return false;
-        }
+        if (!titleWitnessNode(node)) return false;
+        header |= node.name == "header";
+        primary |= node.name == "main" || node.name == "article" ||
+            foldedToken(attribute(node, "role"), "main");
     }
+    return !header || primary; // global masthead is not editorial authority
+}
+
+private bool eligibleWitnessSubtree(const ref HtmlTree tree, size_t index) pure {
+    if (!headingContext(tree, index)) return false;
+    foreach (ref const node; tree.nodes[index + 1 .. endOf(tree, index)])
+        if (!titleWitnessNode(node)) return false;
     return true;
 }
 
@@ -803,8 +849,7 @@ private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree 
     if (headingNode == size_t.max) return;
     // A hidden or foreign descendant does not provide editorial headline
     // authority through the parent heading.
-    foreach (i; headingNode + 1 .. endOf(tree, headingNode))
-        if (tree.nodes[i].kind == HtmlNodeKind.element && !headingContext(tree, i)) return;
+    if (!eligibleWitnessSubtree(tree, headingNode)) return;
     auto heading = normalized(ownedAuthorText(tree, headingNode));
     if (!heading.length || heading == result.title.value) return;
     string headTitle;
@@ -824,14 +869,12 @@ private void reconcileDocumentTitle(ref HtmlMetadata result, const ref HtmlTree 
             auto href = attribute(node, "href");
             auto url = resolveRootCanonical(href, origin, baseTrusted);
             if (!url.length) url = href;
-            if (!sourceDocumentUrl(url, trustedSource, origin) || !headingContext(tree, i)) continue;
-            bool visibleOwned = true;
-            foreach (j; i + 1 .. endOf(tree, i))
-                if (tree.nodes[j].kind == HtmlNodeKind.element && !headingContext(tree, j)) {
-                    visibleOwned = false;
-                    break;
-                }
-            if (visibleOwned && normalized(ownedAuthorText(tree, i)) == heading) {
+            if (!sourceDocumentUrl(url, trustedSource, origin)) continue;
+            // Link and heading must be disjoint source text witnesses, not
+            // two views of the same DOM subtree.
+            if ((i <= headingNode && headingNode < endOf(tree, i)) ||
+                    (headingNode <= i && i < endOf(tree, headingNode))) continue;
+            if (eligibleWitnessSubtree(tree, i) && normalized(ownedAuthorText(tree, i)) == heading) {
                 corroborated = true;
                 rule = "h1:self-link-title-confirmed";
                 break;
@@ -1356,14 +1399,14 @@ HtmlMetadata extractHtmlMetadata(const ref HtmlTree tree, string trustedSourceUr
             size_t corroboratedOwners;
             if (reconcileSourceEvidence && origin.length) {
                 foreach (ref const candidate; entries) {
-                    if (!isArticleAuthorType(candidate)) continue;
+                    if (!isArticleAuthorType(candidate, reconcileSourceEvidence)) continue;
                     string ignored;
                     if (corroboratedArticleLocator(candidate, trustedSourceUrl, origin,
                             baseTrusted, canonicalAlias, ignored)) ++corroboratedOwners;
                 }
             }
             foreach (entry; entries) {
-                if (!isArticleAuthorType(entry)) continue;
+                if (!isArticleAuthorType(entry, reconcileSourceEvidence)) continue;
                 string structuredLocator;
                 const bool corroborated = reconcileSourceEvidence && corroboratedOwners &&
                     corroboratedArticleLocator(entry, trustedSourceUrl, origin, baseTrusted,
@@ -2403,6 +2446,13 @@ unittest {
         `<div hidden><h1>Water services schedule</h1></div>`,
         `<div aria-hidden="true"><h1>Water services schedule</h1></div>`,
         `<div style="margin:0; display: none"><h1>Water services schedule</h1></div>`,
+        `<div style="display:none ! important"><h1>Water services schedule</h1></div>`,
+        `<div style="visibility: hidden!important"><h1>Water services schedule</h1></div>`,
+        `<dialog><h1>Water services schedule</h1></dialog>`,
+        `<details><h1>Water services schedule</h1></details>`,
+        `<header><h1>Water services schedule</h1></header>`,
+        `<div inert><h1>Water services schedule</h1></div>`,
+        `<div role="dialog"><h1>Water services schedule</h1></div>`,
         `<div class="comments"><h1>Water services schedule</h1></div>`,
         `<h1>Water <span hidden>services</span> schedule</h1>`]) {
         auto m = extractFromHtml(head ~ negative, true);
@@ -2425,6 +2475,14 @@ unittest {
         assert(off.title.value == "Civic schedule - Council services portal");
         auto noContext = extractHtmlMetadata(parsed.tree, null, true);
         assert(noContext.title.value == off.title.value);
+    }
+    foreach (sameWitness; [
+        `<main><h1><a href="/notice">Civic schedule</a></h1></main>`,
+        `<main><a href="/notice"><h1>Civic schedule</h1></a></main>`]) {
+        auto parsed = parseHtml(cast(const(ubyte)[]) (head ~ sameWitness));
+        assert(parsed.isParsed);
+        auto m = extractHtmlMetadata(parsed.tree, "https://example.invalid/notice", true);
+        assert(m.title.value == "Civic schedule - Council services portal");
     }
     foreach (negative; [
         `<a href="/related">Civic schedule</a>`,
@@ -2515,4 +2573,21 @@ unittest {
     auto onlyFragment = parseHtml(cast(const(ubyte)[])`<script type="application/ld+json">{"@type":"NewsArticle","mainEntityOfPage":{"@id":"https://example.invalid/capture#webpage"},"author":"Current writer"}</script>`);
     auto fragment = extractHtmlMetadata(onlyFragment.tree, "https://example.invalid/capture", true);
     assert(fragment.author.value == "Current writer" && !fragment.url.value.length);
+}
+
+// A Report is an explicit Article subtype, unlike arbitrary CreativeWork
+// or Event. Accept the structured role, never infer author/date from the
+// government organization or the event itself.
+unittest {
+    enum report = `<script type="application/ld+json">{"@type":["Article","Report"],"headline":"城市水务报告","author":{"name":"撰写人"},"datePublished":"2025-04-03T11:30:00+08:00","dateModified":"2025-04-04T11:30:00+08:00","publisher":{"@type":"Organization","name":"Civic publisher"}}</script>`;
+    auto old = extractFromHtml(report);
+    auto m = extractFromHtml(report, true);
+    assert(!old.author.value.length && !old.date.value.length);
+    assert(m.title.value == "城市水务报告" && m.author.value == "撰写人");
+    assert(m.date.value == "2025-04-03" && m.modifiedDate.value == "2025-04-04");
+    assert(m.publisherName.value == "Civic publisher");
+    foreach (type; [`"Event"`, `["Report","Comment"]`, `["Article","Report","Event"]`]) {
+        auto negative = extractFromHtml(`<script type="application/ld+json">{"@type":` ~ type ~ `,"headline":"Foreign","author":"Other","datePublished":"2025-04-03"}</script>`, true);
+        assert(!negative.author.value.length && !negative.date.value.length && !negative.title.value.length);
+    }
 }

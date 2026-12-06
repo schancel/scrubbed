@@ -37,3 +37,12 @@ context is absent. Deliberately mismatched topic/message/author/authority,
 foreign source, omitted control/media and external login-help cases abstain.
 No release or integration of this rejected prototype, and no changes to
 existing approved route defaults.
+
+Actual registered-stage development result: both profiles 0/16 identified,
+0 exact, body F1 0; candidate source overlay on integrated stage `2642eef`.
+Native probe SHA-256 and aggregate evidence are recorded with the experiment
+ledger. The ten linked native modules passed. The authored registered-stage
+probe passed both minimal and full released flag profiles: two standalone
+synthetic positives, unchanged actual editorial MinHash on reader mutation,
+forum signature change on reader mutation, four disjoint primary parity
+assertions, and two independent login-context exact abstention parity checks.

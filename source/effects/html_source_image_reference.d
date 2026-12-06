@@ -150,6 +150,7 @@ private bool ambiguousPath(const ref HtmlNode node) pure {
                     "comments","comment","forum"])
         if(token(label,marker))return true;
     if(token(label,"column")&&(token(label,"side")||token(label,"right")))return true;
+    if(token(label,"reader")&&token(label,"replies"))return true;
     const id=attribute(node,"id");
     if(id.length>5&&sameAscii(id[0..5],"tabs-"))return true;
     auto role=attribute(node,"role");
@@ -211,6 +212,11 @@ private size_t nativeArticleOwner(const ref HtmlTree source,size_t index) pure {
     size_t owner=size_t.max;
     for(size_t p=index;p!=size_t.max;p=source.nodes[p].parentIndex){
         if(p>=source.nodes.length)return size_t.max;
+        // A distinct explicit ARIA article is an ownership conflict even
+        // when native HTML also places it within one outer article. Only
+        // a concordant role on the native article itself is admissible.
+        if(source.nodes[p].name!="article"&&token(attribute(source.nodes[p],"role"),"article"))
+            return size_t.max;
         if(source.nodes[p].name=="article"){
             if(owner!=size_t.max)return size_t.max;
             owner=p;

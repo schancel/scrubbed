@@ -40,8 +40,7 @@ existing approved route defaults.
 
 Actual registered-stage development result: both profiles 0/16 identified,
 0 exact, body F1 0; candidate source overlay on integrated stage `2642eef`.
-Native probe SHA-256 and aggregate evidence are recorded with the experiment
-ledger. The ten linked native modules passed. The authored registered-stage
+Native probe SHA-256 `ffca86aa8203ed22ae3e39b13dde0150a57ca2b90d2f859a679d7e4bd3e6aa6c`. The ten linked native modules passed. The authored registered-stage
 probe passed both minimal and full released flag profiles: two standalone
 synthetic positives, unchanged actual editorial MinHash on reader mutation,
 forum signature change on reader mutation, four disjoint primary parity

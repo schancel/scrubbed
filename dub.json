@@ -6,7 +6,7 @@
 	"targetType": "executable",
 	"sourcePaths": ["source"],
 	"stringImportPaths": ["."],
-	"dependencies": {"argparse": "==2.0.2", "dxml": "==0.4.5", "warc-reader": {"path": "warc-reader"}},
+	"dependencies": {"argparse": "==2.0.2", "dxml": "==0.4.5", "warc-reader": {"path": "warc-reader"}, "parquet-d": {"path": "parquet-d"}},
 	"preBuildCommands": [
 		"os=`uname -s`; arch=`uname -m`; case \"$$os-$$arch\" in Darwin-arm64|Linux-x86_64|Linux-aarch64) exit 0;; *) echo \"scrubbed: unsupported build platform $$os-$$arch (supported: macOS arm64, Linux x86_64/aarch64; see issue #353)\" >&2; exit 1;; esac",
 		"cc -O2 -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -c third_party/sqlite/sqlite3.c -o third_party/sqlite/sqlite3.o",

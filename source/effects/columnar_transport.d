@@ -1,7 +1,7 @@
 /// Explicit, versioned private-to-licensed editorial event projection.
-/// Separate experimental effect library; never implicitly exports a whole
+/// Explicit experimental effect library; never implicitly exports a whole
 /// DocumentMetadata, sidecar, reader/alternate payload, or raw failed input.
-module experiments.columnar.columnar_transport;
+module effects.columnar_transport;
 
 import parquet.reader : ParquetReader, ReaderOptions, ColumnDescriptor;
 import parquet.writer : ParquetWriter, WriterOptions, Compression, ColumnType,

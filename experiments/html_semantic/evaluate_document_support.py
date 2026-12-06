@@ -73,5 +73,5 @@ if __name__=='__main__':
     try:
         for result in evaluate(a.manifest,a.baseline,a.candidate,a.historical_regression):
             print(json.dumps(result,sort_keys=True))
-    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
         raise SystemExit('private native comparison failed; source details withheld') from None

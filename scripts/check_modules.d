@@ -10,7 +10,7 @@ import std.string : replace, split, splitLines, strip;
 
 private bool projectModule(string name) {
     foreach (prefix; ["app", "cli", "pipeline", "filters", "job",
-            "composition", "domain", "content", "extraction", "stages", "effects"])
+            "composition", "domain", "content", "extraction", "stages", "effects", "ffi"])
         if (name == prefix || name.startsWith(prefix ~ "."))
             return true;
     return false;
@@ -70,6 +70,11 @@ private string importRule(string owner, string dependency) {
         !inLayer(dependency, "content") && !inLayer(dependency, "job") &&
         !inLayer(dependency, "composition") && !inLayer(dependency, "extraction"))
         return "effects may import only effects, composition, job, stages, extraction, domain and content project modules";
+    if (inLayer(owner, "ffi") && !inLayer(dependency, "ffi") &&
+        !inLayer(dependency, "domain") && !inLayer(dependency, "content") &&
+        !inLayer(dependency, "extraction") && !inLayer(dependency, "stages") &&
+        !inLayer(dependency, "effects") && !inLayer(dependency, "filters"))
+        return "ffi may import only ffi, domain, content, extraction, stages, effects and filters project modules";
     if (owner == "filters" || owner.startsWith("filters.")) {
         if (inLayer(dependency, "app") || inLayer(dependency, "cli"))
             return "filters must not import app or cli";
@@ -109,6 +114,14 @@ unittest {
     assert(importRule("extraction.detector", "effects.runner").length != 0);
     assert(importRule("extraction.detector", "std.file").length != 0);
     assert(importRule("effects.runner", "cli").length != 0);
+    assert(importRule("ffi.c_api", "domain.pii_patterns").length == 0);
+    assert(importRule("ffi.c_api", "content.pieces").length == 0);
+    assert(importRule("ffi.c_api", "extraction.contracts").length == 0);
+    assert(importRule("ffi.c_api", "stages.contract").length == 0);
+    assert(importRule("ffi.c_api", "effects.html_tree").length == 0);
+    assert(importRule("ffi.c_api", "filters.mojibake").length == 0);
+    assert(importRule("ffi.c_api", "app").length != 0);
+    assert(importRule("ffi.c_api", "cli").length != 0);
 
     auto fixtureRoot = buildPath(tempDir(), "scrubbed-effects-check-" ~ randomUUID().toString());
     scope(exit) rmdirRecurse(fixtureRoot);

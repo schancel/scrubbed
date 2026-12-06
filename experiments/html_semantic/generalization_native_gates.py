@@ -68,7 +68,7 @@ def test_count(report):
     if not match or not re.search(r"^OK\s*$", report, re.M):
         raise ValueError("resource test suite incomplete, skipped or failed")
     count = int(match[1])
-    if count < 30:  # 24 established native/resource tests + 6 new harness tests
+    if count < 31:  # 24 established native/resource tests + 7 new harness tests
         raise ValueError("missing resource gate coverage")
     return count
 

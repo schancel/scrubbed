@@ -13,7 +13,15 @@
 		"mkdir -p .dub/thrift",
 		"$DC -lib -O -oq -Ithird_party -od=.dub/thrift/obj -of=.dub/thrift/libthrift_compact.a third_party/thrift/base.d third_party/thrift/internal/endian.d third_party/thrift/protocol/base.d third_party/thrift/protocol/compact.d third_party/thrift/transport/base.d third_party/thrift/transport/memory.d"
 	],
-	"sourceFiles": [".dub/thrift/libthrift_compact.a", ".dub/zstd/libzstd_compress.a", ".dub/zstd/libzstd_decompress.a"],
+	"sourceFiles": [
+        ".dub/thrift/obj/thrift.base.o",
+        ".dub/thrift/obj/thrift.internal.endian.o",
+        ".dub/thrift/obj/thrift.protocol.base.o",
+        ".dub/thrift/obj/thrift.protocol.compact.o",
+        ".dub/thrift/obj/thrift.transport.base.o",
+        ".dub/thrift/obj/thrift.transport.memory.o",
+        ".dub/zstd/libzstd_compress.a", ".dub/zstd/libzstd_decompress.a"
+    ],
 	"configurations": [
 		{
 			"name": "library",

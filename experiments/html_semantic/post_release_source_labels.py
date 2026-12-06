@@ -8,6 +8,10 @@ extractor observations.
 """
 from __future__ import annotations
 
+import base64
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
+
 
 BLOCK = frozenset({
     'address', 'article', 'aside', 'blockquote', 'dd', 'div', 'dl', 'dt', 'fieldset',
@@ -64,10 +68,74 @@ def replace_table_cell_labels(root, structure):
         rows = nodes[0].xpath('./tr|./thead/tr|./tbody/tr|./tfoot/tr')
         if len(rows) != len(table['rows']):
             raise ValueError('source table rows changed')
-        for row, labelled in zip(rows, table['rows']):
+        occupied = set()
+        updates = []
+        for row_index, (row, labelled) in enumerate(zip(rows, table['rows'])):
             cells = row.xpath('./td|./th')
             if len(cells) != len(labelled):
                 raise ValueError('source table physical cells changed')
+            column = 0
             for cell, label in zip(cells, labelled):
-                label['text'] = cell_text(cell)
+                while (row_index, column) in occupied:
+                    column += 1
+                row_span = int(cell.get('rowspan', '1'))
+                column_span = int(cell.get('colspan', '1'))
+                if not (1 <= row_span <= 128 and 1 <= column_span <= 128):
+                    raise ValueError('unsupported source table span')
+                geometry = dict(row=row_index, column=column, rowspan=row_span,
+                                colspan=column_span, header=cell.tag == 'th')
+                if any(label.get(k) != v for k, v in geometry.items()):
+                    raise ValueError('source table geometry changed')
+                area = {(r, c) for r in range(row_index, row_index + row_span)
+                        for c in range(column, column + column_span)}
+                if occupied & area:
+                    raise ValueError('overlapping source cell span')
+                occupied.update(area)
+                column += column_span
+                updates.append((label, cell_text(cell)))
+        for label, text in updates:
+            label['text'] = text
     return structure
+
+
+
+def meaningful_lazy_images(root, structure):
+    """Separate explicit, independently corroborated lazy src from raw src gold.
+
+    Require a visible figure image, a one-pixel empty SVG placeholder, same
+    explicit HTTPS source in data-src and width-qualified data-srcset, and
+    a raw image already in the editorial structure labels. Never fetch a URL.
+    """
+    raw_images = [(x.get('src'), x.get('alt', '')) for x in structure.get('images', [])]
+    out = []
+    for image in root.xpath('//figure//img[@data-src and @data-srcset]'):
+        if not all(source_visible(n) for n in [image, *image.iterancestors()]):
+            continue
+        placeholder = image.get('src', '')
+        raw_key = (placeholder, image.get('alt', ''))
+        if raw_key not in raw_images or 'lazyload' not in image.get('class', '').split():
+            continue
+        prefix = 'data:image/svg+xml;base64,'
+        if not placeholder.startswith(prefix) or len(placeholder) > 256:
+            continue
+        try:
+            svg = ElementTree.fromstring(base64.b64decode(placeholder[len(prefix):], validate=True))
+            if (svg.tag != '{http://www.w3.org/2000/svg}svg' or len(svg) or
+                (svg.text or '').strip() or svg.attrib != {'width': '1', 'height': '1'}):
+                continue
+            src = image.get('data-src')
+            parts = urlsplit(src)
+            if parts.scheme != 'https' or not parts.hostname or parts.username or parts.password:
+                continue
+            entries = [x.strip().split() for x in image.get('data-srcset').split(',')]
+            if any(len(x) != 2 or not x[1].endswith('w') or not x[1][:-1].isdigit() or
+                   int(x[1][:-1]) < 1 for x in entries):
+                continue
+            if sum(x[0] == src for x in entries) != 1:
+                continue
+        except (ValueError, ElementTree.ParseError):
+            continue
+        raw_images.remove(raw_key)
+        out.append(dict(xpath=image.getroottree().getpath(image), raw_src=placeholder,
+                        meaningful_src=src, alt=raw_key[1], evidence='explicit-lazy-srcset-width'))
+    return out

@@ -1,6 +1,7 @@
 import unittest
+import base64
 from lxml import html
-from post_release_source_labels import cell_text, replace_table_cell_labels
+from post_release_source_labels import cell_text, replace_table_cell_labels, meaningful_lazy_images
 
 
 class SourceCellLabels(unittest.TestCase):
@@ -24,6 +25,29 @@ class SourceCellLabels(unittest.TestCase):
         text['tables'][0]['rows'][0].append({'text':'unexpected'})
         with self.assertRaises(ValueError):
             replace_table_cell_labels(root.getroottree(), text)
+
+
+    def test_same_count_changed_geometry_rejected(self):
+        root = html.fromstring('<table><tr><td colspan="2">A</td></tr></table>')
+        structure = {'tables':[{'xpath':'/html/body/table','rows':[[{'row':0,'column':0,'rowspan':1,'colspan':2,'header':True,'text':'A'}]]}]}
+        with self.assertRaises(ValueError):
+            replace_table_cell_labels(root.getroottree(), structure)
+        structure['tables'][0]['rows'][0][0]['header'] = False
+        structure['tables'][0]['rows'][0][0]['colspan'] = 1
+        with self.assertRaises(ValueError):
+            replace_table_cell_labels(root.getroottree(), structure)
+
+    def test_lazy_label_requires_independent_positive(self):
+        placeholder = 'data:image/svg+xml;base64,' + base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>').decode()
+        image = f'<img class="lazyload" src="{placeholder}" data-src="https://example.test/a.jpg" data-srcset="https://example.test/a.jpg 100w, https://example.test/b.jpg 200w" alt="A">'
+        structure = {'images':[{'src':placeholder,'alt':'A'}]}
+        root = html.fromstring('<figure>'+image+'</figure>')
+        rows = meaningful_lazy_images(root.getroottree(), structure)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['meaningful_src'], 'https://example.test/a.jpg')
+        self.assertEqual(structure['images'][0]['src'], placeholder)
+        for wrong in ('<div>'+image+'</div>', '<figure hidden>'+image+'</figure>', '<figure>'+image.replace('a.jpg 100w','c.jpg 100w')+'</figure>'):
+            self.assertEqual(meaningful_lazy_images(html.fromstring(wrong).getroottree(), structure), [])
 
 
 if __name__ == '__main__':

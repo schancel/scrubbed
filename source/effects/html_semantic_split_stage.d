@@ -2002,13 +2002,22 @@ unittest {
         auto evidence=parseJSON(sectionPayload(after[0].payload,ownershipRegionSectionV1));
         assert(evidence["role"].str=="other" && evidence["tables"].array.length==1 &&
             evidence["tables"][0]["status"].str=="complete" && evidence["tables"][0]["anchors"].array.length==4);
-        auto inactive=page.replace(table,"<div role='tabpanel'>"~table~"</div>");
-        auto negativeBase=runCompiledJob(input(inactive),oldPlan);
-        auto negative=runCompiledJob(input(inactive),columnPlan);
-        assert(negativeBase.length==1 && negative.length==1 &&
-            negativeBase[0].kind==EventKind.emitted && negative[0].kind==EventKind.emitted);
-        assert(negativeBase[0].payload.content.copy==negative[0].payload.content.copy);
-        assert(sectionPayload(negativeBase[0].payload,ownershipRegionSectionV1)==
-            sectionPayload(negative[0].payload,ownershipRegionSectionV1));
+        foreach(inactive; [
+            page.replace(table,"<div role='tabpanel'>"~table~"</div>"),
+            page.replace(table,"<dialog open>"~table~"</dialog>"),
+            page.replace(table,"<div popover>"~table~"</div>"),
+            page.replace(table,"<div class='right-column'>"~table~"</div>"),
+            page.replace(table,"<div class='related-content'>"~table~"</div>"),
+            page.replace(table,"<div aria-label='Related content'>"~table~"</div>"),
+            page.replace("<td>14</td>","<td><span role='checkbox'>14</span></td>")
+        ]) {
+            auto negativeBase=runCompiledJob(input(inactive),oldPlan);
+            auto negative=runCompiledJob(input(inactive),columnPlan);
+            assert(negativeBase.length==1 && negative.length==1 &&
+                negativeBase[0].kind==EventKind.emitted && negative[0].kind==EventKind.emitted);
+            assert(negativeBase[0].payload.content.copy==negative[0].payload.content.copy);
+            assert(sectionPayload(negativeBase[0].payload,ownershipRegionSectionV1)==
+                sectionPayload(negative[0].payload,ownershipRegionSectionV1));
+        }
     }
 }

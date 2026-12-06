@@ -593,8 +593,23 @@ package bool expandSelectedDocumentSupportFromFacts(const ref HtmlTree source,
             if (token(attribute(node,"role"),role)) return true;
         foreach (marker; ["tab", "tabs", "tabpanel", "tab-panel", "tab_panel", "tab-content", "tab_content",
                 "tab-pane", "tab_pane", "page-tabs", "page_tabs", "collapse", "collapsed", "hidden",
-                "is-hidden", "visually-hidden", "sr-only", "display-none"])
+                "is-hidden", "visually-hidden", "sr-only", "display-none", "d-none",
+                "side-col", "side_col", "side-column", "side_column", "sidebar", "right-col", "right_col",
+                "right-column", "right_column", "related-content", "related_content", "related-links",
+                "related-articles", "related_articles", "recommended-content", "recommendations",
+                "sponsored", "advertisement", "popover", "modal", "dialog"])
             if (token(attribute(node,"class"),marker) || token(attribute(node,"id"),marker)) return true;
+        const label=attribute(node,"aria-label");
+        foreach (marker; ["sidebar","related","recommended","recommendations","sponsored","advertisement"])
+            if (token(label,marker)) return true;
+        if (token(label,"column") && (token(label,"side") || token(label,"right"))) return true;
+        foreach (tag; ["dialog","summary","object","embed","canvas","video","audio","label"])
+            if (node.name==tag) return true;
+        foreach (ref const a; node.attributes)
+            if (a.name=="popover" || a.name=="popovertarget" || a.name=="aria-modal" ||
+                    a.name=="aria-controls" || a.name=="aria-haspopup" || a.name=="contenteditable" ||
+                    a.name=="tabindex" || (a.name=="aria-expanded" && equalAscii(a.value,"false")) ||
+                    (a.name.length>2 && a.name[0..2]=="on")) return true;
         const id = attribute(node,"id");
         if (id.length > 5 && equalAscii(id[0..5],"tabs-")) return true;
         if (node.name == "details") {
@@ -606,9 +621,18 @@ package bool expandSelectedDocumentSupportFromFacts(const ref HtmlTree source,
             if (a.name == "role" && (a.value == "button" || a.value == "switch")) return true;
         return false;
     }
+    bool pathRole(const ref HtmlNode node, bool owner) pure {
+        const role=attribute(node,"role");
+        if (!role.length || (owner && equalAscii(role,"main")) ||
+                (node.name=="table" && equalAscii(role,"table"))) return true;
+        foreach (allowed; ["region","group","document","list","listitem","heading","paragraph","note"])
+            if (equalAscii(role,allowed)) return true;
+        return false;
+    }
     bool allowedPath(size_t i, size_t root) pure {
         for (auto p=i; p!=none; p=source.nodes[p].parentIndex) {
-            if (excluded[p] || blockedPathNode(source,facts,p,root) || ambiguousPresentation(source.nodes[p]))
+            if (excluded[p] || blockedPathNode(source,facts,p,root) || ambiguousPresentation(source.nodes[p]) ||
+                    !pathRole(source.nodes[p],p==root))
                 return false;
             if (p==root) return true;
         }
@@ -652,7 +676,8 @@ package bool expandSelectedDocumentSupportFromFacts(const ref HtmlTree source,
             scopePresent(source.nodes[owner]) || articleOwner(source.nodes[owner]) ||
             !allowedPath(originalRoot,owner)) return false;
     for (size_t p=owner; p!=none; p=source.nodes[p].parentIndex)
-        if (excluded[p] || blockedPathNode(source,facts,p,owner) || ambiguousPresentation(source.nodes[p])) return false;
+        if (excluded[p] || blockedPathNode(source,facts,p,owner) || ambiguousPresentation(source.nodes[p]) ||
+                !pathRole(source.nodes[p],p==owner)) return false;
     const end = facts.nodes[owner].subtreeEnd;
     // A document landmark with another explicit article/typed editorial
     // region is not authority to join that independent publication.
@@ -687,6 +712,18 @@ package bool expandSelectedDocumentSupportFromFacts(const ref HtmlTree source,
             if (p==owner) break;
         }
     }
+    bool tableRole(const ref HtmlNode node) pure {
+        auto role=attribute(node,"role");
+        if (!role.length) return true;
+        if (node.name=="table") return equalAscii(role,"table");
+        if (node.name=="tr") return equalAscii(role,"row");
+        if (node.name=="thead" || node.name=="tbody" || node.name=="tfoot") return equalAscii(role,"rowgroup");
+        if (node.name=="th") return equalAscii(role,"columnheader") || equalAscii(role,"rowheader");
+        if (node.name=="td") return equalAscii(role,"cell");
+        if (node.name=="a") return equalAscii(role,"link");
+        if (node.name=="img") return equalAscii(role,"img");
+        return false; // arbitrary interactive or foreign roles cannot lend support authority
+    }
     bool nativeDataTable(size_t root) pure {
         const role=attribute(source.nodes[root],"role");
         if (role.length && role!="table") return false;
@@ -699,9 +736,7 @@ package bool expandSelectedDocumentSupportFromFacts(const ref HtmlTree source,
             if (retained[i] || excluded[i] || blockedPathNode(source,facts,i,owner) ||
                     ambiguousPresentation(node) || (i!=root && node.name=="table")) return false;
             if (node.kind!=HtmlNodeKind.element) continue;
-            foreach (ref const a; node.attributes)
-                if (a.name=="contenteditable" || a.name=="aria-haspopup" ||
-                        (a.name.length>2 && a.name[0..2]=="on")) return false;
+            if (!tableRole(node)) return false;
             if (node.name=="caption" && node.parentIndex==root && facts.nodes[i].visibleTextBytes)
                 caption = true;
             if (node.name=="tr") {
@@ -1113,6 +1148,15 @@ unittest {
         mainPage.replace(data,"<div itemscope itemtype='https://schema.org/Product'>"~data~"</div>"),
         mainPage.replace(data,"<article>"~data~"</article>"),
         mainPage.replace(data,"<details>"~data~"</details>"),
+        mainPage.replace(data,"<dialog open>"~data~"</dialog>"),
+        mainPage.replace(data,"<div popover>"~data~"</div>"),
+        mainPage.replace(data,"<div class='side-col'>"~data~"</div>"),
+        mainPage.replace(data,"<div class='right_column'>"~data~"</div>"),
+        mainPage.replace(data,"<div class='related-content'>"~data~"</div>"),
+        mainPage.replace(data,"<div aria-label='Related content'>"~data~"</div>"),
+        mainPage.replace(data,"<div role='search'>"~data~"</div>"),
+        mainPage.replace("<td>14</td>","<td><span role='checkbox'>14</span></td>"),
+
         mainPage.replace("<table>","<table role='presentation'>"),
         mainPage.replace("<th>Depth</th>","<td>Depth</td>").replace("<th>Count</th>","<td>Count</td>"),
         mainPage~"<main>Conflicting source owner</main>",

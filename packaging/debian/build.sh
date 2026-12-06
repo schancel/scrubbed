@@ -141,7 +141,7 @@ while IFS= read -r -d '' member; do
     rel=${member#"$pkgtree"/}
     case "$rel" in
         scrubbed|SHA256SUMS|THIRD_PARTY_NOTICES.md|completions/*|LICENSE) continue ;;
-        third_party/*)
+        third_party/*|parquet-d/third_party/*)
             dest="$docdir/$rel"
             mkdir -p "$(dirname "$dest")"
             install -m 0644 "$member" "$dest"

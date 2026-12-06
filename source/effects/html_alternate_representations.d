@@ -54,6 +54,9 @@ struct AlternateEvidence {
     size_t sourcePageCanonicalNode = size_t.max; // self-declared page identity, not trusted URL or DOM ownership
     string sourceObjectType; // explicit typed schema object for additional canonical-bound bodies
     bool decodedSerializedComparison; // exact raw-span textual witness only; not source markup equivalence
+    size_t sourceControlModuleNode = size_t.max; // independently declared UI relation, no article-owner inference
+    size_t sourceControlTriggerNode = size_t.max;
+    size_t sourceControlContainerNode = size_t.max;
 }
 
 struct AlternateEvidenceResult {
@@ -491,6 +494,160 @@ private bool trackerPath(const ref HtmlTree tree, const ref SemanticAnalysis a,
     return trackerScopePath(tree,a,at,scope_,hidden);
 }
 
+/// Exact linked UI protocol, separately from article ownership. Beaver
+/// Button's source module identifies the trigger and inline lightbox using
+/// a common module token. Class names alone never authorize this record:
+/// require explicit interactive/ARIA semantics and a unique physical
+/// source relation. This does not authorize primary rerouting.
+private struct UiControlProof {
+    size_t moduleNode = size_t.max, triggerNode = size_t.max, containerNode = size_t.max;
+    size_t evidenceRoot = size_t.max;
+    bool valid;
+}
+
+private bool exactClassToken(const ref HtmlNode n, string wanted) pure {
+    auto value = attribute(n,"class");
+    size_t i;
+    while (i < value.length) {
+        while (i < value.length && asciiWhite(value[i])) ++i;
+        size_t end=i;
+        while (end < value.length && !asciiWhite(value[end])) ++end;
+        if (value[i .. end]==wanted) return true;
+        i=end;
+    }
+    return false;
+}
+
+private string buttonModuleToken(const ref HtmlNode n) pure {
+    import std.algorithm.searching : startsWith;
+    auto value=attribute(n,"class");
+    string result;
+    size_t i;
+    while (i<value.length) {
+        while (i<value.length && asciiWhite(value[i])) ++i;
+        size_t end=i;
+        while (end<value.length && !asciiWhite(value[end])) ++end;
+        auto part=value[i .. end];
+        if (part.startsWith("fl-node-")) {
+            if (result.length || part.length < 14 || part.length > 72) return null;
+            foreach (c; part[8 .. $])
+                if (!((c>='a'&&c<='z')||(c>='0'&&c<='9'))) return null;
+            result=part;
+        }
+        i=end;
+    }
+    return result;
+}
+
+private bool typedUiMarkup(const ref HtmlNode n) pure {
+    return hasAttribute(n,"itemscope") || hasAttribute(n,"itemtype") ||
+        hasAttribute(n,"itemprop") || hasAttribute(n,"contenteditable") ||
+        hasAttribute(n,"form");
+}
+
+private UiControlProof linkedUiControl(const ref HtmlTree tree, const ref SemanticAnalysis a,
+        size_t at, ref size_t checks) pure {
+    UiControlProof proof;
+    const ref control=tree.nodes[at];
+    if (control.name!="textarea" || typedUiMarkup(control) ||
+            hasAttribute(control,"name") || hasAttribute(control,"required") ||
+            hasAttribute(control,"disabled")) return proof;
+    // Find one enclosing module and one enclosing declared inline content
+    // shell; the inner republish role must be inside that shell.
+    for (size_t p=tree.nodes[at].parentIndex; p!=size_t.max; p=tree.nodes[p].parentIndex) {
+        const ref n=tree.nodes[p];
+        if (exactClassToken(n,"republish-popup") && proof.evidenceRoot==size_t.max)
+            proof.evidenceRoot=p;
+        if (exactClassToken(n,"fl-button-lightbox-content")) {
+            if (proof.containerNode!=size_t.max) return proof;
+            proof.containerNode=p;
+        }
+        if (exactClassToken(n,"fl-module-button")) {
+            if (proof.moduleNode!=size_t.max) return proof;
+            proof.moduleNode=p;
+        }
+    }
+    if (proof.moduleNode==size_t.max || proof.containerNode==size_t.max ||
+            proof.evidenceRoot==size_t.max ||
+            !inside(a,proof.containerNode,proof.moduleNode) ||
+            !inside(a,proof.evidenceRoot,proof.containerNode)) return proof;
+    const ref mod=tree.nodes[proof.moduleNode];
+    const ref box=tree.nodes[proof.containerNode];
+    if (mod.name!="div" || box.name!="div" || !exactClassToken(mod,"fl-module") ||
+            !exactClassToken(mod,"republish-popup") || !exactClassToken(box,"mfp-hide") ||
+            typedUiMarkup(mod) || typedUiMarkup(box) ||
+            attribute(box,"style").length || hasAttribute(box,"inert")) return proof;
+    const ariaHidden=attribute(box,"aria-hidden");
+    if (ariaHidden.length && !asciiEqualIgnoreCase(ariaHidden,"true")) return proof;
+    const id=buttonModuleToken(mod);
+    if (!id.length || buttonModuleToken(box)!=id) return proof;
+    if (enclosingSourceArticle(tree,a,proof.moduleNode)!=size_t.max ||
+            independentArticle(tree,a,proof.moduleNode) ||
+            !ownedPath(tree,a,proof.moduleNode,false,false,true)) return proof;
+    // The exact source path, including its module's ancestors, may not
+    // be a reader, foreign object or separate active form. Only the
+    // identified inactive lightbox shell may claim native hidden state.
+    for (size_t p=at; p!=proof.moduleNode; p=tree.nodes[p].parentIndex) {
+        const ref n=tree.nodes[p];
+        if (typedUiMarkup(n) || trackerForeign(n) ||
+                a.nodes[p].has(SemanticNodeFlag.discussion) ||
+                a.nodes[p].has(SemanticNodeFlag.reply) ||
+                a.nodes[p].has(SemanticNodeFlag.nav) ||
+                a.nodes[p].has(SemanticNodeFlag.chrome) ||
+                (explicitHidden(n) && p!=proof.containerNode) ||
+                independentArticle(tree,a,p) ||
+                (p!=at && n.name=="textarea")) return proof;
+    }
+    // Limit expensive global token checks across documents with many
+    // plausible malformed widgets. Optional proof abstains, not raw
+    // evidence truncation or a stronger route.
+    if (checks>=maxAlternateRepresentations) return proof;
+    ++checks;
+    size_t occurrences;
+    foreach (i,ref const n; tree.nodes) {
+        if (n.kind!=HtmlNodeKind.element || !exactClassToken(n,id)) continue;
+        if (++occurrences>3) return proof;
+        if (i==proof.moduleNode || i==proof.containerNode) continue;
+        if (proof.triggerNode!=size_t.max || !inside(a,i,proof.moduleNode) ||
+                inside(a,i,proof.containerNode) || !exactClassToken(n,"fl-button-lightbox") ||
+                buttonModuleToken(n)!=id || typedUiMarkup(n) || explicitHidden(n) ||
+                a.nodes[i].has(SemanticNodeFlag.discussion) || a.nodes[i].has(SemanticNodeFlag.reply) ||
+                a.nodes[i].has(SemanticNodeFlag.nav) || a.nodes[i].has(SemanticNodeFlag.chrome) ||
+                marker(n,"advertising") || marker(n,"commentlist") || marker(n,"related") ||
+                hasAttribute(n,"aria-controls") || hasAttribute(n,"data-target") ||
+                hasAttribute(n,"data-mfp-src") || attribute(n,"href").length || hasAttribute(n,"disabled") ||
+                asciiEqualIgnoreCase(attribute(n,"aria-disabled"),"true") ||
+                !asciiEqualIgnoreCase(attribute(n,"aria-haspopup"),"dialog")) return proof;
+        import std.algorithm.searching : startsWith;
+        foreach (ref const att; n.attributes)
+            if (att.name.startsWith("on")) return proof; // a conflicting explicit event target is not this protocol
+        const expanded=attribute(n,"aria-expanded");
+        if (expanded.length && !asciiEqualIgnoreCase(expanded,"false")) return proof;
+        bool button=(n.name=="a" && asciiEqualIgnoreCase(attribute(n,"role"),"button") &&
+                     attribute(n,"tabindex")=="0") ||
+                    (n.name=="button" && asciiEqualIgnoreCase(attribute(n,"type"),"button") &&
+                     (!attribute(n,"role").length || asciiEqualIgnoreCase(attribute(n,"role"),"button")));
+        if (!button) return proof;
+        for (size_t p=n.parentIndex; p!=proof.moduleNode; p=tree.nodes[p].parentIndex)
+            if (typedUiMarkup(tree.nodes[p]) || trackerForeign(tree.nodes[p]) ||
+                    explicitHidden(tree.nodes[p]) || a.nodes[p].has(SemanticNodeFlag.discussion) ||
+                    a.nodes[p].has(SemanticNodeFlag.reply) || a.nodes[p].has(SemanticNodeFlag.nav) ||
+                    a.nodes[p].has(SemanticNodeFlag.chrome) || independentArticle(tree,a,p)) return proof;
+        proof.triggerNode=i;
+    }
+    if (occurrences!=3 || proof.triggerNode==size_t.max) return proof;
+    // Distinct raw fields or other active edit/form controls are not the
+    // reviewed one-field copy popup source protocol.
+    foreach (i; proof.containerNode+1 .. a.nodes[proof.containerNode].subtreeEnd) {
+        const ref n=tree.nodes[i];
+        if (n.kind==HtmlNodeKind.element &&
+                ((n.name=="textarea" && i!=at) || n.name=="form" || n.name=="input" || n.name=="select"))
+            return proof;
+    }
+    proof.valid=true;
+    return proof;
+}
+
 /// Normalize whitespace only, without case folding, Unicode format control
 /// stripping, punctuation removal, or transliteration.
 private string normalize(string value) pure {
@@ -515,6 +672,7 @@ private struct Paragraph {
 private struct Projection {
     Paragraph[] paragraphs;
     bool incomplete;
+    size_t observedParagraphs, observedTextBytes;
 }
 
 /// Deliberately narrow authoring-grammar proof, not a replacement HTML
@@ -673,7 +831,7 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
     Outer[] outer;
     size_t opaqueOuter;
     size_t begin;
-    bool inParagraph, paragraphOpaque;
+    bool inParagraph, paragraphOpaque, paragraphNested;
     size_t p;
     static bool knownInline(string name) pure {
         foreach (n; ["a","span","em","strong","b","i","u","s","small","sub","sup","mark","abbr","cite","q"])
@@ -731,8 +889,9 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
         }
         if (asciiEqualIgnoreCase(name,"p")) {
             if (!closing) {
-                if (inParagraph) { outp.incomplete = true; paragraphOpaque = true; }
+                if (inParagraph) { outp.incomplete = true; paragraphOpaque = true; paragraphNested=true; }
                 else {
+                    paragraphNested=false;
                     inParagraph = true; begin = tagStart; text = appender!string;
                     paragraphOpaque = suspiciousAttributes || opaqueOuter; stack.length = 0;
                 }
@@ -740,6 +899,11 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
                 if (!inParagraph) { outp.incomplete = true; continue; }
                 if (decodedMarkup && suspiciousAttributes) paragraphOpaque = true;
                 auto normalized = normalize(text.data);
+                if (!paragraphNested && !stack.length && normalized.length &&
+                        outp.observedParagraphs < maxAlternateParagraphs) {
+                    ++outp.observedParagraphs;
+                    outp.observedTextBytes += normalized.length;
+                }
                 if (paragraphOpaque || stack.length) outp.incomplete = true;
                 if (normalized.length && !paragraphOpaque && !stack.length) {
                     if (outp.paragraphs.length >= maxAlternateParagraphs) { outp.incomplete = true; break; }
@@ -808,6 +972,12 @@ private Projection paragraphProjection(string payload, bool decodedMarkup = fals
     }
     if (inParagraph || outer.length) outp.incomplete = true;
     return outp;
+}
+
+private bool substantialUiPayload(string raw) pure {
+    if (raw.length<256) return false;
+    auto shape=paragraphProjection(raw);
+    return shape.observedParagraphs>=2 && shape.observedTextBytes>=200;
 }
 
 /// For plain articleBody values only, preserve original payload ranges.
@@ -1365,12 +1535,12 @@ private bool compatibleFacts(const ref HtmlTree source, const ref SemanticAnalys
 package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref HtmlTree source,
         const ref SemanticAnalysis analysis, scope const size_t[] editorialRoots,
         bool generalizeDeclaredControls = false, bool generalizeStructuredBodies = false,
-        bool corroborateMarkupEntities = false) pure {
+        bool corroborateMarkupEntities = false, bool generalizeUiControls = false) pure {
     AlternateEvidenceResult result;
     if (!compatibleFacts(source,analysis)) return result;
     if (editorialRoots.length > maxAlternateEditorialRoots) { result.limitExceeded = true; return result; }
     result.valid = true;
-    size_t total, jsonScanned;
+    size_t total, jsonScanned, uiChecks;
     WitnessGroup[] groups, strictGroups;
     bool compared, strictCompared, trackerScanned, canonicalScanned;
     TrackerScope tracker;
@@ -1378,7 +1548,8 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
     bool add(AlternateRepresentationKind kind, size_t node, size_t role, size_t ordinal, string raw,
             bool presentationHidden = false, bool protectedRoute = false,
             size_t declaredOwner = size_t.max, bool plainText = false,
-            size_t canonicalNode = size_t.max, string objectType = null) pure {
+            size_t canonicalNode = size_t.max, string objectType = null,
+            UiControlProof ui = UiControlProof.init) pure {
         if (!raw.length) return true;
         if (raw.length > maxAlternatePayloadBytes || raw.length > maxAlternateAggregateBytes-total ||
                 result.records.length >= maxAlternateRepresentations) return false;
@@ -1392,8 +1563,13 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
         rec.plainTextPayload = plainText;
         rec.sourcePageCanonicalNode = canonicalNode;
         rec.sourceObjectType = objectType;
+        if (ui.valid) {
+            rec.sourceControlModuleNode=ui.moduleNode;
+            rec.sourceControlTriggerNode=ui.triggerNode;
+            rec.sourceControlContainerNode=ui.containerNode;
+        }
         rec.sourceArticleRoot = rec.declaredPostIdentifier ? declaredOwner :
-            canonicalNode != size_t.max ? size_t.max : enclosingSourceArticle(source,analysis,role);
+            (canonicalNode != size_t.max || ui.valid) ? size_t.max : enclosingSourceArticle(source,analysis,role);
         if (rec.declaredPostIdentifier) {
             // Exact owner is already known by a source declaration. Do not
             // lend a different selected editorial root even as comparison.
@@ -1438,14 +1614,19 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
             auto role = size_t.max;
             bool presentationHidden, protectedRoute, plainText;
             size_t declaredOwner = size_t.max;
+            UiControlProof ui;
+            bool legacySource;
             if (trackerClaim) {
                 if (!trackerScanned) { tracker = trackerScope(source,analysis); trackerScanned = true; }
                 if (!trackerPath(source,analysis,at,tracker,presentationHidden)) continue;
                 role = tracker.modal; declaredOwner = tracker.owner; plainText = at == tracker.plainText;
             } else {
                 role = roleRoot(source,at);
-                if (role == size_t.max || !republishSourcePath(source,analysis,at,role,presentationHidden)) continue;
+                legacySource = role != size_t.max &&
+                    republishSourcePath(source,analysis,at,role,presentationHidden);
                 protectedRoute = presentationHidden; // old reviewed path exclusively
+                if (generalizeUiControls) ui=linkedUiControl(source,analysis,at,uiChecks);
+                if (!legacySource && !ui.valid) continue;
             }
             auto raw = appender!string;
             bool plain = true;
@@ -1460,8 +1641,18 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
             if (!plain) continue;
             import std.algorithm.searching : canFind;
             if (!plainText && (!raw.data.canFind('<') || !raw.data.canFind('>'))) continue; // no serialized representation claim
+            if (ui.valid) {
+                if (substantialUiPayload(raw.data)) {
+                    role=ui.evidenceRoot;
+                    presentationHidden=true;
+                    protectedRoute=false;
+                } else {
+                    ui=UiControlProof.init;
+                    if (!legacySource) continue;
+                }
+            }
             if (!add(AlternateRepresentationKind.republishControl,at,role,0,raw.data,presentationHidden,
-                    protectedRoute,declaredOwner,plainText)) {
+                    protectedRoute,declaredOwner,plainText,size_t.max,null,ui)) {
                 result.limitExceeded = true; result.records = null; return result;
             }
         } else {
@@ -1508,9 +1699,9 @@ package AlternateEvidenceResult collectAlternateRepresentationsTrusted(const ref
 /// Internal effects stage may share its verified same-parse facts.
 AlternateEvidenceResult collectAlternateRepresentations(const ref HtmlTree source,
         scope const size_t[] editorialRoots, bool generalizeDeclaredControls = false, bool generalizeStructuredBodies = false,
-        bool corroborateMarkupEntities = false) pure {
+        bool corroborateMarkupEntities = false, bool generalizeUiControls = false) pure {
     auto analysis = analyzeSemanticHtml(source);
-    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots,generalizeDeclaredControls,generalizeStructuredBodies,corroborateMarkupEntities);
+    return collectAlternateRepresentationsTrusted(source,analysis,editorialRoots,generalizeDeclaredControls,generalizeStructuredBodies,corroborateMarkupEntities,generalizeUiControls);
 }
 
 private string quoted(string value) pure {
@@ -1552,6 +1743,12 @@ string encodeAlternateRepresentationEvidence(const ref AlternateEvidenceResult r
         }
         if (r.plainTextPayload) b.put(",\"payloadFormat\":\"plainText\"");
         if (r.decodedSerializedComparison) b.put(",\"comparisonMethod\":\"decodedSerializedText\"");
+        if (r.sourceControlModuleNode!=size_t.max) {
+            b.put(",\"sourceControlEvidence\":\"declaredUiControl\",\"sourceControlModuleNode\":");
+            b.put(to!string(r.sourceControlModuleNode));
+            b.put(",\"sourceControlTriggerNode\":"); b.put(to!string(r.sourceControlTriggerNode));
+            b.put(",\"sourceControlContainerNode\":"); b.put(to!string(r.sourceControlContainerNode));
+        }
         b.put(",\"projectionIncomplete\":"); b.put(r.projectionIncomplete ? "true" : "false");
         b.put(",\"presentationHidden\":"); b.put(r.presentationHidden ? "true" : "false");
         b.put(",\"payload\":"); b.put(quoted(r.payload));
@@ -1935,4 +2132,60 @@ unittest {
         assert(!paragraphProjection("<p>Visible " ~ bad ~ " text.</p>",true).paragraphs.length);
     assert(!paragraphProjection("<p><a href='x'><a href='y'>Nested.</a></a></p>",true).paragraphs.length);
     assert(paragraphProjection("<p>فارسی&zwnj;متن &#x2014; العربية&rlm;</p>",true).paragraphs.length==1);
+}
+
+unittest {
+    import effects.html_tree : parseHtml;
+    import std.array : replace;
+    enum p1="Substantial source paragraph one preserves the independent published text and source attribution in the serialized copy control without merging it.";
+    enum p2="Substantial source paragraph two preserves another meaningful source observation while the unclassified visible article remains separate.";
+    enum raw="<div class='source'> <p>" ~ p1 ~ "</p><p>" ~ p2 ~ p1 ~ "</p><p>Correction remains.</p></div>";
+    enum moduleStart="<div class='fl-module fl-module-button fl-node-a1b2c3d4 republish-popup'>";
+    enum trigger="<a class='fl-button fl-button-lightbox fl-node-a1b2c3d4' role='button' tabindex='0' aria-haspopup='dialog'></a>";
+    enum lightbox="<div class='fl-node-a1b2c3d4 fl-button-lightbox-content mfp-hide'><div class='republish-popup'>";
+    auto build(string payload) {
+        return moduleStart ~ trigger ~ lightbox ~ "<textarea class='form-control'>" ~
+            payload.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;") ~ "</textarea></div></div></div>";
+    }
+    auto source=build(raw);
+    auto parsed=parseHtml(cast(const(ubyte)[])source);
+    auto old=collectAlternateRepresentations(parsed.tree,cast(size_t[])[]).records[0];
+    assert(old.payload==raw && !old.presentationHidden);
+    // New source-protocol relationship, not physical or inferred editorial ownership.
+    auto candidate=collectAlternateRepresentations(parsed.tree,cast(size_t[])[],false,false,false,true).records[0];
+    assert(candidate.presentationHidden && candidate.sourceArticleRoot==size_t.max && !candidate.protectedRoutingEligible);
+    assert(candidate.payload==old.payload && candidate.evidenceRoot==old.evidenceRoot &&
+        candidate.sourceControlModuleNode!=size_t.max && candidate.sourceControlTriggerNode!=size_t.max &&
+        candidate.sourceControlContainerNode!=size_t.max);
+    auto evidence=collectAlternateRepresentations(parsed.tree,cast(size_t[])[],false,false,false,true);
+    auto wire=encodeAlternateRepresentationEvidence(evidence);
+    assert(parseJSON(wire)["representations"].array[0]["sourceControlEvidence"].str=="declaredUiControl");
+    bool hasProof(string text) {
+        auto body=parseHtml(cast(const(ubyte)[])text);
+        assert(body.isParsed);
+        auto result=collectAlternateRepresentations(body.tree,cast(size_t[])[],false,false,false,true);
+        foreach (ref const rec; result.records) if (rec.sourceControlModuleNode!=size_t.max) return true;
+        return false;
+    }
+    assert(!hasProof(source.replace("aria-haspopup='dialog'","aria-haspopup='menu'")));
+    assert(!hasProof(source.replace("aria-haspopup='dialog'","aria-haspopup='dialog' aria-expanded='true'")));
+    assert(!hasProof(source.replace("aria-haspopup='dialog'","aria-haspopup='dialog' href='https://other.example/'")));
+    assert(!hasProof(source.replace("aria-haspopup='dialog'","aria-haspopup='dialog' aria-controls='other'")));
+    assert(!hasProof(source.replace("aria-haspopup='dialog'","aria-haspopup='dialog' onclick='other()'")));
+    assert(!hasProof(source.replace("fl-button fl-button-lightbox","fl-button fl-button-lightbox reply")));
+    assert(!hasProof(source.replace("fl-button-lightbox fl-node-a1b2c3d4","fl-button-lightbox fl-node-wrongid1")));
+    assert(!hasProof(source.replace(trigger,trigger ~ trigger)));
+    assert(!hasProof(source ~ "<div class='fl-node-a1b2c3d4'></div>"));
+    assert(!hasProof(source.replace(" mfp-hide","")));
+    assert(!hasProof(source.replace(" mfp-hide"," mfp-hide' aria-hidden='false")));
+    assert(!hasProof(source.replace("fl-button-lightbox-content mfp-hide","fl-button-lightbox-content mfp-hide' style='display:block")));
+    assert(!hasProof(source.replace("class='form-control'","class='form-control' name='editor'")));
+    assert(!hasProof("<article>" ~ source ~ "</article>"));
+    assert(!hasProof("<div class='comments'>" ~ source ~ "</div>"));
+    assert(!hasProof("<div hidden>" ~ source ~ "</div>"));
+    assert(!hasProof(source.replace("class='republish-popup'","class='republish-popup' itemscope itemtype='https://schema.org/Product'")));
+    assert(!hasProof(source.replace("</textarea>","</textarea><input type='text'>")));
+    assert(!hasProof(build("<p>Loading...</p>")));
+    assert(!hasProof(build("<script>opaque source text " ~ p1 ~ p2 ~ "</script>")));
+
 }

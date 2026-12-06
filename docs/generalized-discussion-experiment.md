@@ -98,3 +98,45 @@ primary bytes and native signature, and no new forum classification.
 - Separate new publisher-family validation and final are corpus-owned. Before
   wider activation, prove complete source authority on conventional/detached
   independent families and negatives; absence of fresh labels is not success.
+
+### Residual primary authority and independent replay
+
+The exact package admission marker `5722b49` is true only for a newly admitted
+conventional region. The coordinator's integrated residual guard retries prior
+extraction without generalization when an otherwise valid conventional forum
+would suppress a selected independent residual; other flags and shared parse
+are retained. Exact integrated `ca2f64c59a1dd72e2f13943ae8468be6708d7316` was
+archived and rebuilt, actual authored native fingerprint/primary proof reran
+successfully, all four approved development cohorts reproduced the table above
+exactly. No positive was lost to the residual guard. Full aggregate and exact
+binary hash: `gen-discussion-residual-actual.json`.
+
+Independent corpus owner evaluated exact integrated `18f1211` blind against six
+complete typed discussions/31 replies (one publisher family). Prior and
+generalized paths: count 6/6, identified29/31, exact rendered replies16/31,
+body macro F1 93.094%, rendered visible F1 86.452%, raw75.844%; graph
+corresponding29/31, explicit body exact17/31, author/time29/31, parent6/6,
+zero invalid or false pages. No change; one-family interval unavailable.
+This is a no-regression typed blind cohort, not conventional-family precision.
+Independent final conventionals remain sealed with the corpus owner.
+
+### Separate SMF follow-up — unintegrated
+
+A bounded independent [SMF template research](https://github.com/SimpleMachines/SMF/blob/release-2.1/Themes/default/Display.template.php)
+trial checks topic class, unique moderator form and topic action, exact body
+`msg_` and heading `subject_` namespaces, corroborating post-profile extra
+info and same-source self-permalink. Old 4-page/13-post historical development
+captured no reply under strict same-directory link assumption. Exact source
+pretty-path route differed from its same-origin moderation endpoint; explicit
+message/topic namespace and source origin matching corrected this bounded
+hypothesis without author/time inference. Final guarded trial identified
+13/13, exact11/13, authors13/13, token body F1 100%; rendered visible F1
+67.730%; unknown machine date and root identity preserved. Ten native linked
+modules and authored positive/counterexamples passed. This is historical-only:
+no independent rights/robots-eligible new SMF validation family could be
+collected. Retain branch `experiment/gen-discussion-smf-trial` at `98fb405a17b7c39cd5030747d1811a102b9548aa`
+and aggregate `gen-discussion-smf-unvalidated.json` there as future evidence;
+do not integrate or enable it. Further conventional/attached generalization
+requires newly labelled independent ownership scopes rather than broader CSS
+fallbacks. This is a demonstrated data boundary, not a claim of convergence
+across unsupported forum ecosystems.

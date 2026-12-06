@@ -63,6 +63,19 @@ def write_table(directory, name, mode_specs):
               f"{parse:.3f} | {pair(a,b,'stage_gc_bytes_per_doc',digits=0)} | "
               f"{c['stage_gc_alloc_requests']/c['attempts']:.1f}/{d['stage_gc_alloc_requests']/d['attempts']:.1f} |")
     print()
+    print("Output and allocator normalization (one-worker medians; native requests/bytes are from separate counted binary):")
+    print()
+    print("| Mode | Emitted / quarantined / rejected | Output bytes/attempt | Native alloc requests/attempt | Native realloc requests/attempt | Native requested bytes/attempt | Ordinary GC cycles 1/4 |")
+    print("|---|---:|---:|---:|---:|---:|---:|")
+    for mode, _, _ in mode_specs:
+        a, b, c = normal[mode, 1], normal[mode, 4], costs[mode, 1]
+        print(f"| {mode} | {a['emitted']:.0f}/{a['quarantined']:.0f}/{a['rejected']:.0f} | "
+              f"{a['output_bytes']/a['attempts']:.0f} | "
+              f"{c['stage_lexbor_alloc_requests']/c['attempts']:.1f} | "
+              f"{c['stage_lexbor_realloc_requests']/c['attempts']:.1f} | "
+              f"{c['stage_lexbor_requested_bytes']/c['attempts']:.0f} | "
+              f"{a['gc_cycles']:.0f}/{b['gc_cycles']:.0f} |")
+    print()
     comparisons = {(r["mode"], r["reference"], r["workers"]): r for r in ordinary if r.get("comparison")}
     print("| Candidate/reference | Matched p95 ratio 1/4 | Throughput ratio 1/4 | RSS ratio 1/4 | Stage GC bytes/doc ratio 1/4 | Content/metadata/failed parity |")
     print("|---|---:|---:|---:|---:|---|")

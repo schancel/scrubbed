@@ -59,6 +59,18 @@ Profiles:
   export content. Unclassified fallback, reader discussion, forum, unknown
   and failed events retain structural event identity/status but no content,
   size/hash, raw reason, author or evidence.
+- `licensed-ownership-generalized:v1`: a separate explicit experimental
+  profile retaining the all9 options exactly and adding eight reviewed
+  options: corroborated alternate markup, generalized UI controls,
+  conventional discussion, owned metadata reconciliation, scoped header row
+  support, equivalent editorial ties, complete native lists, and native
+  source lazy images. The ordinary profile's identifier and compiled options
+  do not change. The generalized profile uses the same article-only data
+  permission, child identity, source metadata semantics and native signature
+  stage; even positively recovered reader forums and compatibility fallback
+  prose/lists remain withheld. Changed primary Markdown receives its own exact
+  native signature. No extension/unknown source fields are automatically
+  admitted by new extraction stages.
 
 The licensed projection is **not** a lossless dump of all private events.
 It preserves exact admitted primary content bytes, explicit source title,
@@ -72,7 +84,17 @@ required state column: present (including a genuinely empty value), absent,
 or withheld; their nullable payload and provenance are consistent with that
 state. A region containing source-local author evidence is withheld in full
 if source-author export is not approved. No region or metadata is silently
-rewritten. Unknown wire fields or unsupported region authority are rejected.
+rewritten. Unknown wire fields or unsupported region authority are rejected. The generalized
+profile alone can admit the native `lazyImageReferences` extension on an
+explicitly approved article source-region. Its fixed shape, source ordinals
+and corresponding retained figure/image references, width, inert bounded
+empty SVG placeholder and canonical rendered image destination are checked;
+ordinary links, escaped literals, code and bare URL substring do not
+authorize a witness. Old profiles reject the additional key. This validates
+the scalar and retained-primary consistency of a pinned producer's evidence,
+not independent reachability of the original source tree. Source-region
+permission and independent license/rights review remain required.
+
 Reconstruction returns a DocumentMetadata with only admitted original
 standard fields and approved structured sections; all other extensions,
 metadata sidecars, raw alternate payload, discussion graph, individual

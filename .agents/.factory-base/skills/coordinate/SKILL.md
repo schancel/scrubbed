@@ -11,7 +11,7 @@ Load the tracker from [`.agents/binding`](../../references/load-binding.md) befo
 
 ## Establish the work boundary
 
-Read `AGENTS.md` and only the design or subsystem material relevant to the requested outcome. Before production code, record a compact [solution contract](../../references/solution-contract.md). A direct, well-specified request may serve as most of that contract; do not invent tracker ceremony.
+Read `AGENTS.md` and only the design or subsystem material relevant to the requested outcome. Before production code, record a compact [solution contract](../../references/solution-contract.md). A direct, well-specified request may serve as most of that contract; do not invent tracker ceremony. Apply [proportional contract review](../../references/solution-contract.md#proportional-contract-review).
 
 Do not begin implementation until the outcome, non-goals, affected authority, acceptance evidence, repository, exact base revision, and dependencies are sufficiently explicit. When the durable record changes, the contract includes the [cost-of-reversal](../../references/engineering-judgment.md) answers. New product decisions go through the responsible human; a worker or test result cannot manufacture authority.
 
@@ -21,7 +21,7 @@ Record ownership with the [work-claim protocol](../../references/work-claims.md)
 
 Use [parallel coordination](../../references/parallel-coordination.md) when two or more independently testable workstreams can proceed without concurrent ownership of the same files or semantic boundary. Fan out to `$implement` workers (one worktree each), then join before `$review`. How many at once is this machine and this repo's tests, same ceiling as `$backlog-loop`. Keep work local when decomposition would add more interface negotiation than useful isolation.
 
-The coordinator owns decomposition, shared interface decisions, dependency order, collision checks, integration, and completion evidence. Each delegated worker receives a [task packet](../../references/task-packet.md) with exclusive scope and returns a narrow handoff. Workers must not silently expand across another worker's subsystem or integrate sibling work themselves unless their packet grants that role. Before calling the native delegation mechanism for the active harness, load `.agents/harnesses/<active harness>.md` and resolve each packet's lane through it — a lane written into a packet and never resolved has no effect.
+The coordinator owns decomposition, shared interface decisions, dependency order, collision checks, integration, and completion evidence. Each delegated worker receives a [task packet](../../references/task-packet.md) with exclusive scope and returns a narrow handoff. Workers must not silently expand across another worker's subsystem or integrate sibling work themselves unless their packet grants that role. Register each created workspace under [local workspace state](../../references/local-workspace-state.md) before dispatch. Before dispatch, run the [execution evidence session preflight](../../references/execution-evidence.md); resolve lanes and record attempts as specified in the packet.
 
 Prefer cohesive subsystems with narrow facades, private internals, explicit dependency direction, co-located tests, and boundary-level integration proof. Do not create generic abstractions merely to manufacture parallel tasks.
 
@@ -30,3 +30,5 @@ Prefer cohesive subsystems with narrow facades, private internals, explicit depe
 Workers implement via `$implement`. This skill does not write the feature and does not land.
 
 The integration owner verifies interface compatibility, combines handoffs in dependency order into a clean workspace without merge commits, resolves conflicts with the relevant subsystem owner, and runs affected unit and boundary tests on the combined revision. Worker commits are transport artifacts: squash each accepted feature or fix into its own commit and apply those commits linearly. The combined tip is the candidate. `$review` is the only skill that lands it. Parallel workers finishing their local scopes is not completion by itself.
+
+Handing the candidate to review does not end coordination. After `$review` lands it, the coordinator completes the [post-integration synchronization and cleanup](../../references/work-claims.md#post-integration-synchronization-and-cleanup) before reporting the parent outcome complete. If review does not land the candidate, preserve or release each workspace according to its recorded next action; do not discard recoverable work.

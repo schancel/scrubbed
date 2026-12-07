@@ -1,11 +1,10 @@
 #!/bin/sh
-# Add or remove a git worktree for an issue under .worktrees/issue-N.
+# Add a git worktree for an issue under .worktrees/issue-N.
 # Does not claim, merge, or post comments.
 set -eu
 
 usage() {
     printf 'usage: %s add <issue-number> [base-sha]\n' "$0" >&2
-    printf '       %s remove <issue-number>\n' "$0" >&2
     exit 2
 }
 
@@ -25,13 +24,12 @@ case $ACTION in
         BASE=${3:-HEAD}
         mkdir -p "$ROOT/.worktrees"
         git worktree add -b "$BRANCH" "$DIR" "$BASE" >&2
+        printf 'Register the local workspace record before editing or dispatching: .agents/references/local-workspace-state.md\n' >&2
         printf '%s\n' "$DIR"
         ;;
     remove)
-        if git worktree list --porcelain | grep -q "^worktree $DIR\$"; then
-            git worktree remove --force "$DIR"
-        fi
-        git branch -d "$BRANCH" 2>/dev/null || git branch -D "$BRANCH" 2>/dev/null || true
+        printf 'ERROR: removal requires the coordinator cleanup protocol; refusing destructive local cleanup\n' >&2
+        exit 2
         ;;
     *) usage ;;
 esac

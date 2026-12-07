@@ -390,6 +390,31 @@ jobs:
           password: ${{ secrets.PYPI_API_TOKEN }}
           skip-existing: true
 
+  crates-publish:
+    name: publish Rust crates to crates.io (when CARGO_REGISTRY_TOKEN is set)
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Publish scrubbed-sys and scrubbed to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [[ -z "${CARGO_REGISTRY_TOKEN:-}" ]]; then
+            echo "CARGO_REGISTRY_TOKEN is not set; skipping crates.io publish."
+            exit 0
+          fi
+          cargo publish --manifest-path bindings/rust/scrubbed-sys/Cargo.toml --no-verify
+          sleep 15
+          cargo publish --manifest-path bindings/rust/scrubbed/Cargo.toml --no-verify
+
   publish:
     name: publish release
     needs: checksums

@@ -4,8 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Safe Rust bindings for libscrubbed"
+homepage.workspace = true
+readme = "../README.md"
+description = "Safe Rust bindings for libscrubbed: mojibake repair, HTML/Markdown extraction, structured fields, PII scanning, and language ID"
+keywords = ["html", "scraping", "markdown", "pii", "mojibake"]
+categories = ["text-processing", "web-programming"]
 build = "build.rs"
 
 [dependencies]
-scrubbed-sys = { path = "../scrubbed-sys" }
+scrubbed-sys = { version = "1.6.0", path = "../scrubbed-sys" }
